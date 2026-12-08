@@ -30,6 +30,10 @@ import {
 import { useAuth } from '@/providers/auth-provider';
 import { getActiveCall, getActiveGroupCalls } from '@/services/api/calls.api';
 import {
+  startIncomingCallRingtone,
+  stopIncomingCallRingtone,
+} from '@/services/calls/call-ringtone';
+import {
   AndroidAudioTypePresets,
   AudioSession,
   registerGlobals,
@@ -248,6 +252,22 @@ export function CallProvider({ children }: PropsWithChildren) {
     groupCallSummaryRef.current = groupCallSummary;
   }, [activeCall, callState, groupCallSummary, groupCallUiState, peer]);
 
+  useEffect(() => {
+    const shouldRing =
+      callState === 'ringing' || groupCallUiState === 'ringing';
+    if (shouldRing) {
+      void startIncomingCallRingtone();
+    } else {
+      void stopIncomingCallRingtone();
+    }
+  }, [callState, groupCallUiState]);
+
+  useEffect(() => {
+    return () => {
+      void stopIncomingCallRingtone();
+    };
+  }, []);
+
   const clearTimers = useCallback(() => {
     if (durationTimerRef.current) {
       clearInterval(durationTimerRef.current);
@@ -288,6 +308,7 @@ export function CallProvider({ children }: PropsWithChildren) {
     setLocalVideoTrack(null);
     setRemoteVideoTrack(null);
     setGroupRemoteVideoTracks({});
+    void stopIncomingCallRingtone();
     void stopActiveCallForegroundNotification();
     void dismissIncomingCallNotification();
   }, []);
@@ -360,7 +381,9 @@ export function CallProvider({ children }: PropsWithChildren) {
           await AudioSession.configureAudio({
             android: {
               audioTypeOptions: AndroidAudioTypePresets.communication,
-              preferredOutputList: ['bluetooth', 'headset', 'earpiece', 'speaker'],
+              preferredOutputList: defaultSpeaker
+                ? ['bluetooth', 'headset', 'speaker', 'earpiece']
+                : ['bluetooth', 'headset', 'earpiece', 'speaker'],
             },
             ios: {
               defaultOutput: defaultSpeaker ? 'speaker' : 'earpiece',
@@ -698,6 +721,7 @@ export function CallProvider({ children }: PropsWithChildren) {
   const acceptCall = useCallback(async () => {
     const call = activeCallRef.current;
     if (!call || callStateRef.current !== 'ringing') return;
+    void stopIncomingCallRingtone();
 
     const granted = await requestCallPermissions(call.callType);
     if (!granted) {
@@ -870,6 +894,7 @@ export function CallProvider({ children }: PropsWithChildren) {
   }, [acceptCall, clearTimers, currentUserId, finishCall, isAuthenticated]);
 
   const rejectCall = useCallback(async () => {
+    void stopIncomingCallRingtone();
     const call = activeCallRef.current;
     if (!call) {
       resetToIdle();
@@ -969,7 +994,9 @@ export function CallProvider({ children }: PropsWithChildren) {
           await AudioSession.configureAudio({
             android: {
               audioTypeOptions: AndroidAudioTypePresets.communication,
-              preferredOutputList: ['bluetooth', 'headset', 'earpiece', 'speaker'],
+              preferredOutputList: defaultSpeaker
+                ? ['bluetooth', 'headset', 'speaker', 'earpiece']
+                : ['bluetooth', 'headset', 'earpiece', 'speaker'],
             },
             ios: {
               defaultOutput: defaultSpeaker ? 'speaker' : 'earpiece',

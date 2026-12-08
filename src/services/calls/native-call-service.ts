@@ -4,6 +4,7 @@ import notifee, {
   AndroidImportance,
   AndroidVisibility,
   EventType,
+  type Notification,
 } from '@notifee/react-native';
 import { Platform } from 'react-native';
 
@@ -53,7 +54,7 @@ export async function displayFullScreenIncomingCall(input: {
   if (Platform.OS !== 'android') return;
   try {
     await ensureCallChannels();
-    await notifee.displayNotification({
+    const notification: Notification = {
       id: INCOMING_NOTIFICATION_ID,
       title: `Incoming ${input.callType} call`,
       body: `${input.callerName} is calling you on Callink`,
@@ -72,10 +73,6 @@ export async function displayFullScreenIncomingCall(input: {
           id: 'default',
           launchActivity: 'default',
         },
-        fullScreenAction: {
-          id: 'default',
-          launchActivity: 'default',
-        },
         actions: [
           {
             title: 'Accept',
@@ -87,7 +84,23 @@ export async function displayFullScreenIncomingCall(input: {
           },
         ],
       },
-    });
+    };
+    try {
+      await notifee.displayNotification({
+        ...notification,
+        android: {
+          ...notification.android,
+          fullScreenAction: {
+            id: 'default',
+            launchActivity: 'default',
+          },
+        },
+      });
+    } catch {
+      // Full-screen intents can be blocked (e.g. USE_FULL_SCREEN_INTENT not
+      // granted on Android 14+); still surface a regular heads-up notification.
+      await notifee.displayNotification(notification);
+    }
   } catch {
     // Non-fatal fallback to standard push notification
   }

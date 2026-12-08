@@ -16,7 +16,8 @@
         ],
         "NSMicrophoneUsageDescription": "Callink uses your microphone for voice and video calls.",
         "NSCameraUsageDescription": "Callink uses your camera for video calls."
-      }
+      },
+      "bitcode": false
     },
     "android": {
       "adaptiveIcon": {
@@ -37,7 +38,12 @@
         "android.permission.FOREGROUND_SERVICE_MICROPHONE",
         "android.permission.FOREGROUND_SERVICE_CAMERA",
         "android.permission.USE_FULL_SCREEN_INTENT",
-        "android.permission.POST_NOTIFICATIONS"
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.INTERNET",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.BLUETOOTH"
       ]
     },
     "web": {
@@ -61,7 +67,9 @@
       "expo-audio",
       "expo-asset",
       "@livekit/react-native-expo-plugin",
-      "@config-plugins/react-native-webrtc"
+      "@config-plugins/react-native-webrtc",
+      "./plugins/with-livekit-android.js",
+      "./plugins/with-notifee-android.js"
     ],
     "experiments": {
       "typedRoutes": true,
@@ -74,8 +82,9 @@
         }
       },
       "eas": {
-        "projectId": "0b9436aa-6735-4f8f-a42d-901522c01ebb"
+        "projectId": "b4e9d818-05fe-48a7-aa02-618d22f16d7e"
       }
-    }
+    },
+    "owner": "tfshorifulislam3"
   }
 }
