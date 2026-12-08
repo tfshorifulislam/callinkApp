@@ -7,6 +7,7 @@ import {
 } from 'expo-notifications';
 import { AppState, Platform } from 'react-native';
 
+import { ApiError } from '@/services/api/client';
 import { registerPushToken, unregisterPushToken } from '@/services/api/users.api';
 import {
   deleteStoredValue,
@@ -16,9 +17,25 @@ import {
 
 const PUSH_TOKEN_KEY = 'callink.push.token.v1';
 
+// Push registration state
 let activeConversationId: string | null = null;
 let handlerConfigured = false;
 let tokenListenerBound = false;
+
+// Single-flight: a registration promise shared by concurrent callers.
+let registrationInFlight: Promise<string | null> | null = null;
+// Cooldown: timestamp (ms) until which registration is suppressed after a failure.
+let registrationCooldownUntil = 0;
+
+const REGISTRATION_COOLDOWN_MS = 30_000;
+
+function setRegistrationCooldown(ms: number): void {
+  registrationCooldownUntil = Date.now() + ms;
+}
+
+function isRegistrationCooledDown(): boolean {
+  return Date.now() >= registrationCooldownUntil;
+}
 
 export function setActivePushConversationId(conversationId: string | null): void {
   activeConversationId = conversationId;
@@ -44,9 +61,22 @@ export async function ensurePushRegistration(): Promise<void> {
   if (Platform.OS === 'web' || !Device.isDevice) return;
   try {
     const existing = await Notifications.getPermissionsAsync();
-    if (existing.status !== 'granted') return;
+    if (existing.status !== 'granted') {
+      console.log('[CallinkPush] Registration skipped: notification permission not granted');
+      return;
+    }
     const stored = await getStoredValue(PUSH_TOKEN_KEY);
-    if (stored) return;
+    if (stored) {
+      console.log('[CallinkPush] Registration skipped: push token already stored');
+      return;
+    }
+    if (!isRegistrationCooledDown()) {
+      const remainingMs = registrationCooldownUntil - Date.now();
+      console.log(
+        `[CallinkPush] Registration skipped: cooldown active (~${Math.ceil(remainingMs / 1000)}s remaining)`
+      );
+      return;
+    }
     await registerDevicePushToken();
   } catch {
     // Non-fatal
@@ -142,44 +172,90 @@ export async function registerDevicePushToken(): Promise<string | null> {
     return null;
   }
 
-  configurePushNotificationHandler();
-  await setupAndroidNotificationChannel();
-
-  // Re-register with the server if FCM/APNs rotates the device token.
-  if (!tokenListenerBound) {
-    tokenListenerBound = true;
-    Notifications.addPushTokenListener(() => {
-      void registerDevicePushToken();
-    });
+  // If we already have a stored token, no server re-registration is needed.
+  const stored = await getStoredValue(PUSH_TOKEN_KEY);
+  if (stored) {
+    console.log('[CallinkPush] Registration skipped: push token already stored');
+    return stored;
   }
 
-  try {
-    const existing = await Notifications.getPermissionsAsync();
-    let finalStatus = existing.status;
-    if (finalStatus !== 'granted') {
-      const requested = await Notifications.requestPermissionsAsync();
-      finalStatus = requested.status;
-    }
-    if (finalStatus !== 'granted') {
-      return null;
-    }
+  // Single-flight: coalesce concurrent registration calls onto one in-flight promise.
+  if (registrationInFlight) {
+    console.log('[CallinkPush] Registration already in flight, coalescing caller');
+    return registrationInFlight;
+  }
 
-    const projectId =
-      Constants.expoConfig?.extra?.eas?.projectId ?? Constants.easConfig?.projectId;
-    const tokenRes = await Notifications.getExpoPushTokenAsync(
-      projectId ? { projectId } : undefined
+  // Cooldown: don't hammer the server after a recent failure.
+  if (!isRegistrationCooledDown()) {
+    const remainingMs = registrationCooldownUntil - Date.now();
+    console.log(
+      `[CallinkPush] Registration skipped: cooldown active (~${Math.ceil(remainingMs / 1000)}s remaining)`
     );
-    const token = tokenRes.data?.trim();
-    if (!token) return null;
-
-    const platform: 'android' | 'ios' = Platform.OS === 'ios' ? 'ios' : 'android';
-    await registerPushToken(token, platform);
-    await setStoredValue(PUSH_TOKEN_KEY, token);
-    return token;
-  } catch (err) {
-    console.warn('[CallinkPush] Token registration skipped/failed', err);
     return null;
   }
+
+  const run = async (): Promise<string | null> => {
+    try {
+      configurePushNotificationHandler();
+      await setupAndroidNotificationChannel();
+
+      // Bind the push-token listener once (FCM/APNs token rotation triggers re-registration).
+      if (!tokenListenerBound) {
+        tokenListenerBound = true;
+        Notifications.addPushTokenListener(() => {
+          void registerDevicePushToken();
+        });
+      }
+
+      const existing = await Notifications.getPermissionsAsync();
+      let finalStatus = existing.status;
+      if (finalStatus !== 'granted') {
+        const requested = await Notifications.requestPermissionsAsync();
+        finalStatus = requested.status;
+      }
+      if (finalStatus !== 'granted') {
+        console.log('[CallinkPush] Registration skipped: notification permission not granted');
+        return null;
+      }
+
+      const projectId =
+        Constants.expoConfig?.extra?.eas?.projectId ?? Constants.easConfig?.projectId;
+      const tokenRes = await Notifications.getExpoPushTokenAsync(
+        projectId ? { projectId } : undefined
+      );
+      const token = tokenRes.data?.trim();
+      if (!token) {
+        console.log('[CallinkPush] Registration skipped: no push token received');
+        return null;
+      }
+
+      const platform: 'android' | 'ios' = Platform.OS === 'ios' ? 'ios' : 'android';
+      await registerPushToken(token, platform);
+      await setStoredValue(PUSH_TOKEN_KEY, token);
+      console.log('[CallinkPush] Push token registered successfully');
+      return token;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 429) {
+        // Respect the server's Retry-After directive when present.
+        const cooldownMs = err.retryAfterSeconds
+          ? err.retryAfterSeconds * 1000
+          : REGISTRATION_COOLDOWN_MS;
+        console.log(
+          `[CallinkPush] Registration rate limited (429), retry cooldown: ${cooldownMs / 1000}s`
+        );
+        setRegistrationCooldown(cooldownMs);
+      } else {
+        console.warn('[CallinkPush] Token registration failed', err);
+        setRegistrationCooldown(REGISTRATION_COOLDOWN_MS);
+      }
+      return null;
+    } finally {
+      registrationInFlight = null;
+    }
+  };
+
+  registrationInFlight = run();
+  return registrationInFlight;
 }
 
 export async function unregisterDevicePushToken(): Promise<void> {

@@ -15,12 +15,14 @@ export function getApiAccessToken(): string | null {
 export class ApiError extends Error {
   status: number;
   code?: string;
+  retryAfterSeconds?: number;
 
-  constructor(message: string, status: number, code?: string) {
+  constructor(message: string, status: number, code?: string, retryAfterSeconds?: number) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -94,10 +96,25 @@ export async function apiRequest<T>(
       : null;
 
     if (!response.ok) {
+      let retryAfterSeconds: number | undefined;
+      const retryAfter = response.headers.get('retry-after');
+      if (retryAfter) {
+        const parsedSeconds = parseInt(retryAfter, 10);
+        if (!Number.isNaN(parsedSeconds)) {
+          retryAfterSeconds = parsedSeconds;
+        } else {
+          // Retry-After can be an HTTP-date; fall back to parsing it as a date.
+          const retryDate = new Date(retryAfter);
+          if (!isNaN(retryDate.getTime())) {
+            retryAfterSeconds = Math.max(0, Math.floor((retryDate.getTime() - Date.now()) / 1000));
+          }
+        }
+      }
       throw new ApiError(
         payload?.message || `Request failed (${response.status})`,
         response.status,
-        payload?.code
+        payload?.code,
+        retryAfterSeconds
       );
     }
 

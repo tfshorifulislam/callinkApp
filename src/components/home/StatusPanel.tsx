@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  BackHandler,
   FlatList,
   Modal,
   Pressable,
@@ -152,6 +153,16 @@ export function StatusPanel({
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [viewportHeight, setViewportHeight] = useState(520);
+
+  // Android hardware back button and system back gesture: return to the
+  // previous screen (chats) using the app's existing navigation.
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      onBack?.();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [onBack]);
 
   // Composer state
   const [composerOpen, setComposerOpen] = useState(false);
@@ -312,13 +323,6 @@ export function StatusPanel({
       socket.off(SOCKET_EVENTS.STATUS_REACTION_UPDATED, handleReaction);
     };
   }, [currentUserId]);
-
-  const handleSwitchTab = (mine: boolean) => {
-    if (mine === onlyMine) return;
-    setItems([]);
-    setLoading(true);
-    setOnlyMine(mine);
-  };
 
   const handlePickImage = async () => {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -548,95 +552,6 @@ export function StatusPanel({
 
   return (
     <View style={styles.container}>
-      {/* Slightly rounded header matching message-webapp */}
-      <View style={styles.headerOuter}>
-        <View
-          style={[
-            styles.headerPill,
-            { backgroundColor: theme.card, borderColor: theme.border },
-          ]}>
-          <View style={styles.headerLeft}>
-            {onBack ? (
-              <Pressable
-                accessibilityLabel="Back to chats"
-                onPress={onBack}
-                hitSlop={8}
-                style={styles.backBtn}>
-                <SymbolView
-                  name={{ ios: 'chevron.left', android: 'arrow_back', web: 'arrow_back' }}
-                  size={20}
-                  tintColor={theme.text}
-                />
-              </Pressable>
-            ) : null}
-            <View style={styles.tabGroup}>
-            <Pressable
-              onPress={() => handleSwitchTab(false)}
-              style={styles.tabBtn}>
-              <Text
-                style={[
-                  styles.tabLabel,
-                  { color: !onlyMine ? theme.text : theme.textSecondary },
-                ]}>
-                Discover
-              </Text>
-              <View
-                style={[
-                  styles.tabUnderline,
-                  { opacity: !onlyMine ? 1 : 0 },
-                ]}
-              />
-            </Pressable>
-
-            <Pressable
-              onPress={() => handleSwitchTab(true)}
-              style={styles.tabBtn}>
-              <Text
-                style={[
-                  styles.tabLabel,
-                  { color: onlyMine ? theme.text : theme.textSecondary },
-                ]}>
-                My Status
-              </Text>
-              <View
-                style={[
-                  styles.tabUnderline,
-                  { opacity: onlyMine ? 1 : 0 },
-                ]}
-              />
-            </Pressable>
-          </View>
-          </View>
-
-          <View style={styles.headerActions}>
-            <Pressable
-              onPress={() => setComposerOpen(true)}
-              style={({ pressed }) => [
-                styles.newBtn,
-                { backgroundColor: Brand.colors.primary },
-                pressed && { opacity: 0.85 },
-              ]}>
-              <SymbolView
-                name={{ ios: 'plus', android: 'add', web: 'add' }}
-                size={15}
-                tintColor={Brand.colors.primaryForeground}
-              />
-              <Text style={styles.newBtnText}>New</Text>
-            </Pressable>
-            <Pressable
-              accessibilityLabel="Refresh statuses"
-              onPress={() => void fetchStatuses(onlyMine, true)}
-              style={styles.refreshBtn}>
-              <SymbolView
-                name={{ ios: 'arrow.clockwise', android: 'refresh', web: 'refresh' }}
-                size={18}
-                tintColor={theme.textSecondary}
-              />
-            </Pressable>
-          </View>
-        </View>
-      </View>
-
       {/* 9:16 Vertical Snap-Scroll Reels Stage */}
       <View
         style={styles.stageWrap}
