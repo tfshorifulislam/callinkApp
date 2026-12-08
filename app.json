@@ -61,7 +61,14 @@
         }
       ],
       "expo-secure-store",
-      "expo-notifications",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/images/android-icon-monochrome.png",
+          "color": "#BFD535",
+          "defaultChannel": "messages"
+        }
+      ],
       "expo-video",
       "expo-sharing",
       "expo-audio",

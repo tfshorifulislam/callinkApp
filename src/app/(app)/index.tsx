@@ -1,9 +1,10 @@
 import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   FlatList,
   Modal,
   Pressable,
@@ -44,6 +45,10 @@ import {
   loadCachedConversations,
   saveCachedConversations,
 } from '@/services/cache/offline-cache';
+import {
+  getActivePushConversationId,
+  syncAppBadgeCount,
+} from '@/services/notifications/push-notifications';
 import { connectMobileSocket, SOCKET_EVENTS } from '@/services/socket';
 import type { Chat, Message, PublicUser, UserProfile } from '@/types/chat';
 
@@ -71,6 +76,8 @@ export default function HomeScreen() {
   const [newGroupOpen, setNewGroupOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [menuChat, setMenuChat] = useState<Chat | null>(null);
+
+  const seenMessageIdsRef = useRef<Set<string>>(new Set());
 
   const loadHomeData = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshingChats(true);
@@ -171,21 +178,32 @@ export default function HomeScreen() {
     };
 
     const handleMessageNew = (msg: Message) => {
+      // Dedupe: same message:new delivered twice must not double-increment.
+      if (seenMessageIdsRef.current.has(msg.id)) return;
+      seenMessageIdsRef.current.add(msg.id);
+      if (seenMessageIdsRef.current.size > 200) {
+        const oldest = seenMessageIdsRef.current.values().next().value;
+        if (oldest) seenMessageIdsRef.current.delete(oldest);
+      }
+
       setChats((prev) => {
         const exists = prev.some((c) => c.id === msg.conversationId);
         if (!exists) {
           void loadHomeData(true);
           return prev;
         }
+        const isCurrentChat =
+          getActivePushConversationId() === msg.conversationId;
+        const isFromOther = msg.senderId !== currentUserId;
         return prev
           .map((c) => {
             if (c.id !== msg.conversationId) return c;
-            const isFromMe = msg.senderId === currentUserId;
             return {
               ...c,
               lastMessage: msg.content || `[${msg.messageType}]`,
               lastMessageAt: msg.createdAt,
-              unreadCount: isFromMe ? c.unreadCount : c.unreadCount + 1,
+              // Same rule as the website: no badge for the open chat or own messages.
+              unreadCount: isCurrentChat || !isFromOther ? 0 : c.unreadCount + 1,
             };
           })
           .sort((a, b) => {
@@ -214,6 +232,17 @@ export default function HomeScreen() {
       setChats((prev) =>
         prev.map((c) =>
           c.id === payload.conversationId ? { ...c, muted: payload.muted } : c
+        )
+      );
+    };
+
+    const handleArchiveUpdated = (payload: {
+      conversationId: string;
+      archived: boolean;
+    }) => {
+      setChats((prev) =>
+        prev.map((c) =>
+          c.id === payload.conversationId ? { ...c, archived: payload.archived } : c
         )
       );
     };
@@ -252,12 +281,24 @@ export default function HomeScreen() {
       sock.on(SOCKET_EVENTS.CONVERSATION_READ, handleConvRead);
       sock.on(SOCKET_EVENTS.CONVERSATION_DELETED, handleConvDeleted);
       sock.on(SOCKET_EVENTS.CONVERSATION_MUTE_UPDATED, handleMuteUpdated);
+      sock.on(SOCKET_EVENTS.CONVERSATION_ARCHIVE_UPDATED, handleArchiveUpdated);
       sock.on(SOCKET_EVENTS.USER_ONLINE, handleUserOnline);
       sock.on(SOCKET_EVENTS.USER_OFFLINE, handleUserOffline);
     });
 
+    // Foreground: re-kick the socket (token may have expired) and resync
+    // conversations/unread counts missed while backgrounded.
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState !== 'active' || !mounted) return;
+      void connectMobileSocket().then((sock) => {
+        if (sock && mounted) setSocketOnline(sock.connected);
+      });
+      void loadHomeData();
+    });
+
     return () => {
       mounted = false;
+      appStateSub.remove();
       if (activeSocket) {
         activeSocket.off('connect', handleConnect);
         activeSocket.off('disconnect', handleDisconnect);
@@ -265,6 +306,7 @@ export default function HomeScreen() {
         activeSocket.off(SOCKET_EVENTS.CONVERSATION_READ, handleConvRead);
         activeSocket.off(SOCKET_EVENTS.CONVERSATION_DELETED, handleConvDeleted);
         activeSocket.off(SOCKET_EVENTS.CONVERSATION_MUTE_UPDATED, handleMuteUpdated);
+        activeSocket.off(SOCKET_EVENTS.CONVERSATION_ARCHIVE_UPDATED, handleArchiveUpdated);
         activeSocket.off(SOCKET_EVENTS.USER_ONLINE, handleUserOnline);
         activeSocket.off(SOCKET_EVENTS.USER_OFFLINE, handleUserOffline);
       }
@@ -280,6 +322,11 @@ export default function HomeScreen() {
     () => activeChats.reduce((sum, c) => sum + (c.unreadCount || 0), 0),
     [activeChats]
   );
+
+  // Keep the OS app-icon badge in sync with the in-app unread total.
+  useEffect(() => {
+    void syncAppBadgeCount(unreadTotal);
+  }, [unreadTotal]);
 
   const pinnedChats = useMemo(
     () => activeChats.filter((c) => c.pinned),

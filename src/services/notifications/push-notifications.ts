@@ -18,9 +18,39 @@ const PUSH_TOKEN_KEY = 'callink.push.token.v1';
 
 let activeConversationId: string | null = null;
 let handlerConfigured = false;
+let tokenListenerBound = false;
 
 export function setActivePushConversationId(conversationId: string | null): void {
   activeConversationId = conversationId;
+}
+
+export function getActivePushConversationId(): string | null {
+  return activeConversationId;
+}
+
+// Keeps the OS app-icon badge in sync with total unread (Home unreadTotal).
+export async function syncAppBadgeCount(count: number): Promise<void> {
+  if (Platform.OS === 'web') return;
+  try {
+    await Notifications.setBadgeCountAsync(Math.max(0, Math.floor(count)));
+  } catch {
+    // Badge unsupported on some Android launchers — non-fatal
+  }
+}
+
+// Called on app foreground: if permission was granted (e.g. in system
+// settings) but no token is registered yet, register it now.
+export async function ensurePushRegistration(): Promise<void> {
+  if (Platform.OS === 'web' || !Device.isDevice) return;
+  try {
+    const existing = await Notifications.getPermissionsAsync();
+    if (existing.status !== 'granted') return;
+    const stored = await getStoredValue(PUSH_TOKEN_KEY);
+    if (stored) return;
+    await registerDevicePushToken();
+  } catch {
+    // Non-fatal
+  }
 }
 
 export function configurePushNotificationHandler(): void {
@@ -115,6 +145,14 @@ export async function registerDevicePushToken(): Promise<string | null> {
   configurePushNotificationHandler();
   await setupAndroidNotificationChannel();
 
+  // Re-register with the server if FCM/APNs rotates the device token.
+  if (!tokenListenerBound) {
+    tokenListenerBound = true;
+    Notifications.addPushTokenListener(() => {
+      void registerDevicePushToken();
+    });
+  }
+
   try {
     const existing = await Notifications.getPermissionsAsync();
     let finalStatus = existing.status;
@@ -155,6 +193,7 @@ export async function unregisterDevicePushToken(): Promise<void> {
   } catch {
     // Non-fatal
   }
+  await syncAppBadgeCount(0);
 }
 
 export type CallNotificationActionData = {

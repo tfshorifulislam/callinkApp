@@ -16,6 +16,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   FlatList,
   KeyboardAvoidingView,
   Modal,
@@ -75,7 +76,6 @@ import {
   connectMobileSocket,
   emitTyping,
   joinConversationRoom,
-  leaveConversationRoom,
   SOCKET_EVENTS,
 } from '@/services/socket';
 import {
@@ -295,18 +295,21 @@ export default function ChatRoomScreen() {
 
   useEffect(() => {
     if (!conversationId) return;
+    let active = true;
     let activeSocket: Awaited<ReturnType<typeof connectMobileSocket>> = null;
 
     const handleNew = (msg: Message) => {
       if (msg.conversationId !== conversationId) return;
-      void decryptMessage(msg).then((decrypted) => {
-        if (decrypted.isKeyDistribution) return;
-        setMessages((prev) => {
-          const next = mergeMessages(prev, [decrypted]);
-          void saveCachedMessages(currentUserId, conversationId, next);
-          return next;
+      void decryptMessage(msg)
+        .catch(() => msg)
+        .then((decrypted) => {
+          if (!active || decrypted.isKeyDistribution) return;
+          setMessages((prev) => {
+            const next = mergeMessages(prev, [decrypted]);
+            void saveCachedMessages(currentUserId, conversationId, next);
+            return next;
+          });
         });
-      });
       if (msg.senderId !== currentUserId) {
         void markConversationRead(conversationId).catch(() => {});
       }
@@ -314,14 +317,16 @@ export default function ChatRoomScreen() {
 
     const handleUpdated = (msg: Message) => {
       if (msg.conversationId !== conversationId) return;
-      void decryptMessage(msg).then((decrypted) => {
-        if (decrypted.isKeyDistribution) return;
-        setMessages((prev) => {
-          const next = mergeMessages(prev, [decrypted]);
-          void saveCachedMessages(currentUserId, conversationId, next);
-          return next;
+      void decryptMessage(msg)
+        .catch(() => msg)
+        .then((decrypted) => {
+          if (!active || decrypted.isKeyDistribution) return;
+          setMessages((prev) => {
+            const next = mergeMessages(prev, [decrypted]);
+            void saveCachedMessages(currentUserId, conversationId, next);
+            return next;
+          });
         });
-      });
     };
 
     const handleDeleted = (payload: { id: string; conversationId: string; deletedAt: string | null }) => {
@@ -358,7 +363,7 @@ export default function ChatRoomScreen() {
     };
 
     void connectMobileSocket().then((sock) => {
-      if (!sock) return;
+      if (!sock || !active) return;
       activeSocket = sock;
       joinConversationRoom(conversationId);
       sock.on('connect', handleSocketReconnect);
@@ -370,8 +375,20 @@ export default function ChatRoomScreen() {
       sock.on(SOCKET_EVENTS.TYPING_STOP, handleTypingStop);
     });
 
+    // Foreground: re-kick the socket so missed reconnects resume immediately.
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState !== 'active' || !active) return;
+      void connectMobileSocket().then((sock) => {
+        if (sock && active) joinConversationRoom(conversationId);
+      });
+    });
+
     return () => {
-      leaveConversationRoom(conversationId);
+      active = false;
+      appStateSub.remove();
+      // Note: we intentionally do NOT leave the conversation room here.
+      // The shared socket must stay in all active conversation rooms so the
+      // Home screen keeps receiving message:new / conversation:read events.
       if (activeSocket) {
         activeSocket.off('connect', handleSocketReconnect);
         activeSocket.off('disconnect', handleSocketDisconnect);

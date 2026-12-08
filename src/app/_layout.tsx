@@ -1,9 +1,16 @@
 import * as Notifications from 'expo-notifications';
-import { DarkTheme, DefaultTheme, router, Stack, ThemeProvider } from 'expo-router';
+import {
+  DarkTheme,
+  DefaultTheme,
+  router,
+  Stack,
+  ThemeProvider,
+  useRootNavigationState,
+} from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Platform, StyleSheet, View } from 'react-native';
+import { AppState, Platform, StyleSheet, View } from 'react-native';
 
 import { CallinkSplash } from '@/components/splash/callink-splash';
 import { Colors } from '@/constants/theme';
@@ -13,6 +20,7 @@ import { AuthProvider, useAuth } from '@/providers/auth-provider';
 import { ThemePreferenceProvider } from '@/providers/theme-preference-provider';
 import {
   configurePushNotificationHandler,
+  ensurePushRegistration,
   extractConversationIdFromResponse,
 } from '@/services/notifications/push-notifications';
 
@@ -62,6 +70,7 @@ function RootNavigator() {
   const { isAuthenticated, isLoading } = useAuth();
   const colorScheme = useColorScheme();
   const theme = useTheme();
+  const navigationState = useRootNavigationState();
   const [splashVisible, setSplashVisible] = useState(true);
   const handledNotifIdsRef = useRef<Set<string>>(new Set());
 
@@ -78,7 +87,16 @@ function RootNavigator() {
       if (handledNotifIdsRef.current.has(notifId)) return;
       const conversationId = extractConversationIdFromResponse(response);
       if (!conversationId) return;
+      // Navigation not mounted yet (cold start) — leave the response in place;
+      // this effect re-runs once navigationState.key becomes available.
+      if (!navigationState?.key) return;
       handledNotifIdsRef.current.add(notifId);
+      // Clear so the same tap isn't re-navigated on the next cold start.
+      try {
+        Notifications.clearLastNotificationResponse();
+      } catch {
+        // Non-fatal
+      }
       router.push(`/(app)/chat/${conversationId}` as never);
     };
 
@@ -92,6 +110,18 @@ function RootNavigator() {
 
     return () => {
       sub.remove();
+    };
+  }, [isAuthenticated, navigationState?.key]);
+
+  // If notification permission is granted later (system settings) but no
+  // push token was ever registered, register it when the app foregrounds.
+  useEffect(() => {
+    if (!isAuthenticated || Platform.OS === 'web') return;
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') void ensurePushRegistration();
+    });
+    return () => {
+      appStateSub.remove();
     };
   }, [isAuthenticated]);
 
