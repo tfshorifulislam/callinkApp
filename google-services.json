@@ -7,9 +7,9 @@
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:482452377657:android:6a4615a4314e3e9c933de8",
+        "mobilesdk_app_id": "1:482452377657:android:974eb7fe8a08786a933de8",
         "android_client_info": {
-          "package_name": "com.tfshifulislam2.callinkmobile"
+          "package_name": "com.tfshorifulislam2.callinkmobile"
         }
       },
       "oauth_client": [],
