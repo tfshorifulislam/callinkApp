@@ -1,7 +1,8 @@
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
+import * as Notifications from 'expo-notifications';
+import { DarkTheme, DefaultTheme, router, Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 
 import { CallinkSplash } from '@/components/splash/callink-splash';
@@ -10,6 +11,12 @@ import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useTheme } from '@/hooks/use-theme';
 import { AuthProvider, useAuth } from '@/providers/auth-provider';
 import { ThemePreferenceProvider } from '@/providers/theme-preference-provider';
+import {
+  configurePushNotificationHandler,
+  extractConversationIdFromResponse,
+} from '@/services/notifications/push-notifications';
+
+configurePushNotificationHandler();
 
 if (Platform.OS !== 'web') {
   void SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -56,10 +63,37 @@ function RootNavigator() {
   const colorScheme = useColorScheme();
   const theme = useTheme();
   const [splashVisible, setSplashVisible] = useState(true);
+  const handledNotifIdsRef = useRef<Set<string>>(new Set());
 
   const handleSplashFinish = useCallback(() => {
     setSplashVisible(false);
   }, []);
+
+  useEffect(() => {
+    if (!isAuthenticated || Platform.OS === 'web') return;
+
+    const handleResponse = (response: Notifications.NotificationResponse | null) => {
+      if (!response) return;
+      const notifId = response.notification.request.identifier;
+      if (handledNotifIdsRef.current.has(notifId)) return;
+      const conversationId = extractConversationIdFromResponse(response);
+      if (!conversationId) return;
+      handledNotifIdsRef.current.add(notifId);
+      router.push(`/(app)/chat/${conversationId}` as never);
+    };
+
+    void Notifications.getLastNotificationResponseAsync()
+      .then((last) => handleResponse(last))
+      .catch(() => {});
+
+    const sub = Notifications.addNotificationResponseReceivedListener((res) => {
+      handleResponse(res);
+    });
+
+    return () => {
+      sub.remove();
+    };
+  }, [isAuthenticated]);
 
   return (
     <View style={[styles.root, { backgroundColor: theme.background }]}>

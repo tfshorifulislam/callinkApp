@@ -1,4 +1,16 @@
+import {
+  RecordingPresets,
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync,
+  useAudioRecorder,
+  useAudioRecorderState,
+} from 'expo-audio';
+import * as DocumentPicker from 'expo-document-picker';
+import { File, Paths } from 'expo-file-system';
+import { Image } from 'expo-image';
+import * as ImagePicker from 'expo-image-picker';
 import { router, useLocalSearchParams } from 'expo-router';
+import * as Sharing from 'expo-sharing';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -6,8 +18,10 @@ import {
   Alert,
   FlatList,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -15,24 +29,48 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { CallHistoryModal } from '@/components/chat/CallHistoryModal';
+import { EncryptedAttachmentImage } from '@/components/chat/EncryptedAttachmentImage';
+import { VoiceMessageBubble } from '@/components/chat/VoiceMessageBubble';
 import { AvatarBadge } from '@/components/home/AvatarBadge';
 import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/providers/auth-provider';
+import { useCall } from '@/providers/call-provider';
+import { useE2ee } from '@/providers/e2ee-provider';
+import { getApiAccessToken } from '@/services/api/client';
 import {
   acceptMessageRequest,
   getConversation,
+  getConversationParticipants,
+  listConversations,
   rejectMessageRequest,
 } from '@/services/api/conversations.api';
 import {
   deleteMessage,
+  editMessage,
+  forwardMessage,
   getMessages,
   markConversationRead,
+  MAX_ATTACHMENT_BYTES,
+  pinMessage,
+  resolveAttachmentUrl,
   sendMessage,
+  sendVoiceMessage,
   starMessage,
   toggleMessageReaction,
   unstarMessage,
+  uploadEncryptedMessageAttachment,
 } from '@/services/api/messages.api';
+import { decryptMediaBytes, encryptMediaBytes } from '@/services/e2ee/media-crypto';
+import {
+  isNetworkError,
+  loadCachedConversationDetail,
+  loadCachedMessages,
+  mergeMessages,
+  saveCachedConversationDetail,
+  saveCachedMessages,
+} from '@/services/cache/offline-cache';
 import {
   connectMobileSocket,
   emitTyping,
@@ -40,13 +78,69 @@ import {
   leaveConversationRoom,
   SOCKET_EVENTS,
 } from '@/services/socket';
-import type { Chat, Message } from '@/types/chat';
+import {
+  blockUser,
+  getPublicUser,
+  reportUser,
+  unblockUser,
+} from '@/services/api/users.api';
+import { setActivePushConversationId } from '@/services/notifications/push-notifications';
+import type { Chat, ConversationParticipant, Message, PublicUser } from '@/types/chat';
+
+type PendingAttachment = {
+  uri: string;
+  fileName: string;
+  mimeType: string;
+  byteSize: number;
+  isImage: boolean;
+};
+
+const REPORT_REASONS = [
+  'Spam',
+  'Harassment',
+  'Impersonation',
+  'Inappropriate content',
+  'Scam or fraud',
+  'Other',
+] as const;
+
+function formatBytes(bytes: number): string {
+  if (!bytes || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatDurationMs(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
 
 export default function ChatRoomScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const conversationId = typeof id === 'string' ? id : '';
   const theme = useTheme();
   const { session } = useAuth();
+  const {
+    startCall,
+    callState,
+    startGroupCall,
+    joinGroupCall,
+    groupCallUiState,
+    activeGroupCallsByConversation,
+  } = useCall();
+  const {
+    encryptPrivateTextMessage,
+    encryptGroupTextMessage,
+    encryptPrivateMediaMessage,
+    encryptGroupMediaMessage,
+    decryptMessage,
+    decryptMessages,
+    cacheSentMessagePlaintext,
+    cacheSentMediaPlaintext,
+  } = useE2ee();
   const currentUserId = session?.user.id ?? '';
 
   const [chat, setChat] = useState<Chat | null>(null);
@@ -57,6 +151,32 @@ export default function ChatRoomScreen() {
   const [sending, setSending] = useState(false);
   const [typingName, setTypingName] = useState<string | null>(null);
   const [replyingTo, setReplyingTo] = useState<Message | null>(null);
+  const [pendingAttachment, setPendingAttachment] =
+    useState<PendingAttachment | null>(null);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [isOffline, setIsOffline] = useState(false);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [peerProfile, setPeerProfile] = useState<PublicUser | null>(null);
+  const [groupParticipants, setGroupParticipants] = useState<
+    ConversationParticipant[]
+  >([]);
+  const [blockBusy, setBlockBusy] = useState(false);
+  const [editingMessage, setEditingMessage] = useState<Message | null>(null);
+  const [forwardTarget, setForwardTarget] = useState<Message | null>(null);
+  const [forwardChats, setForwardChats] = useState<Chat[]>([]);
+  const [forwardSelectedIds, setForwardSelectedIds] = useState<string[]>([]);
+  const [forwardSending, setForwardSending] = useState(false);
+  const [voiceUploading, setVoiceUploading] = useState(false);
+  const [callHistoryOpen, setCallHistoryOpen] = useState(false);
+  const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [reportReason, setReportReason] = useState<string>(REPORT_REASONS[0]);
+  const [reportDetails, setReportDetails] = useState('');
+  const [reportSubmitting, setReportSubmitting] = useState(false);
+
+  const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const recorderState = useAudioRecorderState(audioRecorder, 250);
 
   const listRef = useRef<FlatList<Message> | null>(null);
   const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -65,43 +185,105 @@ export default function ChatRoomScreen() {
     if (!conversationId) return;
     setLoading(true);
     setError(null);
+    const [cachedChat, cachedMessages] = await Promise.all([
+      loadCachedConversationDetail(currentUserId, conversationId),
+      loadCachedMessages(currentUserId, conversationId),
+    ]);
+    if (cachedChat) setChat(cachedChat);
+    if (cachedMessages.length > 0) {
+      setMessages(cachedMessages);
+      setLoading(false);
+    }
+
     try {
       const [conv, msgRes] = await Promise.all([
         getConversation(conversationId),
         getMessages(conversationId, { page: 1, limit: 50 }),
       ]);
+      const decryptedItems = (await decryptMessages(msgRes.items)).filter(
+        (m) => !m.isKeyDistribution
+      );
+      const merged = mergeMessages(cachedMessages, decryptedItems);
       setChat(conv);
-      setMessages(msgRes.items);
+      setMessages(merged);
+      setIsOffline(false);
+      void saveCachedConversationDetail(currentUserId, conv);
+      void saveCachedMessages(currentUserId, conversationId, merged);
       if (conv.unreadCount > 0) {
         void markConversationRead(conversationId).catch(() => {});
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load conversation');
+      if (cachedMessages.length > 0 || cachedChat || isNetworkError(err)) {
+        setIsOffline(true);
+        if (cachedMessages.length === 0 && !cachedChat) {
+          setError(err instanceof Error ? err.message : 'Failed to load conversation');
+        }
+      } else {
+        setError(err instanceof Error ? err.message : 'Failed to load conversation');
+      }
     } finally {
       setLoading(false);
     }
+  }, [conversationId, currentUserId, decryptMessages]);
+
+  useEffect(() => {
+    if (!conversationId) return;
+    setActivePushConversationId(conversationId);
+    return () => {
+      setActivePushConversationId(null);
+    };
   }, [conversationId]);
 
   useEffect(() => {
     if (!conversationId) return;
     let active = true;
+    let cachedMessagesSnapshot: Message[] = [];
+    let hasCachedChat = false;
+
+    void Promise.all([
+      loadCachedConversationDetail(currentUserId, conversationId),
+      loadCachedMessages(currentUserId, conversationId),
+    ]).then(([cachedChat, cachedMsgs]) => {
+      if (!active) return;
+      cachedMessagesSnapshot = cachedMsgs;
+      hasCachedChat = Boolean(cachedChat);
+      if (cachedChat) setChat(cachedChat);
+      if (cachedMsgs.length > 0) {
+        setMessages(cachedMsgs);
+        setLoading(false);
+      }
+    });
+
     void Promise.all([
       getConversation(conversationId),
       getMessages(conversationId, { page: 1, limit: 50 }),
     ])
-      .then(([conv, msgRes]) => {
+      .then(async ([conv, msgRes]) => {
+        const decryptedItems = (await decryptMessages(msgRes.items)).filter(
+          (m) => !m.isKeyDistribution
+        );
         if (!active) return;
+        const merged = mergeMessages(cachedMessagesSnapshot, decryptedItems);
         setChat(conv);
-        setMessages(msgRes.items);
+        setMessages(merged);
+        setIsOffline(false);
         setError(null);
+        void saveCachedConversationDetail(currentUserId, conv);
+        void saveCachedMessages(currentUserId, conversationId, merged);
         if (conv.unreadCount > 0) {
           void markConversationRead(conversationId).catch(() => {});
         }
       })
       .catch((err) => {
-        if (active) {
-          setError(err instanceof Error ? err.message : 'Failed to load conversation');
+        if (!active) return;
+        if (cachedMessagesSnapshot.length > 0 || hasCachedChat || isNetworkError(err)) {
+          setIsOffline(true);
+          if (cachedMessagesSnapshot.length > 0 || hasCachedChat) {
+            setError(null);
+            return;
+          }
         }
+        setError(err instanceof Error ? err.message : 'Failed to load conversation');
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -109,7 +291,7 @@ export default function ChatRoomScreen() {
     return () => {
       active = false;
     };
-  }, [conversationId]);
+  }, [conversationId, currentUserId, decryptMessages]);
 
   useEffect(() => {
     if (!conversationId) return;
@@ -117,9 +299,13 @@ export default function ChatRoomScreen() {
 
     const handleNew = (msg: Message) => {
       if (msg.conversationId !== conversationId) return;
-      setMessages((prev) => {
-        if (prev.some((m) => m.id === msg.id)) return prev;
-        return [...prev, msg];
+      void decryptMessage(msg).then((decrypted) => {
+        if (decrypted.isKeyDistribution) return;
+        setMessages((prev) => {
+          const next = mergeMessages(prev, [decrypted]);
+          void saveCachedMessages(currentUserId, conversationId, next);
+          return next;
+        });
       });
       if (msg.senderId !== currentUserId) {
         void markConversationRead(conversationId).catch(() => {});
@@ -128,18 +314,37 @@ export default function ChatRoomScreen() {
 
     const handleUpdated = (msg: Message) => {
       if (msg.conversationId !== conversationId) return;
-      setMessages((prev) => prev.map((m) => (m.id === msg.id ? msg : m)));
+      void decryptMessage(msg).then((decrypted) => {
+        if (decrypted.isKeyDistribution) return;
+        setMessages((prev) => {
+          const next = mergeMessages(prev, [decrypted]);
+          void saveCachedMessages(currentUserId, conversationId, next);
+          return next;
+        });
+      });
     };
 
     const handleDeleted = (payload: { id: string; conversationId: string; deletedAt: string | null }) => {
       if (payload.conversationId !== conversationId) return;
-      setMessages((prev) =>
-        prev.map((m) =>
+      setMessages((prev) => {
+        const next = prev.map((m) =>
           m.id === payload.id
             ? { ...m, content: '', deletedAt: payload.deletedAt ?? new Date().toISOString() }
             : m
-        )
-      );
+        );
+        void saveCachedMessages(currentUserId, conversationId, next);
+        return next;
+      });
+    };
+
+    const handleSocketReconnect = () => {
+      setIsOffline(false);
+      joinConversationRoom(conversationId);
+      void loadChatAndMessages();
+    };
+
+    const handleSocketDisconnect = () => {
+      setIsOffline(true);
     };
 
     const handleTypingStart = (payload: { conversationId: string; userId: string; userName?: string }) => {
@@ -156,6 +361,8 @@ export default function ChatRoomScreen() {
       if (!sock) return;
       activeSocket = sock;
       joinConversationRoom(conversationId);
+      sock.on('connect', handleSocketReconnect);
+      sock.on('disconnect', handleSocketDisconnect);
       sock.on(SOCKET_EVENTS.MESSAGE_NEW, handleNew);
       sock.on(SOCKET_EVENTS.MESSAGE_UPDATED, handleUpdated);
       sock.on(SOCKET_EVENTS.MESSAGE_DELETED, handleDeleted);
@@ -166,6 +373,8 @@ export default function ChatRoomScreen() {
     return () => {
       leaveConversationRoom(conversationId);
       if (activeSocket) {
+        activeSocket.off('connect', handleSocketReconnect);
+        activeSocket.off('disconnect', handleSocketDisconnect);
         activeSocket.off(SOCKET_EVENTS.MESSAGE_NEW, handleNew);
         activeSocket.off(SOCKET_EVENTS.MESSAGE_UPDATED, handleUpdated);
         activeSocket.off(SOCKET_EVENTS.MESSAGE_DELETED, handleDeleted);
@@ -174,7 +383,7 @@ export default function ChatRoomScreen() {
       }
       if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
     };
-  }, [conversationId, currentUserId]);
+  }, [conversationId, currentUserId, decryptMessage, loadChatAndMessages]);
 
   const handleDraftChange = (val: string) => {
     setDraft(val);
@@ -188,20 +397,414 @@ export default function ChatRoomScreen() {
     }
   };
 
+  const handlePickImage = async () => {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      Alert.alert(
+        'Permission required',
+        'Please allow photo library access to attach an image.'
+      );
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: false,
+      quality: 0.9,
+    });
+    if (result.canceled || !result.assets?.[0]) return;
+    const asset = result.assets[0];
+    let byteSize = typeof asset.fileSize === 'number' ? asset.fileSize : 0;
+    if (byteSize <= 0) {
+      try {
+        const res = await fetch(asset.uri);
+        byteSize = (await res.blob()).size;
+      } catch {
+        byteSize = 0;
+      }
+    }
+    if (byteSize > MAX_ATTACHMENT_BYTES) {
+      Alert.alert('File too large', 'Images must be 25 MB or smaller.');
+      return;
+    }
+    setPendingAttachment({
+      uri: asset.uri,
+      fileName: asset.fileName || `image-${Date.now()}.jpg`,
+      mimeType: asset.mimeType || 'image/jpeg',
+      byteSize,
+      isImage: true,
+    });
+  };
+
+  const handlePickFile = async () => {
+    const result = await DocumentPicker.getDocumentAsync({
+      copyToCacheDirectory: true,
+      multiple: false,
+    });
+    if (result.canceled || !result.assets?.[0]) return;
+    const asset = result.assets[0];
+    const byteSize = typeof asset.size === 'number' ? asset.size : 0;
+    if (byteSize > MAX_ATTACHMENT_BYTES) {
+      Alert.alert('File too large', 'Files must be 25 MB or smaller.');
+      return;
+    }
+    const mimeType = asset.mimeType || 'application/octet-stream';
+    setPendingAttachment({
+      uri: asset.uri,
+      fileName: asset.name || `file-${Date.now()}`,
+      mimeType,
+      byteSize,
+      isImage: mimeType.startsWith('image/'),
+    });
+  };
+
+  const handleAttachPress = () => {
+    if (sending) return;
+    Alert.alert('Add Attachment', 'Choose what you want to attach', [
+      { text: 'Photo from Gallery', onPress: () => void handlePickImage() },
+      { text: 'Document / File', onPress: () => void handlePickFile() },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+  };
+
+  const handleOpenAttachment = async (
+    attachment: NonNullable<Message['attachment']>,
+    e2eeMedia?: Message['e2eeMedia']
+  ) => {
+    const url = resolveAttachmentUrl(attachment.url);
+    if (!url || downloadingId) return;
+    setDownloadingId(attachment.id);
+    try {
+      const token = getApiAccessToken();
+      const targetName = e2eeMedia?.fileName || attachment.fileName;
+      const targetMime = e2eeMedia?.mimeType || attachment.mimeType;
+      const safeName = targetName.replace(/[^A-Za-z0-9._-]/g, '_');
+
+      let fileUri: string;
+      if (e2eeMedia) {
+        const destination = new File(
+          Paths.cache,
+          `dec_${attachment.id}_${safeName}`
+        );
+        if (!destination.exists) {
+          const response = await fetch(url, {
+            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+          });
+          if (!response.ok) {
+            throw new Error(`Failed to fetch encrypted attachment (${response.status})`);
+          }
+          const cipherBuffer = await response.arrayBuffer();
+          const plainBytes = await decryptMediaBytes(
+            new Uint8Array(cipherBuffer),
+            e2eeMedia.keyBase64,
+            e2eeMedia.ivBase64,
+            e2eeMedia.sha256Base64
+          );
+          destination.write(plainBytes);
+        }
+        fileUri = destination.uri;
+      } else {
+        const destination = new File(Paths.cache, `${attachment.id}_${safeName}`);
+        const downloaded = await File.downloadFileAsync(url, destination, {
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+          idempotent: true,
+        });
+        fileUri = downloaded.uri;
+      }
+
+      const canShare = await Sharing.isAvailableAsync();
+      if (!canShare) {
+        Alert.alert('Downloaded', `Saved to ${fileUri}`);
+        return;
+      }
+      await Sharing.shareAsync(fileUri, {
+        mimeType: targetMime,
+        dialogTitle: targetName,
+      });
+    } catch (err) {
+      Alert.alert(
+        'Open failed',
+        err instanceof Error ? err.message : 'Could not download attachment.'
+      );
+    } finally {
+      setDownloadingId(null);
+    }
+  };
+
+  const handleStartRecording = async () => {
+    if (sending || voiceUploading || recorderState.isRecording || !conversationId) {
+      return;
+    }
+    try {
+      const perm = await requestRecordingPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert(
+          'Permission required',
+          'Please allow microphone access to record voice messages.'
+        );
+        return;
+      }
+      await setAudioModeAsync({
+        allowsRecording: true,
+        playsInSilentMode: true,
+      });
+      await audioRecorder.prepareToRecordAsync();
+      audioRecorder.record();
+    } catch (err) {
+      Alert.alert(
+        'Recording failed',
+        err instanceof Error ? err.message : 'Could not start voice recording.'
+      );
+    }
+  };
+
+  const handleCancelRecording = async () => {
+    try {
+      if (recorderState.isRecording) {
+        await audioRecorder.stop();
+      }
+      await setAudioModeAsync({ allowsRecording: false });
+    } catch {
+      // Ignore stop errors
+    }
+  };
+
+  const handleSendRecording = async () => {
+    if (!conversationId || voiceUploading) return;
+    const durationMs = Math.max(500, recorderState.durationMillis || 0);
+    setVoiceUploading(true);
+    setUploadProgress(0);
+    try {
+      await audioRecorder.stop();
+      await setAudioModeAsync({ allowsRecording: false });
+      const uri = audioRecorder.uri;
+      if (!uri) {
+        throw new Error('Voice recording file unavailable.');
+      }
+      const sent = await sendVoiceMessage(
+        conversationId,
+        {
+          uri,
+          durationMs,
+          mimeType: 'audio/mp4',
+          replyToId: replyingTo?.id,
+        },
+        setUploadProgress
+      );
+      setReplyingTo(null);
+      setMessages((prev) => {
+        const next = mergeMessages(prev, [sent]);
+        void saveCachedMessages(currentUserId, conversationId, next);
+        return next;
+      });
+    } catch (err) {
+      Alert.alert(
+        'Voice message failed',
+        err instanceof Error ? err.message : 'Could not send voice message.'
+      );
+    } finally {
+      setVoiceUploading(false);
+      setUploadProgress(0);
+    }
+  };
+
   const handleSend = async () => {
     const trimmed = draft.trim();
-    if (!trimmed || !conversationId || sending) return;
+    const attachmentToSend = pendingAttachment;
+    if ((!trimmed && !attachmentToSend) || !conversationId || sending) return;
     setSending(true);
+    setUploadProgress(0);
     setDraft('');
     emitTyping(conversationId, false);
     try {
-      const sent = await sendMessage(conversationId, {
-        content: trimmed,
-        messageType: 'text',
-        replyToId: replyingTo?.id,
-      });
+      if (editingMessage) {
+        if (!trimmed) {
+          throw new Error('Edited message cannot be empty.');
+        }
+        const updated = await editMessage(editingMessage.id, trimmed);
+        setEditingMessage(null);
+        setMessages((prev) => {
+          const next = prev.map((m) =>
+            m.id === updated.id ? { ...m, ...updated, content: updated.content || trimmed } : m
+          );
+          void saveCachedMessages(currentUserId, conversationId, next);
+          return next;
+        });
+        return;
+      }
+
+      let sent: Message;
+      if (attachmentToSend) {
+        const sourceRes = await fetch(attachmentToSend.uri);
+        const plainBuffer = await sourceRes.arrayBuffer();
+        const encryptedMedia = await encryptMediaBytes(
+          new Uint8Array(plainBuffer)
+        );
+        const uploaded = await uploadEncryptedMessageAttachment(
+          conversationId,
+          encryptedMedia.ciphertext,
+          attachmentToSend.fileName,
+          setUploadProgress
+        );
+        const mediaDescriptor = {
+          keyBase64: encryptedMedia.keyBase64,
+          ivBase64: encryptedMedia.ivBase64,
+          sha256Base64: encryptedMedia.sha256Base64,
+          fileName: attachmentToSend.fileName,
+          mimeType: attachmentToSend.mimeType,
+          byteSize: attachmentToSend.byteSize || plainBuffer.byteLength,
+        };
+        const messageType: 'image' | 'file' = attachmentToSend.isImage
+          ? 'image'
+          : 'file';
+
+        if (chat?.type === 'private') {
+          const recipientUserId = chat.participant?.id;
+          if (!recipientUserId) {
+            throw new Error(
+              'Recipient details unavailable for end-to-end encryption.'
+            );
+          }
+          const encrypted = await encryptPrivateMediaMessage(
+            recipientUserId,
+            mediaDescriptor,
+            trimmed || undefined
+          );
+          sent = await sendMessage(conversationId, {
+            content: '',
+            messageType,
+            replyToId: replyingTo?.id,
+            attachmentToken: uploaded.attachmentToken,
+            isEncrypted: true,
+            encryptionVersion: 1,
+            senderDeviceId: encrypted.senderDeviceId,
+            encryptedEnvelopes: encrypted.envelopes,
+          });
+        } else if (chat?.type === 'group') {
+          const participants = await getConversationParticipants(conversationId);
+          const memberIds = participants
+            .map((p) => p.id)
+            .filter((pid) => pid !== currentUserId);
+          const encrypted = await encryptGroupMediaMessage(
+            conversationId,
+            memberIds,
+            mediaDescriptor,
+            trimmed || undefined
+          );
+          if (
+            encrypted.distributionEnvelopes &&
+            encrypted.distributionEnvelopes.length > 0
+          ) {
+            await sendMessage(conversationId, {
+              content: '',
+              messageType: 'text',
+              isEncrypted: true,
+              encryptionVersion: 1,
+              senderDeviceId: encrypted.senderDeviceId,
+              encryptedEnvelopes: encrypted.distributionEnvelopes,
+            });
+          }
+          sent = await sendMessage(conversationId, {
+            content: '',
+            messageType,
+            replyToId: replyingTo?.id,
+            attachmentToken: uploaded.attachmentToken,
+            isEncrypted: true,
+            encryptionVersion: 1,
+            senderDeviceId: encrypted.senderDeviceId,
+            encryptedEnvelopes: encrypted.envelopes,
+          });
+        } else {
+          throw new Error('Conversation details unavailable for encryption.');
+        }
+
+        await cacheSentMediaPlaintext(
+          sent.id,
+          mediaDescriptor,
+          trimmed || undefined
+        );
+        sent = {
+          ...sent,
+          content: trimmed,
+          e2eeMedia: mediaDescriptor,
+          attachment: sent.attachment
+            ? {
+                ...sent.attachment,
+                fileName: mediaDescriptor.fileName,
+                mimeType: mediaDescriptor.mimeType,
+                byteSize: mediaDescriptor.byteSize,
+              }
+            : null,
+          decryptionError: null,
+        };
+      } else if (chat?.type === 'private') {
+        const recipientUserId = chat.participant?.id;
+        if (!recipientUserId) {
+          throw new Error(
+            'Recipient details unavailable for end-to-end encryption.'
+          );
+        }
+        const encrypted = await encryptPrivateTextMessage(
+          recipientUserId,
+          trimmed,
+          replyingTo?.id
+        );
+        sent = await sendMessage(conversationId, {
+          content: '',
+          messageType: 'text',
+          replyToId: replyingTo?.id,
+          isEncrypted: true,
+          encryptionVersion: 1,
+          senderDeviceId: encrypted.senderDeviceId,
+          encryptedEnvelopes: encrypted.envelopes,
+        });
+        await cacheSentMessagePlaintext(sent.id, trimmed, replyingTo?.id);
+        sent = { ...sent, content: trimmed, decryptionError: null };
+      } else if (chat?.type === 'group') {
+        const participants = await getConversationParticipants(conversationId);
+        const memberIds = participants
+          .map((p) => p.id)
+          .filter((pid) => pid !== currentUserId);
+        const encrypted = await encryptGroupTextMessage(
+          conversationId,
+          memberIds,
+          trimmed,
+          replyingTo?.id
+        );
+        if (
+          encrypted.distributionEnvelopes &&
+          encrypted.distributionEnvelopes.length > 0
+        ) {
+          await sendMessage(conversationId, {
+            content: '',
+            messageType: 'text',
+            isEncrypted: true,
+            encryptionVersion: 1,
+            senderDeviceId: encrypted.senderDeviceId,
+            encryptedEnvelopes: encrypted.distributionEnvelopes,
+          });
+        }
+        sent = await sendMessage(conversationId, {
+          content: '',
+          messageType: 'text',
+          replyToId: replyingTo?.id,
+          isEncrypted: true,
+          encryptionVersion: 1,
+          senderDeviceId: encrypted.senderDeviceId,
+          encryptedEnvelopes: encrypted.envelopes,
+        });
+        await cacheSentMessagePlaintext(sent.id, trimmed, replyingTo?.id);
+        sent = { ...sent, content: trimmed, decryptionError: null };
+      } else {
+        throw new Error('Conversation details unavailable for encryption.');
+      }
+      setPendingAttachment(null);
+      setUploadProgress(0);
       setReplyingTo(null);
-      setMessages((prev) => (prev.some((m) => m.id === sent.id) ? prev : [...prev, sent]));
+      setMessages((prev) => {
+        const next = mergeMessages(prev, [sent]);
+        void saveCachedMessages(currentUserId, conversationId, next);
+        return next;
+      });
     } catch (err) {
       setDraft(trimmed);
       Alert.alert(
@@ -233,6 +836,32 @@ export default function ChatRoomScreen() {
         },
       },
       {
+        text: msg.isPinned ? 'Unpin' : 'Pin',
+        onPress: () => {
+          void pinMessage(msg.id, !msg.isPinned)
+            .then((updated) => {
+              setMessages((prev) => {
+                const next = prev.map((m) =>
+                  m.id === msg.id ? { ...m, isPinned: updated.isPinned ?? !msg.isPinned } : m
+                );
+                void saveCachedMessages(currentUserId, conversationId, next);
+                return next;
+              });
+            })
+            .catch(() => {});
+        },
+      },
+      {
+        text: 'Forward',
+        onPress: () => {
+          setForwardTarget(msg);
+          setForwardSelectedIds([]);
+          void listConversations({ page: 1, limit: 50 })
+            .then((res) => setForwardChats(res.items))
+            .catch(() => {});
+        },
+      },
+      {
         text: msg.isStarred ? 'Unstar' : 'Star',
         onPress: () => {
           const op = msg.isStarred ? unstarMessage(msg.id) : starMessage(msg.id);
@@ -248,6 +877,17 @@ export default function ChatRoomScreen() {
         },
       },
     ];
+    if (isMine && msg.messageType === 'text' && !msg.isEncrypted && msg.content) {
+      buttons.push({
+        text: 'Edit',
+        onPress: () => {
+          setReplyingTo(null);
+          setPendingAttachment(null);
+          setEditingMessage(msg);
+          setDraft(msg.content);
+        },
+      });
+    }
     if (isMine) {
       buttons.push({
         text: 'Delete',
@@ -272,6 +912,92 @@ export default function ChatRoomScreen() {
     chat.requestStatus === 'pending' &&
     chat.requestInitiatorId !== currentUserId;
 
+  const canStartPrivateCall =
+    chat?.type === 'private' &&
+    !chat.blockedBy &&
+    chat.relationshipStatus !== 'blocked' &&
+    chat.requestStatus !== 'pending' &&
+    chat.requestStatus !== 'rejected';
+
+  const canStartCall = canStartPrivateCall || chat?.type === 'group';
+  const activeGroupCall =
+    chat?.type === 'group' ? activeGroupCallsByConversation[chat.id] : undefined;
+  const anyCallBusy = callState !== 'idle' || groupCallUiState !== 'idle';
+
+  const handleStartCall = (type: 'audio' | 'video') => {
+    if (!chat || !canStartCall || anyCallBusy) return;
+    if (chat.type === 'group') {
+      void startGroupCall(chat.id, type);
+      return;
+    }
+    void startCall({
+      conversationId: chat.id,
+      callType: type,
+      peer: {
+        id: chat.participant?.id ?? chat.id,
+        name: chat.name,
+        username: chat.username || null,
+        avatarUrl: chat.avatar ?? chat.participant?.avatarUrl ?? null,
+      },
+    });
+  };
+
+  const handleOpenProfile = async () => {
+    if (!chat) return;
+    setProfileModalOpen(true);
+    setProfileLoading(true);
+    try {
+      if (chat.type === 'private') {
+        const handle = chat.participant?.username || chat.username;
+        if (handle) {
+          const user = await getPublicUser(handle);
+          setPeerProfile(user);
+        }
+      } else {
+        const members = await getConversationParticipants(chat.id);
+        setGroupParticipants(members);
+      }
+    } catch {
+      // Fall back to cached chat header info if offline
+    } finally {
+      setProfileLoading(false);
+    }
+  };
+
+  const handleToggleBlock = async () => {
+    if (!chat || chat.type !== 'private' || blockBusy) return;
+    const targetId = peerProfile?.id ?? chat.participant?.id;
+    if (!targetId) return;
+    const isBlocked = Boolean(peerProfile?.blockedByMe ?? (chat.blockedBy === currentUserId));
+    setBlockBusy(true);
+    try {
+      if (isBlocked) {
+        await unblockUser(targetId);
+      } else {
+        await blockUser(targetId);
+      }
+      setPeerProfile((prev) =>
+        prev ? { ...prev, blockedByMe: !isBlocked, isBlocked: !isBlocked } : prev
+      );
+      setChat((prev) =>
+        prev
+          ? {
+              ...prev,
+              blockedBy: !isBlocked ? currentUserId : null,
+              relationshipStatus: !isBlocked ? 'blocked' : 'accepted',
+            }
+          : prev
+      );
+    } catch (err) {
+      Alert.alert(
+        'Action failed',
+        err instanceof Error ? err.message : 'Could not update block status.'
+      );
+    } finally {
+      setBlockBusy(false);
+    }
+  };
+
   return (
     <SafeAreaView
       style={[styles.screen, { backgroundColor: theme.background }]}
@@ -289,7 +1015,11 @@ export default function ChatRoomScreen() {
           />
         </Pressable>
         {chat ? (
-          <View style={styles.headerMeta}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`View ${chat.name} profile`}
+            onPress={() => void handleOpenProfile()}
+            style={({ pressed }) => [styles.headerMeta, pressed && { opacity: 0.75 }]}>
             <AvatarBadge
               uri={chat.avatar ?? chat.participant?.avatarUrl ?? null}
               name={chat.name}
@@ -311,11 +1041,109 @@ export default function ChatRoomScreen() {
                       : `@${chat.username}`}
               </Text>
             </View>
-          </View>
+          </Pressable>
         ) : (
           <Text style={[styles.headerName, { color: theme.text }]}>Chat</Text>
         )}
+        {chat ? (
+          <View style={styles.headerCallActions}>
+            {canStartCall ? (
+              <>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Start audio call"
+                  disabled={anyCallBusy}
+                  onPress={() => handleStartCall('audio')}
+                  hitSlop={6}
+                  style={({ pressed }) => [
+                    styles.callIconBtn,
+                    { backgroundColor: theme.background },
+                    anyCallBusy && styles.callIconBtnDisabled,
+                    pressed && { opacity: 0.7 },
+                  ]}>
+                  <SymbolView
+                    name={{ ios: 'phone.fill', android: 'call', web: 'call' }}
+                    size={18}
+                    tintColor={theme.text}
+                  />
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Start video call"
+                  disabled={anyCallBusy}
+                  onPress={() => handleStartCall('video')}
+                  hitSlop={6}
+                  style={({ pressed }) => [
+                    styles.callIconBtn,
+                    { backgroundColor: theme.background },
+                    anyCallBusy && styles.callIconBtnDisabled,
+                    pressed && { opacity: 0.7 },
+                  ]}>
+                  <SymbolView
+                    name={{ ios: 'video.fill', android: 'videocam', web: 'videocam' }}
+                    size={18}
+                    tintColor={theme.text}
+                  />
+                </Pressable>
+              </>
+            ) : null}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="View call history"
+              onPress={() => setCallHistoryOpen(true)}
+              hitSlop={6}
+              style={({ pressed }) => [
+                styles.callIconBtn,
+                { backgroundColor: theme.background },
+                pressed && { opacity: 0.7 },
+              ]}>
+              <SymbolView
+                name={{ ios: 'clock.arrow.circlepath', android: 'history', web: 'history' }}
+                size={18}
+                tintColor={theme.text}
+              />
+            </Pressable>
+          </View>
+        ) : null}
       </View>
+
+      {activeGroupCall && groupCallUiState === 'idle' ? (
+        <View
+          style={[
+            styles.requestBanner,
+            { backgroundColor: theme.brandSoft, borderBottomColor: theme.border },
+          ]}>
+          <View style={styles.groupCallBannerRow}>
+            <Text style={[styles.requestText, { color: Brand.colors.primaryForeground, flex: 1 }]}>
+              Group {activeGroupCall.callType} call active ({activeGroupCall.participantCount}{' '}
+              {activeGroupCall.participantCount === 1 ? 'participant' : 'participants'})
+            </Text>
+            <Pressable
+              onPress={() => void joinGroupCall({ callId: activeGroupCall.id })}
+              style={[styles.reqBtn, { backgroundColor: Brand.colors.primary }]}>
+              <Text style={styles.reqBtnText}>Join</Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
+
+      {isOffline ? (
+        <View
+          style={[
+            styles.offlineBanner,
+            { backgroundColor: theme.brandSoft, borderBottomColor: theme.border },
+          ]}>
+          <SymbolView
+            name={{ ios: 'wifi.slash', android: 'cloud_off', web: 'cloud_off' }}
+            size={14}
+            tintColor={Brand.colors.primaryForeground}
+          />
+          <Text
+            style={[styles.offlineText, { color: Brand.colors.primaryForeground }]}>
+            Offline — showing cached messages
+          </Text>
+        </View>
+      ) : null}
 
       {isPendingIncoming && chat ? (
         <View
@@ -379,6 +1207,21 @@ export default function ChatRoomScreen() {
             renderItem={({ item }) => {
               const isMine = item.senderId === currentUserId;
               const isDeleted = Boolean(item.deletedAt);
+              const attachment = !isDeleted ? item.attachment : null;
+              const attachmentUrl = attachment
+                ? resolveAttachmentUrl(attachment.url)
+                : null;
+              const isImageAttachment = Boolean(
+                attachment?.mimeType?.startsWith('image/') && attachmentUrl
+              );
+              const authToken = getApiAccessToken();
+              const voice = !isDeleted ? item.voice : null;
+              const showTextLine =
+                isDeleted ||
+                Boolean(item.decryptionError) ||
+                Boolean(item.content) ||
+                (!attachment && !voice);
+
               return (
                 <Pressable
                   onLongPress={() => handleMessageLongPress(item)}
@@ -390,22 +1233,114 @@ export default function ChatRoomScreen() {
                       borderColor: theme.border,
                     },
                   ]}>
-                  <Text
-                    style={[
-                      styles.msgContent,
-                      {
-                        color: theme.text,
-                        fontStyle: isDeleted ? 'italic' : 'normal',
-                        opacity: isDeleted ? 0.6 : 1,
-                      },
-                    ]}>
-                    {isDeleted
-                      ? 'This message was deleted'
-                      : item.isEncrypted && !item.content
-                        ? 'Encrypted message'
-                        : item.content || `[${item.messageType}]`}
-                  </Text>
+                  {attachment ? (
+                    isImageAttachment && attachmentUrl ? (
+                      <Pressable
+                        onPress={() =>
+                          void handleOpenAttachment(attachment, item.e2eeMedia)
+                        }
+                        style={styles.attachmentImageWrap}>
+                        {item.e2eeMedia ? (
+                          <EncryptedAttachmentImage
+                            attachmentId={attachment.id}
+                            url={attachmentUrl}
+                            media={item.e2eeMedia}
+                            style={styles.attachmentImage}
+                          />
+                        ) : (
+                          <Image
+                            source={{
+                              uri: attachmentUrl,
+                              headers: authToken
+                                ? { Authorization: `Bearer ${authToken}` }
+                                : undefined,
+                            }}
+                            style={styles.attachmentImage}
+                            contentFit="cover"
+                          />
+                        )}
+                        <View style={styles.attachmentImageFooter}>
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.attachmentMetaSmall, { color: theme.textSecondary }]}>
+                            {attachment.fileName} · {formatBytes(attachment.byteSize)}
+                          </Text>
+                        </View>
+                      </Pressable>
+                    ) : (
+                      <Pressable
+                        onPress={() =>
+                          void handleOpenAttachment(attachment, item.e2eeMedia)
+                        }
+                        style={[
+                          styles.fileCard,
+                          {
+                            backgroundColor: theme.backgroundElement,
+                            borderColor: theme.border,
+                          },
+                        ]}>
+                        <View style={styles.fileIconWrap}>
+                          {downloadingId === attachment.id ? (
+                            <ActivityIndicator size="small" color={Brand.colors.primary} />
+                          ) : (
+                            <SymbolView
+                              name={{ ios: 'doc.fill', android: 'description', web: 'description' }}
+                              size={20}
+                              tintColor={Brand.colors.primary}
+                            />
+                          )}
+                        </View>
+                        <View style={styles.fileInfo}>
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.fileName, { color: theme.text }]}>
+                            {attachment.fileName}
+                          </Text>
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.fileSub, { color: theme.textSecondary }]}>
+                            {attachment.mimeType} · {formatBytes(attachment.byteSize)}
+                          </Text>
+                        </View>
+                        <SymbolView
+                          name={{
+                            ios: 'arrow.down.circle',
+                            android: 'download',
+                            web: 'download',
+                          }}
+                          size={18}
+                          tintColor={theme.textSecondary}
+                        />
+                      </Pressable>
+                    )
+                  ) : null}
+                  {voice ? <VoiceMessageBubble voice={voice} /> : null}
+                  {showTextLine ? (
+                    <Text
+                      style={[
+                        styles.msgContent,
+                        {
+                          color: item.decryptionError ? theme.textSecondary : theme.text,
+                          fontStyle:
+                            isDeleted || Boolean(item.decryptionError) ? 'italic' : 'normal',
+                          opacity: isDeleted || Boolean(item.decryptionError) ? 0.65 : 1,
+                        },
+                      ]}>
+                      {isDeleted
+                        ? 'This message was deleted'
+                        : item.isEncrypted && item.decryptionError
+                          ? 'Unable to decrypt message on this device'
+                          : item.isEncrypted && !item.content
+                            ? 'Encrypted message'
+                            : item.content || `[${item.messageType}]`}
+                    </Text>
+                  ) : null}
                   <View style={styles.bubbleMeta}>
+                    {item.isPinned ? (
+                      <Text style={[styles.msgTime, { color: Brand.colors.primaryRing }]}>
+                        Pinned
+                      </Text>
+                    ) : null}
                     {item.reactions && item.reactions.length > 0 ? (
                       <Text style={styles.reactionTag}>
                         {item.reactions.map((r) => `${r.emoji} ${r.count}`).join(' ')}
@@ -424,7 +1359,29 @@ export default function ChatRoomScreen() {
           />
         )}
 
-        {replyingTo ? (
+        {editingMessage ? (
+          <View
+            style={[
+              styles.replyBar,
+              { backgroundColor: theme.backgroundElement, borderTopColor: theme.border },
+            ]}>
+            <Text numberOfLines={1} style={[styles.replyText, { color: Brand.colors.primaryRing }]}>
+              Editing: {editingMessage.content}
+            </Text>
+            <Pressable
+              onPress={() => {
+                setEditingMessage(null);
+                setDraft('');
+              }}
+              hitSlop={8}>
+              <SymbolView
+                name={{ ios: 'xmark', android: 'close', web: 'close' }}
+                size={16}
+                tintColor={theme.textSecondary}
+              />
+            </Pressable>
+          </View>
+        ) : replyingTo ? (
           <View
             style={[
               styles.replyBar,
@@ -443,44 +1400,637 @@ export default function ChatRoomScreen() {
           </View>
         ) : null}
 
-        <View
-          style={[
-            styles.composer,
-            { backgroundColor: theme.card, borderTopColor: theme.border },
-          ]}>
-          <TextInput
-            value={draft}
-            onChangeText={handleDraftChange}
-            placeholder="Message..."
-            placeholderTextColor={theme.textSecondary}
-            multiline
+        {pendingAttachment ? (
+          <View
             style={[
-              styles.composerInput,
-              {
-                backgroundColor: theme.backgroundElement,
-                borderColor: theme.border,
-                color: theme.text,
-              },
-            ]}
-          />
-          <Pressable
-            disabled={!draft.trim() || sending}
-            onPress={() => void handleSend()}
-            style={({ pressed }) => [
-              styles.sendBtn,
-              {
-                backgroundColor: Brand.colors.primary,
-                opacity: !draft.trim() || sending ? 0.5 : pressed ? 0.85 : 1,
-              },
+              styles.attachmentPreviewBar,
+              { backgroundColor: theme.backgroundElement, borderTopColor: theme.border },
             ]}>
-            <SymbolView
-              name={{ ios: 'arrow.up', android: 'send', web: 'send' }}
-              size={18}
-              tintColor={Brand.colors.primaryForeground}
+            {pendingAttachment.isImage ? (
+              <Image
+                source={{ uri: pendingAttachment.uri }}
+                style={styles.previewThumb}
+                contentFit="cover"
+              />
+            ) : (
+              <View
+                style={[
+                  styles.previewFileIcon,
+                  { backgroundColor: theme.card, borderColor: theme.border },
+                ]}>
+                <SymbolView
+                  name={{ ios: 'doc.fill', android: 'description', web: 'description' }}
+                  size={20}
+                  tintColor={Brand.colors.primary}
+                />
+              </View>
+            )}
+            <View style={styles.previewMeta}>
+              <Text numberOfLines={1} style={[styles.fileName, { color: theme.text }]}>
+                {pendingAttachment.fileName}
+              </Text>
+              <Text numberOfLines={1} style={[styles.fileSub, { color: theme.textSecondary }]}>
+                {pendingAttachment.mimeType}
+                {pendingAttachment.byteSize > 0
+                  ? ` · ${formatBytes(pendingAttachment.byteSize)}`
+                  : ''}
+              </Text>
+              {sending && uploadProgress > 0 ? (
+                <View style={[styles.progressTrack, { backgroundColor: theme.card }]}>
+                  <View
+                    style={[
+                      styles.progressFill,
+                      { width: `${uploadProgress}%`, backgroundColor: Brand.colors.primary },
+                    ]}
+                  />
+                </View>
+              ) : null}
+            </View>
+            <Pressable
+              disabled={sending}
+              onPress={() => setPendingAttachment(null)}
+              hitSlop={8}>
+              <SymbolView
+                name={{ ios: 'xmark', android: 'close', web: 'close' }}
+                size={18}
+                tintColor={theme.textSecondary}
+              />
+            </Pressable>
+          </View>
+        ) : null}
+
+        {recorderState.isRecording || voiceUploading ? (
+          <View
+            style={[
+              styles.composer,
+              { backgroundColor: theme.card, borderTopColor: theme.border },
+            ]}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Cancel voice recording"
+              disabled={voiceUploading}
+              onPress={() => void handleCancelRecording()}
+              style={[
+                styles.attachBtn,
+                { backgroundColor: theme.backgroundElement, borderColor: theme.border },
+              ]}>
+              <SymbolView
+                name={{ ios: 'trash.fill', android: 'delete', web: 'delete' }}
+                size={18}
+                tintColor={theme.error}
+              />
+            </Pressable>
+
+            <View style={styles.recordingStatusBox}>
+              <View style={styles.recordingDot} />
+              <Text style={[styles.recordingText, { color: theme.text }]}>
+                {voiceUploading
+                  ? `Uploading… ${uploadProgress}%`
+                  : `Recording ${formatDurationMs(recorderState.durationMillis)}`}
+              </Text>
+            </View>
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Send voice message"
+              disabled={voiceUploading}
+              onPress={() => void handleSendRecording()}
+              style={({ pressed }) => [
+                styles.sendBtn,
+                {
+                  backgroundColor: Brand.colors.primary,
+                  opacity: voiceUploading ? 0.5 : pressed ? 0.85 : 1,
+                },
+              ]}>
+              {voiceUploading ? (
+                <ActivityIndicator color={Brand.colors.primaryForeground} size="small" />
+              ) : (
+                <SymbolView
+                  name={{ ios: 'arrow.up', android: 'send', web: 'send' }}
+                  size={18}
+                  tintColor={Brand.colors.primaryForeground}
+                />
+              )}
+            </Pressable>
+          </View>
+        ) : (
+          <View
+            style={[
+              styles.composer,
+              { backgroundColor: theme.card, borderTopColor: theme.border },
+            ]}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Add attachment"
+              disabled={sending}
+              onPress={handleAttachPress}
+              style={({ pressed }) => [
+                styles.attachBtn,
+                {
+                  backgroundColor: theme.backgroundElement,
+                  borderColor: theme.border,
+                  opacity: sending ? 0.5 : pressed ? 0.8 : 1,
+                },
+              ]}>
+              <SymbolView
+                name={{ ios: 'plus', android: 'add', web: 'add' }}
+                size={20}
+                tintColor={theme.text}
+              />
+            </Pressable>
+            <TextInput
+              value={draft}
+              onChangeText={handleDraftChange}
+              placeholder={pendingAttachment ? 'Add a caption (optional)...' : 'Message...'}
+              placeholderTextColor={theme.textSecondary}
+              multiline
+              style={[
+                styles.composerInput,
+                {
+                  backgroundColor: theme.backgroundElement,
+                  borderColor: theme.border,
+                  color: theme.text,
+                },
+              ]}
             />
-          </Pressable>
-        </View>
+            {draft.trim() || pendingAttachment || editingMessage ? (
+              <Pressable
+                disabled={(!draft.trim() && !pendingAttachment) || sending}
+                onPress={() => void handleSend()}
+                style={({ pressed }) => [
+                  styles.sendBtn,
+                  {
+                    backgroundColor: Brand.colors.primary,
+                    opacity:
+                      (!draft.trim() && !pendingAttachment) || sending
+                        ? 0.5
+                        : pressed
+                          ? 0.85
+                          : 1,
+                  },
+                ]}>
+                <SymbolView
+                  name={{ ios: 'arrow.up', android: 'send', web: 'send' }}
+                  size={18}
+                  tintColor={Brand.colors.primaryForeground}
+                />
+              </Pressable>
+            ) : (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Record voice message"
+                disabled={sending}
+                onPress={() => void handleStartRecording()}
+                style={({ pressed }) => [
+                  styles.sendBtn,
+                  {
+                    backgroundColor: Brand.colors.primary,
+                    opacity: sending ? 0.5 : pressed ? 0.85 : 1,
+                  },
+                ]}>
+                <SymbolView
+                  name={{ ios: 'mic.fill', android: 'mic', web: 'mic' }}
+                  size={18}
+                  tintColor={Brand.colors.primaryForeground}
+                />
+              </Pressable>
+            )}
+          </View>
+        )}
       </KeyboardAvoidingView>
+
+      <Modal
+        visible={profileModalOpen}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setProfileModalOpen(false)}>
+        <View style={styles.profileBackdrop}>
+          <View
+            style={[
+              styles.profileCard,
+              { backgroundColor: theme.card, borderColor: theme.border },
+            ]}>
+            <View style={styles.profileTopBar}>
+              <Text style={[styles.profileTitle, { color: theme.text }]}>
+                {chat?.type === 'group' ? 'Group Info' : 'User Profile'}
+              </Text>
+              <Pressable onPress={() => setProfileModalOpen(false)} hitSlop={8}>
+                <SymbolView
+                  name={{ ios: 'xmark', android: 'close', web: 'close' }}
+                  size={20}
+                  tintColor={theme.textSecondary}
+                />
+              </Pressable>
+            </View>
+
+            {chat?.type === 'private' ? (
+              <View style={styles.profileBody}>
+                <AvatarBadge
+                  uri={
+                    peerProfile?.avatarUrl ??
+                    chat.avatar ??
+                    chat.participant?.avatarUrl ??
+                    null
+                  }
+                  name={peerProfile?.name || chat.name}
+                  size={76}
+                  online={peerProfile?.online ?? chat.online}
+                />
+                <Text style={[styles.profileName, { color: theme.text }]}>
+                  {peerProfile?.name || chat.name}
+                </Text>
+                <Text style={[styles.profileHandle, { color: theme.textSecondary }]}>
+                  @{peerProfile?.username || chat.username}
+                </Text>
+                <Text style={[styles.profileStatus, { color: Brand.colors.primaryRing }]}>
+                  {peerProfile?.online ?? chat.online
+                    ? 'Online'
+                    : peerProfile?.lastSeen
+                      ? `Last seen ${new Date(peerProfile.lastSeen).toLocaleString()}`
+                      : 'Offline'}
+                </Text>
+                {profileLoading ? (
+                  <ActivityIndicator
+                    color={Brand.colors.primary}
+                    style={{ marginTop: 8 }}
+                  />
+                ) : peerProfile?.bio ? (
+                  <View
+                    style={[
+                      styles.bioBox,
+                      {
+                        backgroundColor: theme.backgroundElement,
+                        borderColor: theme.border,
+                      },
+                    ]}>
+                    <Text style={[styles.bioLabel, { color: theme.textSecondary }]}>
+                      Bio
+                    </Text>
+                    <Text style={[styles.bioText, { color: theme.text }]}>
+                      {peerProfile.bio}
+                    </Text>
+                  </View>
+                ) : null}
+
+                <View style={styles.profileActions}>
+                  {canStartCall ? (
+                    <>
+                      <Pressable
+                        onPress={() => {
+                          setProfileModalOpen(false);
+                          handleStartCall('audio');
+                        }}
+                        style={[
+                          styles.profileActionBtn,
+                          { backgroundColor: Brand.colors.primary },
+                        ]}>
+                        <Text style={styles.profileActionPrimaryText}>
+                          Audio Call
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={() => {
+                          setProfileModalOpen(false);
+                          handleStartCall('video');
+                        }}
+                        style={[
+                          styles.profileActionBtn,
+                          { backgroundColor: Brand.colors.primary },
+                        ]}>
+                        <Text style={styles.profileActionPrimaryText}>
+                          Video Call
+                        </Text>
+                      </Pressable>
+                    </>
+                  ) : null}
+                  <Pressable
+                    disabled={blockBusy}
+                    onPress={() => void handleToggleBlock()}
+                    style={[
+                      styles.profileActionBtn,
+                      {
+                        backgroundColor: theme.backgroundElement,
+                        borderColor: theme.border,
+                        borderWidth: 1,
+                      },
+                    ]}>
+                    <Text style={{ color: theme.error, fontWeight: '700', fontSize: 13 }}>
+                      {blockBusy
+                        ? 'Updating…'
+                        : peerProfile?.blockedByMe || chat.blockedBy === currentUserId
+                          ? 'Unblock'
+                          : 'Block'}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => {
+                      setProfileModalOpen(false);
+                      setReportReason(REPORT_REASONS[0]);
+                      setReportDetails('');
+                      setReportModalOpen(true);
+                    }}
+                    style={[
+                      styles.profileActionBtn,
+                      {
+                        backgroundColor: theme.backgroundElement,
+                        borderColor: theme.border,
+                        borderWidth: 1,
+                      },
+                    ]}>
+                    <Text style={{ color: theme.error, fontWeight: '700', fontSize: 13 }}>
+                      Report
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : chat?.type === 'group' ? (
+              <ScrollView style={{ maxHeight: 340 }}>
+                <View style={styles.profileBody}>
+                  <AvatarBadge
+                    uri={chat.avatar}
+                    name={chat.name}
+                    size={72}
+                    isGroup
+                  />
+                  <Text style={[styles.profileName, { color: theme.text }]}>
+                    {chat.name}
+                  </Text>
+                  <Text style={[styles.profileHandle, { color: theme.textSecondary }]}>
+                    {chat.memberCount} members
+                  </Text>
+                  {chat.description ? (
+                    <Text style={[styles.bioText, { color: theme.text }]}>
+                      {chat.description}
+                    </Text>
+                  ) : null}
+                </View>
+                {profileLoading ? (
+                  <ActivityIndicator
+                    color={Brand.colors.primary}
+                    style={{ marginVertical: 12 }}
+                  />
+                ) : (
+                  <View style={styles.memberList}>
+                    {groupParticipants.map((member) => (
+                      <View
+                        key={member.id}
+                        style={[styles.memberRow, { borderTopColor: theme.border }]}>
+                        <AvatarBadge
+                          uri={member.avatarUrl}
+                          name={member.name}
+                          size={34}
+                          online={member.online}
+                        />
+                        <View style={styles.fileInfo}>
+                          <Text style={[styles.fileName, { color: theme.text }]}>
+                            {member.name}
+                          </Text>
+                          <Text style={[styles.fileSub, { color: theme.textSecondary }]}>
+                            @{member.username} · {member.role}
+                          </Text>
+                        </View>
+                      </View>
+                    ))}
+                  </View>
+                )}
+              </ScrollView>
+            ) : null}
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
+        visible={Boolean(forwardTarget)}
+        animationType="slide"
+        transparent
+        onRequestClose={() => {
+          if (!forwardSending) setForwardTarget(null);
+        }}>
+        <View style={styles.profileBackdrop}>
+          <View
+            style={[
+              styles.profileCard,
+              { backgroundColor: theme.card, borderColor: theme.border },
+            ]}>
+            <View style={styles.profileTopBar}>
+              <Text style={[styles.profileTitle, { color: theme.text }]}>
+                Forward Message
+              </Text>
+              <Pressable
+                disabled={forwardSending}
+                onPress={() => setForwardTarget(null)}
+                hitSlop={8}>
+                <SymbolView
+                  name={{ ios: 'xmark', android: 'close', web: 'close' }}
+                  size={20}
+                  tintColor={theme.textSecondary}
+                />
+              </Pressable>
+            </View>
+            <ScrollView style={{ maxHeight: 300 }}>
+              {forwardChats.map((c) => {
+                const selected = forwardSelectedIds.includes(c.id);
+                return (
+                  <Pressable
+                    key={c.id}
+                    onPress={() => {
+                      setForwardSelectedIds((prev) =>
+                        prev.includes(c.id)
+                          ? prev.filter((idVal) => idVal !== c.id)
+                          : prev.length < 10
+                            ? [...prev, c.id]
+                            : prev
+                      );
+                    }}
+                    style={[styles.memberRow, { borderTopColor: theme.border }]}>
+                    <AvatarBadge
+                      uri={c.avatar ?? c.participant?.avatarUrl ?? null}
+                      name={c.name}
+                      size={34}
+                      isGroup={c.type === 'group'}
+                    />
+                    <View style={styles.fileInfo}>
+                      <Text numberOfLines={1} style={[styles.fileName, { color: theme.text }]}>
+                        {c.name}
+                      </Text>
+                    </View>
+                    <SymbolView
+                      name={
+                        selected
+                          ? { ios: 'checkmark.circle.fill', android: 'check_circle', web: 'check_circle' }
+                          : { ios: 'circle', android: 'radio_button_unchecked', web: 'radio_button_unchecked' }
+                      }
+                      size={20}
+                      tintColor={selected ? Brand.colors.primary : theme.textSecondary}
+                    />
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+            <Pressable
+              disabled={forwardSelectedIds.length === 0 || forwardSending}
+              onPress={() => {
+                if (!forwardTarget || forwardSelectedIds.length === 0) return;
+                setForwardSending(true);
+                void forwardMessage(forwardTarget.id, forwardSelectedIds)
+                  .then(() => {
+                    setForwardTarget(null);
+                    setForwardSelectedIds([]);
+                  })
+                  .catch((err) => {
+                    Alert.alert(
+                      'Forward failed',
+                      err instanceof Error ? err.message : 'Could not forward message.'
+                    );
+                  })
+                  .finally(() => setForwardSending(false));
+              }}
+              style={[
+                styles.profileActionBtn,
+                {
+                  backgroundColor: Brand.colors.primary,
+                  alignItems: 'center',
+                  opacity: forwardSelectedIds.length === 0 || forwardSending ? 0.5 : 1,
+                },
+              ]}>
+              <Text style={styles.profileActionPrimaryText}>
+                {forwardSending
+                  ? 'Forwarding…'
+                  : `Forward (${forwardSelectedIds.length})`}
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      <CallHistoryModal
+        visible={callHistoryOpen}
+        conversationId={conversationId}
+        currentUserId={currentUserId}
+        onClose={() => setCallHistoryOpen(false)}
+      />
+
+      <Modal
+        visible={reportModalOpen}
+        animationType="slide"
+        transparent
+        onRequestClose={() => {
+          if (!reportSubmitting) setReportModalOpen(false);
+        }}>
+        <View style={styles.profileBackdrop}>
+          <View
+            style={[
+              styles.profileCard,
+              { backgroundColor: theme.card, borderColor: theme.border },
+            ]}>
+            <View style={styles.profileTopBar}>
+              <Text style={[styles.profileTitle, { color: theme.text }]}>
+                Report {peerProfile?.name || chat?.name || 'User'}
+              </Text>
+              <Pressable
+                disabled={reportSubmitting}
+                onPress={() => setReportModalOpen(false)}
+                hitSlop={8}>
+                <SymbolView
+                  name={{ ios: 'xmark', android: 'close', web: 'close' }}
+                  size={20}
+                  tintColor={theme.textSecondary}
+                />
+              </Pressable>
+            </View>
+
+            <Text style={[styles.bioLabel, { color: theme.textSecondary }]}>
+              Select a reason
+            </Text>
+            <View style={styles.reportReasonsWrap}>
+              {REPORT_REASONS.map((reason) => {
+                const selected = reportReason === reason;
+                return (
+                  <Pressable
+                    key={reason}
+                    onPress={() => setReportReason(reason)}
+                    style={[
+                      styles.reportChip,
+                      {
+                        backgroundColor: selected
+                          ? Brand.colors.primary
+                          : theme.backgroundElement,
+                        borderColor: theme.border,
+                      },
+                    ]}>
+                    <Text
+                      style={{
+                        color: selected
+                          ? Brand.colors.primaryForeground
+                          : theme.text,
+                        fontSize: 12,
+                        fontWeight: '600',
+                      }}>
+                      {reason}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <TextInput
+              value={reportDetails}
+              onChangeText={setReportDetails}
+              placeholder="Additional details (optional)"
+              placeholderTextColor={theme.textSecondary}
+              multiline
+              maxLength={1000}
+              style={[
+                styles.reportInput,
+                {
+                  backgroundColor: theme.backgroundElement,
+                  borderColor: theme.border,
+                  color: theme.text,
+                },
+              ]}
+            />
+
+            <Pressable
+              disabled={reportSubmitting}
+              onPress={() => {
+                const targetId = peerProfile?.id ?? chat?.participant?.id;
+                if (!targetId) return;
+                setReportSubmitting(true);
+                void reportUser(targetId, {
+                  reason: reportReason,
+                  details: reportDetails.trim(),
+                  conversationId,
+                })
+                  .then(() => {
+                    setReportModalOpen(false);
+                    Alert.alert(
+                      'Report submitted',
+                      'Thank you. Our team will review your report.'
+                    );
+                  })
+                  .catch((err) => {
+                    Alert.alert(
+                      'Report failed',
+                      err instanceof Error ? err.message : 'Could not submit report.'
+                    );
+                  })
+                  .finally(() => setReportSubmitting(false));
+              }}
+              style={[
+                styles.profileActionBtn,
+                {
+                  backgroundColor: theme.error,
+                  alignItems: 'center',
+                  opacity: reportSubmitting ? 0.5 : 1,
+                },
+              ]}>
+              <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '700' }}>
+                {reportSubmitting ? 'Submitting…' : 'Submit Report'}
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -501,6 +2051,15 @@ const styles = StyleSheet.create({
   headerTitles: { flex: 1, minWidth: 0 },
   headerName: { fontSize: 16, fontWeight: '700' },
   headerSub: { fontSize: 12 },
+  headerCallActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  callIconBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  callIconBtnDisabled: { opacity: 0.45 },
   requestBanner: {
     borderBottomWidth: StyleSheet.hairlineWidth,
     gap: 8,
@@ -579,5 +2138,197 @@ const styles = StyleSheet.create({
     height: 40,
     justifyContent: 'center',
     width: 40,
+  },
+  attachBtn: {
+    alignItems: 'center',
+    borderRadius: 20,
+    borderWidth: 1,
+    height: 40,
+    justifyContent: 'center',
+    width: 40,
+  },
+  attachmentPreviewBar: {
+    alignItems: 'center',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  previewThumb: {
+    borderRadius: 8,
+    height: 44,
+    width: 44,
+  },
+  previewFileIcon: {
+    alignItems: 'center',
+    borderRadius: 8,
+    borderWidth: 1,
+    height: 44,
+    justifyContent: 'center',
+    width: 44,
+  },
+  previewMeta: {
+    flex: 1,
+    gap: 2,
+    minWidth: 0,
+  },
+  progressTrack: {
+    borderRadius: 999,
+    height: 4,
+    marginTop: 4,
+    overflow: 'hidden',
+    width: '100%',
+  },
+  progressFill: { height: '100%' },
+  attachmentImageWrap: {
+    gap: 4,
+  },
+  attachmentImage: {
+    borderRadius: 10,
+    height: 180,
+    width: 220,
+  },
+  attachmentImageFooter: {
+    paddingHorizontal: 2,
+  },
+  attachmentMetaSmall: { fontSize: 11 },
+  fileCard: {
+    alignItems: 'center',
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row',
+    gap: 10,
+    minWidth: 200,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  fileIconWrap: {
+    alignItems: 'center',
+    height: 28,
+    justifyContent: 'center',
+    width: 28,
+  },
+  fileInfo: {
+    flex: 1,
+    gap: 2,
+    minWidth: 0,
+  },
+  fileName: { fontSize: 13, fontWeight: '600' },
+  fileSub: { fontSize: 11 },
+  offlineBanner: {
+    alignItems: 'center',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+  },
+  offlineText: { fontSize: 12, fontWeight: '600' },
+  profileBackdrop: {
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    flex: 1,
+    justifyContent: 'flex-end',
+  },
+  profileCard: {
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    borderWidth: 1,
+    gap: 12,
+    padding: 18,
+  },
+  profileTopBar: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  profileTitle: { fontSize: 17, fontWeight: '700' },
+  profileBody: {
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 8,
+  },
+  profileName: { fontSize: 20, fontWeight: '700', marginTop: 4 },
+  profileHandle: { fontSize: 13, fontWeight: '500' },
+  profileStatus: { fontSize: 12, fontWeight: '600' },
+  bioBox: {
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    gap: 4,
+    marginTop: 8,
+    padding: 12,
+    width: '100%',
+  },
+  bioLabel: { fontSize: 11, fontWeight: '700', textTransform: 'uppercase' },
+  bioText: { fontSize: 13, lineHeight: 19 },
+  profileActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    justifyContent: 'center',
+    marginTop: 12,
+  },
+  profileActionBtn: {
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+  },
+  profileActionPrimaryText: {
+    color: Brand.colors.primaryForeground,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  memberList: {
+    marginTop: 8,
+  },
+  memberRow: {
+    alignItems: 'center',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row',
+    gap: 10,
+    paddingVertical: 8,
+  },
+  recordingStatusBox: {
+    alignItems: 'center',
+    flex: 1,
+    flexDirection: 'row',
+    gap: 8,
+    height: 40,
+    paddingHorizontal: 10,
+  },
+  recordingDot: {
+    backgroundColor: '#EF4444',
+    borderRadius: 5,
+    height: 10,
+    width: 10,
+  },
+  recordingText: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  groupCallBannerRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 10,
+    justifyContent: 'space-between',
+  },
+  reportReasonsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  reportChip: {
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  reportInput: {
+    borderRadius: 12,
+    borderWidth: 1,
+    fontSize: 13,
+    minHeight: 84,
+    padding: 12,
+    textAlignVertical: 'top',
   },
 });

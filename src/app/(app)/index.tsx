@@ -39,13 +39,18 @@ import {
 } from '@/services/api/conversations.api';
 import { markConversationRead } from '@/services/api/messages.api';
 import { getMyProfile, updateMySettings } from '@/services/api/users.api';
+import {
+  isNetworkError,
+  loadCachedConversations,
+  saveCachedConversations,
+} from '@/services/cache/offline-cache';
 import { connectMobileSocket, SOCKET_EVENTS } from '@/services/socket';
 import type { Chat, Message, PublicUser, UserProfile } from '@/types/chat';
 
 type DmFilter = 'all' | 'unread' | 'groups';
 
 export default function HomeScreen() {
-  const { session, signOut } = useAuth();
+  const { session, signOut, updateSessionUser } = useAuth();
   const theme = useTheme();
   const currentUserId = session?.user.id ?? '';
 
@@ -60,6 +65,7 @@ export default function HomeScreen() {
 
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [socketOnline, setSocketOnline] = useState(false);
+  const [isOffline, setIsOffline] = useState(false);
 
   const [newChatOpen, setNewChatOpen] = useState(false);
   const [newGroupOpen, setNewGroupOpen] = useState(false);
@@ -77,19 +83,42 @@ export default function HomeScreen() {
         getMyProfile().catch(() => null),
       ]);
       setChats(convRes.items);
+      setIsOffline(false);
+      void saveCachedConversations(currentUserId, convRes.items);
       if (myProf) setProfile(myProf);
     } catch (err) {
-      setChatsError(
-        err instanceof Error ? err.message : 'Failed to load conversations'
-      );
+      const cached = await loadCachedConversations(currentUserId);
+      if (cached.length > 0 || isNetworkError(err)) {
+        setIsOffline(true);
+        if (cached.length > 0) {
+          setChats(cached);
+          setChatsError(null);
+        } else {
+          setChatsError(
+            err instanceof Error ? err.message : 'Failed to load conversations'
+          );
+        }
+      } else {
+        setChatsError(
+          err instanceof Error ? err.message : 'Failed to load conversations'
+        );
+      }
     } finally {
       setLoadingChats(false);
       setRefreshingChats(false);
     }
-  }, []);
+  }, [currentUserId]);
 
   useEffect(() => {
     let active = true;
+
+    void loadCachedConversations(currentUserId).then((cached) => {
+      if (active && cached.length > 0) {
+        setChats(cached);
+        setLoadingChats(false);
+      }
+    });
+
     void Promise.all([
       listConversations({ page: 1, limit: 50 }),
       getMyProfile().catch(() => null),
@@ -97,15 +126,26 @@ export default function HomeScreen() {
       .then(([convRes, myProf]) => {
         if (!active) return;
         setChats(convRes.items);
+        setIsOffline(false);
+        void saveCachedConversations(currentUserId, convRes.items);
         if (myProf) setProfile(myProf);
         setChatsError(null);
       })
-      .catch((err) => {
-        if (active) {
-          setChatsError(
-            err instanceof Error ? err.message : 'Failed to load conversations'
-          );
+      .catch(async (err) => {
+        if (!active) return;
+        const cached = await loadCachedConversations(currentUserId);
+        if (!active) return;
+        if (cached.length > 0 || isNetworkError(err)) {
+          setIsOffline(true);
+          if (cached.length > 0) {
+            setChats(cached);
+            setChatsError(null);
+            return;
+          }
         }
+        setChatsError(
+          err instanceof Error ? err.message : 'Failed to load conversations'
+        );
       })
       .finally(() => {
         if (active) setLoadingChats(false);
@@ -113,7 +153,7 @@ export default function HomeScreen() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [currentUserId]);
 
   useEffect(() => {
     if (!currentUserId) return;
@@ -121,7 +161,10 @@ export default function HomeScreen() {
     let activeSocket: Awaited<ReturnType<typeof connectMobileSocket>> = null;
 
     const handleConnect = () => {
-      if (mounted) setSocketOnline(true);
+      if (!mounted) return;
+      setSocketOnline(true);
+      setIsOffline(false);
+      void loadHomeData(true);
     };
     const handleDisconnect = () => {
       if (mounted) setSocketOnline(false);
@@ -407,6 +450,27 @@ export default function HomeScreen() {
                   </Text>
                 </View>
 
+                {isOffline ? (
+                  <View
+                    style={[
+                      styles.offlineBanner,
+                      { backgroundColor: theme.brandSoft, borderColor: theme.border },
+                    ]}>
+                    <SymbolView
+                      name={{ ios: 'wifi.slash', android: 'cloud_off', web: 'cloud_off' }}
+                      size={14}
+                      tintColor={Brand.colors.primaryForeground}
+                    />
+                    <Text
+                      style={[
+                        styles.offlineText,
+                        { color: Brand.colors.primaryForeground },
+                      ]}>
+                      Offline — showing cached conversations
+                    </Text>
+                  </View>
+                ) : null}
+
                 {activeTab === 'chat' ? (
                   <View style={styles.filterRow}>
                     {(
@@ -646,7 +710,13 @@ export default function HomeScreen() {
         visible={settingsOpen}
         profile={profile}
         onClose={() => setSettingsOpen(false)}
-        onProfileUpdated={(next) => setProfile(next)}
+        onProfileUpdated={(next) => {
+          setProfile(next);
+          updateSessionUser({
+            name: next.name,
+            avatarUrl: next.avatarUrl ?? undefined,
+          });
+        }}
         onSignOut={signOut}
       />
     </SafeAreaView>
@@ -743,4 +813,14 @@ const styles = StyleSheet.create({
     paddingVertical: 11,
   },
   menuActionText: { fontSize: 14, fontWeight: '600' },
+  offlineBanner: {
+    alignItems: 'center',
+    borderRadius: 10,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  offlineText: { fontSize: 12, fontWeight: '600' },
 });

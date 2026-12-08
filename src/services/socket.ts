@@ -1,7 +1,15 @@
 import { io, type Socket } from 'socket.io-client';
 
 import { SOCKET_URL } from '@/constants/api';
-import type { Message, MessageStatus } from '@/types/chat';
+import type {
+  ActiveGroupCallSummary,
+  CallParticipantProfile,
+  CallRecord,
+  CallType,
+  GroupCallParticipantInfo,
+  Message,
+  MessageStatus,
+} from '@/types/chat';
 import { apiRequest } from './api/client';
 
 export const SOCKET_EVENTS = {
@@ -25,6 +33,31 @@ export const SOCKET_EVENTS = {
   TYPING_STOP: 'typing:stop',
   USER_ONLINE: 'user:online',
   USER_OFFLINE: 'user:offline',
+  CALL_INITIATE: 'call:initiate',
+  CALL_INCOMING: 'call:incoming',
+  CALL_RINGING: 'call:ringing',
+  CALL_ACCEPT: 'call:accept',
+  CALL_ACCEPTED: 'call:accepted',
+  CALL_REJECT: 'call:reject',
+  CALL_REJECTED: 'call:rejected',
+  CALL_CANCEL: 'call:cancel',
+  CALL_CANCELLED: 'call:cancelled',
+  CALL_BUSY: 'call:busy',
+  CALL_END: 'call:end',
+  CALL_ENDED: 'call:ended',
+  CALL_CONNECTED: 'call:connected',
+  CALL_PARTICIPANT_DISCONNECTED: 'call:participant-disconnected',
+  GROUP_CALL_START: 'group-call:start',
+  GROUP_CALL_INCOMING: 'group-call:incoming',
+  GROUP_CALL_JOIN: 'group-call:join',
+  GROUP_CALL_LEAVE: 'group-call:leave',
+  GROUP_CALL_PARTICIPANT_JOINED: 'group-call:participant-joined',
+  GROUP_CALL_PARTICIPANT_LEFT: 'group-call:participant-left',
+  GROUP_CALL_MUTE: 'group-call:mute',
+  GROUP_CALL_CAMERA: 'group-call:camera',
+  GROUP_CALL_END: 'group-call:end',
+  GROUP_CALL_PARTICIPANT_UPDATE: 'group-call:participant-update',
+  E2EE_DEVICE_REVOKED: 'e2ee:device_revoked',
 } as const;
 
 let socketInstance: Socket | null = null;
@@ -109,3 +142,181 @@ export type SocketMessageStatusHandler = (payload: {
   conversationId: string;
   status: MessageStatus;
 }) => void;
+
+export type CallSocketAck<T = unknown> = {
+  ok: boolean;
+  data?: T;
+  error?: string;
+};
+
+export type CallAcceptAckPayload = {
+  call: CallRecord;
+  roomName: string;
+  token: string;
+  livekitUrl: string;
+};
+
+export type CallIncomingPayload = {
+  call: CallRecord;
+  caller: CallParticipantProfile;
+};
+
+export type CallStateEventPayload = {
+  callId: string;
+  call?: CallRecord;
+  reason?: string;
+};
+
+export type CallAcceptedEventPayload = {
+  callId: string;
+  conversationId: string;
+  call: CallRecord;
+  roomName: string;
+  token: string;
+  livekitUrl: string;
+};
+
+export type CallParticipantDisconnectedPayload = {
+  callId: string;
+  userId: string;
+};
+
+export type E2eeDeviceRevokedPayload = {
+  userId: string;
+  deviceId: number;
+  revokedAt: string;
+};
+
+function emitWithAck<T = unknown>(
+  event: string,
+  payload: Record<string, unknown>,
+  timeoutMs = 10000
+): Promise<CallSocketAck<T>> {
+  return new Promise((resolve) => {
+    if (!socketInstance?.connected) {
+      resolve({ ok: false, error: 'Not connected to call server.' });
+      return;
+    }
+
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve({ ok: false, error: 'Call request timed out.' });
+      }
+    }, timeoutMs);
+
+    socketInstance.emit(event, payload, (response?: CallSocketAck<T>) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(response ?? { ok: false, error: 'Empty response from server.' });
+    });
+  });
+}
+
+export function emitCallInitiate(conversationId: string, callType: CallType) {
+  return emitWithAck<CallRecord>(SOCKET_EVENTS.CALL_INITIATE, { conversationId, callType });
+}
+
+export function emitCallAccept(callId: string) {
+  return emitWithAck<CallAcceptAckPayload>(SOCKET_EVENTS.CALL_ACCEPT, { callId });
+}
+
+export function emitCallRinging(callId: string) {
+  return emitWithAck<CallRecord>(SOCKET_EVENTS.CALL_RINGING, { callId });
+}
+
+export function emitCallReject(callId: string) {
+  return emitWithAck<CallRecord>(SOCKET_EVENTS.CALL_REJECT, { callId });
+}
+
+export function emitCallCancel(callId: string) {
+  return emitWithAck<CallRecord>(SOCKET_EVENTS.CALL_CANCEL, { callId });
+}
+
+export function emitCallBusy(callId: string) {
+  return emitWithAck<CallRecord>(SOCKET_EVENTS.CALL_BUSY, { callId });
+}
+
+export function emitCallConnected(callId: string) {
+  return emitWithAck<CallRecord>(SOCKET_EVENTS.CALL_CONNECTED, { callId });
+}
+
+export function emitCallEnd(callId: string, reason: 'completed' | 'failed' = 'completed') {
+  return emitWithAck<CallRecord>(SOCKET_EVENTS.CALL_END, { callId, reason });
+}
+
+export type GroupCallStartAckPayload = {
+  call: CallRecord;
+  summary: ActiveGroupCallSummary;
+  token: string;
+  livekitUrl: string;
+  roomName: string;
+};
+
+export type GroupCallJoinAckPayload = {
+  summary: ActiveGroupCallSummary;
+  existingParticipants: GroupCallParticipantInfo[];
+  self: GroupCallParticipantInfo;
+  token: string;
+  livekitUrl: string;
+  roomName: string;
+};
+
+export type GroupCallIncomingPayload = {
+  call: CallRecord;
+  summary: ActiveGroupCallSummary;
+  caller: CallParticipantProfile;
+};
+
+export type GroupCallParticipantUpdatePayload = {
+  callId: string;
+  conversationId: string;
+  summary: ActiveGroupCallSummary;
+};
+
+export type GroupCallEndedPayload = {
+  callId: string;
+  conversationId: string;
+};
+
+export function emitGroupCallStart(conversationId: string, callType: CallType) {
+  return emitWithAck<GroupCallStartAckPayload>(SOCKET_EVENTS.GROUP_CALL_START, {
+    conversationId,
+    callType,
+  });
+}
+
+export function emitGroupCallJoin(payload: {
+  callId?: string;
+  conversationId?: string;
+}) {
+  return emitWithAck<GroupCallJoinAckPayload>(
+    SOCKET_EVENTS.GROUP_CALL_JOIN,
+    payload
+  );
+}
+
+export function emitGroupCallLeave(callId: string) {
+  return emitWithAck<unknown>(SOCKET_EVENTS.GROUP_CALL_LEAVE, { callId });
+}
+
+export function emitGroupCallEnd(callId: string) {
+  return emitWithAck<CallRecord>(SOCKET_EVENTS.GROUP_CALL_END, { callId });
+}
+
+export function emitGroupCallMute(callId: string, isMuted: boolean): void {
+  if (socketInstance?.connected) {
+    socketInstance.emit(SOCKET_EVENTS.GROUP_CALL_MUTE, { callId, isMuted });
+  }
+}
+
+export function emitGroupCallCamera(callId: string, isCameraOff: boolean): void {
+  if (socketInstance?.connected) {
+    socketInstance.emit(SOCKET_EVENTS.GROUP_CALL_CAMERA, {
+      callId,
+      isCameraOff,
+    });
+  }
+}

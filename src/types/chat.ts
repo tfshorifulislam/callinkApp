@@ -97,6 +97,13 @@ export type SharedStatusMetadata = {
   authorUsername: string;
 };
 
+export type EncryptedEnvelope = {
+  recipientUserId: string;
+  recipientDeviceId: number;
+  type: number;
+  body: string;
+};
+
 export type Message = {
   id: string;
   clientKey?: string;
@@ -106,6 +113,19 @@ export type Message = {
   content: string;
   messageType: MessageContentType;
   isEncrypted?: boolean;
+  encryptionVersion?: number | null;
+  senderDeviceId?: number | null;
+  encryptedEnvelopes?: EncryptedEnvelope[] | null;
+  decryptionError?: string | null;
+  isKeyDistribution?: boolean;
+  e2eeMedia?: {
+    keyBase64: string;
+    ivBase64: string;
+    sha256Base64: string;
+    fileName: string;
+    mimeType: string;
+    byteSize: number;
+  } | null;
   reactions?: MessageReactionSummary[];
   isPinned?: boolean;
   isStarred?: boolean;
@@ -142,6 +162,11 @@ export type SendMessageInput = {
   content: string;
   messageType?: MessageContentType;
   replyToId?: string;
+  isEncrypted?: boolean;
+  encryptionVersion?: number;
+  senderDeviceId?: number;
+  encryptedEnvelopes?: EncryptedEnvelope[];
+  attachmentToken?: string;
 };
 
 export type StatusType = 'text' | 'image' | 'video';
@@ -151,6 +176,29 @@ export type StatusAuthor = {
   name: string;
   username: string;
   avatarUrl: string | null;
+};
+
+export type MusicTrack = {
+  id: string;
+  title: string;
+  artist: string;
+  language: string;
+  genre: string;
+  mood: string;
+  durationSeconds: number;
+  audioUrl: string;
+  coverImageUrl: string | null;
+  licenseType: string;
+  source: string;
+  isTrending: boolean;
+  playCount: number;
+};
+
+export type StatusMusicSelection = {
+  trackId: string;
+  startSeconds: number;
+  endSeconds: number;
+  track: MusicTrack;
 };
 
 export type StatusItem = {
@@ -166,10 +214,90 @@ export type StatusItem = {
   createdAt: string;
   reactionCount?: number;
   reactedByMe?: boolean;
+  music?: StatusMusicSelection | null;
   author: StatusAuthor;
 };
 
 export type PaginatedStatuses = {
   items: StatusItem[];
   pagination: PaginationMeta;
+};
+
+export type CallType = 'audio' | 'video';
+
+export type CallStatus =
+  | 'initiating'
+  | 'ringing'
+  | 'accepted'
+  | 'connected'
+  | 'completed'
+  | 'rejected'
+  | 'missed'
+  | 'cancelled'
+  | 'ended'
+  | 'busy'
+  | 'failed';
+
+export type CallUiState =
+  | 'idle'
+  | 'calling'
+  | 'ringing'
+  | 'connecting'
+  | 'connected'
+  | 'ended';
+
+export type CallParticipantProfile = {
+  id: string;
+  name: string;
+  username: string | null;
+  avatarUrl: string | null;
+};
+
+export type CallRecord = {
+  id: string;
+  conversationId: string;
+  callerId: string;
+  receiverId: string;
+  callType: CallType;
+  status: CallStatus;
+  isGroup?: boolean;
+  roomName: string | null;
+  startedAt: string | null;
+  answeredAt: string | null;
+  endedAt: string | null;
+  durationSeconds: number | null;
+  endReason: string | null;
+  createdAt?: string;
+  caller?: CallParticipantProfile;
+  receiver?: CallParticipantProfile;
+};
+
+export type GroupCallConnectionStatus =
+  | 'connecting'
+  | 'connected'
+  | 'reconnecting'
+  | 'disconnected';
+
+export type GroupCallParticipantInfo = {
+  userId: string;
+  name: string;
+  username: string;
+  avatarUrl: string | null;
+  isMuted: boolean;
+  isCameraOff: boolean;
+  isSpeaking?: boolean;
+  connectionStatus: GroupCallConnectionStatus;
+  joinedAt: string;
+};
+
+export type ActiveGroupCallSummary = {
+  id: string;
+  conversationId: string;
+  callerId: string;
+  callType: CallType;
+  status: 'ringing' | 'accepted';
+  startedAt: string | null;
+  participantCount: number;
+  participants: GroupCallParticipantInfo[];
+  roomName?: string;
 };

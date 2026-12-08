@@ -58,6 +58,9 @@ export async function getStatusById(statusId: string): Promise<StatusItem> {
 export async function createTextStatus(input: {
   textContent: string;
   backgroundColor?: string;
+  musicTrackId?: string;
+  musicStartSeconds?: number;
+  musicEndSeconds?: number;
 }): Promise<StatusItem> {
   const response = await apiRequest<DataResponse<StatusItem>>('/statuses', {
     method: 'POST',
@@ -72,6 +75,9 @@ export async function createImageStatus(
     fileName: string;
     mimeType: string;
     caption?: string;
+    musicTrackId?: string;
+    musicStartSeconds?: number;
+    musicEndSeconds?: number;
   },
   onProgress?: (percent: number) => void
 ): Promise<StatusItem> {
@@ -83,6 +89,15 @@ export async function createImageStatus(
     params.set('fileName', input.fileName || 'status.jpg');
     if (input.caption?.trim()) {
       params.set('caption', input.caption.trim());
+    }
+    if (input.musicTrackId) {
+      params.set('musicTrackId', input.musicTrackId);
+      if (typeof input.musicStartSeconds === 'number') {
+        params.set('musicStartSeconds', String(input.musicStartSeconds));
+      }
+      if (typeof input.musicEndSeconds === 'number') {
+        params.set('musicEndSeconds', String(input.musicEndSeconds));
+      }
     }
 
     const url = `${API_BASE_URL}/statuses/image?${params.toString()}`;
@@ -173,4 +188,200 @@ export async function toggleStatusReaction(
     body: typeof reacted === 'boolean' ? { reacted } : {},
   });
   return response.data;
+}
+
+export const MAX_STATUS_VIDEO_BYTES = 30 * 1024 * 1024;
+export const MAX_STATUS_VIDEO_DURATION_SECONDS = 30;
+
+export type VideoStatusQuota = {
+  limit: number;
+  used: number;
+  remaining: number;
+};
+
+type VideoStatusUploadAuth = {
+  uploadUrl: string;
+  cloudName: string;
+  apiKey: string;
+  timestamp: number;
+  signature: string;
+  folder: string;
+  publicId: string;
+  deliveryType: 'upload';
+  uploadToken: string;
+  quota: VideoStatusQuota;
+};
+
+export async function getVideoStatusQuota(): Promise<VideoStatusQuota> {
+  const response = await apiRequest<DataResponse<VideoStatusQuota>>(
+    '/statuses/video/quota',
+    { method: 'GET' }
+  );
+  return response.data;
+}
+
+function normalizeVideoMimeType(raw?: string | null, fileName?: string): string {
+  const lower = (raw ?? '').trim().toLowerCase();
+  if (
+    lower === 'video/mp4' ||
+    lower === 'video/webm' ||
+    lower === 'video/quicktime' ||
+    lower === 'video/x-m4v' ||
+    lower === 'video/3gpp'
+  ) {
+    return lower;
+  }
+  const ext = (fileName ?? '').toLowerCase().split('.').pop();
+  if (ext === 'mov') return 'video/quicktime';
+  if (ext === 'webm') return 'video/webm';
+  if (ext === 'm4v') return 'video/x-m4v';
+  if (ext === '3gp') return 'video/3gpp';
+  return 'video/mp4';
+}
+
+export async function createVideoStatus(
+  input: {
+    uri: string;
+    fileName: string;
+    mimeType?: string | null;
+    byteSize: number;
+    durationSeconds: number;
+    width?: number;
+    height?: number;
+    caption?: string;
+    musicTrackId?: string;
+    musicStartSeconds?: number;
+    musicEndSeconds?: number;
+  },
+  onProgress?: (percent: number) => void
+): Promise<StatusItem> {
+  if (input.byteSize <= 0 || input.byteSize > MAX_STATUS_VIDEO_BYTES) {
+    throw new ApiError('Video exceeds maximum size of 30 MB.', 413);
+  }
+  if (
+    input.durationSeconds <= 0 ||
+    input.durationSeconds > MAX_STATUS_VIDEO_DURATION_SECONDS
+  ) {
+    throw new ApiError('Video duration cannot exceed 30 seconds.', 400);
+  }
+
+  const safeName = input.fileName || `status-${Date.now()}.mp4`;
+  const mimeType = normalizeVideoMimeType(input.mimeType, safeName);
+
+  const authRes = await apiRequest<DataResponse<VideoStatusUploadAuth>>(
+    '/statuses/video/authorize',
+    {
+      method: 'POST',
+      body: {
+        fileName: safeName,
+        mimeType,
+        byteSize: Math.round(input.byteSize),
+        durationSeconds: Number(input.durationSeconds.toFixed(2)),
+      },
+    }
+  );
+  const auth = authRes.data;
+  onProgress?.(5);
+
+  const uploaded = await new Promise<{
+    publicId: string;
+    secureUrl: string;
+    bytes: number;
+    durationSeconds: number;
+    width: number;
+    height: number;
+  }>((resolve, reject) => {
+    const form = new FormData();
+    form.append('file', {
+      uri: input.uri,
+      name: safeName,
+      type: mimeType,
+    } as unknown as Blob);
+    form.append('api_key', auth.apiKey);
+    form.append('timestamp', String(auth.timestamp));
+    form.append('signature', auth.signature);
+    form.append('folder', auth.folder);
+    form.append('public_id', auth.publicId);
+    form.append('type', auth.deliveryType);
+
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', auth.uploadUrl, true);
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0 && onProgress) {
+        onProgress(
+          Math.min(92, Math.max(5, Math.round((event.loaded / event.total) * 92)))
+        );
+      }
+    };
+
+    xhr.onload = () => {
+      try {
+        const parsed = JSON.parse(xhr.responseText) as {
+          public_id?: string;
+          secure_url?: string;
+          bytes?: number;
+          duration?: number;
+          width?: number;
+          height?: number;
+          error?: { message?: string };
+        };
+        if (xhr.status >= 200 && xhr.status < 300 && parsed.secure_url) {
+          resolve({
+            publicId: parsed.public_id || `${auth.folder}/${auth.publicId}`,
+            secureUrl: parsed.secure_url,
+            bytes: parsed.bytes ?? Math.round(input.byteSize),
+            durationSeconds: Math.min(
+              MAX_STATUS_VIDEO_DURATION_SECONDS,
+              parsed.duration ?? input.durationSeconds
+            ),
+            width: parsed.width ?? input.width ?? 720,
+            height: parsed.height ?? input.height ?? 1280,
+          });
+          return;
+        }
+        reject(
+          new ApiError(
+            parsed.error?.message || `Video upload failed (${xhr.status})`,
+            xhr.status
+          )
+        );
+      } catch {
+        reject(new ApiError(`Video upload failed (${xhr.status})`, xhr.status));
+      }
+    };
+
+    xhr.onerror = () => {
+      reject(new ApiError('Network error during video upload', 0, 'NETWORK_ERROR'));
+    };
+
+    xhr.send(form);
+  });
+
+  onProgress?.(95);
+  const createdRes = await apiRequest<
+    DataResponse<{ status: StatusItem; quota: VideoStatusQuota }>
+  >('/statuses/video', {
+    method: 'POST',
+    body: {
+      uploadToken: auth.uploadToken,
+      publicId: uploaded.publicId,
+      secureUrl: uploaded.secureUrl,
+      bytes: Math.min(MAX_STATUS_VIDEO_BYTES, Math.round(uploaded.bytes)),
+      durationSeconds: Number(uploaded.durationSeconds.toFixed(2)),
+      width: Math.max(1, Math.round(uploaded.width)),
+      height: Math.max(1, Math.round(uploaded.height)),
+      mimeType,
+      caption: input.caption?.trim() || undefined,
+      ...(input.musicTrackId
+        ? {
+            musicTrackId: input.musicTrackId,
+            musicStartSeconds: input.musicStartSeconds,
+            musicEndSeconds: input.musicEndSeconds,
+          }
+        : {}),
+    },
+  });
+  onProgress?.(100);
+  return createdRes.data.status;
 }

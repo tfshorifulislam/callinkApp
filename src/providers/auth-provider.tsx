@@ -19,8 +19,12 @@ import {
   signInWithGoogle as requestGoogleSignIn,
 } from '@/services/auth/google-auth';
 import { clearStoredSession, loadStoredSession, saveStoredSession } from '@/services/auth/session';
+import {
+  registerDevicePushToken,
+  unregisterDevicePushToken,
+} from '@/services/notifications/push-notifications';
 import { disconnectMobileSocket } from '@/services/socket';
-import type { AuthSession, AuthStatus } from '@/types/auth';
+import type { AuthSession, AuthStatus, AuthUser } from '@/types/auth';
 import { AuthError } from '@/types/auth';
 
 type AuthContextValue = {
@@ -32,6 +36,7 @@ type AuthContextValue = {
   error: string | null;
   signInWithGoogle: () => Promise<void>;
   handleOAuthCallbackUrl: (url: string) => Promise<void>;
+  updateSessionUser: (partial: Partial<AuthUser>) => void;
   signOut: () => Promise<void>;
   clearError: () => void;
 };
@@ -193,11 +198,18 @@ export function AuthProvider({ children }: PropsWithChildren) {
     }
   }, [persistAndActivateSession]);
 
+  useEffect(() => {
+    if (status === 'authenticated') {
+      void registerDevicePushToken();
+    }
+  }, [status]);
+
   const signOut = useCallback(async () => {
     setError(null);
     const currentToken = session?.accessToken;
 
     try {
+      await unregisterDevicePushToken();
       disconnectMobileSocket();
       await logoutFromServer(currentToken);
       await clearStoredSession();
@@ -213,6 +225,21 @@ export function AuthProvider({ children }: PropsWithChildren) {
     setError(null);
   }, []);
 
+  const updateSessionUser = useCallback((partial: Partial<AuthUser>) => {
+    setSession((prev) => {
+      if (!prev) return prev;
+      const next: AuthSession = {
+        ...prev,
+        user: {
+          ...prev.user,
+          ...partial,
+        },
+      };
+      void saveStoredSession(next).catch(() => {});
+      return next;
+    });
+  }, []);
+
   const value = useMemo<AuthContextValue>(
     () => ({
       status,
@@ -223,6 +250,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       error,
       signInWithGoogle,
       handleOAuthCallbackUrl,
+      updateSessionUser,
       signOut,
       clearError,
     }),
@@ -233,6 +261,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       error,
       signInWithGoogle,
       handleOAuthCallbackUrl,
+      updateSessionUser,
       signOut,
       clearError,
     ],

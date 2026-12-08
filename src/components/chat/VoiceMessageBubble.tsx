@@ -1,0 +1,140 @@
+import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import { SymbolView } from 'expo-symbols';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+
+import { Brand } from '@/constants/brand';
+import { useTheme } from '@/hooks/use-theme';
+import { getApiAccessToken } from '@/services/api/client';
+import { resolveAttachmentUrl } from '@/services/api/messages.api';
+import type { Message } from '@/types/chat';
+
+type VoiceMessageBubbleProps = {
+  voice: NonNullable<Message['voice']>;
+};
+
+function formatSeconds(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
+export function VoiceMessageBubble({ voice }: VoiceMessageBubbleProps) {
+  const theme = useTheme();
+  const url = resolveAttachmentUrl(voice.url);
+  const token = getApiAccessToken();
+
+  const player = useAudioPlayer(
+    url
+      ? {
+          uri: url,
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        }
+      : null,
+    { updateInterval: 250 }
+  );
+  const status = useAudioPlayerStatus(player);
+
+  const durationSec =
+    status.duration > 0 ? status.duration : voice.durationMs / 1000;
+  const currentSec = status.currentTime > 0 ? status.currentTime : 0;
+  const progress =
+    durationSec > 0 ? Math.min(1, Math.max(0, currentSec / durationSec)) : 0;
+
+  const handleTogglePlay = () => {
+    if (!url) return;
+    if (status.playing) {
+      player.pause();
+      return;
+    }
+    if (status.didJustFinish || (durationSec > 0 && currentSec >= durationSec - 0.1)) {
+      void player.seekTo(0).then(() => player.play());
+      return;
+    }
+    player.play();
+  };
+
+  return (
+    <View style={styles.row}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={status.playing ? 'Pause voice message' : 'Play voice message'}
+        onPress={handleTogglePlay}
+        style={({ pressed }) => [
+          styles.playBtn,
+          { backgroundColor: Brand.colors.primary, opacity: pressed ? 0.8 : 1 },
+        ]}>
+        <SymbolView
+          name={
+            status.playing
+              ? { ios: 'pause.fill', android: 'pause', web: 'pause' }
+              : { ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' }
+          }
+          size={16}
+          tintColor={Brand.colors.primaryForeground}
+        />
+      </Pressable>
+
+      <View style={styles.trackCol}>
+        <View style={[styles.track, { backgroundColor: theme.border }]}>
+          <View
+            style={[
+              styles.fill,
+              {
+                width: `${Math.round(progress * 100)}%`,
+                backgroundColor: Brand.colors.primary,
+              },
+            ]}
+          />
+        </View>
+        <View style={styles.metaRow}>
+          <Text style={[styles.timeText, { color: theme.textSecondary }]}>
+            {status.playing || currentSec > 0
+              ? `${formatSeconds(currentSec)} / ${formatSeconds(durationSec)}`
+              : formatSeconds(durationSec)}
+          </Text>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  row: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 10,
+    minWidth: 190,
+    paddingVertical: 2,
+  },
+  playBtn: {
+    alignItems: 'center',
+    borderRadius: 17,
+    height: 34,
+    justifyContent: 'center',
+    width: 34,
+  },
+  trackCol: {
+    flex: 1,
+    gap: 4,
+    minWidth: 110,
+  },
+  track: {
+    borderRadius: 999,
+    height: 4,
+    overflow: 'hidden',
+    width: '100%',
+  },
+  fill: {
+    borderRadius: 999,
+    height: '100%',
+  },
+  metaRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  timeText: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+});

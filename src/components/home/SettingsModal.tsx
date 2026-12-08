@@ -1,6 +1,8 @@
+import * as ImagePicker from 'expo-image-picker';
 import { SymbolView } from 'expo-symbols';
 import { useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Modal,
   Pressable,
@@ -14,9 +16,26 @@ import {
 
 import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
+import { useE2ee } from '@/providers/e2ee-provider';
 import { useThemePreference } from '@/providers/theme-preference-provider';
-import { updateMyProfile, updateMySettings } from '@/services/api/users.api';
-import type { UserPrivacySettings, UserProfile } from '@/types/chat';
+import {
+  getContacts,
+  updateMyProfile,
+  updateMySettings,
+  uploadProfileAvatar,
+} from '@/services/api/users.api';
+import type {
+  PublicUser,
+  UserPrivacySettings,
+  UserProfile,
+} from '@/types/chat';
+import { AvatarBadge } from './AvatarBadge';
+
+function formatSafetyNumber(raw: string): string {
+  const digits = raw.replace(/\s+/g, '');
+  const groups = digits.match(/.{1,5}/g);
+  return groups ? groups.join(' ') : raw;
+}
 
 type SettingsModalProps = {
   visible: boolean;
@@ -35,6 +54,13 @@ export function SettingsModal({
 }: SettingsModalProps) {
   const theme = useTheme();
   const themePref = useThemePreference();
+  const {
+    deviceId: currentDeviceId,
+    devices,
+    refreshDevices,
+    revokeDevice,
+    computeSafetyNumber,
+  } = useE2ee();
 
   const [name, setName] = useState(profile?.name ?? '');
   const [username, setUsername] = useState(profile?.username ?? '');
@@ -50,8 +76,29 @@ export function SettingsModal({
     }
   );
   const [saving, setSaving] = useState(false);
+  const [pickedAvatar, setPickedAvatar] = useState<{
+    uri: string;
+    fileName?: string;
+    mimeType?: string;
+  } | null>(null);
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const [avatarProgress, setAvatarProgress] = useState(0);
+  const [devicesLoading, setDevicesLoading] = useState(false);
+  const [revokingDeviceId, setRevokingDeviceId] = useState<number | null>(null);
+  const [contacts, setContacts] = useState<PublicUser[]>([]);
+  const [selectedContact, setSelectedContact] = useState<PublicUser | null>(null);
+  const [safetyNumber, setSafetyNumber] = useState<string | null>(null);
+  const [safetyLoading, setSafetyLoading] = useState(false);
 
   const handleModalShow = () => {
+    setPickedAvatar(null);
+    setAvatarProgress(0);
+    setSelectedContact(null);
+    setSafetyNumber(null);
+    void refreshDevices().catch(() => {});
+    void getContacts()
+      .then((list) => setContacts(list))
+      .catch(() => {});
     if (!profile) return;
     setName(profile.name);
     setUsername(profile.username);
@@ -59,6 +106,133 @@ export function SettingsModal({
     if (profile.settings) {
       setSettings(profile.settings);
     }
+  };
+
+  const handleRefreshDevices = async () => {
+    setDevicesLoading(true);
+    try {
+      await refreshDevices();
+    } catch (err) {
+      Alert.alert(
+        'Refresh failed',
+        err instanceof Error ? err.message : 'Could not load linked devices.'
+      );
+    } finally {
+      setDevicesLoading(false);
+    }
+  };
+
+  const handleConfirmRevokeDevice = (targetId: number, label: string) => {
+    const isSelf = targetId === currentDeviceId;
+    Alert.alert(
+      'Revoke Device',
+      isSelf
+        ? `Revoke "${label}" (this device)? A new encryption identity will be generated for this device.`
+        : `Revoke "${label}"? It will no longer be able to decrypt new messages.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Revoke',
+          style: 'destructive',
+          onPress: () => {
+            setRevokingDeviceId(targetId);
+            void revokeDevice(targetId)
+              .catch((err) => {
+                Alert.alert(
+                  'Revocation failed',
+                  err instanceof Error ? err.message : 'Could not revoke device.'
+                );
+              })
+              .finally(() => setRevokingDeviceId(null));
+          },
+        },
+      ]
+    );
+  };
+
+  const handleInspectSafetyNumber = async (contact: PublicUser) => {
+    setSelectedContact(contact);
+    setSafetyNumber(null);
+    setSafetyLoading(true);
+    try {
+      const code = await computeSafetyNumber(contact.id);
+      setSafetyNumber(code);
+    } catch {
+      setSafetyNumber(null);
+    } finally {
+      setSafetyLoading(false);
+    }
+  };
+
+  const handlePickAvatar = async () => {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      Alert.alert(
+        'Permission required',
+        'Please allow photo library access to choose a profile photo.'
+      );
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: true,
+      aspect: [1, 1],
+      quality: 0.8,
+    });
+    if (result.canceled || !result.assets?.[0]) return;
+    const asset = result.assets[0];
+    setPickedAvatar({
+      uri: asset.uri,
+      fileName: asset.fileName ?? `avatar-${Date.now()}.jpg`,
+      mimeType: asset.mimeType ?? 'image/jpeg',
+    });
+  };
+
+  const handleUploadAvatar = async () => {
+    if (!pickedAvatar || avatarBusy) return;
+    setAvatarBusy(true);
+    setAvatarProgress(5);
+    try {
+      const updated = await uploadProfileAvatar(pickedAvatar, (pct) =>
+        setAvatarProgress(pct)
+      );
+      onProfileUpdated(updated);
+      setPickedAvatar(null);
+      setAvatarProgress(0);
+    } catch (err) {
+      Alert.alert(
+        'Avatar upload failed',
+        err instanceof Error ? err.message : 'Could not upload profile photo.'
+      );
+    } finally {
+      setAvatarBusy(false);
+      setAvatarProgress(0);
+    }
+  };
+
+  const handleRemoveAvatar = () => {
+    if (!profile?.avatarUrl || avatarBusy) return;
+    Alert.alert('Remove profile photo?', 'Your avatar will revert to your initials.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Remove',
+        style: 'destructive',
+        onPress: () => {
+          setAvatarBusy(true);
+          void updateMyProfile({ avatarUrl: null })
+            .then((updated) => {
+              onProfileUpdated(updated);
+            })
+            .catch((err) => {
+              Alert.alert(
+                'Remove failed',
+                err instanceof Error ? err.message : 'Could not remove profile photo.'
+              );
+            })
+            .finally(() => setAvatarBusy(false));
+        },
+      },
+    ]);
   };
 
   const handleSaveProfile = async () => {
@@ -121,6 +295,81 @@ export function SettingsModal({
           </View>
 
           <ScrollView contentContainerStyle={styles.body}>
+            <View style={styles.avatarSection}>
+              <AvatarBadge
+                uri={pickedAvatar?.uri ?? profile?.avatarUrl ?? null}
+                name={profile?.name || name || 'Callink'}
+                size={84}
+              />
+
+              {avatarBusy && avatarProgress > 0 ? (
+                <View style={[styles.avatarProgressTrack, { backgroundColor: theme.backgroundElement }]}>
+                  <View
+                    style={[
+                      styles.avatarProgressFill,
+                      { width: `${avatarProgress}%`, backgroundColor: Brand.colors.primary },
+                    ]}
+                  />
+                </View>
+              ) : null}
+
+              <View style={styles.avatarActions}>
+                {pickedAvatar ? (
+                  <>
+                    <Pressable
+                      disabled={avatarBusy}
+                      onPress={() => void handleUploadAvatar()}
+                      style={[
+                        styles.avatarBtn,
+                        { backgroundColor: Brand.colors.primary, opacity: avatarBusy ? 0.6 : 1 },
+                      ]}>
+                      {avatarBusy ? (
+                        <ActivityIndicator color={Brand.colors.primaryForeground} size="small" />
+                      ) : (
+                        <Text style={styles.avatarBtnPrimaryText}>Save Photo</Text>
+                      )}
+                    </Pressable>
+                    <Pressable
+                      disabled={avatarBusy}
+                      onPress={() => setPickedAvatar(null)}
+                      style={[
+                        styles.avatarBtn,
+                        { backgroundColor: theme.backgroundElement, borderColor: theme.border, borderWidth: 1 },
+                      ]}>
+                      <Text style={[styles.avatarBtnText, { color: theme.text }]}>Cancel</Text>
+                    </Pressable>
+                  </>
+                ) : (
+                  <>
+                    <Pressable
+                      disabled={avatarBusy}
+                      onPress={() => void handlePickAvatar()}
+                      style={[
+                        styles.avatarBtn,
+                        { backgroundColor: theme.backgroundElement, borderColor: theme.border, borderWidth: 1 },
+                      ]}>
+                      <Text style={[styles.avatarBtnText, { color: theme.text }]}>
+                        {profile?.avatarUrl ? 'Change Photo' : 'Add Photo'}
+                      </Text>
+                    </Pressable>
+                    {profile?.avatarUrl ? (
+                      <Pressable
+                        disabled={avatarBusy}
+                        onPress={handleRemoveAvatar}
+                        style={[
+                          styles.avatarBtn,
+                          { backgroundColor: theme.backgroundElement, borderColor: theme.border, borderWidth: 1 },
+                        ]}>
+                        <Text style={[styles.avatarBtnText, { color: theme.error }]}>
+                          Remove
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                  </>
+                )}
+              </View>
+            </View>
+
             <Text style={[styles.sectionTitle, { color: theme.textSecondary }]}>
               PROFILE
             </Text>
@@ -230,6 +479,161 @@ export function SettingsModal({
               </View>
             ))}
 
+            <View style={styles.sectionHeaderRow}>
+              <Text style={[styles.sectionTitle, { color: theme.textSecondary }]}>
+                ENCRYPTION & LINKED DEVICES
+              </Text>
+              <Pressable
+                disabled={devicesLoading}
+                onPress={() => void handleRefreshDevices()}
+                hitSlop={8}>
+                <Text
+                  style={{
+                    color: Brand.colors.primaryRing,
+                    fontSize: 12,
+                    fontWeight: '700',
+                  }}>
+                  {devicesLoading ? 'Refreshing…' : 'Refresh'}
+                </Text>
+              </Pressable>
+            </View>
+
+            {devices.length === 0 ? (
+              <Text style={{ color: theme.textSecondary, fontSize: 12 }}>
+                No E2EE devices registered yet.
+              </Text>
+            ) : (
+              <View style={styles.deviceList}>
+                {devices.map((dev) => {
+                  const isCurrent = dev.deviceId === currentDeviceId;
+                  const busy = revokingDeviceId === dev.deviceId;
+                  return (
+                    <View
+                      key={dev.id}
+                      style={[
+                        styles.deviceRow,
+                        {
+                          backgroundColor: theme.backgroundElement,
+                          borderColor: theme.border,
+                        },
+                      ]}>
+                      <View style={styles.deviceInfo}>
+                        <Text
+                          numberOfLines={1}
+                          style={[styles.deviceName, { color: theme.text }]}>
+                          {dev.deviceName}
+                          {isCurrent ? ' (This device)' : ''}
+                        </Text>
+                        <Text
+                          numberOfLines={1}
+                          style={{ color: theme.textSecondary, fontSize: 11 }}>
+                          ID {dev.deviceId} · Prekeys: {dev.availablePreKeys} ·{' '}
+                          {dev.isRevoked
+                            ? 'Revoked'
+                            : `Active (${new Date(dev.lastSeenAt).toLocaleDateString()})`}
+                        </Text>
+                      </View>
+                      {!dev.isRevoked ? (
+                        <Pressable
+                          disabled={busy}
+                          onPress={() =>
+                            handleConfirmRevokeDevice(dev.deviceId, dev.deviceName)
+                          }
+                          style={[
+                            styles.revokeBtn,
+                            { borderColor: theme.error, opacity: busy ? 0.5 : 1 },
+                          ]}>
+                          <Text
+                            style={{
+                              color: theme.error,
+                              fontSize: 11,
+                              fontWeight: '700',
+                            }}>
+                            {busy ? 'Revoking…' : 'Revoke'}
+                          </Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+
+            <Text style={[styles.sectionTitle, { color: theme.textSecondary, marginTop: 6 }]}>
+              VERIFY SAFETY NUMBER
+            </Text>
+            {contacts.length === 0 ? (
+              <Text style={{ color: theme.textSecondary, fontSize: 12 }}>
+                No contacts available to verify safety numbers.
+              </Text>
+            ) : (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.contactChipsRow}>
+                {contacts.map((c) => {
+                  const selected = selectedContact?.id === c.id;
+                  return (
+                    <Pressable
+                      key={c.id}
+                      onPress={() => void handleInspectSafetyNumber(c)}
+                      style={[
+                        styles.contactChip,
+                        {
+                          backgroundColor: selected
+                            ? Brand.colors.primary
+                            : theme.backgroundElement,
+                          borderColor: theme.border,
+                        },
+                      ]}>
+                      <Text
+                        style={{
+                          color: selected
+                            ? Brand.colors.primaryForeground
+                            : theme.text,
+                          fontSize: 12,
+                          fontWeight: '600',
+                        }}>
+                        {c.name}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            )}
+
+            {selectedContact ? (
+              <View
+                style={[
+                  styles.safetyBox,
+                  {
+                    backgroundColor: theme.backgroundElement,
+                    borderColor: theme.border,
+                  },
+                ]}>
+                <Text style={{ color: theme.text, fontSize: 12, fontWeight: '700' }}>
+                  Safety number with {selectedContact.name}
+                </Text>
+                {safetyLoading ? (
+                  <ActivityIndicator
+                    color={Brand.colors.primary}
+                    size="small"
+                    style={{ marginVertical: 6 }}
+                  />
+                ) : safetyNumber ? (
+                  <Text
+                    selectable
+                    style={[styles.safetyDigits, { color: theme.text }]}>
+                    {formatSafetyNumber(safetyNumber)}
+                  </Text>
+                ) : (
+                  <Text style={{ color: theme.textSecondary, fontSize: 12 }}>
+                    No active E2EE identity key found for this contact.
+                  </Text>
+                )}
+              </View>
+            ) : null}
+
             <Pressable
               onPress={() => {
                 onClose();
@@ -266,6 +670,39 @@ const styles = StyleSheet.create({
   },
   title: { fontSize: 18, fontWeight: '700' },
   body: { gap: 10, paddingBottom: 20 },
+  avatarSection: {
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 6,
+  },
+  avatarProgressTrack: {
+    borderRadius: 999,
+    height: 4,
+    overflow: 'hidden',
+    width: 160,
+  },
+  avatarProgressFill: { height: '100%' },
+  avatarActions: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  avatarBtn: {
+    alignItems: 'center',
+    borderRadius: 10,
+    justifyContent: 'center',
+    minWidth: 96,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+  },
+  avatarBtnPrimaryText: {
+    color: Brand.colors.primaryForeground,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  avatarBtnText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
   sectionTitle: { fontSize: 11, fontWeight: '700', letterSpacing: 0.6 },
   input: {
     borderRadius: 12,
@@ -305,4 +742,47 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
   },
   signOutText: { fontSize: 14, fontWeight: '700' },
+  sectionHeaderRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginTop: 8,
+  },
+  deviceList: { gap: 8 },
+  deviceRow: {
+    alignItems: 'center',
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  deviceInfo: { flex: 1, gap: 2, minWidth: 0 },
+  deviceName: { fontSize: 13, fontWeight: '700' },
+  revokeBtn: {
+    borderRadius: 8,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  contactChipsRow: { gap: 8, paddingVertical: 2 },
+  contactChip: {
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  safetyBox: {
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    gap: 6,
+    padding: 12,
+  },
+  safetyDigits: {
+    fontFamily: 'monospace',
+    fontSize: 13,
+    letterSpacing: 0.8,
+    lineHeight: 20,
+  },
 });
