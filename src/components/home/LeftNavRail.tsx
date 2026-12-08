@@ -1,7 +1,7 @@
 import { SymbolView } from 'expo-symbols';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { CallinkMark } from '@/components/brand/callink-logo';
+// import { CallinkMark } from '@/components/brand/callink-logo';
 import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
 
@@ -46,11 +46,6 @@ export function LeftNavRail({
           borderRightColor: theme.border,
         },
       ]}>
-      <View style={styles.brandWrap}>
-        <CallinkMark size={38} />
-      </View>
-
-      <View style={[styles.divider, { backgroundColor: theme.border }]} />
 
       <View style={styles.navList}>
         {NAV_ITEMS.map((item) => {
@@ -131,7 +126,7 @@ const styles = StyleSheet.create({
     borderRightWidth: StyleSheet.hairlineWidth,
     justifyContent: 'space-between',
     paddingBottom: 14,
-    paddingTop: 18,
+    paddingTop: 8,
     width: 64,
   },
   brandWrap: {
