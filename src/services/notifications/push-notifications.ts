@@ -75,14 +75,12 @@ export async function setupAndroidNotificationChannel(): Promise<void> {
         importance: AndroidImportance.HIGH,
         vibrationPattern: [0, 200, 150, 200],
         lightColor: '#BFD535',
-        sound: 'default',
       });
       await Notifications.setNotificationChannelAsync('calls', {
         name: 'Incoming Calls',
         importance: AndroidImportance.MAX,
         vibrationPattern: [0, 500, 300, 500],
         lightColor: '#BFD535',
-        sound: 'default',
         bypassDnd: true,
         lockscreenVisibility: AndroidNotificationVisibility.PUBLIC,
       });

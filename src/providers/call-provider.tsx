@@ -1,8 +1,3 @@
-import {
-  AndroidAudioTypePresets,
-  AudioSession,
-  registerGlobals,
-} from '@livekit/react-native';
 import { Camera } from 'expo-camera';
 import * as Notifications from 'expo-notifications';
 import {
@@ -34,6 +29,11 @@ import {
 
 import { useAuth } from '@/providers/auth-provider';
 import { getActiveCall, getActiveGroupCalls } from '@/services/api/calls.api';
+import {
+  AndroidAudioTypePresets,
+  AudioSession,
+  registerGlobals,
+} from '@/services/calls/livekit-native';
 import {
   dismissIncomingCallNotification,
   displayFullScreenIncomingCall,

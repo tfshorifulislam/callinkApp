@@ -1,4 +1,3 @@
-import { VideoView } from '@livekit/react-native';
 import { SymbolView } from 'expo-symbols';
 import { useState } from 'react';
 import {
@@ -15,6 +14,7 @@ import { AvatarBadge } from '@/components/home/AvatarBadge';
 import { Brand } from '@/constants/brand';
 import { useAuth } from '@/providers/auth-provider';
 import { useCall } from '@/providers/call-provider';
+import { VideoView } from './LiveKitVideoView';
 
 function formatDuration(seconds: number): string {
   const mins = Math.floor(seconds / 60);

@@ -10,7 +10,7 @@ import type {
   Message,
   MessageStatus,
 } from '@/types/chat';
-import { apiRequest } from './api/client';
+import { apiRequest, getApiAccessToken } from './api/client';
 
 export const SOCKET_EVENTS = {
   CONVERSATION_JOIN: 'conversation:join',
@@ -77,6 +77,9 @@ export async function connectMobileSocket(): Promise<Socket | null> {
 
   connectPromise = (async () => {
     try {
+      if (!getApiAccessToken()) {
+        return null;
+      }
       const res = await apiRequest<{
         success: boolean;
         data: { token: string };

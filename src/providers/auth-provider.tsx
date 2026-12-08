@@ -61,9 +61,11 @@ export function AuthProvider({ children }: PropsWithChildren) {
   const handledCallbackUrlsRef = useRef<Set<string>>(new Set());
   const accessTokenRef = useRef<string | null>(null);
 
-  useEffect(() => {
-    accessTokenRef.current = session?.accessToken ?? null;
-  }, [session?.accessToken]);
+  const applySession = useCallback((nextSession: AuthSession | null) => {
+    accessTokenRef.current = nextSession?.accessToken ?? null;
+    registerApiTokenGetter(() => accessTokenRef.current);
+    setSession(nextSession);
+  }, []);
 
   useEffect(() => {
     registerApiTokenGetter(() => accessTokenRef.current);
@@ -81,12 +83,12 @@ export function AuthProvider({ children }: PropsWithChildren) {
         }
 
         if (!storedSession) {
-          setSession(null);
+          applySession(null);
           setStatus('unauthenticated');
           return;
         }
 
-        setSession(storedSession);
+        applySession(storedSession);
         setStatus('authenticated');
 
         // Verify stored token against callink-server in background
@@ -99,14 +101,14 @@ export function AuthProvider({ children }: PropsWithChildren) {
           };
           await saveStoredSession(refreshedSession);
           if (isMounted) {
-            setSession(refreshedSession);
+            applySession(refreshedSession);
           }
         } catch (verifyErr) {
           if (!isMounted) return;
           if (verifyErr instanceof AuthError && verifyErr.code === 'invalid_session') {
             await clearStoredSession();
             if (isMounted) {
-              setSession(null);
+              applySession(null);
               setStatus('unauthenticated');
             }
           }
@@ -116,7 +118,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
           return;
         }
 
-        setSession(null);
+        applySession(null);
         setStatus('unauthenticated');
       }
     }
@@ -126,16 +128,16 @@ export function AuthProvider({ children }: PropsWithChildren) {
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [applySession]);
 
   const persistAndActivateSession = useCallback(async (nextSession: AuthSession) => {
     await saveStoredSession(nextSession);
     console.info('[CallinkAuth] Session persisted to SecureStore', {
       userId: nextSession.user.id,
     });
-    setSession(nextSession);
+    applySession(nextSession);
     setStatus('authenticated');
-  }, []);
+  }, [applySession]);
 
   const handleOAuthCallbackUrl = useCallback(
     async (url: string) => {
@@ -216,10 +218,10 @@ export function AuthProvider({ children }: PropsWithChildren) {
     } catch {
       setError(null);
     } finally {
-      setSession(null);
+      applySession(null);
       setStatus('unauthenticated');
     }
-  }, [session?.accessToken]);
+  }, [applySession, session?.accessToken]);
 
   const clearError = useCallback(() => {
     setError(null);

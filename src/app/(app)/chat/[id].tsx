@@ -670,7 +670,7 @@ export default function ChatRoomScreen() {
             trimmed || undefined
           );
           sent = await sendMessage(conversationId, {
-            content: '',
+            content: '[Encrypted message]',
             messageType,
             replyToId: replyingTo?.id,
             attachmentToken: uploaded.attachmentToken,
@@ -695,7 +695,7 @@ export default function ChatRoomScreen() {
             encrypted.distributionEnvelopes.length > 0
           ) {
             await sendMessage(conversationId, {
-              content: '',
+              content: '[Encrypted group key]',
               messageType: 'text',
               isEncrypted: true,
               encryptionVersion: 1,
@@ -704,7 +704,7 @@ export default function ChatRoomScreen() {
             });
           }
           sent = await sendMessage(conversationId, {
-            content: '',
+            content: '[Encrypted message]',
             messageType,
             replyToId: replyingTo?.id,
             attachmentToken: uploaded.attachmentToken,
@@ -749,7 +749,7 @@ export default function ChatRoomScreen() {
           replyingTo?.id
         );
         sent = await sendMessage(conversationId, {
-          content: '',
+          content: '[Encrypted message]',
           messageType: 'text',
           replyToId: replyingTo?.id,
           isEncrypted: true,
@@ -775,7 +775,7 @@ export default function ChatRoomScreen() {
           encrypted.distributionEnvelopes.length > 0
         ) {
           await sendMessage(conversationId, {
-            content: '',
+            content: '[Encrypted group key]',
             messageType: 'text',
             isEncrypted: true,
             encryptionVersion: 1,
@@ -784,7 +784,7 @@ export default function ChatRoomScreen() {
           });
         }
         sent = await sendMessage(conversationId, {
-          content: '',
+          content: '[Encrypted message]',
           messageType: 'text',
           replyToId: replyingTo?.id,
           isEncrypted: true,
