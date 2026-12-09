@@ -30,13 +30,7 @@ type LeftNavRailProps = {
   onWritePost: () => void;
 };
 
-export function LeftNavRail({
-  activeTab,
-  unreadTotal,
-  onSelectTab,
-  onNewAction,
-  onWritePost,
-}: LeftNavRailProps) {
+export function LeftNavRail({  activeTab, unreadTotal, onSelectTab, onNewAction,  onWritePost,}: LeftNavRailProps) {
   const theme = useTheme();
 
   return (
@@ -101,25 +95,6 @@ export function LeftNavRail({
       <View style={styles.bottomActions}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="New chat or group"
-          onPress={onNewAction}
-          style={({ pressed }) => [
-            styles.navButton,
-            {
-              backgroundColor: theme.card,
-              borderColor: theme.border,
-            },
-            pressed && styles.pressed,
-          ]}>
-          <SymbolView
-            name={{ ios: 'plus', android: 'add', web: 'add' }}
-            size={22}
-            tintColor={theme.text}
-          />
-        </Pressable>
-
-        <Pressable
-          accessibilityRole="button"
           accessibilityLabel="Write post"
           onPress={onWritePost}
           style={({ pressed }) => [
@@ -131,7 +106,7 @@ export function LeftNavRail({
             pressed && { opacity: 0.85 },
           ]}>
           <SymbolView
-            name={{ ios: 'square.and.pencil', android: 'edit', web: 'edit' }}
+            name={{ ios: 'plus', android: 'add', web: 'add' }}
             size={20}
             tintColor={Brand.colors.primaryForeground}
           />
@@ -147,7 +122,7 @@ const styles = StyleSheet.create({
     borderRightWidth: StyleSheet.hairlineWidth,
     justifyContent: 'space-between',
     paddingBottom: 14,
-    paddingTop: 8,
+    paddingTop: 1,
     width: 64,
   },
   brandWrap: {

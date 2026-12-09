@@ -1,6 +1,12 @@
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect, useRef } from 'react';
-import { Platform, StyleSheet } from 'react-native';
+import {
+  ActivityIndicator,
+  Platform,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import Animated, {
   Easing,
   runOnJS,
@@ -27,35 +33,84 @@ export function CallinkSplash({ ready, onFinish }: CallinkSplashProps) {
   const exitStarted = useRef(false);
 
   const overlayOpacity = useSharedValue(1);
+
+  const logoOpacity = useSharedValue(0);
+  const logoScale = useSharedValue(0.88);
+
   const wordmarkOpacity = useSharedValue(0);
-  const wordmarkTranslate = useSharedValue(10);
+  const wordmarkTranslate = useSharedValue(12);
+
   const taglineOpacity = useSharedValue(0);
-  const taglineTranslate = useSharedValue(10);
-  const glowOpacity = useSharedValue(0.14);
+  const taglineTranslate = useSharedValue(8);
+
+  const loaderOpacity = useSharedValue(0);
 
   useEffect(() => {
     mountedAt.current = Date.now();
+
+    logoOpacity.value = withDelay(
+      100,
+      withTiming(1, {
+        duration: 550,
+        easing: Easing.out(Easing.cubic),
+      }),
+    );
+
+    logoScale.value = withDelay(
+      100,
+      withTiming(1, {
+        duration: 650,
+        easing: Easing.out(Easing.back(1.2)),
+      }),
+    );
+
     wordmarkOpacity.value = withDelay(
-      140,
-      withTiming(1, { duration: 520, easing: Easing.out(Easing.cubic) }),
+      250,
+      withTiming(1, {
+        duration: 500,
+        easing: Easing.out(Easing.cubic),
+      }),
     );
+
     wordmarkTranslate.value = withDelay(
-      140,
-      withTiming(0, { duration: 520, easing: Easing.out(Easing.cubic) }),
+      250,
+      withTiming(0, {
+        duration: 500,
+        easing: Easing.out(Easing.cubic),
+      }),
     );
+
     taglineOpacity.value = withDelay(
-      260,
-      withTiming(1, { duration: 520, easing: Easing.out(Easing.cubic) }),
+      380,
+      withTiming(1, {
+        duration: 500,
+        easing: Easing.out(Easing.cubic),
+      }),
     );
+
     taglineTranslate.value = withDelay(
-      260,
-      withTiming(0, { duration: 520, easing: Easing.out(Easing.cubic) }),
+      380,
+      withTiming(0, {
+        duration: 500,
+        easing: Easing.out(Easing.cubic),
+      }),
     );
-    glowOpacity.value = withDelay(
-      80,
-      withTiming(0.26, { duration: 760, easing: Easing.out(Easing.cubic) }),
+
+    loaderOpacity.value = withDelay(
+      450,
+      withTiming(1, {
+        duration: 400,
+      }),
     );
-  }, [glowOpacity, taglineOpacity, taglineTranslate, wordmarkOpacity, wordmarkTranslate]);
+  }, [
+    logoOpacity,
+    logoScale,
+    wordmarkOpacity,
+    wordmarkTranslate,
+    taglineOpacity,
+    taglineTranslate,
+    loaderOpacity,
+  ]);
 
   useEffect(() => {
     if (!ready || exitStarted.current) {
@@ -71,9 +126,13 @@ export function CallinkSplash({ ready, onFinish }: CallinkSplashProps) {
       }
 
       exitStarted.current = true;
+
       overlayOpacity.value = withTiming(
         0,
-        { duration: EXIT_DURATION_MS, easing: Easing.inOut(Easing.cubic) },
+        {
+          duration: EXIT_DURATION_MS,
+          easing: Easing.inOut(Easing.cubic),
+        },
         (finished) => {
           if (finished) {
             runOnJS(onFinish)();
@@ -83,10 +142,15 @@ export function CallinkSplash({ ready, onFinish }: CallinkSplashProps) {
     }, delay);
 
     return () => clearTimeout(timeout);
-  }, [onFinish, overlayOpacity, ready]);
+  }, [ready, onFinish, overlayOpacity]);
 
   const overlayStyle = useAnimatedStyle(() => ({
     opacity: overlayOpacity.value,
+  }));
+
+  const logoStyle = useAnimatedStyle(() => ({
+    opacity: logoOpacity.value,
+    transform: [{ scale: logoScale.value }],
   }));
 
   const wordmarkStyle = useAnimatedStyle(() => ({
@@ -99,8 +163,8 @@ export function CallinkSplash({ ready, onFinish }: CallinkSplashProps) {
     transform: [{ translateY: taglineTranslate.value }],
   }));
 
-  const glowStyle = useAnimatedStyle(() => ({
-    opacity: glowOpacity.value,
+  const loaderStyle = useAnimatedStyle(() => ({
+    opacity: loaderOpacity.value,
   }));
 
   return (
@@ -111,62 +175,95 @@ export function CallinkSplash({ ready, onFinish }: CallinkSplashProps) {
           nativeSplashHidden.current = true;
           SplashScreen.hideAsync().catch(() => {});
         }
-      }}>
-      <Animated.View style={[styles.glow, glowStyle]} pointerEvents="none" />
-      <CallinkMark size={112} />
-      <Animated.Text style={[styles.wordmark, wordmarkStyle]}>Callink</Animated.Text>
-      <Animated.Text style={[styles.tagline, taglineStyle]}>{Brand.splashTagline}</Animated.Text>
+      }}
+    >
+      <View style={styles.content}>
+        {/* Logo */}
+        <Animated.View style={[styles.logoContainer, logoStyle]}>
+          <CallinkMark size={78} />
+        </Animated.View>
+
+        {/* Wordmark */}
+        <Animated.Text style={[styles.wordmark, wordmarkStyle]}>
+          Callink
+        </Animated.Text>
+
+        {/* Tagline */}
+        <Animated.Text style={[styles.tagline, taglineStyle]}>
+          {Brand.splashTagline}
+        </Animated.Text>
+
+        {/* Loading indicator */}
+        <Animated.View style={[styles.loadingContainer, loaderStyle]}>
+          <ActivityIndicator
+            size="small"
+            color={Brand.colors.primary}
+          />
+
+          <Text style={styles.loadingText}>
+            Getting things ready
+          </Text>
+        </Animated.View>
+      </View>
     </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
   overlay: {
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
-    bottom: 0,
-    left: 0,
-    overflow: 'hidden',
-    position: 'absolute',
-    right: 0,
-    top: 0,
+    justifyContent: 'center',
     backgroundColor: Brand.colors.splashBackground,
     elevation: 1000,
-    justifyContent: 'center',
     zIndex: 1000,
   },
-  glow: {
-    backgroundColor: Brand.colors.primary,
-    borderRadius: 170,
-    height: 340,
-    left: '50%',
-    marginLeft: -170,
-    marginTop: -170,
-    position: 'absolute',
-    top: '50%',
-    width: 340,
+
+  content: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: '100%',
   },
+
+  logoContainer: {
+    width: 112,
+    height: 112,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 32,
+    backgroundColor: Brand.colors.brandSoftDark,
+    borderWidth: 1,
+    borderColor: Brand.colors.primaryRing,
+  },
+
   wordmark: {
-    color: '#F8FAFC',
-    fontSize: 34,
-    fontWeight: '700',
-    left: 0,
-    letterSpacing: -0.8,
-    marginTop: 76,
-    position: 'absolute',
-    right: 0,
-    textAlign: 'center',
-    top: '50%',
+    color: Brand.colors.primary,
+    fontSize: 36,
+    fontWeight: '800',
+    letterSpacing: -1.5,
+    marginTop: 25,
   },
+
   tagline: {
-    color: '#CBD5E1',
+    color: Brand.colors.brandSoftLight,
     fontSize: 13,
     fontWeight: '500',
-    left: 0,
-    letterSpacing: 0.4,
-    marginTop: 122,
-    position: 'absolute',
-    right: 0,
-    textAlign: 'center',
-    top: '50%',
+    letterSpacing: 0.5,
+    marginTop: 8,
+  },
+
+  loadingContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+    marginTop: 42,
+  },
+
+  loadingText: {
+    color: Brand.colors.brandSoftLight,
+    fontSize: 11,
+    fontWeight: '500',
+    letterSpacing: 0.6,
+    opacity: 0.7,
   },
 });

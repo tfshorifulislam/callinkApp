@@ -451,7 +451,7 @@ export default function HomeScreen() {
               {/* Conversation Header with Search */}
               <View style={[styles.convHeader, { borderBottomColor: theme.border }]}>
                 <View style={styles.convHeaderTop}>
-                  <CallinkMark size={26} />
+                  {/* <CallinkMark size={26} /> */}
                   <Text style={[styles.convTitle, { color: theme.text }]}>
                     {activeTab === 'groups' ? 'Groups' : 'Message'}
                   </Text>
