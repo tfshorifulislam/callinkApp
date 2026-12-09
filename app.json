@@ -21,11 +21,9 @@
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#BFD535",
-        "foregroundImage": "./assets/images/android-icon-foreground.png",
-        "backgroundImage": "./assets/images/android-icon-background.png",
-        "monochromeImage": "./assets/images/android-icon-monochrome.png"
-      },
+  "backgroundColor": "#BFD535",
+  "foregroundImage": "./assets/images/icon.png"
+},
       "predictiveBackGestureEnabled": false,
       "package": "com.tfshorifulislam2.callinkmobile",
       "googleServicesFile": "./google-services.json",
@@ -61,14 +59,14 @@
         }
       ],
       "expo-secure-store",
-      [
-        "expo-notifications",
-        {
-          "icon": "./assets/images/android-icon-monochrome.png",
-          "color": "#BFD535",
-          "defaultChannel": "messages"
-        }
-      ],
+     [
+  "expo-notifications",
+  {
+    "icon": "./assets/images/icon.png",
+    "color": "#BFD535",
+    "defaultChannel": "messages"
+  }
+],
       "expo-video",
       "expo-sharing",
       "expo-audio",
@@ -76,7 +74,8 @@
       "@livekit/react-native-expo-plugin",
       "@config-plugins/react-native-webrtc",
       "./plugins/with-livekit-android.js",
-      "./plugins/with-notifee-android.js"
+      "./plugins/with-notifee-android.js",
+      "expo-status-bar"
     ],
     "experiments": {
       "typedRoutes": true,

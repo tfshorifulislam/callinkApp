@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "482452377657",
+    "project_id": "callink-918d9",
+    "storage_bucket": "callink-918d9.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:482452377657:android:974eb7fe8a08786a933de8",
+        "android_client_info": {
+          "package_name": "com.tfshorifulislam2.callinkmobile"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBxhPUpMdmjEkx_TLe2lOht3rfLvOYkcMM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

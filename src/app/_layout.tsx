@@ -1,4 +1,14 @@
-import * as Notifications from 'expo-notifications';
+import { Colors } from "@/constants/theme";
+import { useColorScheme } from "@/hooks/use-color-scheme";
+import { useTheme } from "@/hooks/use-theme";
+import { AuthProvider, useAuth } from "@/providers/auth-provider";
+import { ThemePreferenceProvider } from "@/providers/theme-preference-provider";
+import {
+  configurePushNotificationHandler,
+  ensurePushRegistration,
+  extractConversationIdFromResponse,
+} from "@/services/notifications/push-notifications";
+import * as Notifications from "expo-notifications";
 import {
   DarkTheme,
   DefaultTheme,
@@ -6,27 +16,15 @@ import {
   Stack,
   ThemeProvider,
   useRootNavigationState,
-} from 'expo-router';
-import * as SplashScreen from 'expo-splash-screen';
-import { StatusBar } from 'expo-status-bar';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Platform, StyleSheet, View } from 'react-native';
-
-import { CallinkSplash } from '@/components/splash/callink-splash';
-import { Colors } from '@/constants/theme';
-import { useColorScheme } from '@/hooks/use-color-scheme';
-import { useTheme } from '@/hooks/use-theme';
-import { AuthProvider, useAuth } from '@/providers/auth-provider';
-import { ThemePreferenceProvider } from '@/providers/theme-preference-provider';
-import {
-  configurePushNotificationHandler,
-  ensurePushRegistration,
-  extractConversationIdFromResponse,
-} from '@/services/notifications/push-notifications';
+} from "expo-router";
+import * as SplashScreen from "expo-splash-screen";
+import { StatusBar } from "expo-status-bar";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AppState, Platform, StyleSheet, View } from "react-native";
 
 configurePushNotificationHandler();
 
-if (Platform.OS !== 'web') {
+if (Platform.OS !== "web") {
   void SplashScreen.preventAutoHideAsync().catch(() => {});
   SplashScreen.setOptions({ duration: 160, fade: true });
 }
@@ -41,7 +39,7 @@ export default function RootLayout() {
 
 function ThemedRootLayout() {
   const colorScheme = useColorScheme();
-  const isDark = colorScheme === 'dark';
+  const isDark = colorScheme === "dark";
   const palette = isDark ? Colors.dark : Colors.light;
 
   const navigationTheme = {
@@ -79,9 +77,11 @@ function RootNavigator() {
   }, []);
 
   useEffect(() => {
-    if (!isAuthenticated || Platform.OS === 'web') return;
+    if (!isAuthenticated || Platform.OS === "web") return;
 
-    const handleResponse = (response: Notifications.NotificationResponse | null) => {
+    const handleResponse = (
+      response: Notifications.NotificationResponse | null,
+    ) => {
       if (!response) return;
       const notifId = response.notification.request.identifier;
       if (handledNotifIdsRef.current.has(notifId)) return;
@@ -116,9 +116,9 @@ function RootNavigator() {
   // If notification permission is granted later (system settings) but no
   // push token was ever registered, register it when the app foregrounds.
   useEffect(() => {
-    if (!isAuthenticated || Platform.OS === 'web') return;
-    const appStateSub = AppState.addEventListener('change', (nextState) => {
-      if (nextState === 'active') void ensurePushRegistration();
+    if (!isAuthenticated || Platform.OS === "web") return;
+    const appStateSub = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "active") void ensurePushRegistration();
     });
     return () => {
       appStateSub.remove();
@@ -128,7 +128,9 @@ function RootNavigator() {
   return (
     <View style={[styles.root, { backgroundColor: theme.background }]}>
       <StatusBar
-        style={splashVisible ? 'light' : colorScheme === 'dark' ? 'light' : 'dark'}
+        style={
+          splashVisible ? "light" : colorScheme === "dark" ? "light" : "dark"
+        }
       />
       {isLoading ? (
         <View style={styles.loading} />
@@ -137,7 +139,8 @@ function RootNavigator() {
           screenOptions={{
             headerShown: false,
             contentStyle: { backgroundColor: theme.background },
-          }}>
+          }}
+        >
           <Stack.Protected guard={isAuthenticated}>
             <Stack.Screen name="(app)" />
           </Stack.Protected>
@@ -147,7 +150,6 @@ function RootNavigator() {
           <Stack.Screen name="auth/callback" />
         </Stack>
       )}
-      {splashVisible ? <CallinkSplash ready={!isLoading} onFinish={handleSplashFinish} /> : null}
     </View>
   );
 }
