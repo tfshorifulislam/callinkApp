@@ -329,18 +329,3 @@ export function extractConversationIdFromResponse(
   }
   return null;
 }
-
-
-export function getActivePushConversationId(): string | null {
-  return activeConversationId;
-}
-
-export async function syncAppBadgeCount(count: number): Promise<void> {
-  if (Platform.OS === 'web') return;
-
-  try {
-    await Notifications.setBadgeCountAsync(Math.max(0, count));
-  } catch (error) {
-    console.warn('[CallinkPush] Failed to sync app badge', error);
-  }
-}

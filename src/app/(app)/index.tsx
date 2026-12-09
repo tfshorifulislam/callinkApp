@@ -19,12 +19,15 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { BottomProfileBar } from '@/components/home/BottomProfileBar';
 import { ContactsPanel } from '@/components/home/ContactsPanel';
 import { ConversationRow } from '@/components/home/ConversationRow';
+import { CreatePostModal } from '@/components/home/CreatePostModal';
 import { FavoritesPanel } from '@/components/home/FavoritesPanel';
 import { LeftNavRail, type HomeRailTab } from '@/components/home/LeftNavRail';
 import { NewChatModal } from '@/components/home/NewChatModal';
 import { NewGroupModal } from '@/components/home/NewGroupModal';
 import { SettingsModal } from '@/components/home/SettingsModal';
 import { StatusPanel } from '@/components/home/StatusPanel';
+import { PostsPanel } from '@/components/home/PostsPanel';
+import { CallinkMark } from '@/components/brand/callink-logo';
 import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/providers/auth-provider';
@@ -76,6 +79,7 @@ export default function HomeScreen() {
   const [newGroupOpen, setNewGroupOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [menuChat, setMenuChat] = useState<Chat | null>(null);
+  const [createPostOpen, setCreatePostOpen] = useState(false);
 
   const seenMessageIdsRef = useRef<Set<string>>(new Set());
 
@@ -398,14 +402,18 @@ export default function HomeScreen() {
   const displayAvatar = profile?.avatarUrl ?? session?.user.avatarUrl ?? null;
   const notificationsEnabled = profile?.settings?.soundsEnabled ?? true;
 
-  const isStatusFullscreen = activeTab === 'status';
+  // Status and Posts are dedicated full-screen sections: they hide the
+  // left sidebar and bottom profile bar to occupy the whole screen.
+  const isFullScreenTab = activeTab === 'status' || activeTab === 'posts';
 
   return (
     <SafeAreaView
       style={[styles.screen, { backgroundColor: theme.background }]}
       edges={['top', 'bottom']}>
+      {/* Discord-like workspace: left sidebar + main content area */}
       <View style={styles.workspace}>
-        {!isStatusFullscreen ? (
+        {/* Left navigation sidebar — hidden on full-screen sections (Status, Posts) */}
+        {!isFullScreenTab ? (
           <LeftNavRail
             activeTab={activeTab}
             unreadTotal={unreadTotal}
@@ -413,12 +421,15 @@ export default function HomeScreen() {
               setActiveTab(tab);
             }}
             onNewAction={() => {
-              if (activeTab === 'groups') setNewGroupOpen(true);
+              const tab = activeTab as HomeRailTab;
+              if (tab === 'groups') setNewGroupOpen(true);
+              else if (tab === 'posts') setCreatePostOpen(true);
               else setNewChatOpen(true);
             }}
           />
         ) : null}
 
+        {/* Main content area */}
         <View style={[styles.mainPane, { backgroundColor: theme.background }]}>
           {activeTab === 'status' ? (
             <StatusPanel
@@ -426,6 +437,24 @@ export default function HomeScreen() {
               chats={chats}
               onBack={() => setActiveTab('chat')}
               onOpenChatWithUser={(userId) => void handleOpenUserChat({ id: userId })}
+            />
+          ) : activeTab === 'posts' ? (
+            <PostsPanel
+              currentUser={
+                (profile ??
+                  (session?.user
+                    ? {
+                        id: session.user.id,
+                        name: session.user.name,
+                        username: '',
+                        avatarUrl: session.user.avatarUrl ?? null,
+                        bio: '',
+                        online: false,
+                        lastSeen: null,
+                      }
+                    : null)) as PublicUser | null
+              }
+              onCreatePost={() => setCreatePostOpen(true)}
             />
           ) : activeTab === 'contacts' ? (
             <ContactsPanel onSelectUser={(u) => void handleOpenUserChat(u)} />
@@ -441,8 +470,9 @@ export default function HomeScreen() {
               {/* Conversation Header with Search */}
               <View style={[styles.convHeader, { borderBottomColor: theme.border }]}>
                 <View style={styles.convHeaderTop}>
+                  <CallinkMark size={26} />
                   <Text style={[styles.convTitle, { color: theme.text }]}>
-                    {activeTab === 'groups' ? 'Groups' : 'Messages'}
+                    {activeTab === 'groups' ? 'Groups' : 'Message'}
                   </Text>
                   <Pressable
                     accessibilityLabel="New conversation"
@@ -619,7 +649,7 @@ export default function HomeScreen() {
         </View>
       </View>
 
-      {!isStatusFullscreen ? (
+      {!isFullScreenTab ? (
         <BottomProfileBar
           name={displayName}
           username={displayUsername}
@@ -750,6 +780,14 @@ export default function HomeScreen() {
           setNewGroupOpen(false);
           setChats((prev) => [group, ...prev.filter((c) => c.id !== group.id)]);
           openChatById(group.id);
+        }}
+      />
+
+      <CreatePostModal
+        visible={createPostOpen}
+        onClose={() => setCreatePostOpen(false)}
+        onPostCreated={() => {
+          setCreatePostOpen(false);
         }}
       />
 

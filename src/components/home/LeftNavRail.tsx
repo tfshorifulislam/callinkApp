@@ -5,7 +5,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
 
-export type HomeRailTab = 'chat' | 'status' | 'contacts' | 'groups' | 'favorites';
+export type HomeRailTab = 'chat' | 'status' | 'posts' | 'contacts' | 'groups' | 'favorites';
 
 type NavItem = {
   id: HomeRailTab;
@@ -17,6 +17,7 @@ type NavItem = {
 const NAV_ITEMS: NavItem[] = [
   { id: 'chat', label: 'Chat', ios: 'bubble.left.and.bubble.right.fill', android: 'chat' },
   { id: 'status', label: 'Status', ios: 'circle.dashed', android: 'donut_large' },
+  { id: 'posts', label: 'Posts', ios: 'square.on.circle', android: 'post_add' },
   { id: 'contacts', label: 'Contacts', ios: 'person.2.fill', android: 'people' },
   { id: 'groups', label: 'Groups', ios: 'person.3.fill', android: 'groups' },
   { id: 'favorites', label: 'Favorites', ios: 'star.fill', android: 'star' },
