@@ -21,6 +21,8 @@ type FavoritesPanelProps = {
   onOpenChat: (chat: Chat) => void;
   onOpenChatById: (conversationId: string) => void;
   onOpenMenu: (chat: Chat) => void;
+  /** Hide the panel's own "Favorites" header when embedded in the Chat screen. */
+  hideHeader?: boolean;
 };
 
 export function FavoritesPanel({
@@ -28,6 +30,7 @@ export function FavoritesPanel({
   onOpenChat,
   onOpenChatById,
   onOpenMenu,
+  hideHeader = false,
 }: FavoritesPanelProps) {
   const theme = useTheme();
   const [starred, setStarred] = useState<Message[]>([]);
@@ -74,9 +77,11 @@ export function FavoritesPanel({
 
   return (
     <View style={styles.container}>
-      <View style={[styles.header, { borderBottomColor: theme.border }]}>
-        <Text style={[styles.title, { color: theme.text }]}>Favorites</Text>
-      </View>
+      {!hideHeader ? (
+        <View style={[styles.header, { borderBottomColor: theme.border }]}>
+          <Text style={[styles.title, { color: theme.text }]}>Favorites</Text>
+        </View>
+      ) : null}
 
       <FlatList
         data={starred}

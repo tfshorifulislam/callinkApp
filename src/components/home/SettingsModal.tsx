@@ -270,6 +270,18 @@ export function SettingsModal({
     }
   };
 
+  // Guard the Safety Number list against malformed API payloads: rendering
+  // must never dereference a non-array, null entries, or missing/duplicate
+  // ids (used as keys) — that throws during render at the chip Pressable.
+  const seenContactIds = new Set<string>();
+  const safetyContacts = (Array.isArray(contacts) ? contacts : []).filter(
+    (c) => {
+      if (!c?.id || seenContactIds.has(c.id)) return false;
+      seenContactIds.add(c.id);
+      return true;
+    }
+  );
+
   return (
     <Modal
       visible={visible}
@@ -562,7 +574,7 @@ export function SettingsModal({
             <Text style={[styles.sectionTitle, { color: theme.textSecondary, marginTop: 6 }]}>
               VERIFY SAFETY NUMBER
             </Text>
-            {contacts.length === 0 ? (
+            {safetyContacts.length === 0 ? (
               <Text style={{ color: theme.textSecondary, fontSize: 12 }}>
                 No contacts available to verify safety numbers.
               </Text>
@@ -571,7 +583,7 @@ export function SettingsModal({
                 horizontal
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={styles.contactChipsRow}>
-                {contacts.map((c) => {
+                {safetyContacts.map((c) => {
                   const selected = selectedContact?.id === c.id;
                   return (
                     <Pressable
@@ -594,7 +606,7 @@ export function SettingsModal({
                           fontSize: 12,
                           fontWeight: '600',
                         }}>
-                        {c.name}
+                        {c.name || c.username || "Unknown"}
                       </Text>
                     </Pressable>
                   );

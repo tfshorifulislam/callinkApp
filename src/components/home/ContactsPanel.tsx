@@ -77,7 +77,20 @@ export function ContactsPanel({ onSelectUser }: ContactsPanelProps) {
     return () => clearTimeout(timer);
   }, [query]);
 
-  const listData = query.trim() ? results : contacts;
+  const sourceList = query.trim() ? results : contacts;
+  // The contacts/search endpoints can return the same user more than once
+  // (and occasionally entries without a usable id). Deduplicate by unique
+  // id — keeping the first occurrence — so FlatList keys stay unique.
+  const seenContactIds = new Set<string>();
+  const listData = (Array.isArray(sourceList) ? sourceList : []).filter(
+    (item) => {
+      if (!item?.id || typeof item.id !== 'string' || seenContactIds.has(item.id)) {
+        return false;
+      }
+      seenContactIds.add(item.id);
+      return true;
+    }
+  );
 
   return (
     <View style={styles.container}>

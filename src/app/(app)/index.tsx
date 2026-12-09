@@ -1,6 +1,6 @@
-import { router } from 'expo-router';
-import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { router } from "expo-router";
+import { SymbolView } from "expo-symbols";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -13,23 +13,24 @@ import {
   Text,
   TextInput,
   View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 
-import { BottomProfileBar } from '@/components/home/BottomProfileBar';
-import { ContactsPanel } from '@/components/home/ContactsPanel';
-import { ConversationRow } from '@/components/home/ConversationRow';
-import { FavoritesPanel } from '@/components/home/FavoritesPanel';
-import { LeftNavRail, type HomeRailTab } from '@/components/home/LeftNavRail';
-import { NewChatModal } from '@/components/home/NewChatModal';
-import { NewGroupModal } from '@/components/home/NewGroupModal';
-import { SettingsModal } from '@/components/home/SettingsModal';
-import { StatusPanel } from '@/components/home/StatusPanel';
-import { StatusComposerModal } from '@/components/home/StatusComposerModal';
-import { CallinkMark } from '@/components/brand/callink-logo';
-import { Brand } from '@/constants/brand';
-import { useTheme } from '@/hooks/use-theme';
-import { useAuth } from '@/providers/auth-provider';
+import {
+  BottomNavBar,
+  type HomeBottomTab,
+} from "@/components/home/BottomNavBar";
+import { ContactsPanel } from "@/components/home/ContactsPanel";
+import { ConversationRow } from "@/components/home/ConversationRow";
+import { FavoritesPanel } from "@/components/home/FavoritesPanel";
+import { NewChatModal } from "@/components/home/NewChatModal";
+import { NewGroupModal } from "@/components/home/NewGroupModal";
+import { SettingsModal } from "@/components/home/SettingsModal";
+import { StatusPanel } from "@/components/home/StatusPanel";
+import { StatusComposerModal } from "@/components/home/StatusComposerModal";
+import { Brand } from "@/constants/brand";
+import { useTheme } from "@/hooks/use-theme";
+import { useAuth } from "@/providers/auth-provider";
 import {
   archiveConversation,
   createConversation,
@@ -39,31 +40,31 @@ import {
   listConversations,
   muteConversation,
   pinConversation,
-} from '@/services/api/conversations.api';
-import { markConversationRead } from '@/services/api/messages.api';
-import { getMyProfile, updateMySettings } from '@/services/api/users.api';
+} from "@/services/api/conversations.api";
+import { markConversationRead } from "@/services/api/messages.api";
+import { getMyProfile } from "@/services/api/users.api";
 import {
   isNetworkError,
   loadCachedConversations,
   saveCachedConversations,
-} from '@/services/cache/offline-cache';
+} from "@/services/cache/offline-cache";
 import {
   getActivePushConversationId,
   syncAppBadgeCount,
-} from '@/services/notifications/push-notifications';
-import { connectMobileSocket, SOCKET_EVENTS } from '@/services/socket';
-import type { Chat, Message, PublicUser, UserProfile } from '@/types/chat';
+} from "@/services/notifications/push-notifications";
+import { connectMobileSocket, SOCKET_EVENTS } from "@/services/socket";
+import type { Chat, Message, PublicUser, UserProfile } from "@/types/chat";
 
-type DmFilter = 'all' | 'unread' | 'groups';
+type DmFilter = "all" | "unread" | "groups" | "favorites";
 
 export default function HomeScreen() {
   const { session, signOut, updateSessionUser } = useAuth();
   const theme = useTheme();
-  const currentUserId = session?.user.id ?? '';
+  const currentUserId = session?.user.id ?? "";
 
-  const [activeTab, setActiveTab] = useState<HomeRailTab>('chat');
-  const [dmFilter, setDmFilter] = useState<DmFilter>('all');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [activeTab, setActiveTab] = useState<HomeBottomTab>("status");
+  const [dmFilter, setDmFilter] = useState<DmFilter>("all");
+  const [searchQuery, setSearchQuery] = useState("");
 
   const [chats, setChats] = useState<Chat[]>([]);
   const [loadingChats, setLoadingChats] = useState(true);
@@ -82,42 +83,47 @@ export default function HomeScreen() {
 
   const seenMessageIdsRef = useRef<Set<string>>(new Set());
 
-  const loadHomeData = useCallback(async (isRefresh = false) => {
-    if (isRefresh) setRefreshingChats(true);
-    else setLoadingChats(true);
-    setChatsError(null);
+  const loadHomeData = useCallback(
+    async (isRefresh = false) => {
+      if (isRefresh) setRefreshingChats(true);
+      else setLoadingChats(true);
+      setChatsError(null);
 
-    try {
-      const [convRes, myProf] = await Promise.all([
-        listConversations({ page: 1, limit: 50 }),
-        getMyProfile().catch(() => null),
-      ]);
-      setChats(convRes.items);
-      setIsOffline(false);
-      void saveCachedConversations(currentUserId, convRes.items);
-      if (myProf) setProfile(myProf);
-    } catch (err) {
-      const cached = await loadCachedConversations(currentUserId);
-      if (cached.length > 0 || isNetworkError(err)) {
-        setIsOffline(true);
-        if (cached.length > 0) {
-          setChats(cached);
-          setChatsError(null);
+      try {
+        const [convRes, myProf] = await Promise.all([
+          listConversations({ page: 1, limit: 50 }),
+          getMyProfile().catch(() => null),
+        ]);
+        setChats(convRes.items);
+        setIsOffline(false);
+        void saveCachedConversations(currentUserId, convRes.items);
+        if (myProf) setProfile(myProf);
+      } catch (err) {
+        const cached = await loadCachedConversations(currentUserId);
+        if (cached.length > 0 || isNetworkError(err)) {
+          setIsOffline(true);
+          if (cached.length > 0) {
+            setChats(cached);
+            setChatsError(null);
+          } else {
+            setChatsError(
+              err instanceof Error
+                ? err.message
+                : "Failed to load conversations",
+            );
+          }
         } else {
           setChatsError(
-            err instanceof Error ? err.message : 'Failed to load conversations'
+            err instanceof Error ? err.message : "Failed to load conversations",
           );
         }
-      } else {
-        setChatsError(
-          err instanceof Error ? err.message : 'Failed to load conversations'
-        );
+      } finally {
+        setLoadingChats(false);
+        setRefreshingChats(false);
       }
-    } finally {
-      setLoadingChats(false);
-      setRefreshingChats(false);
-    }
-  }, [currentUserId]);
+    },
+    [currentUserId],
+  );
 
   useEffect(() => {
     let active = true;
@@ -154,7 +160,7 @@ export default function HomeScreen() {
           }
         }
         setChatsError(
-          err instanceof Error ? err.message : 'Failed to load conversations'
+          err instanceof Error ? err.message : "Failed to load conversations",
         );
       })
       .finally(() => {
@@ -206,7 +212,8 @@ export default function HomeScreen() {
               lastMessage: msg.content || `[${msg.messageType}]`,
               lastMessageAt: msg.createdAt,
               // Same rule as the website: no badge for the open chat or own messages.
-              unreadCount: isCurrentChat || !isFromOther ? 0 : c.unreadCount + 1,
+              unreadCount:
+                isCurrentChat || !isFromOther ? 0 : c.unreadCount + 1,
             };
           })
           .sort((a, b) => {
@@ -218,12 +225,15 @@ export default function HomeScreen() {
       });
     };
 
-    const handleConvRead = (payload: { conversationId: string; userId: string }) => {
+    const handleConvRead = (payload: {
+      conversationId: string;
+      userId: string;
+    }) => {
       if (payload.userId !== currentUserId) return;
       setChats((prev) =>
         prev.map((c) =>
-          c.id === payload.conversationId ? { ...c, unreadCount: 0 } : c
-        )
+          c.id === payload.conversationId ? { ...c, unreadCount: 0 } : c,
+        ),
       );
     };
 
@@ -231,11 +241,14 @@ export default function HomeScreen() {
       setChats((prev) => prev.filter((c) => c.id !== payload.conversationId));
     };
 
-    const handleMuteUpdated = (payload: { conversationId: string; muted: boolean }) => {
+    const handleMuteUpdated = (payload: {
+      conversationId: string;
+      muted: boolean;
+    }) => {
       setChats((prev) =>
         prev.map((c) =>
-          c.id === payload.conversationId ? { ...c, muted: payload.muted } : c
-        )
+          c.id === payload.conversationId ? { ...c, muted: payload.muted } : c,
+        ),
       );
     };
 
@@ -245,8 +258,10 @@ export default function HomeScreen() {
     }) => {
       setChats((prev) =>
         prev.map((c) =>
-          c.id === payload.conversationId ? { ...c, archived: payload.archived } : c
-        )
+          c.id === payload.conversationId
+            ? { ...c, archived: payload.archived }
+            : c,
+        ),
       );
     };
 
@@ -254,23 +269,34 @@ export default function HomeScreen() {
       setChats((prev) =>
         prev.map((c) =>
           c.participant?.id === payload.userId
-            ? { ...c, online: true, participant: { ...c.participant, online: true } }
-            : c
-        )
+            ? {
+                ...c,
+                online: true,
+                participant: { ...c.participant, online: true },
+              }
+            : c,
+        ),
       );
     };
 
-    const handleUserOffline = (payload: { userId: string; lastSeen: string }) => {
+    const handleUserOffline = (payload: {
+      userId: string;
+      lastSeen: string;
+    }) => {
       setChats((prev) =>
         prev.map((c) =>
           c.participant?.id === payload.userId
             ? {
                 ...c,
                 online: false,
-                participant: { ...c.participant, online: false, lastSeen: payload.lastSeen },
+                participant: {
+                  ...c.participant,
+                  online: false,
+                  lastSeen: payload.lastSeen,
+                },
               }
-            : c
-        )
+            : c,
+        ),
       );
     };
 
@@ -278,8 +304,8 @@ export default function HomeScreen() {
       if (!sock || !mounted) return;
       activeSocket = sock;
       setSocketOnline(sock.connected);
-      sock.on('connect', handleConnect);
-      sock.on('disconnect', handleDisconnect);
+      sock.on("connect", handleConnect);
+      sock.on("disconnect", handleDisconnect);
       sock.on(SOCKET_EVENTS.MESSAGE_NEW, handleMessageNew);
       sock.on(SOCKET_EVENTS.CONVERSATION_READ, handleConvRead);
       sock.on(SOCKET_EVENTS.CONVERSATION_DELETED, handleConvDeleted);
@@ -291,8 +317,8 @@ export default function HomeScreen() {
 
     // Foreground: re-kick the socket (token may have expired) and resync
     // conversations/unread counts missed while backgrounded.
-    const appStateSub = AppState.addEventListener('change', (nextState) => {
-      if (nextState !== 'active' || !mounted) return;
+    const appStateSub = AppState.addEventListener("change", (nextState) => {
+      if (nextState !== "active" || !mounted) return;
       void connectMobileSocket().then((sock) => {
         if (sock && mounted) setSocketOnline(sock.connected);
       });
@@ -303,27 +329,30 @@ export default function HomeScreen() {
       mounted = false;
       appStateSub.remove();
       if (activeSocket) {
-        activeSocket.off('connect', handleConnect);
-        activeSocket.off('disconnect', handleDisconnect);
+        activeSocket.off("connect", handleConnect);
+        activeSocket.off("disconnect", handleDisconnect);
         activeSocket.off(SOCKET_EVENTS.MESSAGE_NEW, handleMessageNew);
         activeSocket.off(SOCKET_EVENTS.CONVERSATION_READ, handleConvRead);
         activeSocket.off(SOCKET_EVENTS.CONVERSATION_DELETED, handleConvDeleted);
-        activeSocket.off(SOCKET_EVENTS.CONVERSATION_MUTE_UPDATED, handleMuteUpdated);
-        activeSocket.off(SOCKET_EVENTS.CONVERSATION_ARCHIVE_UPDATED, handleArchiveUpdated);
+        activeSocket.off(
+          SOCKET_EVENTS.CONVERSATION_MUTE_UPDATED,
+          handleMuteUpdated,
+        );
+        activeSocket.off(
+          SOCKET_EVENTS.CONVERSATION_ARCHIVE_UPDATED,
+          handleArchiveUpdated,
+        );
         activeSocket.off(SOCKET_EVENTS.USER_ONLINE, handleUserOnline);
         activeSocket.off(SOCKET_EVENTS.USER_OFFLINE, handleUserOffline);
       }
     };
   }, [currentUserId, loadHomeData]);
 
-  const activeChats = useMemo(
-    () => chats.filter((c) => !c.archived),
-    [chats]
-  );
+  const activeChats = useMemo(() => chats.filter((c) => !c.archived), [chats]);
 
   const unreadTotal = useMemo(
     () => activeChats.reduce((sum, c) => sum + (c.unreadCount || 0), 0),
-    [activeChats]
+    [activeChats],
   );
 
   // Keep the OS app-icon badge in sync with the in-app unread total.
@@ -333,28 +362,28 @@ export default function HomeScreen() {
 
   const pinnedChats = useMemo(
     () => activeChats.filter((c) => c.pinned),
-    [activeChats]
+    [activeChats],
   );
 
-  const effectiveFilter: DmFilter = activeTab === 'groups' ? 'groups' : dmFilter;
+  const effectiveFilter: DmFilter = dmFilter;
 
   const filteredChats = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return activeChats.filter((c) => {
-      if (effectiveFilter === 'unread' && c.unreadCount <= 0) return false;
-      if (effectiveFilter === 'groups' && c.type !== 'group') return false;
+      if (effectiveFilter === "unread" && c.unreadCount <= 0) return false;
+      if (effectiveFilter === "groups" && c.type !== "group") return false;
       if (!q) return true;
       return (
         c.name.toLowerCase().includes(q) ||
         c.username.toLowerCase().includes(q) ||
-        (c.lastMessage || '').toLowerCase().includes(q)
+        (c.lastMessage || "").toLowerCase().includes(q)
       );
     });
   }, [activeChats, effectiveFilter, searchQuery]);
 
   const openChatById = useCallback((conversationId: string) => {
     setChats((prev) =>
-      prev.map((c) => (c.id === conversationId ? { ...c, unreadCount: 0 } : c))
+      prev.map((c) => (c.id === conversationId ? { ...c, unreadCount: 0 } : c)),
     );
     router.push(`/(app)/chat/${conversationId}` as never);
   }, []);
@@ -362,7 +391,9 @@ export default function HomeScreen() {
   const handleOpenUserChat = useCallback(
     async (user: PublicUser | { id: string }) => {
       try {
-        const { conversation } = await createConversation({ participantId: user.id });
+        const { conversation } = await createConversation({
+          participantId: user.id,
+        });
         setNewChatOpen(false);
         setChats((prev) => [
           conversation,
@@ -371,115 +402,83 @@ export default function HomeScreen() {
         openChatById(conversation.id);
       } catch (err) {
         Alert.alert(
-          'Could not open chat',
-          err instanceof Error ? err.message : 'Please try again.'
+          "Could not open chat",
+          err instanceof Error ? err.message : "Please try again.",
         );
       }
     },
-    [openChatById]
+    [openChatById],
   );
 
-  const handleToggleNotifications = async () => {
-    const current = profile?.settings?.soundsEnabled ?? true;
-    const next = !current;
-    if (profile?.settings) {
-      setProfile({ ...profile, settings: { ...profile.settings, soundsEnabled: next } });
-    }
-    try {
-      const saved = await updateMySettings({ soundsEnabled: next });
-      setProfile((prev) => (prev ? { ...prev, settings: saved } : prev));
-    } catch {
-      // Revert if failed
-      if (profile?.settings) {
-        setProfile({ ...profile, settings: { ...profile.settings, soundsEnabled: current } });
-      }
-    }
-  };
-
-  const displayName = profile?.name || session?.user.name || 'Callink User';
-  const displayUsername = profile?.username;
+  const displayName = profile?.name || session?.user.name || "Callink User";
   const displayAvatar = profile?.avatarUrl ?? session?.user.avatarUrl ?? null;
-  const notificationsEnabled = profile?.settings?.soundsEnabled ?? true;
-
-  // Status is a dedicated full-screen section: it hides the
-  // left sidebar and bottom profile bar to occupy the whole screen.
-  const isFullScreenTab = activeTab === 'status';
 
   return (
     <SafeAreaView
       style={[styles.screen, { backgroundColor: theme.background }]}
-      edges={['top', 'bottom']}>
-      {/* Discord-like workspace: left sidebar + main content area */}
-      <View style={styles.workspace}>
-        {/* Left navigation sidebar — hidden on full-screen sections (Status, Posts) */}
-        {!isFullScreenTab ? (
-          <LeftNavRail
-            activeTab={activeTab}
-            unreadTotal={unreadTotal}
-            onSelectTab={(tab) => {
-              setActiveTab(tab);
-            }}
-            onNewAction={() => {
-              const tab = activeTab as HomeRailTab;
-              if (tab === 'groups') setNewGroupOpen(true);
-              else setNewChatOpen(true);
-            }}
-            onWritePost={() => setWritePostOpen(true)}
-          />
-        ) : null}
-
+      edges={["top", "bottom"]}
+    >
         {/* Main content area */}
         <View style={[styles.mainPane, { backgroundColor: theme.background }]}>
-          {activeTab === 'status' ? (
+          {activeTab === "status" ? (
             <StatusPanel
               currentUserId={currentUserId}
               chats={chats}
-              onBack={() => setActiveTab('chat')}
-              onOpenChatWithUser={(userId) => void handleOpenUserChat({ id: userId })}
+              onBack={() => setActiveTab("chat")}
+              onOpenChatWithUser={(userId) =>
+                void handleOpenUserChat({ id: userId })
+              }
             />
-          ) : activeTab === 'contacts' ? (
+          ) : activeTab === "contacts" ? (
             <ContactsPanel onSelectUser={(u) => void handleOpenUserChat(u)} />
-          ) : activeTab === 'favorites' ? (
-            <FavoritesPanel
-              pinnedChats={pinnedChats}
-              onOpenChat={(c) => openChatById(c.id)}
-              onOpenChatById={openChatById}
-              onOpenMenu={(c) => setMenuChat(c)}
-            />
           ) : (
             <View style={styles.flex}>
               {/* Conversation Header with Search */}
-              <View style={[styles.convHeader, { borderBottomColor: theme.border }]}>
+              <View
+                style={[styles.convHeader, { borderBottomColor: theme.border }]}
+              >
                 <View style={styles.convHeaderTop}>
-                  {/* <CallinkMark size={26} /> */}
                   <Text style={[styles.convTitle, { color: theme.text }]}>
-                    {activeTab === 'groups' ? 'Groups' : 'Message'}
+                    Message
                   </Text>
                   <Pressable
                     accessibilityLabel="New conversation"
                     onPress={() =>
-                      activeTab === 'groups' ? setNewGroupOpen(true) : setNewChatOpen(true)
+                      dmFilter === "groups"
+                        ? setNewGroupOpen(true)
+                        : setNewChatOpen(true)
                     }
                     style={({ pressed }) => [
                       styles.headerPlusBtn,
                       { backgroundColor: Brand.colors.primary },
                       pressed && { opacity: 0.85 },
-                    ]}>
+                    ]}
+                  >
                     <SymbolView
-                      name={{ ios: 'square.and.pencil', android: 'edit', web: 'edit' }}
+                      name={{
+                        ios: "square.and.pencil",
+                        android: "edit",
+                        web: "edit",
+                      }}
                       size={16}
                       tintColor={Brand.colors.primaryForeground}
                     />
                   </Pressable>
                 </View>
 
+                {dmFilter !== "favorites" ? (
                 <View
                   style={[
                     styles.searchBox,
                     { backgroundColor: theme.card, borderColor: theme.border },
-                  ]}>
+                  ]}
+                >
                   <SymbolView
-                    name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
+                    name={{
+                      ios: "magnifyingglass",
+                      android: "search",
+                      web: "search",
+                    }}
                     size={16}
                     tintColor={theme.textSecondary}
                   />
@@ -491,20 +490,34 @@ export default function HomeScreen() {
                     style={[styles.searchInput, { color: theme.text }]}
                   />
                   {searchQuery ? (
-                    <Pressable onPress={() => setSearchQuery('')} hitSlop={8}>
+                    <Pressable onPress={() => setSearchQuery("")} hitSlop={8}>
                       <SymbolView
-                        name={{ ios: 'xmark.circle.fill', android: 'close', web: 'close' }}
+                        name={{
+                          ios: "xmark.circle.fill",
+                          android: "close",
+                          web: "close",
+                        }}
                         size={16}
                         tintColor={theme.textSecondary}
                       />
                     </Pressable>
                   ) : null}
                 </View>
+                ) : null}
 
                 {/* Direct Messages Section & Filter Pills */}
                 <View style={styles.sectionHeader}>
-                  <Text style={[styles.sectionLabel, { color: theme.textSecondary }]}>
-                    {activeTab === 'groups' ? 'GROUP CHANNELS' : 'DIRECT MESSAGES'}
+                  <Text
+                    style={[
+                      styles.sectionLabel,
+                      { color: theme.textSecondary },
+                    ]}
+                  >
+                    {dmFilter === "favorites"
+                      ? "FAVORITES"
+                      : dmFilter === "groups"
+                        ? "GROUP CHANNELS"
+                        : "DIRECT MESSAGES"}
                   </Text>
                 </View>
 
@@ -512,10 +525,18 @@ export default function HomeScreen() {
                   <View
                     style={[
                       styles.offlineBanner,
-                      { backgroundColor: theme.brandSoft, borderColor: theme.border },
-                    ]}>
+                      {
+                        backgroundColor: theme.brandSoft,
+                        borderColor: theme.border,
+                      },
+                    ]}
+                  >
                     <SymbolView
-                      name={{ ios: 'wifi.slash', android: 'cloud_off', web: 'cloud_off' }}
+                      name={{
+                        ios: "wifi.slash",
+                        android: "cloud_off",
+                        web: "cloud_off",
+                      }}
                       size={14}
                       tintColor={Brand.colors.primaryForeground}
                     />
@@ -523,19 +544,26 @@ export default function HomeScreen() {
                       style={[
                         styles.offlineText,
                         { color: Brand.colors.primaryForeground },
-                      ]}>
+                      ]}
+                    >
                       Offline — showing cached conversations
                     </Text>
                   </View>
                 ) : null}
 
-                {activeTab === 'chat' ? (
-                  <View style={styles.filterRow}>
+                <View style={styles.filterRow}>
                     {(
                       [
-                        { id: 'all', label: 'All' },
-                        { id: 'unread', label: unreadTotal > 0 ? `Unread (${unreadTotal})` : 'Unread' },
-                        { id: 'groups', label: 'Groups' },
+                        { id: "all", label: "All" },
+                        {
+                          id: "unread",
+                          label:
+                            unreadTotal > 0
+                              ? `Unread (${unreadTotal})`
+                              : "Unread",
+                        },
+                        { id: "groups", label: "Groups" },
+                        { id: "favorites", label: "Favorites" },
                       ] as const
                     ).map((f) => {
                       const active = dmFilter === f.id;
@@ -553,7 +581,8 @@ export default function HomeScreen() {
                                 ? Brand.colors.primaryRing
                                 : theme.border,
                             },
-                          ]}>
+                          ]}
+                        >
                           <Text
                             style={[
                               styles.filterText,
@@ -562,18 +591,26 @@ export default function HomeScreen() {
                                   ? Brand.colors.primaryForeground
                                   : theme.textSecondary,
                               },
-                            ]}>
+                            ]}
+                          >
                             {f.label}
                           </Text>
                         </Pressable>
                       );
                     })}
-                  </View>
-                ) : null}
+                </View>
               </View>
 
-              {/* Conversation List */}
-              {loadingChats && chats.length === 0 ? (
+              {/* Conversation List / Favorites */}
+              {dmFilter === "favorites" ? (
+                <FavoritesPanel
+                  hideHeader
+                  pinnedChats={pinnedChats}
+                  onOpenChat={(c) => openChatById(c.id)}
+                  onOpenChatById={openChatById}
+                  onOpenMenu={(c) => setMenuChat(c)}
+                />
+              ) : loadingChats && chats.length === 0 ? (
                 <View style={styles.centered}>
                   <ActivityIndicator color={Brand.colors.primary} />
                 </View>
@@ -584,8 +621,11 @@ export default function HomeScreen() {
                   </Text>
                   <Pressable
                     onPress={() => void loadHomeData()}
-                    style={[styles.retryBtn, { borderColor: theme.border }]}>
-                    <Text style={{ color: theme.text, fontWeight: '600' }}>Retry</Text>
+                    style={[styles.retryBtn, { borderColor: theme.border }]}
+                  >
+                    <Text style={{ color: theme.text, fontWeight: "600" }}>
+                      Retry
+                    </Text>
                   </Pressable>
                 </View>
               ) : (
@@ -604,14 +644,19 @@ export default function HomeScreen() {
                     <View style={styles.centered}>
                       <Text style={[styles.emptyTitle, { color: theme.text }]}>
                         {searchQuery.trim()
-                          ? 'No matching conversations'
-                          : effectiveFilter === 'unread'
-                            ? 'All caught up!'
-                            : effectiveFilter === 'groups'
-                              ? 'No groups yet'
-                              : 'No conversations yet'}
+                          ? "No matching conversations"
+                          : effectiveFilter === "unread"
+                            ? "All caught up!"
+                            : effectiveFilter === "groups"
+                              ? "No groups yet"
+                              : "No conversations yet"}
                       </Text>
-                      <Text style={[styles.emptySub, { color: theme.textSecondary }]}>
+                      <Text
+                        style={[
+                          styles.emptySub,
+                          { color: theme.textSecondary },
+                        ]}
+                      >
                         Tap the compose icon to start messaging on Callink.
                       </Text>
                     </View>
@@ -628,34 +673,40 @@ export default function HomeScreen() {
             </View>
           )}
         </View>
-      </View>
 
-      {!isFullScreenTab ? (
-        <BottomProfileBar
-          name={displayName}
-          username={displayUsername}
-          avatarUrl={displayAvatar}
-          online={socketOnline}
-          notificationsEnabled={notificationsEnabled}
-          onToggleNotifications={() => void handleToggleNotifications()}
-          onOpenSettings={() => setSettingsOpen(true)}
-        />
-      ) : null}
+      <BottomNavBar
+        activeTab={activeTab}
+        unreadTotal={unreadTotal}
+        avatarUrl={displayAvatar}
+        name={displayName}
+        online={socketOnline}
+        onSelectTab={setActiveTab}
+        onPost={() => setWritePostOpen(true)}
+        onProfile={() => setSettingsOpen(true)}
+      />
 
       {/* Conversation Menu Modal */}
       <Modal
         visible={Boolean(menuChat)}
         animationType="fade"
         transparent
-        onRequestClose={() => setMenuChat(null)}>
-        <Pressable style={styles.menuBackdrop} onPress={() => setMenuChat(null)}>
+        onRequestClose={() => setMenuChat(null)}
+      >
+        <Pressable
+          style={styles.menuBackdrop}
+          onPress={() => setMenuChat(null)}
+        >
           {menuChat ? (
             <View
               style={[
                 styles.menuCard,
                 { backgroundColor: theme.card, borderColor: theme.border },
-              ]}>
-              <Text numberOfLines={1} style={[styles.menuTitle, { color: theme.text }]}>
+              ]}
+            >
+              <Text
+                numberOfLines={1}
+                style={[styles.menuTitle, { color: theme.text }]}
+              >
                 {menuChat.name}
               </Text>
 
@@ -664,12 +715,13 @@ export default function HomeScreen() {
                   const target = menuChat;
                   setMenuChat(null);
                   void pinConversation(target.id, !target.pinned).then(() =>
-                    loadHomeData(true)
+                    loadHomeData(true),
                   );
                 }}
-                style={styles.menuAction}>
+                style={styles.menuAction}
+              >
                 <Text style={[styles.menuActionText, { color: theme.text }]}>
-                  {menuChat.pinned ? 'Unpin conversation' : 'Pin conversation'}
+                  {menuChat.pinned ? "Unpin conversation" : "Pin conversation"}
                 </Text>
               </Pressable>
 
@@ -678,12 +730,15 @@ export default function HomeScreen() {
                   const target = menuChat;
                   setMenuChat(null);
                   void muteConversation(target.id, !target.muted).then(() =>
-                    loadHomeData(true)
+                    loadHomeData(true),
                   );
                 }}
-                style={styles.menuAction}>
+                style={styles.menuAction}
+              >
                 <Text style={[styles.menuActionText, { color: theme.text }]}>
-                  {menuChat.muted ? 'Unmute notifications' : 'Mute notifications'}
+                  {menuChat.muted
+                    ? "Unmute notifications"
+                    : "Mute notifications"}
                 </Text>
               </Pressable>
 
@@ -695,12 +750,13 @@ export default function HomeScreen() {
                     void markConversationRead(target.id).then(() =>
                       setChats((prev) =>
                         prev.map((c) =>
-                          c.id === target.id ? { ...c, unreadCount: 0 } : c
-                        )
-                      )
+                          c.id === target.id ? { ...c, unreadCount: 0 } : c,
+                        ),
+                      ),
                     );
                   }}
-                  style={styles.menuAction}>
+                  style={styles.menuAction}
+                >
                   <Text style={[styles.menuActionText, { color: theme.text }]}>
                     Mark as read
                   </Text>
@@ -711,13 +767,14 @@ export default function HomeScreen() {
                 onPress={() => {
                   const target = menuChat;
                   setMenuChat(null);
-                  void archiveConversation(target.id, !target.archived).then(() =>
-                    loadHomeData(true)
+                  void archiveConversation(target.id, !target.archived).then(
+                    () => loadHomeData(true),
                   );
                 }}
-                style={styles.menuAction}>
+                style={styles.menuAction}
+              >
                 <Text style={[styles.menuActionText, { color: theme.text }]}>
-                  {menuChat.archived ? 'Unarchive' : 'Archive conversation'}
+                  {menuChat.archived ? "Unarchive" : "Archive conversation"}
                 </Text>
               </Pressable>
 
@@ -725,21 +782,27 @@ export default function HomeScreen() {
                 onPress={() => {
                   const target = menuChat;
                   setMenuChat(null);
-                  if (target.type === 'group' && target.currentUserRole === 'admin') {
+                  if (
+                    target.type === "group" &&
+                    target.currentUserRole === "admin"
+                  ) {
                     void deleteGroup(target.id).then(() => loadHomeData(true));
-                  } else if (target.type === 'group') {
+                  } else if (target.type === "group") {
                     void leaveGroup(target.id).then(() => loadHomeData(true));
                   } else {
-                    void deleteConversation(target.id).then(() => loadHomeData(true));
+                    void deleteConversation(target.id).then(() =>
+                      loadHomeData(true),
+                    );
                   }
                 }}
-                style={styles.menuAction}>
+                style={styles.menuAction}
+              >
                 <Text style={[styles.menuActionText, { color: theme.error }]}>
-                  {menuChat.type === 'group'
-                    ? menuChat.currentUserRole === 'admin'
-                      ? 'Delete group'
-                      : 'Leave group'
-                    : 'Delete conversation'}
+                  {menuChat.type === "group"
+                    ? menuChat.currentUserRole === "admin"
+                      ? "Delete group"
+                      : "Leave group"
+                    : "Delete conversation"}
                 </Text>
               </Pressable>
             </View>
@@ -791,7 +854,6 @@ export default function HomeScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  workspace: { flex: 1, flexDirection: 'row' },
   mainPane: { flex: 1, minWidth: 0 },
   flex: { flex: 1 },
   convHeader: {
@@ -802,23 +864,23 @@ const styles = StyleSheet.create({
     paddingTop: 12,
   },
   convHeaderTop: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+    alignItems: "center",
+    flexDirection: "row",
+    justifyContent: "space-between",
   },
-  convTitle: { fontSize: 20, fontWeight: '700', letterSpacing: -0.3 },
+  convTitle: { fontSize: 20, fontWeight: "700", letterSpacing: -0.3 },
   headerPlusBtn: {
-    alignItems: 'center',
+    alignItems: "center",
     borderRadius: 12,
     height: 34,
-    justifyContent: 'center',
+    justifyContent: "center",
     width: 34,
   },
   searchBox: {
-    alignItems: 'center',
+    alignItems: "center",
     borderRadius: 12,
     borderWidth: 1,
-    flexDirection: 'row',
+    flexDirection: "row",
     gap: 8,
     height: 40,
     paddingHorizontal: 12,
@@ -827,28 +889,28 @@ const styles = StyleSheet.create({
   sectionHeader: { paddingTop: 2 },
   sectionLabel: {
     fontSize: 11,
-    fontWeight: '700',
+    fontWeight: "700",
     letterSpacing: 0.6,
   },
-  filterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  filterRow: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   filterPill: {
     borderRadius: 999,
     borderWidth: 1,
     paddingHorizontal: 12,
     paddingVertical: 5,
   },
-  filterText: { fontSize: 12, fontWeight: '700' },
+  filterText: { fontSize: 12, fontWeight: "700" },
   listContent: { gap: 4, padding: 10 },
   centered: {
-    alignItems: 'center',
+    alignItems: "center",
     flex: 1,
     gap: 8,
-    justifyContent: 'center',
+    justifyContent: "center",
     padding: 24,
   },
-  emptyTitle: { fontSize: 16, fontWeight: '700', textAlign: 'center' },
-  emptySub: { fontSize: 13, textAlign: 'center' },
-  errorText: { fontSize: 13, textAlign: 'center' },
+  emptyTitle: { fontSize: 16, fontWeight: "700", textAlign: "center" },
+  emptySub: { fontSize: 13, textAlign: "center" },
+  errorText: { fontSize: 13, textAlign: "center" },
   retryBtn: {
     borderRadius: 999,
     borderWidth: 1,
@@ -856,9 +918,9 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   menuBackdrop: {
-    backgroundColor: 'rgba(0,0,0,0.45)',
+    backgroundColor: "rgba(0,0,0,0.45)",
     flex: 1,
-    justifyContent: 'center',
+    justifyContent: "center",
     padding: 24,
   },
   menuCard: {
@@ -869,7 +931,7 @@ const styles = StyleSheet.create({
   },
   menuTitle: {
     fontSize: 15,
-    fontWeight: '700',
+    fontWeight: "700",
     marginBottom: 6,
     paddingHorizontal: 6,
   },
@@ -878,15 +940,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 11,
   },
-  menuActionText: { fontSize: 14, fontWeight: '600' },
+  menuActionText: { fontSize: 14, fontWeight: "600" },
   offlineBanner: {
-    alignItems: 'center',
+    alignItems: "center",
     borderRadius: 10,
     borderWidth: 1,
-    flexDirection: 'row',
+    flexDirection: "row",
     gap: 8,
     paddingHorizontal: 10,
     paddingVertical: 7,
   },
-  offlineText: { fontSize: 12, fontWeight: '600' },
+  offlineText: { fontSize: 12, fontWeight: "600" },
 });
