@@ -49,6 +49,18 @@ export function NewChatModal({
     return () => clearTimeout(timer);
   }, [query, visible]);
 
+  // The contacts/search endpoints can return the same user more than once
+  // (and occasionally entries without a usable id). Deduplicate by unique
+  // id — keeping the first occurrence — so FlatList keys stay unique.
+  const seenUserIds = new Set<string>();
+  const dedupedUsers = (Array.isArray(users) ? users : []).filter((u) => {
+    if (!u?.id || typeof u.id !== 'string' || seenUserIds.has(u.id)) {
+      return false;
+    }
+    seenUserIds.add(u.id);
+    return true;
+  });
+
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <View style={styles.backdrop}>
@@ -108,7 +120,7 @@ export function NewChatModal({
             <ActivityIndicator color={Brand.colors.primary} style={{ marginVertical: 20 }} />
           ) : (
             <FlatList
-              data={users}
+              data={dedupedUsers}
               keyExtractor={(u) => u.id}
               style={styles.list}
               ListEmptyComponent={
