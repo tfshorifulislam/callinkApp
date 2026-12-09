@@ -5,7 +5,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
 
-export type HomeRailTab = 'chat' | 'status' | 'posts' | 'contacts' | 'groups' | 'favorites';
+export type HomeRailTab = 'chat' | 'status' | 'contacts' | 'groups' | 'favorites';
 
 type NavItem = {
   id: HomeRailTab;
@@ -17,7 +17,6 @@ type NavItem = {
 const NAV_ITEMS: NavItem[] = [
   { id: 'chat', label: 'Chat', ios: 'bubble.left.and.bubble.right.fill', android: 'chat' },
   { id: 'status', label: 'Status', ios: 'circle.dashed', android: 'donut_large' },
-  { id: 'posts', label: 'Posts', ios: 'square.on.circle', android: 'post_add' },
   { id: 'contacts', label: 'Contacts', ios: 'person.2.fill', android: 'people' },
   { id: 'groups', label: 'Groups', ios: 'person.3.fill', android: 'groups' },
   { id: 'favorites', label: 'Favorites', ios: 'star.fill', android: 'star' },
@@ -28,6 +27,7 @@ type LeftNavRailProps = {
   unreadTotal: number;
   onSelectTab: (tab: HomeRailTab) => void;
   onNewAction: () => void;
+  onWritePost: () => void;
 };
 
 export function LeftNavRail({
@@ -35,6 +35,7 @@ export function LeftNavRail({
   unreadTotal,
   onSelectTab,
   onNewAction,
+  onWritePost,
 }: LeftNavRailProps) {
   const theme = useTheme();
 
@@ -114,6 +115,25 @@ export function LeftNavRail({
             name={{ ios: 'plus', android: 'add', web: 'add' }}
             size={22}
             tintColor={theme.text}
+          />
+        </Pressable>
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Write post"
+          onPress={onWritePost}
+          style={({ pressed }) => [
+            styles.navButton,
+            {
+              backgroundColor: Brand.colors.primary,
+              borderColor: Brand.colors.primary,
+            },
+            pressed && { opacity: 0.85 },
+          ]}>
+          <SymbolView
+            name={{ ios: 'square.and.pencil', android: 'edit', web: 'edit' }}
+            size={20}
+            tintColor={Brand.colors.primaryForeground}
           />
         </Pressable>
       </View>

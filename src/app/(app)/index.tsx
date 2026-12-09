@@ -19,14 +19,13 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { BottomProfileBar } from '@/components/home/BottomProfileBar';
 import { ContactsPanel } from '@/components/home/ContactsPanel';
 import { ConversationRow } from '@/components/home/ConversationRow';
-import { CreatePostModal } from '@/components/home/CreatePostModal';
 import { FavoritesPanel } from '@/components/home/FavoritesPanel';
 import { LeftNavRail, type HomeRailTab } from '@/components/home/LeftNavRail';
 import { NewChatModal } from '@/components/home/NewChatModal';
 import { NewGroupModal } from '@/components/home/NewGroupModal';
 import { SettingsModal } from '@/components/home/SettingsModal';
 import { StatusPanel } from '@/components/home/StatusPanel';
-import { PostsPanel } from '@/components/home/PostsPanel';
+import { StatusComposerModal } from '@/components/home/StatusComposerModal';
 import { CallinkMark } from '@/components/brand/callink-logo';
 import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
@@ -79,7 +78,7 @@ export default function HomeScreen() {
   const [newGroupOpen, setNewGroupOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [menuChat, setMenuChat] = useState<Chat | null>(null);
-  const [createPostOpen, setCreatePostOpen] = useState(false);
+  const [writePostOpen, setWritePostOpen] = useState(false);
 
   const seenMessageIdsRef = useRef<Set<string>>(new Set());
 
@@ -402,9 +401,9 @@ export default function HomeScreen() {
   const displayAvatar = profile?.avatarUrl ?? session?.user.avatarUrl ?? null;
   const notificationsEnabled = profile?.settings?.soundsEnabled ?? true;
 
-  // Status and Posts are dedicated full-screen sections: they hide the
+  // Status is a dedicated full-screen section: it hides the
   // left sidebar and bottom profile bar to occupy the whole screen.
-  const isFullScreenTab = activeTab === 'status' || activeTab === 'posts';
+  const isFullScreenTab = activeTab === 'status';
 
   return (
     <SafeAreaView
@@ -423,9 +422,9 @@ export default function HomeScreen() {
             onNewAction={() => {
               const tab = activeTab as HomeRailTab;
               if (tab === 'groups') setNewGroupOpen(true);
-              else if (tab === 'posts') setCreatePostOpen(true);
               else setNewChatOpen(true);
             }}
+            onWritePost={() => setWritePostOpen(true)}
           />
         ) : null}
 
@@ -437,24 +436,6 @@ export default function HomeScreen() {
               chats={chats}
               onBack={() => setActiveTab('chat')}
               onOpenChatWithUser={(userId) => void handleOpenUserChat({ id: userId })}
-            />
-          ) : activeTab === 'posts' ? (
-            <PostsPanel
-              currentUser={
-                (profile ??
-                  (session?.user
-                    ? {
-                        id: session.user.id,
-                        name: session.user.name,
-                        username: '',
-                        avatarUrl: session.user.avatarUrl ?? null,
-                        bio: '',
-                        online: false,
-                        lastSeen: null,
-                      }
-                    : null)) as PublicUser | null
-              }
-              onCreatePost={() => setCreatePostOpen(true)}
             />
           ) : activeTab === 'contacts' ? (
             <ContactsPanel onSelectUser={(u) => void handleOpenUserChat(u)} />
@@ -783,11 +764,11 @@ export default function HomeScreen() {
         }}
       />
 
-      <CreatePostModal
-        visible={createPostOpen}
-        onClose={() => setCreatePostOpen(false)}
-        onPostCreated={() => {
-          setCreatePostOpen(false);
+      <StatusComposerModal
+        visible={writePostOpen}
+        onClose={() => setWritePostOpen(false)}
+        onStatusPosted={() => {
+          setWritePostOpen(false);
         }}
       />
 
