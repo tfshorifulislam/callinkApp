@@ -80,6 +80,7 @@ export default function HomeScreen() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [menuChat, setMenuChat] = useState<Chat | null>(null);
   const [writePostOpen, setWritePostOpen] = useState(false);
+  const [statusRefreshKey, setStatusRefreshKey] = useState(0);
 
   const seenMessageIdsRef = useRef<Set<string>>(new Set());
 
@@ -424,6 +425,7 @@ export default function HomeScreen() {
             <StatusPanel
               currentUserId={currentUserId}
               chats={chats}
+              refreshKey={statusRefreshKey}
               onBack={() => setActiveTab("chat")}
               onOpenChatWithUser={(userId) =>
                 void handleOpenUserChat({ id: userId })
@@ -832,6 +834,7 @@ export default function HomeScreen() {
         onClose={() => setWritePostOpen(false)}
         onStatusPosted={() => {
           setWritePostOpen(false);
+          setStatusRefreshKey((k) => k + 1);
         }}
       />
 

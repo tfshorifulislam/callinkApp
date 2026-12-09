@@ -72,12 +72,7 @@ export function BottomNavBar({
             onPress={() => onSelectTab(item.id)}
             style={({ pressed }) => [styles.item, pressed && styles.pressed]}
           >
-            <View
-              style={[
-                styles.iconWrap,
-                active && styles.activeIndicator,
-              ]}
-            >
+            <View style={[styles.iconWrap, active && styles.activeIndicator]}>
               <SymbolView
                 name={{
                   ios: item.ios as never,
@@ -160,9 +155,10 @@ const styles = StyleSheet.create({
     alignItems: "center",
     borderTopWidth: StyleSheet.hairlineWidth,
     flexDirection: "row",
-    paddingBottom: 10,
+    paddingBottom: 14,
     paddingHorizontal: 6,
-    paddingTop: 10,
+    paddingTop: 14,
+    minHeight: 68,
   },
   item: {
     alignItems: "center",
@@ -170,26 +166,26 @@ const styles = StyleSheet.create({
   },
   iconWrap: {
     alignItems: "center",
-    // Fully rounded pill in every state so the indicator shape is
-    // identical whether active or inactive, and across re-renders.
     borderRadius: 999,
-    height: 30,
+    height: 36,
     justifyContent: "center",
     position: "relative",
-    width: 48,
+    width: 52,
+  },
+
+  postButton: {
+    alignItems: "center",
+    backgroundColor: Brand.colors.primary,
+    borderRadius: 999,
+    height: 36,
+    justifyContent: "center",
+    width: 52,
   },
   activeIndicator: {
     backgroundColor: ACTIVE_INDICATOR,
     borderRadius: 999,
   },
-  postButton: {
-    alignItems: "center",
-    backgroundColor: Brand.colors.primary,
-    borderRadius: 999,
-    height: 30,
-    justifyContent: "center",
-    width: 48,
-  },
+
   badge: {
     alignItems: "center",
     backgroundColor: "#DC2626",

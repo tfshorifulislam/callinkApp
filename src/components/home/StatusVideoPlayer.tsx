@@ -1,33 +1,552 @@
-import { useVideoPlayer, VideoView } from 'expo-video';
-import type { StyleProp, ViewStyle } from 'react-native';
+import { SymbolView } from "expo-symbols";
+import { useVideoPlayer, VideoView } from "expo-video";
+import type { VideoPlayer } from "expo-video";
+import { useEvent, useEventListener } from "expo";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ActivityIndicator,
+  PanResponder,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import type { StyleProp, ViewStyle } from "react-native";
 
 type StatusVideoPlayerProps = {
   uri: string;
   style?: StyleProp<ViewStyle>;
   loop?: boolean;
   muted?: boolean;
-  nativeControls?: boolean;
+  /** Allow playback at all. Defaults to true. */
+  autoplay?: boolean;
+  /**
+   * Whether this video is the currently visible/active one. Playback only
+   * runs while active (and autoplay is on); defaults to true for previews.
+   */
+  isActive?: boolean;
+  /** How the video fills its container. Defaults to 'contain'. */
+  contentFit?: "contain" | "cover" | "fill";
+  /**
+   * Size this player by the video's actual aspect ratio (from sourceLoad)
+   * at full container width instead of the caller's fixed box. Defaults
+   * to false (previews keep their fixed box).
+   */
+  dynamicAspectRatio?: boolean;
 };
+
+const CONTROLLER_HIDE_DELAY_MS = 3000;
+const SKIP_SECONDS = 10;
+
+function formatTime(totalSeconds: number): string {
+  const safe = Number.isFinite(totalSeconds) && totalSeconds > 0 ? totalSeconds : 0;
+  const floored = Math.floor(safe);
+  const minutes = Math.floor(floored / 60);
+  const seconds = floored % 60;
+  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+}
+
+/**
+ * Timeline seekbar with its own timeUpdate subscription, so periodic
+ * timeline renders stay inside this small subtree instead of re-rendering
+ * the whole player (VideoView + overlay) several times per second. It is
+ * only mounted while the controller overlay is visible.
+ */
+function VideoSeekBar({
+  player,
+  positionRevision,
+  onSeek,
+  onScrubStart,
+  onScrubEnd,
+}: {
+  player: VideoPlayer;
+  /** Bump to force a position read after seeks made while paused. */
+  positionRevision: number;
+  onSeek: (targetSeconds: number) => void;
+  onScrubStart: () => void;
+  onScrubEnd: () => void;
+}) {
+  useEvent(player, "timeUpdate", {
+    currentTime: player.currentTime,
+    currentLiveTimestamp: null,
+    currentOffsetFromLive: null,
+    bufferedPosition: player.bufferedPosition,
+  });
+
+  const [isScrubbing, setIsScrubbing] = useState(false);
+  const [scrubValue, setScrubValue] = useState(0);
+  const [trackWidth, setTrackWidth] = useState(0);
+
+  const duration =
+    Number.isFinite(player.duration) && player.duration > 0
+      ? player.duration
+      : 0;
+  const displayTime = isScrubbing ? scrubValue : player.currentTime;
+  const progressPercent =
+    duration > 0
+      ? Math.min(100, Math.max(0, (displayTime / duration) * 100))
+      : 0;
+
+  const positionFromX = (locationX: number) => {
+    if (trackWidth <= 0 || duration <= 0) return 0;
+    const ratio = Math.min(1, Math.max(0, locationX / trackWidth));
+    return ratio * duration;
+  };
+
+  // Draggable seekbar. Claiming the responder here also keeps these
+  // touches from reaching the video tap-to-toggle layer underneath.
+  const seekResponder = useMemo(
+    () =>
+      // PanResponder config needs the latest closures; the responder
+      // instance itself is memoized below.
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onPanResponderGrant: (evt) => {
+          onScrubStart();
+          setIsScrubbing(true);
+          setScrubValue(positionFromX(evt.nativeEvent.locationX));
+        },
+        onPanResponderMove: (evt) => {
+          setScrubValue(positionFromX(evt.nativeEvent.locationX));
+        },
+        onPanResponderRelease: () => {
+          setIsScrubbing(false);
+          onSeek(scrubValue);
+          onScrubEnd();
+        },
+        onPanResponderTerminate: () => {
+          setIsScrubbing(false);
+          onSeek(scrubValue);
+          onScrubEnd();
+        },
+      }),
+    // positionFromX is redefined per render from duration/trackWidth.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [duration, trackWidth, scrubValue, onSeek, onScrubStart, onScrubEnd]
+  );
+
+  return (
+    <View key={positionRevision} style={styles.bottomBar}>
+      <Text style={styles.timeText}>{formatTime(displayTime)}</Text>
+      <View
+        style={styles.seekTrack}
+        onLayout={(e) => setTrackWidth(e.nativeEvent.layout.width)}
+        {...seekResponder.panHandlers}>
+        <View style={styles.seekTrackBackground} />
+        <View
+          style={[
+            styles.seekFill,
+            { width: `${progressPercent}%` as never },
+          ]}
+        />
+        <View
+          style={[
+            styles.seekThumb,
+            { left: `${progressPercent}%` as never },
+          ]}
+        />
+      </View>
+      <Text style={styles.timeText}>{formatTime(duration)}</Text>
+    </View>
+  );
+}
 
 export function StatusVideoPlayer({
   uri,
   style,
   loop = true,
   muted = false,
-  nativeControls = true,
+  autoplay = true,
+  isActive = true,
+  contentFit = "contain",
+  dynamicAspectRatio = false,
 }: StatusVideoPlayerProps) {
   const player = useVideoPlayer(uri, (instance) => {
     instance.loop = loop;
     instance.muted = muted;
-    instance.play();
+    instance.timeUpdateEventInterval = 0.25;
+    // Buffer aggressively enough for short feed clips so playback does
+    // not stall mid-video on variable networks: keep buffering well
+    // ahead, and after any stall wait for a healthier cushion before
+    // resuming (defaults resume after only ~2s, causing freeze cycles).
+    instance.bufferOptions = {
+      preferredForwardBufferDuration: 60,
+      minBufferForPlayback: 5,
+      waitsToMinimizeStalling: true,
+    };
+    if (autoplay && isActive) instance.play();
   });
 
+  const statusEvent = useEvent(player, "statusChange", {
+    status: player.status,
+  });
+  const playingEvent = useEvent(player, "playingChange", {
+    isPlaying: player.playing,
+  });
+  const isPlaying = playingEvent?.isPlaying ?? player.playing;
+  const [isUserPaused, setIsUserPaused] = useState(
+    () => !(autoplay && isActive)
+  );
+  const [hasEnded, setHasEnded] = useState(false);
+  const playbackRequested = autoplay && isActive;
+  const [prevPlaybackRequested, setPrevPlaybackRequested] =
+    useState(playbackRequested);
+  if (playbackRequested !== prevPlaybackRequested) {
+    setPrevPlaybackRequested(playbackRequested);
+    setIsUserPaused(!playbackRequested);
+  }
+  useEventListener(player, "playToEnd", () => {
+    if (!loop) setHasEnded(true);
+  });
+  useEventListener(player, "sourceChange", () => {
+    setHasEnded(false);
+  });
+  const playerStatus = statusEvent?.status ?? player.status;
+  const hasFinished = !loop && hasEnded;
+  // expo-video reports buffering through the typed statusChange event:
+  // Android maps STATE_BUFFERING to "loading" and iOS maps buffer-empty /
+  // waiting-to-play states to "loading". `playing` is false while
+  // buffering, so intent is tracked separately via isUserPaused instead.
+  const isBuffering =
+    playerStatus === "loading" &&
+    isActive &&
+    !isUserPaused &&
+    !hasFinished &&
+    !isPlaying;
+  const sourceLoadEvent = useEvent(player, "sourceLoad", {
+    videoSource: uri,
+    duration: player.duration,
+    availableVideoTracks: [],
+    availableSubtitleTracks: [],
+    availableAudioTracks: [],
+  });
+  const videoTrack = sourceLoadEvent?.availableVideoTracks?.[0];
+  const naturalAspectRatio =
+    videoTrack && videoTrack.size.width > 0 && videoTrack.size.height > 0
+      ? videoTrack.size.width / videoTrack.size.height
+      : null;
+  const wrapperAspectStyle = dynamicAspectRatio
+    ? { aspectRatio: naturalAspectRatio ?? 4 / 5, width: "100%" as const }
+    : undefined;
+
+  const [controlsVisible, setControlsVisible] = useState(false);
+  const [positionRevision, setPositionRevision] = useState(0);
+  const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearHideTimer = useCallback(() => {
+    if (hideTimerRef.current) {
+      clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleHide = useCallback(() => {
+    clearHideTimer();
+    hideTimerRef.current = setTimeout(() => {
+      setControlsVisible(false);
+      hideTimerRef.current = null;
+    }, CONTROLLER_HIDE_DELAY_MS);
+  }, [clearHideTimer]);
+
+  useEffect(() => () => clearHideTimer(), [clearHideTimer]);
+
+  const handleVideoTap = useCallback(() => {
+    if (controlsVisible) {
+      clearHideTimer();
+      setControlsVisible(false);
+    } else {
+      setControlsVisible(true);
+      scheduleHide();
+    }
+  }, [controlsVisible, clearHideTimer, scheduleHide]);
+
+  const handleTogglePlayPause = useCallback(() => {
+    if (player.playing) {
+      setIsUserPaused(true);
+      player.pause();
+    } else {
+      setIsUserPaused(false);
+      setHasEnded(false);
+      // If ended (loop off): play() alone is a no-op at the end, so
+      // rewind to 0 first to replay from the start.
+      const totalDuration = player.duration;
+      if (
+        Number.isFinite(totalDuration) &&
+        totalDuration > 0 &&
+        player.currentTime >= totalDuration - 0.1
+      ) {
+        // eslint-disable-next-line react-hooks/immutability
+        player.currentTime = 0;
+        setPositionRevision((r) => r + 1);
+      }
+      player.play();
+    }
+    // Keep the controller up and restart the inactivity timer.
+    setControlsVisible(true);
+    scheduleHide();
+  }, [player, scheduleHide]);
+
+  const seekTo = useCallback(
+    (targetSeconds: number) => {
+      const total = player.duration;
+      const clamped = Math.min(
+        Math.max(targetSeconds, 0),
+        Number.isFinite(total) && total > 0 ? total : targetSeconds
+      );
+      // Setting currentTime seeks (expo-video API). Players are mutable
+      // shared objects, so this must be assigned imperatively.
+      // eslint-disable-next-line react-hooks/immutability
+      player.currentTime = clamped;
+      setHasEnded(false);
+      setPositionRevision((r) => r + 1);
+    },
+    [player]
+  );
+
+  const handleSkip = useCallback(
+    (deltaSeconds: number) => {
+      player.seekBy(deltaSeconds);
+      setHasEnded(false);
+      setPositionRevision((r) => r + 1);
+      setControlsVisible(true);
+      scheduleHide();
+    },
+    [player, scheduleHide]
+  );
+
+  // Apply mute/unmute immediately without recreating the player.
+  // expo-video players are mutable shared objects, so `muted` must be set
+  // imperatively on the instance.
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/immutability
+    player.muted = muted;
+  }, [player, muted]);
+
+  // Play only while active; pause when scrolled away or app backgrounds
+  // (the feed drives `isActive` from viewability + AppState).
+  useEffect(() => {
+    if (isActive && autoplay) {
+      player.play();
+    } else {
+      player.pause();
+    }
+  }, [player, isActive, autoplay]);
+
+  if (statusEvent.status === "error") {
+    return (
+      <View style={[style, styles.errorBox, wrapperAspectStyle]}>
+        <SymbolView
+          name={{
+            ios: "exclamationmark.triangle",
+            android: "warning",
+            web: "warning",
+          }}
+          size={28}
+          tintColor="#FFFFFF"
+        />
+        <Text style={styles.errorText}>Video unavailable</Text>
+      </View>
+    );
+  }
+
   return (
-    <VideoView
-      player={player}
-      style={style}
-      contentFit="contain"
-      nativeControls={nativeControls}
-    />
+    <View style={[style, styles.container, wrapperAspectStyle]}>
+      <VideoView
+        player={player}
+        style={styles.fill}
+        contentFit={contentFit}
+        nativeControls={false}
+      />
+      {/* Tap layer: toggles the custom controller. Sibling overlays rendered
+          later (e.g. the feed's mute button) stay on top and unaffected. */}
+      <Pressable
+        accessibilityLabel={controlsVisible ? "Hide controls" : "Show controls"}
+        style={StyleSheet.absoluteFill}
+        onPress={handleVideoTap}
+      />
+      {isBuffering ? (
+        <View pointerEvents="none" style={styles.bufferingOverlay}>
+          <View style={styles.bufferingIndicator}>
+            <ActivityIndicator color="#FFFFFF" size="large" />
+          </View>
+        </View>
+      ) : null}
+      {controlsVisible ? (
+        <View style={styles.controlsOverlay} pointerEvents="box-none">
+          <View style={styles.centerControls}>
+            <Pressable
+              accessibilityLabel={`Back ${SKIP_SECONDS} seconds`}
+              accessibilityRole="button"
+              onPress={() => handleSkip(-SKIP_SECONDS)}
+              style={styles.skipButton}>
+              <SymbolView
+                name={{
+                  ios: "gobackward.10",
+                  android: "replay_10",
+                  web: "replay_10",
+                }}
+                size={26}
+                tintColor="#FFFFFF"
+              />
+            </Pressable>
+            <Pressable
+              accessibilityLabel={isPlaying ? "Pause" : "Play"}
+              accessibilityRole="button"
+              onPress={handleTogglePlayPause}
+              style={styles.playPauseButton}>
+              <SymbolView
+                name={
+                  isPlaying
+                    ? { ios: "pause.fill", android: "pause", web: "pause" }
+                    : {
+                        ios: "play.fill",
+                        android: "play_arrow",
+                        web: "play_arrow",
+                      }
+                }
+                size={30}
+                tintColor="#FFFFFF"
+              />
+            </Pressable>
+            <Pressable
+              accessibilityLabel={`Forward ${SKIP_SECONDS} seconds`}
+              accessibilityRole="button"
+              onPress={() => handleSkip(SKIP_SECONDS)}
+              style={styles.skipButton}>
+              <SymbolView
+                name={{
+                  ios: "goforward.10",
+                  android: "forward_10",
+                  web: "forward_10",
+                }}
+                size={26}
+                tintColor="#FFFFFF"
+              />
+            </Pressable>
+          </View>
+
+          <VideoSeekBar
+            player={player}
+            positionRevision={positionRevision}
+            onSeek={seekTo}
+            onScrubStart={clearHideTimer}
+            onScrubEnd={scheduleHide}
+          />
+        </View>
+      ) : null}
+    </View>
   );
 }
+
+const styles = StyleSheet.create({
+  container: {
+    position: "relative",
+  },
+  fill: {
+    flex: 1,
+    height: "100%",
+    width: "100%",
+  },
+  bufferingOverlay: {
+    alignItems: "center",
+    bottom: 0,
+    justifyContent: "center",
+    left: 0,
+    position: "absolute",
+    right: 0,
+    top: 0,
+  },
+  bufferingIndicator: {
+    alignItems: "center",
+    backgroundColor: "rgba(0, 0, 0, 0.45)",
+    borderRadius: 999,
+    height: 56,
+    justifyContent: "center",
+    width: 56,
+  },
+  controlsOverlay: {
+    bottom: 0,
+    left: 0,
+    position: "absolute",
+    right: 0,
+    top: 0,
+  },
+  centerControls: {
+    alignItems: "center",
+    flex: 1,
+    flexDirection: "row",
+    gap: 22,
+    justifyContent: "center",
+  },
+  playPauseButton: {
+    alignItems: "center",
+    backgroundColor: "rgba(0, 0, 0, 0.5)",
+    borderRadius: 999,
+    height: 64,
+    justifyContent: "center",
+    width: 64,
+  },
+  skipButton: {
+    alignItems: "center",
+    backgroundColor: "rgba(0, 0, 0, 0.5)",
+    borderRadius: 999,
+    height: 48,
+    justifyContent: "center",
+    width: 48,
+  },
+  bottomBar: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 8,
+    paddingBottom: 10,
+    paddingHorizontal: 12,
+  },
+  timeText: {
+    color: "#FFFFFF",
+    fontSize: 11,
+    fontVariant: ["tabular-nums"],
+    fontWeight: "600",
+    minWidth: 36,
+    textAlign: "center",
+  },
+  seekTrack: {
+    flex: 1,
+    height: 24,
+    justifyContent: "center",
+  },
+  seekTrackBackground: {
+    backgroundColor: "rgba(255, 255, 255, 0.35)",
+    borderRadius: 999,
+    height: 4,
+    left: 0,
+    position: "absolute",
+    right: 0,
+  },
+  seekFill: {
+    backgroundColor: "#BFD535",
+    borderRadius: 999,
+    height: 4,
+    left: 0,
+    position: "absolute",
+  },
+  seekThumb: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 999,
+    height: 12,
+    marginLeft: -6,
+    position: "absolute",
+    width: 12,
+  },
+  errorBox: {
+    alignItems: "center",
+    backgroundColor: "#273A48",
+    gap: 8,
+    justifyContent: "center",
+  },
+  errorText: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontWeight: "600",
+  },
+});
