@@ -71,7 +71,10 @@ export function BottomNavBar({
             <View
               style={[
                 styles.iconWrap,
-                active && { backgroundColor: theme.backgroundSelected },
+                active && {
+                  backgroundColor: theme.backgroundSelected,
+                  borderRadius: 999,
+                },
               ]}
             >
               <SymbolView
@@ -132,6 +135,7 @@ export function BottomNavBar({
             styles.iconWrap,
             activeTab === "contacts" && {
               backgroundColor: theme.backgroundSelected,
+              borderRadius: 999,
             },
           ]}
         >
