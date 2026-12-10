@@ -266,6 +266,14 @@ export function StatusVideoPlayer({
       setIsUserPaused(true);
       player.pause();
     } else {
+      if (!isActive) {
+        // The feed allows multiple videos to be partially visible, but only
+        // the active one may play. A non-active video must not start from
+        // its own controls and play alongside (over) the active video.
+        setControlsVisible(true);
+        scheduleHide();
+        return;
+      }
       setIsUserPaused(false);
       setHasEnded(false);
       // If ended (loop off): play() alone is a no-op at the end, so
@@ -285,7 +293,7 @@ export function StatusVideoPlayer({
     // Keep the controller up and restart the inactivity timer.
     setControlsVisible(true);
     scheduleHide();
-  }, [player, scheduleHide]);
+  }, [player, scheduleHide, isActive]);
 
   const seekTo = useCallback(
     (targetSeconds: number) => {
@@ -357,6 +365,7 @@ export function StatusVideoPlayer({
         style={styles.fill}
         contentFit={contentFit}
         nativeControls={false}
+        surfaceType="textureView"
       />
       {/* Tap layer: toggles the custom controller. Sibling overlays rendered
           later (e.g. the feed's mute button) stay on top and unaffected. */}
@@ -441,6 +450,7 @@ export function StatusVideoPlayer({
 
 const styles = StyleSheet.create({
   container: {
+    overflow: "hidden",
     position: "relative",
   },
   fill: {

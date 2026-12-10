@@ -12,6 +12,7 @@ import {
   RefreshControl,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from "react-native";
 
@@ -33,6 +34,17 @@ import { StatusVideoPlayer } from "./StatusVideoPlayer";
 const PAGE_SIZE = 10;
 
 const FEED_VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 60 };
+
+type MenuAnchorNode = {
+  measureInWindow: (
+    callback: (x: number, y: number, width: number, height: number) => void
+  ) => void;
+};
+
+const MENU_WIDTH = 190;
+const MENU_HEIGHT = 52;
+const MENU_MARGIN = 12;
+const MENU_GAP = 6;
 
 function getContrastTextColor(hex: string): string {
   const clean = hex.replace("#", "");
@@ -130,6 +142,7 @@ export function StatusPanel({
   refreshKey,
 }: StatusPanelProps) {
   const theme = useTheme();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const [items, setItems] = useState<StatusItem[]>([]);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
@@ -138,6 +151,12 @@ export function StatusPanel({
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [menuTarget, setMenuTarget] = useState<StatusItem | null>(null);
+  const [menuAnchor, setMenuAnchor] = useState<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  } | null>(null);
   const [shareTarget, setShareTarget] = useState<StatusItem | null>(null);
   // Feed video playback: only the topmost visible video plays, muted by
   // default; the mute preference is shared across all videos.
@@ -148,6 +167,7 @@ export function StatusPanel({
   );
 
   const feedSeqRef = useRef(0);
+  const menuButtonRefs = useRef<Map<string, MenuAnchorNode>>(new Map());
   // Like-toggle bookkeeping (per post id, see handleToggleLike):
   const likeSeqRef = useRef<Map<string, number>>(new Map()); // latest tap sequence
   const likePendingRef = useRef<Map<string, number>>(new Map()); // unsettled taps
@@ -392,8 +412,26 @@ export function StatusPanel({
     likeChainRef.current.set(id, run);
   }, []);
 
-  const confirmDelete = useCallback((item: StatusItem) => {
+  const closeMenu = useCallback(() => {
     setMenuTarget(null);
+    setMenuAnchor(null);
+  }, []);
+
+  const openMenu = useCallback((item: StatusItem) => {
+    const node = menuButtonRefs.current.get(item.id);
+    if (node) {
+      node.measureInWindow((x, y, width, height) => {
+        setMenuAnchor({ x, y, width, height });
+        setMenuTarget(item);
+      });
+    } else {
+      setMenuAnchor(null);
+      setMenuTarget(item);
+    }
+  }, []);
+
+  const confirmDelete = useCallback((item: StatusItem) => {
+    closeMenu();
     Alert.alert("Delete status?", "This status will be removed for everyone.", [
       { text: "Cancel", style: "cancel" },
       {
@@ -414,7 +452,29 @@ export function StatusPanel({
         },
       },
     ]);
-  }, []);
+  }, [closeMenu]);
+
+  // Anchor the delete menu to the three-dot button that opened it, clamped
+  // inside the window so it never renders off-screen or clipped.
+  const effectiveAnchor = menuAnchor ?? {
+    x: windowWidth,
+    y: MENU_MARGIN + 56,
+    width: 0,
+    height: 0,
+  };
+  const menuLeft = Math.min(
+    Math.max(effectiveAnchor.x + effectiveAnchor.width - MENU_WIDTH, MENU_MARGIN),
+    Math.max(MENU_MARGIN, windowWidth - MENU_WIDTH - MENU_MARGIN)
+  );
+  const belowMenuTop = effectiveAnchor.y + effectiveAnchor.height + MENU_GAP;
+  const rawMenuTop =
+    belowMenuTop + MENU_HEIGHT <= windowHeight - MENU_MARGIN
+      ? belowMenuTop
+      : effectiveAnchor.y - MENU_HEIGHT - MENU_GAP;
+  const menuTop = Math.min(
+    Math.max(rawMenuTop, MENU_MARGIN),
+    Math.max(MENU_MARGIN, windowHeight - MENU_HEIGHT - MENU_MARGIN)
+  );
 
   return (
     <View style={styles.container}>
@@ -517,8 +577,12 @@ export function StatusPanel({
 
                   {isMine && (
                     <Pressable
+                      ref={(node) => {
+                        if (node) menuButtonRefs.current.set(item.id, node);
+                        else menuButtonRefs.current.delete(item.id);
+                      }}
                       accessibilityLabel="Post options"
-                      onPress={() => setMenuTarget(item)}
+                      onPress={() => openMenu(item)}
                       hitSlop={10}
                     >
                       <SymbolView
@@ -732,16 +796,19 @@ export function StatusPanel({
         visible={Boolean(menuTarget)}
         animationType="fade"
         transparent
-        onRequestClose={() => setMenuTarget(null)}
+        onRequestClose={closeMenu}
       >
-        <Pressable
-          style={styles.menuBackdrop}
-          onPress={() => setMenuTarget(null)}
-        >
+        <Pressable style={styles.menuBackdrop} onPress={closeMenu}>
           <View
             style={[
               styles.menuCard,
-              { backgroundColor: theme.card, borderColor: theme.border },
+              {
+                backgroundColor: theme.card,
+                borderColor: theme.border,
+                left: menuLeft,
+                top: menuTop,
+                width: MENU_WIDTH,
+              },
             ]}
           >
             {menuTarget ? (
@@ -964,20 +1031,24 @@ const styles = StyleSheet.create({
     padding: 16,
   },
 
-  // Delete menu
+  // Delete menu: backdrop fills the modal; the card itself is absolutely
+  // positioned from the measured three-dot button (see menuLeft/menuTop).
   menuBackdrop: {
-    alignItems: "flex-end",
     backgroundColor: "rgba(0,0,0,0.35)",
     flex: 1,
-    justifyContent: "flex-end",
-    padding: 16,
   },
 
   menuCard: {
     borderRadius: 16,
     borderWidth: StyleSheet.hairlineWidth,
-    minWidth: 180,
+    elevation: 12,
     overflow: "hidden",
+    position: "absolute",
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 10,
+    zIndex: 1000,
   },
 
   menuItem: {

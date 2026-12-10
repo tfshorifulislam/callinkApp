@@ -1,7 +1,7 @@
 import { SymbolView } from "expo-symbols";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
-import { Brand } from "@/constants/brand";
+import { useTheme } from "@/hooks/use-theme";
 
 import { AvatarBadge } from "./AvatarBadge";
 
@@ -19,11 +19,6 @@ type BottomNavBarProps = {
   onProfile: () => void;
 };
 
-const BAR_BACKGROUND = Brand.colors.primaryForegroundDark; // #17232C (Dark)
-const BAR_BORDER = Brand.colors.primaryForeground; // #273A48 (Secondary)
-const INACTIVE_ICON = "#94A3B8"; // slate-400 — subtle neutral on #17232C
-const ACTIVE_INDICATOR = "rgba(191, 213, 53, 0.16)"; // #BFD535 at low opacity
-
 export function BottomNavBar({
   activeTab,
   unreadTotal,
@@ -34,6 +29,7 @@ export function BottomNavBar({
   onPost,
   onProfile,
 }: BottomNavBarProps) {
+  const theme = useTheme();
   const tabs: {
     id: HomeBottomTab;
     label: string;
@@ -58,7 +54,7 @@ export function BottomNavBar({
     <View
       style={[
         styles.bar,
-        { backgroundColor: BAR_BACKGROUND, borderTopColor: BAR_BORDER },
+        { backgroundColor: theme.background, borderTopColor: theme.border },
       ]}
     >
       {tabs.map((item) => {
@@ -72,7 +68,12 @@ export function BottomNavBar({
             onPress={() => onSelectTab(item.id)}
             style={({ pressed }) => [styles.item, pressed && styles.pressed]}
           >
-            <View style={[styles.iconWrap, active && styles.activeIndicator]}>
+            <View
+              style={[
+                styles.iconWrap,
+                active && { backgroundColor: theme.backgroundSelected },
+              ]}
+            >
               <SymbolView
                 name={{
                   ios: item.ios as never,
@@ -80,10 +81,18 @@ export function BottomNavBar({
                   web: item.android as never,
                 }}
                 size={20}
-                tintColor={active ? Brand.colors.primary : INACTIVE_ICON}
+                tintColor={active ? theme.text : theme.textSecondary}
               />
               {item.id === "chat" && unreadTotal > 0 ? (
-                <View style={styles.badge}>
+                <View
+                  style={[
+                    styles.badge,
+                    {
+                      backgroundColor: theme.error,
+                      borderColor: theme.background,
+                    },
+                  ]}
+                >
                   <Text style={styles.badgeText}>
                     {unreadTotal > 99 ? "99+" : unreadTotal}
                   </Text>
@@ -100,11 +109,13 @@ export function BottomNavBar({
         onPress={onPost}
         style={({ pressed }) => [styles.item, pressed && styles.pressed]}
       >
-        <View style={styles.postButton}>
+        <View
+          style={[styles.postButton, { backgroundColor: theme.primary }]}
+        >
           <SymbolView
             name={{ ios: "plus", android: "add", web: "add" }}
             size={22}
-            tintColor={Brand.colors.primaryForeground}
+            tintColor={theme.primaryForeground}
           />
         </View>
       </Pressable>
@@ -119,7 +130,9 @@ export function BottomNavBar({
         <View
           style={[
             styles.iconWrap,
-            activeTab === "contacts" && styles.activeIndicator,
+            activeTab === "contacts" && {
+              backgroundColor: theme.backgroundSelected,
+            },
           ]}
         >
           <SymbolView
@@ -130,7 +143,7 @@ export function BottomNavBar({
             }}
             size={20}
             tintColor={
-              activeTab === "contacts" ? Brand.colors.primary : INACTIVE_ICON
+              activeTab === "contacts" ? theme.text : theme.textSecondary
             }
           />
         </View>
@@ -175,22 +188,15 @@ const styles = StyleSheet.create({
 
   postButton: {
     alignItems: "center",
-    backgroundColor: Brand.colors.primary,
     borderRadius: 999,
     height: 36,
     justifyContent: "center",
     width: 52,
   },
-  activeIndicator: {
-    backgroundColor: ACTIVE_INDICATOR,
-    borderRadius: 999,
-  },
 
   badge: {
     alignItems: "center",
-    backgroundColor: "#DC2626",
     borderRadius: 999,
-    borderColor: BAR_BACKGROUND,
     borderWidth: 2,
     height: 18,
     justifyContent: "center",
