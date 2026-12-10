@@ -2,7 +2,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
 
 import { ApiError } from '@/services/api/client';
-import type { Chat, Message } from '@/types/chat';
+import type { Chat, Message, StatusItem } from '@/types/chat';
 
 const CACHE_DIR_NAME = 'callink_offline_cache';
 const MAX_CACHED_CONVERSATIONS = 50;
@@ -177,4 +177,635 @@ export async function loadCachedMessages(
     `messages_${sanitizeKey(userId)}_${sanitizeKey(conversationId)}.json`
   );
   return Array.isArray(data) ? data : [];
+}
+
+// ---------------------------------------------------------------------------
+// Shared media cache (Chat + Status): ONE index and ONE global budget.
+//
+// Hard limit: 500 MB TOTAL across chat media, status media, shared avatars,
+// and metadata. Media may use at most (500 MB - metadata reserve), so the
+// JSON metadata (conversations/messages/statuses) always has room and is
+// never evicted by media. Eviction is LRU by lastAccessedAt (expired first),
+// skipping entries currently in use (e.g. the actively playing video).
+// ---------------------------------------------------------------------------
+
+export const MAX_SHARED_CACHE_BYTES = 500 * 1024 * 1024;
+const METADATA_RESERVE_BYTES = 10 * 1024 * 1024;
+export const MAX_MEDIA_CACHE_BYTES =
+  MAX_SHARED_CACHE_BYTES - METADATA_RESERVE_BYTES;
+
+const MEDIA_DIR_NAME = 'shared-media';
+const MEDIA_INDEX_FILE = 'media-cache-index.json';
+const MAX_CACHED_STATUSES = 50;
+
+export type CacheMediaKind = 'image' | 'video' | 'audio' | 'file';
+export type CacheMediaScope = 'chat' | 'status' | 'shared';
+
+export type CacheDiagnostics = {
+  totalCacheSizeBytes: number;
+  totalCacheSizeMb: number;
+  maxCacheSizeBytes: number;
+  chatCacheSizeBytes: number;
+  statusCacheSizeBytes: number;
+  sharedMediaSizeBytes: number;
+  metadataSizeBytes: number;
+  imageCount: number;
+  videoCount: number;
+  audioCount: number;
+  fileCount: number;
+  messageCount: number;
+  statusCount: number;
+};
+
+type MediaCacheEntry = {
+  key: string;
+  scope: CacheMediaScope;
+  kind: CacheMediaKind;
+  localUri: string;
+  url: string | null;
+  fileName: string;
+  sizeBytes: number;
+  createdAt: number;
+  lastAccessedAt: number;
+  expiresAt: number | null;
+};
+
+type MediaCacheIndex = {
+  version: 1;
+  entries: Record<string, MediaCacheEntry>;
+};
+
+let mediaIndex: MediaCacheIndex | null = null;
+let mediaIndexLoad: Promise<MediaCacheIndex> | null = null;
+let mediaMutationQueue: Promise<unknown> = Promise.resolve();
+const mediaDownloadsInFlight = new Map<string, Promise<string | null>>();
+const mediaInUseCounts = new Map<string, number>();
+
+function getMediaDir(): Directory {
+  return new Directory(getCacheDir(), MEDIA_DIR_NAME);
+}
+
+function ensureMediaDir(): Directory {
+  const dir = getMediaDir();
+  if (!dir.exists) {
+    dir.create({ intermediates: true, idempotent: true });
+  }
+  return dir;
+}
+
+function getMediaIndexFile(): File {
+  return new File(getCacheDir(), MEDIA_INDEX_FILE);
+}
+
+function deleteMediaFile(uri: string): void {
+  try {
+    const file = new File(uri);
+    if (file.exists) file.delete();
+  } catch {
+    // Best-effort cleanup only.
+  }
+}
+
+function totalMediaBytes(index: MediaCacheIndex): number {
+  return Object.values(index.entries).reduce(
+    (sum, entry) => sum + (entry.sizeBytes || 0),
+    0
+  );
+}
+
+function persistMediaIndex(index: MediaCacheIndex): void {
+  try {
+    getMediaIndexFile().write(JSON.stringify(index));
+  } catch {
+    // Index persistence is best-effort; files are revalidated on load.
+  }
+}
+
+function enqueueMediaMutation<T>(task: () => Promise<T> | T): Promise<T> {
+  const run = mediaMutationQueue.then(task, task);
+  mediaMutationQueue = run.then(
+    () => undefined,
+    () => undefined
+  );
+  return run;
+}
+
+async function loadMediaIndex(): Promise<MediaCacheIndex> {
+  if (mediaIndex) return mediaIndex;
+  if (!mediaIndexLoad) {
+    mediaIndexLoad = (async (): Promise<MediaCacheIndex> => {
+      const empty: MediaCacheIndex = { version: 1, entries: {} };
+      try {
+        const file = getMediaIndexFile();
+        if (!file.exists) {
+          mediaIndex = empty;
+          return empty;
+        }
+        const parsed = JSON.parse(await file.text()) as MediaCacheIndex;
+        const entries: Record<string, MediaCacheEntry> = {};
+        const rawEntries =
+          parsed && typeof parsed.entries === 'object' && parsed.entries !== null
+            ? parsed.entries
+            : {};
+        let changed = false;
+        for (const [key, entry] of Object.entries(rawEntries)) {
+          if (!entry || typeof entry.localUri !== 'string') {
+            changed = true;
+            continue;
+          }
+          const localFile = new File(entry.localUri);
+          if (!localFile.exists) {
+            changed = true;
+            continue;
+          }
+          const refreshed: MediaCacheEntry = {
+            ...entry,
+            key,
+            sizeBytes: localFile.size || entry.sizeBytes || 0,
+          };
+          if (refreshed.sizeBytes !== entry.sizeBytes) changed = true;
+          entries[key] = refreshed;
+        }
+        mediaIndex = { version: 1, entries };
+        if (changed) persistMediaIndex(mediaIndex);
+        return mediaIndex;
+      } catch {
+        mediaIndex = empty;
+        return empty;
+      }
+    })();
+  }
+  return mediaIndexLoad;
+}
+
+/**
+ * Evicts least-recently-used entries (expired first) until
+ * `currentTotal + incomingBytes` fits the media budget. Entries marked
+ * in-use and `protectedKey` (the file being added) are never evicted.
+ */
+function evictMediaForCapacity(
+  index: MediaCacheIndex,
+  incomingBytes: number,
+  protectedKey?: string
+): void {
+  const now = Date.now();
+  const candidates = Object.values(index.entries)
+    .filter(
+      (entry) =>
+        entry.key !== protectedKey &&
+        (mediaInUseCounts.get(entry.key) ?? 0) === 0
+    )
+    .sort((a, b) => {
+      const aExpired = a.expiresAt !== null && a.expiresAt <= now ? 0 : 1;
+      const bExpired = b.expiresAt !== null && b.expiresAt <= now ? 0 : 1;
+      if (aExpired !== bExpired) return aExpired - bExpired;
+      return a.lastAccessedAt - b.lastAccessedAt;
+    });
+
+  let total = totalMediaBytes(index);
+  for (const candidate of candidates) {
+    if (total + incomingBytes <= MAX_MEDIA_CACHE_BYTES) break;
+    deleteMediaFile(candidate.localUri);
+    delete index.entries[candidate.key];
+    total -= candidate.sizeBytes || 0;
+  }
+}
+
+export async function getCachedMediaUri(
+  key: string
+): Promise<string | null> {
+  if (!key) return null;
+  const index = await loadMediaIndex();
+  const entry = index.entries[key];
+  if (!entry) return null;
+
+  const file = new File(entry.localUri);
+  if (!file.exists) {
+    delete index.entries[key];
+    persistMediaIndex(index);
+    return null;
+  }
+  if (entry.expiresAt !== null && entry.expiresAt <= Date.now()) {
+    delete index.entries[key];
+    persistMediaIndex(index);
+    deleteMediaFile(entry.localUri);
+    return null;
+  }
+  entry.sizeBytes = file.size || entry.sizeBytes;
+  entry.lastAccessedAt = Date.now();
+  persistMediaIndex(index);
+  return entry.localUri;
+}
+
+export async function touchCachedMedia(key: string): Promise<void> {
+  const index = await loadMediaIndex();
+  const entry = index.entries[key];
+  if (entry) {
+    entry.lastAccessedAt = Date.now();
+    persistMediaIndex(index);
+  }
+}
+
+/** Marks media as currently being played/shown so LRU eviction skips it. */
+export function setCachedMediaInUse(key: string, inUse: boolean): void {
+  if (!key) return;
+  const current = mediaInUseCounts.get(key) ?? 0;
+  if (inUse) {
+    mediaInUseCounts.set(key, current + 1);
+  } else if (current <= 1) {
+    mediaInUseCounts.delete(key);
+  } else {
+    mediaInUseCounts.set(key, current - 1);
+  }
+}
+
+function extensionForKind(kind: CacheMediaKind): string {
+  switch (kind) {
+    case 'image':
+      return 'jpg';
+    case 'video':
+      return 'mp4';
+    case 'audio':
+      return 'm4a';
+    default:
+      return 'bin';
+  }
+}
+
+function mediaFileName(params: {
+  key: string;
+  url: string;
+  kind: CacheMediaKind;
+  fileName?: string | null;
+}): string {
+  const fromUrl =
+    params.url.split(/[?#]/)[0].split('/').pop() ?? '';
+  const rawBase = params.fileName || fromUrl || 'media';
+  let safeBase = sanitizeKey(rawBase).slice(0, 80) || 'media';
+  if (!/\.[A-Za-z0-9]{2,5}$/.test(safeBase)) {
+    safeBase = `${safeBase}.${extensionForKind(params.kind)}`;
+  }
+  const keySlug = sanitizeKey(params.key).slice(0, 100) || 'media';
+  return `${keySlug}__${safeBase}`;
+}
+
+export type CacheMediaRequest = {
+  key: string;
+  url: string;
+  kind: CacheMediaKind;
+  scope: CacheMediaScope;
+  fileName?: string | null;
+  headers?: Record<string, string>;
+  expiresAt?: number | null;
+};
+
+/**
+ * Downloads `url` into the shared media cache (once per key; concurrent
+ * callers share the in-flight download) and returns the local file URI.
+ * Only successfully downloaded files are registered. Returns null when the
+ * file cannot be downloaded or cannot fit within the global budget, in
+ * which case the caller should fall back to the remote URL.
+ */
+export async function cacheMediaFile(
+  request: CacheMediaRequest
+): Promise<string | null> {
+  const { key, url } = request;
+  if (!key || !url) return null;
+
+  const inFlight = mediaDownloadsInFlight.get(key);
+  if (inFlight) return inFlight;
+
+  const promise = (async (): Promise<string | null> => {
+    const existingUri = await getCachedMediaUri(key);
+    if (existingUri) return existingUri;
+    if (!/^https?:\/\//i.test(url)) return null;
+
+    const dir = ensureMediaDir();
+    const destination = new File(
+      dir,
+      mediaFileName({
+        key,
+        url,
+        kind: request.kind,
+        fileName: request.fileName,
+      })
+    );
+    if (destination.exists) deleteMediaFile(destination.uri);
+
+    try {
+      const downloaded = await File.downloadFileAsync(url, destination, {
+        headers: request.headers,
+        idempotent: true,
+      });
+      if (!downloaded.exists) return null;
+
+      const sizeBytes = downloaded.size;
+      if (sizeBytes <= 0 || sizeBytes > MAX_MEDIA_CACHE_BYTES) {
+        deleteMediaFile(downloaded.uri);
+        return null;
+      }
+
+      await enqueueMediaMutation(async () => {
+        const index = await loadMediaIndex();
+        const previous = index.entries[key];
+        if (previous && previous.localUri !== downloaded.uri) {
+          deleteMediaFile(previous.localUri);
+        }
+        evictMediaForCapacity(index, sizeBytes, key);
+        const now = Date.now();
+        index.entries[key] = {
+          key,
+          scope: request.scope,
+          kind: request.kind,
+          localUri: downloaded.uri,
+          url,
+          fileName: request.fileName || destination.name,
+          sizeBytes,
+          createdAt: previous?.createdAt ?? now,
+          lastAccessedAt: now,
+          expiresAt: request.expiresAt ?? null,
+        };
+        persistMediaIndex(index);
+      });
+
+      return downloaded.uri;
+    } catch {
+      // Android may leave a partial file behind on failed downloads.
+      deleteMediaFile(destination.uri);
+      return null;
+    }
+  })();
+
+  mediaDownloadsInFlight.set(key, promise);
+  try {
+    return await promise;
+  } finally {
+    mediaDownloadsInFlight.delete(key);
+  }
+}
+
+/**
+ * Registers an already-downloaded cache file (e.g. a decrypted attachment in
+ * the OS cache dir) with the shared index so it counts toward the global
+ * budget and is LRU-evicted with everything else. The file itself is only
+ * ever deleted by eviction of this cache entry.
+ */
+export async function registerCachedMediaFile(params: {
+  key: string;
+  localUri: string;
+  kind: CacheMediaKind;
+  scope: CacheMediaScope;
+  url?: string | null;
+  expiresAt?: number | null;
+}): Promise<string | null> {
+  const file = new File(params.localUri);
+  if (!file.exists) return null;
+  const sizeBytes = file.size;
+  if (sizeBytes <= 0 || sizeBytes > MAX_MEDIA_CACHE_BYTES) {
+    // Oversized for the shared budget: leave it usable now, untracked.
+    return params.localUri;
+  }
+
+  await enqueueMediaMutation(async () => {
+    const index = await loadMediaIndex();
+    const previous = index.entries[params.key];
+    let replacingBytes = 0;
+    if (previous && previous.localUri !== params.localUri) {
+      deleteMediaFile(previous.localUri);
+      delete index.entries[params.key];
+    } else if (previous) {
+      replacingBytes = previous.sizeBytes || 0;
+    }
+    evictMediaForCapacity(
+      index,
+      Math.max(0, sizeBytes - replacingBytes),
+      params.key
+    );
+    const now = Date.now();
+    index.entries[params.key] = {
+      key: params.key,
+      scope: params.scope,
+      kind: params.kind,
+      localUri: params.localUri,
+      url: params.url ?? previous?.url ?? null,
+      fileName: file.name,
+      sizeBytes,
+      createdAt: previous?.createdAt ?? now,
+      lastAccessedAt: now,
+      expiresAt: params.expiresAt ?? previous?.expiresAt ?? null,
+    };
+    persistMediaIndex(index);
+  });
+
+  return params.localUri;
+}
+
+export async function removeCachedMedia(key: string): Promise<void> {
+  await enqueueMediaMutation(async () => {
+    const index = await loadMediaIndex();
+    const entry = index.entries[key];
+    if (!entry) return;
+    delete index.entries[key];
+    persistMediaIndex(index);
+    deleteMediaFile(entry.localUri);
+  });
+}
+
+/**
+ * Removes expired/missing entries, enforces the global budget, and deletes
+ * orphaned files in the managed media directory (skipping very recent files
+ * so in-flight downloads are never disturbed).
+ */
+export async function pruneSharedCache(): Promise<void> {
+  await enqueueMediaMutation(async () => {
+    const index = await loadMediaIndex();
+    const now = Date.now();
+    let changed = false;
+
+    for (const entry of Object.values(index.entries)) {
+      const expired = entry.expiresAt !== null && entry.expiresAt <= now;
+      if (expired || !new File(entry.localUri).exists) {
+        delete index.entries[entry.key];
+        if (expired) deleteMediaFile(entry.localUri);
+        changed = true;
+      }
+    }
+
+    evictMediaForCapacity(index, 0);
+    persistMediaIndex(index);
+
+    try {
+      const dir = getMediaDir();
+      if (dir.exists) {
+        const known = new Set(
+          Object.values(index.entries).map((entry) => entry.localUri)
+        );
+        for (const item of dir.list()) {
+          if (item instanceof File && !known.has(item.uri)) {
+            const modified = item.lastModified ?? 0;
+            if (!modified || now - modified > 120_000) {
+              deleteMediaFile(item.uri);
+              changed = true;
+            }
+          }
+        }
+      }
+    } catch {
+      // Directory may not exist yet on a fresh install.
+    }
+    if (changed) persistMediaIndex(index);
+  });
+}
+
+function toMb(bytes: number): number {
+  return Math.round((bytes / (1024 * 1024)) * 100) / 100;
+}
+
+/** Diagnostics only — not surfaced in the UI. Sizes are measured from disk. */
+export async function getCacheDiagnostics(): Promise<CacheDiagnostics> {
+  const index = await loadMediaIndex();
+
+  let scannedTotalBytes = 0;
+  let metadataSizeBytes = 0;
+  let messageCount = 0;
+  let statusCount = 0;
+
+  try {
+    const dir = getCacheDir();
+    if (dir.exists) {
+      for (const item of dir.list()) {
+        if (item instanceof File) {
+          metadataSizeBytes += item.size || 0;
+          scannedTotalBytes += item.size || 0;
+          if (item.name.startsWith('messages_')) {
+            try {
+              const parsed = JSON.parse(await item.text()) as unknown;
+              if (Array.isArray(parsed)) messageCount += parsed.length;
+            } catch {
+              // Corrupt entry: ignore for counting.
+            }
+          } else if (item.name.startsWith('statuses_')) {
+            try {
+              const parsed = JSON.parse(await item.text()) as {
+                items?: unknown[];
+              };
+              if (Array.isArray(parsed.items)) statusCount += parsed.items.length;
+            } catch {
+              // Corrupt entry: ignore for counting.
+            }
+          }
+        } else if (item instanceof Directory) {
+          for (const child of item.list()) {
+            if (child instanceof File) scannedTotalBytes += child.size || 0;
+          }
+        }
+      }
+    }
+  } catch {
+    // Fall back to index-based accounting below.
+  }
+
+  let chatCacheSizeBytes = 0;
+  let statusCacheSizeBytes = 0;
+  let sharedMediaSizeBytes = 0;
+  let mediaBytes = 0;
+  let imageCount = 0;
+  let videoCount = 0;
+  let audioCount = 0;
+  let fileCount = 0;
+
+  for (const entry of Object.values(index.entries)) {
+    const size = entry.sizeBytes || 0;
+    mediaBytes += size;
+    if (entry.scope === 'chat') chatCacheSizeBytes += size;
+    else if (entry.scope === 'status') statusCacheSizeBytes += size;
+    else sharedMediaSizeBytes += size;
+    if (entry.kind === 'image') imageCount += 1;
+    else if (entry.kind === 'video') videoCount += 1;
+    else if (entry.kind === 'audio') audioCount += 1;
+    else fileCount += 1;
+  }
+
+  const totalCacheSizeBytes =
+    scannedTotalBytes > 0
+      ? scannedTotalBytes
+      : metadataSizeBytes + mediaBytes;
+
+  return {
+    totalCacheSizeBytes,
+    totalCacheSizeMb: toMb(totalCacheSizeBytes),
+    maxCacheSizeBytes: MAX_SHARED_CACHE_BYTES,
+    chatCacheSizeBytes,
+    statusCacheSizeBytes,
+    sharedMediaSizeBytes,
+    metadataSizeBytes,
+    imageCount,
+    videoCount,
+    audioCount,
+    fileCount,
+    messageCount,
+    statusCount,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Status feed metadata cache (same JSON store as chats; order preserved).
+// ---------------------------------------------------------------------------
+
+export type CachedStatuses = {
+  items: StatusItem[];
+  page: number;
+  totalPages: number;
+  savedAt: number;
+};
+
+function statusesCacheFileName(userId: string): string {
+  return `statuses_${sanitizeKey(userId || 'anon')}.json`;
+}
+
+export async function saveCachedStatuses(
+  userId: string,
+  items: StatusItem[],
+  page = 1,
+  totalPages = 1
+): Promise<void> {
+  const seen = new Set<string>();
+  const deduped = items.filter((item) => {
+    if (!item?.id || seen.has(item.id)) return false;
+    seen.add(item.id);
+    return true;
+  });
+  await writeJson(statusesCacheFileName(userId), {
+    items: deduped.slice(0, MAX_CACHED_STATUSES),
+    page,
+    totalPages,
+    savedAt: Date.now(),
+  } satisfies CachedStatuses);
+}
+
+export async function loadCachedStatuses(
+  userId: string
+): Promise<CachedStatuses | null> {
+  const data = await readJson<CachedStatuses>(statusesCacheFileName(userId));
+  if (!data || !Array.isArray(data.items)) return null;
+  return {
+    items: data.items.filter((item) => Boolean(item?.id)),
+    page: typeof data.page === 'number' ? data.page : 1,
+    totalPages: typeof data.totalPages === 'number' ? data.totalPages : 1,
+    savedAt: typeof data.savedAt === 'number' ? data.savedAt : 0,
+  };
+}
+
+export async function removeCachedStatus(
+  userId: string,
+  statusId: string
+): Promise<void> {
+  const cached = await loadCachedStatuses(userId);
+  if (!cached) return;
+  await saveCachedStatuses(
+    userId,
+    cached.items.filter((item) => item.id !== statusId),
+    cached.page,
+    cached.totalPages
+  );
 }

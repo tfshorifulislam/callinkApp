@@ -1,6 +1,6 @@
 import * as ImagePicker from 'expo-image-picker';
 import { SymbolView } from 'expo-symbols';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -19,7 +19,6 @@ import {
   createImageStatus,
   createTextStatus,
   createVideoStatus,
-  getVideoStatusQuota,
   MAX_STATUS_VIDEO_BYTES,
   MAX_STATUS_VIDEO_DURATION_SECONDS,
 } from '@/services/api/statuses.api';
@@ -66,6 +65,12 @@ export function StatusComposerModal({
   const [mediaType, setMediaType] = useState<MediaType>('none');
   const [pickedMedia, setPickedMedia] = useState<PickedMedia | null>(null);
   const [posting, setPosting] = useState(false);
+  // Synchronous in-flight guard: `posting` state only takes effect after a
+  // re-render, so two rapid Publish taps could both start an upload (each
+  // issuing quota + authorize calls and tripping the authorize rate limit).
+  // The ref flips immediately on the first tap and clears on completion, so
+  // accidental double-taps are ignored while deliberate retries still work.
+  const publishingRef = useRef(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
@@ -180,12 +185,13 @@ export function StatusComposerModal({
 
   const handlePublish = async () => {
     const trimmed = content.trim();
-    if (posting) return;
+    if (posting || publishingRef.current) return;
     if (!trimmed && !pickedMedia) {
       setError('Please enter some text or select media before publishing.');
       return;
     }
 
+    publishingRef.current = true;
     setPosting(true);
     setError(null);
     setUploadProgress(0);
@@ -202,9 +208,9 @@ export function StatusComposerModal({
           (pct) => setUploadProgress(pct)
         );
       } else if (mediaType === 'video' && pickedMedia) {
-        // Check video upload quota first
-        await getVideoStatusQuota();
-
+        // No client-side quota pre-check: /authorize validates quota
+        // server-side and returns it, so a separate quota GET only adds a
+        // redundant request against the same rate limits on every publish.
         await createVideoStatus(
           {
             uri: pickedMedia.uri,
@@ -236,6 +242,7 @@ export function StatusComposerModal({
         err instanceof Error ? err.message : 'Could not publish status. Please try again.'
       );
     } finally {
+      publishingRef.current = false;
       setPosting(false);
     }
   };

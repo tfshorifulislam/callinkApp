@@ -33,7 +33,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { CallHistoryModal } from '@/components/chat/CallHistoryModal';
 import { EncryptedAttachmentImage } from '@/components/chat/EncryptedAttachmentImage';
 import { VoiceMessageBubble } from '@/components/chat/VoiceMessageBubble';
+import { ManagedRemoteImage } from '@/components/ManagedRemoteImage';
 import { AvatarBadge } from '@/components/home/AvatarBadge';
+import { OfflineBanner } from '@/components/home/OfflineBanner';
 import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/providers/auth-provider';
@@ -69,8 +71,10 @@ import {
   loadCachedConversationDetail,
   loadCachedMessages,
   mergeMessages,
+  registerCachedMediaFile,
   saveCachedConversationDetail,
   saveCachedMessages,
+  type CacheMediaKind,
 } from '@/services/cache/offline-cache';
 import {
   connectMobileSocket,
@@ -495,6 +499,14 @@ export default function ChatRoomScreen() {
       const targetName = e2eeMedia?.fileName || attachment.fileName;
       const targetMime = e2eeMedia?.mimeType || attachment.mimeType;
       const safeName = targetName.replace(/[^A-Za-z0-9._-]/g, '_');
+      const mediaKind: CacheMediaKind = targetMime.startsWith('image/')
+        ? 'image'
+        : targetMime.startsWith('video/')
+          ? 'video'
+          : targetMime.startsWith('audio/')
+            ? 'audio'
+            : 'file';
+      const cacheKey = `chat-attachment:${attachment.id}`;
 
       let fileUri: string;
       if (e2eeMedia) {
@@ -518,14 +530,39 @@ export default function ChatRoomScreen() {
           );
           destination.write(plainBytes);
         }
+        void registerCachedMediaFile({
+          key: cacheKey,
+          localUri: destination.uri,
+          kind: mediaKind,
+          scope: 'chat',
+          url,
+        });
         fileUri = destination.uri;
       } else {
         const destination = new File(Paths.cache, `${attachment.id}_${safeName}`);
-        const downloaded = await File.downloadFileAsync(url, destination, {
-          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-          idempotent: true,
-        });
-        fileUri = downloaded.uri;
+        if (destination.exists) {
+          void registerCachedMediaFile({
+            key: cacheKey,
+            localUri: destination.uri,
+            kind: mediaKind,
+            scope: 'chat',
+            url,
+          });
+          fileUri = destination.uri;
+        } else {
+          const downloaded = await File.downloadFileAsync(url, destination, {
+            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+            idempotent: true,
+          });
+          void registerCachedMediaFile({
+            key: cacheKey,
+            localUri: downloaded.uri,
+            kind: mediaKind,
+            scope: 'chat',
+            url,
+          });
+          fileUri = downloaded.uri;
+        }
       }
 
       const canShare = await Sharing.isAvailableAsync();
@@ -1144,23 +1181,7 @@ export default function ChatRoomScreen() {
         </View>
       ) : null}
 
-      {isOffline ? (
-        <View
-          style={[
-            styles.offlineBanner,
-            { backgroundColor: theme.brandSoft, borderBottomColor: theme.border },
-          ]}>
-          <SymbolView
-            name={{ ios: 'wifi.slash', android: 'cloud_off', web: 'cloud_off' }}
-            size={14}
-            tintColor={Brand.colors.primaryForeground}
-          />
-          <Text
-            style={[styles.offlineText, { color: Brand.colors.primaryForeground }]}>
-            Offline — showing cached messages
-          </Text>
-        </View>
-      ) : null}
+      <OfflineBanner visible={isOffline} />
 
       {isPendingIncoming && chat ? (
         <View
@@ -1265,13 +1286,15 @@ export default function ChatRoomScreen() {
                             style={styles.attachmentImage}
                           />
                         ) : (
-                          <Image
-                            source={{
-                              uri: attachmentUrl,
-                              headers: authToken
+                          <ManagedRemoteImage
+                            cacheKey={`chat-attachment:${attachment.id}`}
+                            url={attachmentUrl}
+                            scope="chat"
+                            headers={
+                              authToken
                                 ? { Authorization: `Bearer ${authToken}` }
-                                : undefined,
-                            }}
+                                : undefined
+                            }
                             style={styles.attachmentImage}
                             contentFit="cover"
                           />

@@ -28,6 +28,7 @@ import { NewGroupModal } from "@/components/home/NewGroupModal";
 import { SettingsModal } from "@/components/home/SettingsModal";
 import { StatusPanel } from "@/components/home/StatusPanel";
 import { StatusComposerModal } from "@/components/home/StatusComposerModal";
+import { OfflineBanner } from "@/components/home/OfflineBanner";
 import { Brand } from "@/constants/brand";
 import { useTheme } from "@/hooks/use-theme";
 import { useAuth } from "@/providers/auth-provider";
@@ -46,6 +47,7 @@ import { getMyProfile } from "@/services/api/users.api";
 import {
   isNetworkError,
   loadCachedConversations,
+  pruneSharedCache,
   saveCachedConversations,
 } from "@/services/cache/offline-cache";
 import {
@@ -98,6 +100,7 @@ export default function HomeScreen() {
         setChats(convRes.items);
         setIsOffline(false);
         void saveCachedConversations(currentUserId, convRes.items);
+        void pruneSharedCache();
         if (myProf) setProfile(myProf);
       } catch (err) {
         const cached = await loadCachedConversations(currentUserId);
@@ -145,6 +148,7 @@ export default function HomeScreen() {
         setChats(convRes.items);
         setIsOffline(false);
         void saveCachedConversations(currentUserId, convRes.items);
+        void pruneSharedCache();
         if (myProf) setProfile(myProf);
         setChatsError(null);
       })
@@ -184,7 +188,11 @@ export default function HomeScreen() {
       void loadHomeData(true);
     };
     const handleDisconnect = () => {
-      if (mounted) setSocketOnline(false);
+      if (!mounted) return;
+      setSocketOnline(false);
+      // The shared banner debounces this, so brief socket dropouts do not
+      // flash the offline message; a sustained disconnect shows it.
+      setIsOffline(true);
     };
 
     const handleMessageNew = (msg: Message) => {
@@ -426,6 +434,7 @@ export default function HomeScreen() {
               currentUserId={currentUserId}
               chats={chats}
               refreshKey={statusRefreshKey}
+              isOffline={isOffline}
               onBack={() => setActiveTab("chat")}
               onOpenChatWithUser={(userId) =>
                 void handleOpenUserChat({ id: userId })
@@ -523,35 +532,7 @@ export default function HomeScreen() {
                   </Text>
                 </View>
 
-                {isOffline ? (
-                  <View
-                    style={[
-                      styles.offlineBanner,
-                      {
-                        backgroundColor: theme.brandSoft,
-                        borderColor: theme.border,
-                      },
-                    ]}
-                  >
-                    <SymbolView
-                      name={{
-                        ios: "wifi.slash",
-                        android: "cloud_off",
-                        web: "cloud_off",
-                      }}
-                      size={14}
-                      tintColor={Brand.colors.primaryForeground}
-                    />
-                    <Text
-                      style={[
-                        styles.offlineText,
-                        { color: Brand.colors.primaryForeground },
-                      ]}
-                    >
-                      Offline — showing cached conversations
-                    </Text>
-                  </View>
-                ) : null}
+                <OfflineBanner visible={isOffline} />
 
                 <View style={styles.filterRow}>
                     {(

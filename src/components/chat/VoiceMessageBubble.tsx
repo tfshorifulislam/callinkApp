@@ -1,11 +1,16 @@
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { SymbolView } from 'expo-symbols';
+import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
 import { getApiAccessToken } from '@/services/api/client';
 import { resolveAttachmentUrl } from '@/services/api/messages.api';
+import {
+  cacheMediaFile,
+  getCachedMediaUri,
+} from '@/services/cache/offline-cache';
 import type { Message } from '@/types/chat';
 
 type VoiceMessageBubbleProps = {
@@ -23,17 +28,47 @@ export function VoiceMessageBubble({ voice }: VoiceMessageBubbleProps) {
   const theme = useTheme();
   const url = resolveAttachmentUrl(voice.url);
   const token = getApiAccessToken();
+  const [localUri, setLocalUri] = useState<string | null>(null);
 
   const player = useAudioPlayer(
-    url
+    localUri ?? url
       ? {
-          uri: url,
-          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+          uri: (localUri ?? url) as string,
+          headers: localUri ? undefined : token ? { Authorization: `Bearer ${token}` } : undefined,
         }
       : null,
     { updateInterval: 250 }
   );
   const status = useAudioPlayerStatus(player);
+
+  useEffect(() => {
+    if (!url) return;
+    let active = true;
+    const cacheKey = `voice:${voice.id}`;
+    void getCachedMediaUri(cacheKey).then((uri) => {
+      if (!active) return;
+      if (uri) {
+        setLocalUri(uri);
+        return;
+      }
+      void cacheMediaFile({
+        key: cacheKey,
+        url,
+        kind: 'audio',
+        scope: 'chat',
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      }).then((downloadedUri) => {
+        // Only switch sources while paused so a download finishing during
+        // playback never restarts the voice note.
+        if (active && downloadedUri && !player.playing) {
+          setLocalUri(downloadedUri);
+        }
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, [player, token, url, voice.id]);
 
   const durationSec =
     status.duration > 0 ? status.duration : voice.durationMs / 1000;
@@ -42,7 +77,7 @@ export function VoiceMessageBubble({ voice }: VoiceMessageBubbleProps) {
     durationSec > 0 ? Math.min(1, Math.max(0, currentSec / durationSec)) : 0;
 
   const handleTogglePlay = () => {
-    if (!url) return;
+    if (!localUri && !url) return;
     if (status.playing) {
       player.pause();
       return;

@@ -75,6 +75,7 @@
       "@config-plugins/react-native-webrtc",
       "./plugins/with-livekit-android.js",
       "./plugins/with-notifee-android.js",
+      "./plugins/with-workmanager-r8-rules.js",
       "expo-status-bar"
     ],
     "experiments": {

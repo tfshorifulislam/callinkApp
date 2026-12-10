@@ -24,14 +24,32 @@ import {
   resolveStatusMediaUrl,
   toggleStatusReaction,
 } from "@/services/api/statuses.api";
+import {
+  cacheMediaFile,
+  getCachedMediaUri,
+  isNetworkError,
+  loadCachedStatuses,
+  saveCachedStatuses,
+  setCachedMediaInUse,
+} from "@/services/cache/offline-cache";
 import { SOCKET_EVENTS, getSocket } from "@/services/socket";
 import type { Chat, StatusItem } from "@/types/chat";
+import { ManagedRemoteImage } from "@/components/ManagedRemoteImage";
 import { AvatarBadge } from "./AvatarBadge";
+import { OfflineBanner } from "./OfflineBanner";
 import { ShareStatusModal } from "./ShareStatusModal";
 import { StatusMusicBadge } from "./StatusMusicBadge";
 import { StatusVideoPlayer } from "./StatusVideoPlayer";
 
 const PAGE_SIZE = 10;
+
+function statusImageKey(statusId: string): string {
+  return `status-image:${statusId}`;
+}
+
+function statusVideoKey(statusId: string): string {
+  return `status-video:${statusId}`;
+}
 
 const FEED_VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 60 };
 
@@ -132,6 +150,8 @@ type StatusPanelProps = {
   onOpenChatWithUser: (userId: string) => void;
   /** Bump after a new post is created (PostsButton composer) to refresh the feed. */
   refreshKey?: number;
+  /** Connectivity signal from the home shell (socket/API failures). */
+  isOffline?: boolean;
 };
 
 export function StatusPanel({
@@ -140,6 +160,7 @@ export function StatusPanel({
   onBack,
   onOpenChatWithUser,
   refreshKey,
+  isOffline: isOfflineProp,
 }: StatusPanelProps) {
   const theme = useTheme();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
@@ -165,8 +186,17 @@ export function StatusPanel({
   const [isAppActive, setIsAppActive] = useState(
     AppState.currentState === "active",
   );
+  const [ownOffline, setOwnOffline] = useState(false);
+  const [localMedia, setLocalMedia] = useState<Record<string, string>>({});
+  const [mediaChecked, setMediaChecked] = useState<Record<string, boolean>>(
+    {},
+  );
+  const effectiveOffline = ownOffline || Boolean(isOfflineProp);
 
   const feedSeqRef = useRef(0);
+  const activeVideoIdRef = useRef<string | null>(null);
+  const activeVideoKeyRef = useRef<string | null>(null);
+  const pendingLocalMediaRef = useRef<Record<string, string>>({});
   const menuButtonRefs = useRef<Map<string, MenuAnchorNode>>(new Map());
   // Like-toggle bookkeeping (per post id, see handleToggleLike):
   const likeSeqRef = useRef<Map<string, number>>(new Map()); // latest tap sequence
@@ -206,7 +236,63 @@ export function StatusPanel({
     }) => {
       const firstViewable = viewableItems.find((v) => v.isViewable);
       const topItem = firstViewable?.item as StatusItem | undefined;
-      setActiveVideoId(topItem?.type === "video" ? topItem.id : null);
+      const nextActiveId = topItem?.type === "video" ? topItem.id : null;
+      activeVideoIdRef.current = nextActiveId;
+      setActiveVideoId(nextActiveId);
+
+      const nextVideoKey = nextActiveId ? statusVideoKey(nextActiveId) : null;
+      if (activeVideoKeyRef.current !== nextVideoKey) {
+        if (activeVideoKeyRef.current) {
+          setCachedMediaInUse(activeVideoKeyRef.current, false);
+        }
+        if (nextVideoKey) {
+          setCachedMediaInUse(nextVideoKey, true);
+        }
+        activeVideoKeyRef.current = nextVideoKey;
+      }
+
+      // Flush any background-downloaded media for videos that are no longer
+      // active (their player source can now swap without restarting play).
+      const pending = pendingLocalMediaRef.current;
+      const flushedKeys = Object.keys(pending).filter(
+        (key) => key !== nextVideoKey,
+      );
+      if (flushedKeys.length > 0) {
+        const updates: Record<string, string> = {};
+        for (const key of flushedKeys) {
+          updates[key] = pending[key];
+          delete pending[key];
+        }
+        setLocalMedia((prev) => ({ ...prev, ...updates }));
+      }
+
+      // Download the top viewed video into the shared cache in the
+      // background (deduped by the cache manager) for later offline use.
+      if (topItem?.type === "video" && topItem.videoUrl) {
+        const remoteUrl =
+          resolveStatusMediaUrl(topItem.videoUrl) ?? topItem.videoUrl;
+        const expiresAt = Date.parse(topItem.expiresAt);
+        const key = statusVideoKey(topItem.id);
+        void cacheMediaFile({
+          key,
+          url: remoteUrl,
+          kind: "video",
+          scope: "status",
+          expiresAt: Number.isFinite(expiresAt) ? expiresAt : null,
+        }).then((uri) => {
+          if (!uri) return;
+          pendingLocalMediaRef.current[key] = uri;
+          if (activeVideoIdRef.current !== topItem.id) {
+            const ready = pendingLocalMediaRef.current[key];
+            delete pendingLocalMediaRef.current[key];
+            if (ready) {
+              setLocalMedia((prev) =>
+                prev[key] === ready ? prev : { ...prev, [key]: ready },
+              );
+            }
+          }
+        });
+      }
     },
     [],
   );
@@ -229,11 +315,24 @@ export function StatusPanel({
       try {
         const res = await getPublicStatuses({ page: 1, limit: PAGE_SIZE });
         if (seq !== feedSeqRef.current) return;
+        setOwnOffline(false);
         setItems(dedupeStatuses(res.items));
         setPage(res.pagination.page);
         setTotalPages(res.pagination.totalPages);
       } catch (err) {
         if (seq !== feedSeqRef.current) return;
+        if (isNetworkError(err)) {
+          setOwnOffline(true);
+          const cached = await loadCachedStatuses(currentUserId);
+          if (cached && cached.items.length > 0) {
+            if (seq !== feedSeqRef.current) return;
+            setItems(cached.items);
+            setPage(cached.page);
+            setTotalPages(cached.totalPages);
+            setError(null);
+            return;
+          }
+        }
         setError(err instanceof Error ? err.message : "Failed to load posts");
       } finally {
         if (seq === feedSeqRef.current) {
@@ -242,23 +341,58 @@ export function StatusPanel({
         }
       }
     },
-    [dedupeStatuses],
+    [currentUserId, dedupeStatuses],
   );
 
   // Initial load, and refetch whenever a new post triggers refreshKey.
   // State is only updated from async callbacks here (loading starts true).
   useEffect(() => {
     let active = true;
+    let fetched = false;
     const seq = ++feedSeqRef.current;
+
+    // Show previously fetched posts immediately (identical UI), then
+    // replace them when the network fetch succeeds.
+    void loadCachedStatuses(currentUserId).then((cached) => {
+      if (
+        !active ||
+        fetched ||
+        seq !== feedSeqRef.current ||
+        !cached ||
+        cached.items.length === 0
+      ) {
+        return;
+      }
+      setItems(cached.items);
+      setPage(cached.page);
+      setTotalPages(cached.totalPages);
+      setLoading(false);
+    });
+
     void getPublicStatuses({ page: 1, limit: PAGE_SIZE })
       .then((res) => {
+        fetched = true;
         if (!active || seq !== feedSeqRef.current) return;
+        setOwnOffline(false);
         setItems(dedupeStatuses(res.items));
         setPage(res.pagination.page);
         setTotalPages(res.pagination.totalPages);
       })
-      .catch((err) => {
+      .catch(async (err) => {
+        fetched = true;
         if (!active || seq !== feedSeqRef.current) return;
+        if (isNetworkError(err)) {
+          setOwnOffline(true);
+          const cached = await loadCachedStatuses(currentUserId);
+          if (!active || seq !== feedSeqRef.current) return;
+          if (cached && cached.items.length > 0) {
+            setItems(cached.items);
+            setPage(cached.page);
+            setTotalPages(cached.totalPages);
+            setError(null);
+            return;
+          }
+        }
         setError(err instanceof Error ? err.message : "Failed to load posts");
       })
       .finally(() => {
@@ -267,7 +401,43 @@ export function StatusPanel({
     return () => {
       active = false;
     };
-  }, [dedupeStatuses, refreshKey]);
+  }, [currentUserId, dedupeStatuses, refreshKey]);
+
+  // Persist feed metadata (order preserved) whenever it changes — this also
+  // keeps deletions and reaction updates in sync for the next offline open.
+  useEffect(() => {
+    if (items.length === 0) return;
+    void saveCachedStatuses(currentUserId, items, page, totalPages);
+  }, [currentUserId, items, page, totalPages]);
+
+  // Resolve which feed media files are already stored locally.
+  useEffect(() => {
+    if (items.length === 0) return;
+    let active = true;
+    for (const item of items) {
+      const key =
+        item.type === "video" && item.videoUrl
+          ? statusVideoKey(item.id)
+          : item.type === "image" && item.imageUrl
+            ? statusImageKey(item.id)
+            : null;
+      if (!key || mediaChecked[key]) continue;
+      void getCachedMediaUri(key).then((uri) => {
+        if (!active) return;
+        setMediaChecked((prev) =>
+          prev[key] ? prev : { ...prev, [key]: true },
+        );
+        if (uri) {
+          setLocalMedia((prev) =>
+            prev[key] === uri ? prev : { ...prev, [key]: uri },
+          );
+        }
+      });
+    }
+    return () => {
+      active = false;
+    };
+  }, [items, mediaChecked]);
 
   const handleLoadMore = useCallback(async () => {
     if (loadingMore || page >= totalPages) return;
@@ -284,8 +454,10 @@ export function StatusPanel({
       });
       setPage(res.pagination.page);
       setTotalPages(res.pagination.totalPages);
-    } catch {
+      setOwnOffline(false);
+    } catch (err) {
       // Keep existing items; pull-to-refresh can retry.
+      if (isNetworkError(err)) setOwnOffline(true);
     } finally {
       setLoadingMore(false);
     }
@@ -478,6 +650,7 @@ export function StatusPanel({
 
   return (
     <View style={styles.container}>
+      <OfflineBanner visible={effectiveOffline} />
       {loading && items.length === 0 ? (
         <View style={styles.centered}>
           <ActivityIndicator color={Brand.colors.primary} />
@@ -548,6 +721,47 @@ export function StatusPanel({
                   ? 22
                   : 17;
 
+            const remoteVideoUrl =
+              resolveStatusMediaUrl(item.videoUrl) ?? item.videoUrl ?? undefined;
+            const remoteImageUrl =
+              resolveStatusMediaUrl(item.imageUrl) ??
+              item.imageUrl ??
+              undefined;
+            const videoKey =
+              item.type === "video" && item.videoUrl
+                ? statusVideoKey(item.id)
+                : null;
+            const imageKey =
+              item.type === "image" && item.imageUrl
+                ? statusImageKey(item.id)
+                : null;
+            const localVideoUri = videoKey ? localMedia[videoKey] : undefined;
+            const localImageUri = imageKey ? localMedia[imageKey] : undefined;
+            const mediaUnavailableOffline =
+              effectiveOffline &&
+              ((videoKey !== null &&
+                Boolean(mediaChecked[videoKey]) &&
+                !localVideoUri) ||
+                (imageKey !== null &&
+                  Boolean(mediaChecked[imageKey]) &&
+                  !localImageUri));
+            const unavailableMediaPlaceholder = (
+              <View style={styles.mediaBox}>
+                <View style={styles.videoPlaceholder}>
+                  <SymbolView
+                    name={{
+                      ios: "exclamationmark.triangle",
+                      android: "warning",
+                      web: "warning",
+                    }}
+                    size={28}
+                    tintColor="#FFFFFF"
+                  />
+                </View>
+              </View>
+            );
+            const imageExpiresAt = Date.parse(item.expiresAt);
+
             return (
               <View style={styles.postItem}>
                 {/* Profile Header */}
@@ -615,11 +829,12 @@ export function StatusPanel({
                     </Text>
                   </View>
                 ) : item.type === "video" && item.videoUrl ? (
-                  <View style={styles.videoMediaBox}>
-                    <StatusVideoPlayer
-                      uri={
-                        resolveStatusMediaUrl(item.videoUrl) ?? item.videoUrl
-                      }
+                  mediaUnavailableOffline ? (
+                    unavailableMediaPlaceholder
+                  ) : (
+                    <View style={styles.videoMediaBox}>
+                      <StatusVideoPlayer
+                        uri={localVideoUri ?? remoteVideoUrl ?? item.videoUrl}
                       style={styles.videoFill}
                       loop={false}
                       muted={videoMuted}
@@ -648,33 +863,41 @@ export function StatusPanel({
                         tintColor="#FFFFFF"
                       />
                     </Pressable>
-                  </View>
+                    </View>
+                  )
                 ) : item.imageUrl ? (
-                  <View style={styles.mediaBox}>
-                    <Image
-                      source={{
-                        uri:
-                          resolveStatusMediaUrl(item.imageUrl) ?? item.imageUrl,
-                      }}
-                      style={styles.mediaFill}
-                      contentFit="cover"
-                      recyclingKey={item.id}
-                    />
-                  </View>
-                ) : (
-                  <View style={styles.mediaBox}>
-                    <View style={styles.videoPlaceholder}>
-                      <SymbolView
-                        name={{
-                          ios: "exclamationmark.triangle",
-                          android: "warning",
-                          web: "warning",
-                        }}
-                        size={28}
-                        tintColor="#FFFFFF"
+                  mediaUnavailableOffline ? (
+                    unavailableMediaPlaceholder
+                  ) : localImageUri ? (
+                    <View style={styles.mediaBox}>
+                      <Image
+                        source={{ uri: localImageUri }}
+                        style={styles.mediaFill}
+                        contentFit="cover"
+                        recyclingKey={item.id}
                       />
                     </View>
-                  </View>
+                  ) : remoteImageUrl && imageKey ? (
+                    <View style={styles.mediaBox}>
+                      <ManagedRemoteImage
+                        cacheKey={imageKey}
+                        url={remoteImageUrl}
+                        scope="status"
+                        expiresAt={
+                          Number.isFinite(imageExpiresAt)
+                            ? imageExpiresAt
+                            : null
+                        }
+                        style={styles.mediaFill}
+                        contentFit="cover"
+                        recyclingKey={item.id}
+                      />
+                    </View>
+                  ) : (
+                    unavailableMediaPlaceholder
+                  )
+                ) : (
+                  unavailableMediaPlaceholder
                 )}
 
                 {/* Music */}

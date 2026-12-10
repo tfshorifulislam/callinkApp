@@ -1,8 +1,13 @@
 import { Image } from 'expo-image';
+import { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
+import {
+  cacheMediaFile,
+  getCachedMediaUri,
+} from '@/services/cache/offline-cache';
 
 type AvatarBadgeProps = {
   uri?: string | null;
@@ -20,6 +25,39 @@ export function AvatarBadge({
   isGroup = false,
 }: AvatarBadgeProps) {
   const theme = useTheme();
+  const [resolvedUri, setResolvedUri] = useState<{
+    uri: string;
+    localUri: string | null;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!uri || !/^https?:\/\//i.test(uri)) return;
+    let active = true;
+    const cacheKey = `avatar-url:${uri}`;
+    void getCachedMediaUri(cacheKey).then((localUri) => {
+      if (!active) return;
+      if (localUri) {
+        setResolvedUri({ uri, localUri });
+        return;
+      }
+      void cacheMediaFile({
+        key: cacheKey,
+        url: uri,
+        kind: 'image',
+        scope: 'shared',
+      }).then((downloadedUri) => {
+        if (active && downloadedUri) {
+          setResolvedUri({ uri, localUri: downloadedUri });
+        }
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, [uri]);
+
+  const displayUri =
+    resolvedUri && resolvedUri.uri === uri ? resolvedUri.localUri : null;
   const initials =
     name
       .trim()
@@ -34,7 +72,7 @@ export function AvatarBadge({
     <View style={[styles.wrap, { width: size, height: size }]}>
       {uri ? (
         <Image
-          source={{ uri }}
+          source={{ uri: displayUri ?? uri }}
           style={{
             width: size,
             height: size,
