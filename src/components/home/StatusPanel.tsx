@@ -1,6 +1,7 @@
 import { Image } from "expo-image";
+import { useRouter } from "expo-router";
 import { SymbolView } from "expo-symbols";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -18,6 +19,22 @@ import {
 
 import { Brand } from "@/constants/brand";
 import { useTheme } from "@/hooks/use-theme";
+import { ApiError } from "@/services/api/client";
+import {
+  acceptMutualRequest,
+  cancelMutualRequest,
+  getApproachingMutualLimitWarnings,
+  getFriendshipRateLimitMessage,
+  getFriendshipStatus,
+  MUTUAL_HOURLY_APPROACHING_MESSAGE,
+  MUTUAL_WEEKLY_APPROACHING_MESSAGE,
+  sendMutualRequest,
+  unmutualUser,
+  usageFromRateLimitSummary,
+  type FriendshipStatusKind,
+  type MutualRateLimitSummary,
+  type MutualSendUsage,
+} from "@/services/api/friendships.api";
 import {
   deleteStatus,
   getPublicStatuses,
@@ -57,6 +74,32 @@ type MenuAnchorNode = {
   measureInWindow: (
     callback: (x: number, y: number, width: number, height: number) => void
   ) => void;
+};
+
+/**
+ * Per-author friendship state for the post-header Mutual button.
+ * `"error"` means the status load failed (button falls back to "Mutual"
+ * and the load is retried on the next feed change); `undefined` in the
+ * cache map means the status has not loaded yet.
+ */
+type PostFriendshipStatus = FriendshipStatusKind | "error";
+
+type PostFriendshipEntry = {
+  status: PostFriendshipStatus;
+  /**
+   * Outgoing request id (from the send or status response) used by
+   * "Cancel Request", or the incoming request id used to accept an
+   * incoming request. Null when the backend payload carried none.
+   */
+  requestId: string | null;
+};
+
+type ThemeColors = ReturnType<typeof useTheme>;
+
+/** Local Mutual-send counters for one user, with once-only warnings. */
+type MutualUsageState = MutualSendUsage & {
+  hourlyWarned: boolean;
+  weeklyWarned: boolean;
 };
 
 const MENU_WIDTH = 190;
@@ -143,6 +186,135 @@ function FilledHeartIcon({
   );
 }
 
+type PostFriendshipButtonProps = {
+  authorId: string;
+  authorName: string | null | undefined;
+  status: PostFriendshipStatus | undefined;
+  acting: boolean;
+  theme: ThemeColors;
+  onPress: (authorId: string) => void;
+};
+
+/**
+ * Far-right Mutual / Cancel Request / Unmutual pill for a post header.
+ * Memoized with primitive props so a friendship state change for one
+ * author does not re-render other authors' buttons. While an action is
+ * in flight the optimistic label stays visible (disabled, dimmed) —
+ * no spinner swap — so the tap feels instant.
+ */
+const PostFriendshipButton = memo(function PostFriendshipButton({
+  authorId,
+  authorName,
+  status,
+  acting,
+  theme,
+  onPress,
+}: PostFriendshipButtonProps) {
+  if (status === undefined) {
+    return (
+      <View
+        accessibilityLabel="Loading friendship status"
+        style={[
+          styles.friendshipButton,
+          {
+            backgroundColor: theme.backgroundElement,
+            borderColor: theme.border,
+          },
+        ]}
+      >
+        <ActivityIndicator size="small" color={theme.textSecondary} />
+      </View>
+    );
+  }
+
+  if (status === "mutual") {
+    return (
+      <Pressable
+        accessibilityLabel={`Unmutual ${authorName ?? "author"}`}
+        accessibilityRole="button"
+        accessibilityState={{ disabled: acting }}
+        disabled={acting}
+        onPress={() => onPress(authorId)}
+        style={[
+          styles.friendshipButton,
+          {
+            backgroundColor: theme.backgroundElement,
+            borderColor: theme.border,
+            opacity: acting ? 0.7 : 1,
+          },
+        ]}
+      >
+        <Text
+          style={[
+            styles.friendshipButtonText,
+            styles.friendshipButtonDimText,
+            { color: theme.textSecondary },
+          ]}
+        >
+          Unmutual
+        </Text>
+      </Pressable>
+    );
+  }
+
+  if (status === "pending_outgoing") {
+    return (
+      <Pressable
+        accessibilityLabel={`Cancel mutual request to ${authorName ?? "author"}`}
+        accessibilityRole="button"
+        accessibilityState={{ disabled: acting }}
+        disabled={acting}
+        onPress={() => onPress(authorId)}
+        style={[
+          styles.friendshipButton,
+          {
+            backgroundColor: theme.backgroundElement,
+            borderColor: theme.border,
+            opacity: acting ? 0.7 : 1,
+          },
+        ]}
+      >
+        <Text
+          style={[
+            styles.friendshipButtonText,
+            styles.friendshipButtonCancelText,
+            { color: theme.text },
+          ]}
+        >
+          Cancel Request
+        </Text>
+      </Pressable>
+    );
+  }
+
+  return (
+    <Pressable
+      accessibilityLabel={`Mutual ${authorName ?? "author"}`}
+      accessibilityRole="button"
+      accessibilityState={{ disabled: acting }}
+      disabled={acting}
+      onPress={() => onPress(authorId)}
+      style={[
+        styles.friendshipButton,
+        {
+          backgroundColor: Brand.colors.primary,
+          borderColor: Brand.colors.primary,
+          opacity: acting ? 0.7 : 1,
+        },
+      ]}
+    >
+      <Text
+        style={[
+          styles.friendshipButtonText,
+          { color: Brand.colors.primaryForeground },
+        ]}
+      >
+        Mutual
+      </Text>
+    </Pressable>
+  );
+});
+
 type StatusPanelProps = {
   currentUserId: string;
   chats: Chat[];
@@ -163,6 +335,7 @@ export function StatusPanel({
   isOffline: isOfflineProp,
 }: StatusPanelProps) {
   const theme = useTheme();
+  const router = useRouter();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const [items, setItems] = useState<StatusItem[]>([]);
   const [page, setPage] = useState(1);
@@ -191,6 +364,13 @@ export function StatusPanel({
   const [mediaChecked, setMediaChecked] = useState<Record<string, boolean>>(
     {},
   );
+  // Post-header Mutual button: friendship status + request id cached by
+  // author id so repeated posts by the same author share one status fetch.
+  const [friendshipByUser, setFriendshipByUser] = useState<
+    Record<string, PostFriendshipEntry>
+  >({});
+  const [friendshipActingIds, setFriendshipActingIds] =
+    useState<ReadonlySet<string>>(new Set());
   const effectiveOffline = ownOffline || Boolean(isOfflineProp);
 
   const feedSeqRef = useRef(0);
@@ -208,6 +388,14 @@ export function StatusPanel({
   const likeBaseRef = useRef<Map<string, { reacted: boolean; count: number }>>(
     new Map(),
   ); // pre-burst snapshot for rollback
+  // Friendship-button bookkeeping (per author id, see handlePostFriendshipPress):
+  const friendshipByUserRef = useRef<Map<string, PostFriendshipEntry>>(
+    new Map(),
+  ); // synchronous mirror of friendshipByUser for handlers/loads
+  const friendshipRequestedRef = useRef<Set<string>>(new Set()); // authors already fetched/in-flight
+  const friendshipActingRef = useRef<Set<string>>(new Set()); // sync duplicate-tap guard
+  const friendshipSeqRef = useRef<Map<string, number>>(new Map()); // bumped by user actions; stale status loads must not overwrite newer optimistic state
+  const mutualSendUsageRef = useRef<Map<string, MutualUsageState>>(new Map()); // per-user send counters for approaching-limit warnings
 
   // Hardware/gesture back returns to the previous tab (existing behavior).
   useEffect(() => {
@@ -438,6 +626,364 @@ export function StatusPanel({
       active = false;
     };
   }, [items, mediaChecked]);
+
+  const applyPostFriendshipEntry = useCallback(
+    (authorId: string, entry: PostFriendshipEntry) => {
+      friendshipByUserRef.current.set(authorId, entry);
+      setFriendshipByUser((prev) => {
+        const existing = prev[authorId];
+        return existing?.status === entry.status &&
+          existing?.requestId === entry.requestId
+          ? prev
+          : { ...prev, [authorId]: entry };
+      });
+    },
+    [],
+  );
+
+  const bumpFriendshipSeq = useCallback((authorId: string) => {
+    const next = (friendshipSeqRef.current.get(authorId) ?? 0) + 1;
+    friendshipSeqRef.current.set(authorId, next);
+    return next;
+  }, []);
+
+  const getMutualUsageState = useCallback(
+    (userKey: string): MutualUsageState => {
+      const existing = mutualSendUsageRef.current.get(userKey);
+      if (existing) return existing;
+      const created: MutualUsageState = {
+        hourlyUsed: 0,
+        weeklyUsed: 0,
+        hourlyWarned: false,
+        weeklyWarned: false,
+      };
+      mutualSendUsageRef.current.set(userKey, created);
+      return created;
+    },
+    [],
+  );
+
+  // Seed local counters from server remaining counts when a response
+  // carried them (authoritative over the local increment). Silent:
+  // warnings fire only after a successful send, never on feed load.
+  const seedMutualUsage = useCallback(
+    (summary: MutualRateLimitSummary | undefined) => {
+      if (!currentUserId || !summary) return;
+      const seeded = usageFromRateLimitSummary(summary);
+      if (seeded.hourlyUsed === undefined && seeded.weeklyUsed === undefined) {
+        return;
+      }
+      const prev = getMutualUsageState(currentUserId);
+      mutualSendUsageRef.current.set(currentUserId, {
+        ...prev,
+        hourlyUsed: seeded.hourlyUsed ?? prev.hourlyUsed,
+        weeklyUsed: seeded.weeklyUsed ?? prev.weeklyUsed,
+      });
+    },
+    [currentUserId, getMutualUsageState],
+  );
+
+  // Count one successful Mutual send for the current user and warn once
+  // when a threshold is first crossed (25/30 hourly, 60/70 weekly).
+  const recordMutualSendSuccess = useCallback(
+    (summary: MutualRateLimitSummary | undefined) => {
+      if (!currentUserId) return;
+      const prev = getMutualUsageState(currentUserId);
+      const seeded = usageFromRateLimitSummary(summary);
+      const hourlyUsed = seeded.hourlyUsed ?? prev.hourlyUsed + 1;
+      const weeklyUsed = seeded.weeklyUsed ?? prev.weeklyUsed + 1;
+      const approaching = getApproachingMutualLimitWarnings({
+        hourlyUsed,
+        weeklyUsed,
+      });
+      const newHourlyWarning = approaching.hourly && !prev.hourlyWarned;
+      const newWeeklyWarning = approaching.weekly && !prev.weeklyWarned;
+      mutualSendUsageRef.current.set(currentUserId, {
+        hourlyUsed,
+        weeklyUsed,
+        hourlyWarned: prev.hourlyWarned || approaching.hourly,
+        weeklyWarned: prev.weeklyWarned || approaching.weekly,
+      });
+      if (newWeeklyWarning) {
+        Alert.alert("Mutual", MUTUAL_WEEKLY_APPROACHING_MESSAGE);
+      } else if (newHourlyWarning) {
+        Alert.alert("Mutual", MUTUAL_HOURLY_APPROACHING_MESSAGE);
+      }
+    },
+    [currentUserId, getMutualUsageState],
+  );
+
+  // Load each author's friendship status once (cached by author id in
+  // friendshipByUser, so repeat posts by the same author never refetch).
+  // Fetches run in the background and never block scrolling or playback,
+  // and a fetch never overwrites a newer optimistic/action state: the
+  // per-author sequence is captured before fetching and checked on return.
+  useEffect(() => {
+    if (items.length === 0) return;
+    for (const item of items) {
+      const authorId = item.userId;
+      if (!authorId || authorId === currentUserId) continue;
+      if (friendshipRequestedRef.current.has(authorId)) continue;
+      // Mark synchronously before fetching so re-renders, StrictMode
+      // double-effects and pagination cannot duplicate the request.
+      friendshipRequestedRef.current.add(authorId);
+      const seqAtLoadStart = friendshipSeqRef.current.get(authorId) ?? 0;
+      void getFriendshipStatus(authorId)
+        .then((result) => {
+          if (
+            (friendshipSeqRef.current.get(authorId) ?? 0) !== seqAtLoadStart
+          ) {
+            return;
+          }
+          applyPostFriendshipEntry(authorId, {
+            status: result.status,
+            requestId: result.requestId,
+          });
+          seedMutualUsage(result.rateLimit);
+        })
+        .catch(() => {
+          if (
+            (friendshipSeqRef.current.get(authorId) ?? 0) !== seqAtLoadStart
+          ) {
+            return;
+          }
+          // No per-author alert (it would spam the feed): fall back to
+          // "Mutual" and allow the load to retry on the next feed change.
+          friendshipRequestedRef.current.delete(authorId);
+          applyPostFriendshipEntry(authorId, {
+            status: "error",
+            requestId: null,
+          });
+        });
+    }
+  }, [applyPostFriendshipEntry, currentUserId, items, seedMutualUsage]);
+
+  const handlePostFriendshipPress = useCallback(
+    (authorId: string) => {
+      if (!authorId || authorId === currentUserId) return;
+      if (friendshipActingRef.current.has(authorId)) return;
+      const currentEntry = friendshipByUserRef.current.get(authorId);
+      // Status not loaded yet (fetch in flight): no-op, never send blind.
+      if (!currentEntry) return;
+      const current = currentEntry.status;
+
+      // Synchronous in-flight guard: set before any await so a second tap
+      // in the same tick is ignored. The network call runs in the
+      // background; the optimistic label below changes immediately.
+      friendshipActingRef.current.add(authorId);
+      setFriendshipActingIds((prev) => new Set(prev).add(authorId));
+      const clearActing = () => {
+        friendshipActingRef.current.delete(authorId);
+        setFriendshipActingIds((prev) => {
+          const next = new Set(prev);
+          next.delete(authorId);
+          return next;
+        });
+      };
+      const notifyError = (
+        title: string,
+        err: unknown,
+        fallback: string,
+        rateLimitAware = false,
+      ) => {
+        let message = fallback;
+        const status = err instanceof ApiError ? err.status : undefined;
+        if (status === 429 && rateLimitAware) {
+          // Friendly hourly/weekly limit message (never the raw status
+          // or a generic "Request failed (429)" failure).
+          const usage = currentUserId
+            ? mutualSendUsageRef.current.get(currentUserId)
+            : undefined;
+          message =
+            getFriendshipRateLimitMessage(err, usage) ?? fallback;
+        } else if (status === 429) {
+          message = fallback;
+        } else if (
+          err instanceof Error &&
+          err.message &&
+          !/Request failed \(\d+\)/.test(err.message)
+        ) {
+          message = err.message;
+        }
+        Alert.alert(title, message);
+      };
+
+      void (async () => {
+        try {
+          if (current === "mutual") {
+            bumpFriendshipSeq(authorId);
+            applyPostFriendshipEntry(authorId, {
+              status: "none",
+              requestId: null,
+            });
+            try {
+              await unmutualUser(authorId);
+              applyPostFriendshipEntry(authorId, {
+                status: "none",
+                requestId: null,
+              });
+            } catch (err) {
+              applyPostFriendshipEntry(authorId, currentEntry);
+              notifyError(
+                "Unmutual",
+                err,
+                "Could not unmutual. Please try again.",
+              );
+            }
+            return;
+          }
+
+          if (current === "pending_outgoing") {
+            let requestId = currentEntry.requestId;
+            if (!requestId) {
+              // Fallback only: the send/status payload carried no request
+              // id. Fetch the status once to obtain the exact id (or to
+              // learn the request no longer exists) instead of cancelling
+              // the wrong — or no — request.
+              try {
+                const fresh = await getFriendshipStatus(authorId);
+                if (fresh.status !== "pending_outgoing") {
+                  applyPostFriendshipEntry(authorId, {
+                    status: fresh.status,
+                    requestId: fresh.requestId,
+                  });
+                  return;
+                }
+                requestId = fresh.requestId;
+              } catch (err) {
+                notifyError(
+                  "Cancel Request",
+                  err,
+                  "Could not cancel request. Please try again.",
+                );
+                return;
+              }
+              if (!requestId) {
+                notifyError(
+                  "Cancel Request",
+                  null,
+                  "Could not cancel request. Please try again.",
+                );
+                return;
+              }
+            }
+            const cancelRequestId: string = requestId;
+            bumpFriendshipSeq(authorId);
+            applyPostFriendshipEntry(authorId, {
+              status: "none",
+              requestId: null,
+            });
+            try {
+              await cancelMutualRequest(cancelRequestId);
+              applyPostFriendshipEntry(authorId, {
+                status: "none",
+                requestId: null,
+              });
+            } catch (err) {
+              applyPostFriendshipEntry(authorId, {
+                status: "pending_outgoing",
+                requestId: cancelRequestId,
+              });
+              notifyError(
+                "Cancel Request",
+                err,
+                "Could not cancel request. Please try again.",
+              );
+            }
+            return;
+          }
+
+          if (current === "pending_incoming") {
+            // The author already asked the viewer: tapping Mutual accepts
+            // that request instead of sending a duplicate outgoing one.
+            let requestId = currentEntry.requestId;
+            if (!requestId) {
+              try {
+                const fresh = await getFriendshipStatus(authorId);
+                if (fresh.status !== "pending_incoming") {
+                  applyPostFriendshipEntry(authorId, {
+                    status: fresh.status,
+                    requestId: fresh.requestId,
+                  });
+                  return;
+                }
+                requestId = fresh.requestId;
+              } catch (err) {
+                notifyError(
+                  "Mutual",
+                  err,
+                  "Could not send mutual request. Please try again.",
+                );
+                return;
+              }
+              if (!requestId) {
+                notifyError(
+                  "Mutual",
+                  null,
+                  "Could not send mutual request. Please try again.",
+                );
+                return;
+              }
+            }
+            const acceptRequestId: string = requestId;
+            bumpFriendshipSeq(authorId);
+            applyPostFriendshipEntry(authorId, {
+              status: "mutual",
+              requestId: null,
+            });
+            try {
+              await acceptMutualRequest(acceptRequestId);
+              applyPostFriendshipEntry(authorId, {
+                status: "mutual",
+                requestId: null,
+              });
+            } catch (err) {
+              applyPostFriendshipEntry(authorId, currentEntry);
+              notifyError(
+                "Mutual",
+                err,
+                "Could not send mutual request. Please try again.",
+              );
+            }
+            return;
+          }
+
+          // "none" / "error": flip to Cancel Request immediately (the
+          // request id is stored from the send response when it lands),
+          // then reconcile with the backend result. No status refetch.
+          bumpFriendshipSeq(authorId);
+          applyPostFriendshipEntry(authorId, {
+            status: "pending_outgoing",
+            requestId: null,
+          });
+          try {
+            const result = await sendMutualRequest(authorId);
+            applyPostFriendshipEntry(authorId, {
+              status: result.status,
+              requestId: result.requestId,
+            });
+            recordMutualSendSuccess(result.rateLimit);
+          } catch (err) {
+            applyPostFriendshipEntry(authorId, currentEntry);
+            notifyError(
+              "Mutual",
+              err,
+              "Could not send mutual request. Please try again.",
+              true,
+            );
+          }
+        } finally {
+          clearActing();
+        }
+      })();
+    },
+    [
+      applyPostFriendshipEntry,
+      bumpFriendshipSeq,
+      currentUserId,
+      recordMutualSendSuccess,
+    ],
+  );
 
   const handleLoadMore = useCallback(async () => {
     if (loadingMore || page >= totalPages) return;
@@ -686,7 +1232,26 @@ export function StatusPanel({
           }
           ListHeaderComponent={
             <View style={styles.feedHeader}>
+              <View style={styles.feedHeaderSide} />
               <Text style={styles.feedTitle}>qmeet</Text>
+              <View style={styles.feedHeaderSideRight}>
+                <Pressable
+                  accessibilityLabel="Mutual"
+                  accessibilityRole="button"
+                  hitSlop={8}
+                  onPress={() => router.push("/mutual")}
+                >
+                  <SymbolView
+                    name={{
+                      ios: "person.2.fill",
+                      android: "people",
+                      web: "people",
+                    }}
+                    size={22}
+                    tintColor={theme.text}
+                  />
+                </Pressable>
+              </View>
             </View>
           }
           ListEmptyComponent={
@@ -761,10 +1326,13 @@ export function StatusPanel({
               </View>
             );
             const imageExpiresAt = Date.parse(item.expiresAt);
+            const authorId = item.userId;
+            const postFriendshipEntry = friendshipByUser[authorId];
+            const postFriendshipActing = friendshipActingIds.has(authorId);
 
             return (
               <View style={styles.postItem}>
-                {/* Profile Header */}
+                {/* Profile Header: author info left, friendship button far right. */}
                 <View style={styles.postHeader}>
                   <AvatarBadge
                     uri={item.author?.avatarUrl}
@@ -788,6 +1356,17 @@ export function StatusPanel({
                       {formatRelativeTime(item.createdAt)}
                     </Text>
                   </View>
+
+                  {!isMine && (
+                    <PostFriendshipButton
+                      authorId={authorId}
+                      authorName={item.author?.name}
+                      status={postFriendshipEntry?.status}
+                      acting={postFriendshipActing}
+                      theme={theme}
+                      onPress={handlePostFriendshipPress}
+                    />
+                  )}
 
                   {isMine && (
                     <Pressable
@@ -1106,6 +1685,16 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
+    paddingHorizontal: 14,
+  },
+
+  feedHeaderSide: {
+    flex: 1,
+  },
+
+  feedHeaderSideRight: {
+    alignItems: "flex-end",
+    flex: 1,
   },
 
   feedTitle: {
@@ -1126,6 +1715,34 @@ const styles = StyleSheet.create({
     gap: 10,
     paddingHorizontal: 14,
     paddingVertical: 12,
+  },
+
+  // Far-right Mutual (primary) / Cancel Request (neutral) / Unmutual
+  // (dim) pill button. Background/border/text colors are applied inline
+  // from the theme (or Brand for the primary Mutual style).
+  friendshipButton: {
+    alignItems: "center",
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    flexShrink: 0,
+    justifyContent: "center",
+    minHeight: 34,
+    minWidth: 78,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+
+  friendshipButtonText: {
+    fontSize: 13,
+    fontWeight: "700",
+  },
+
+  friendshipButtonDimText: {
+    fontWeight: "600",
+  },
+
+  friendshipButtonCancelText: {
+    fontWeight: "600",
   },
 
   authorMeta: {
