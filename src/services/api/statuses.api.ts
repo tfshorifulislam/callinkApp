@@ -55,6 +55,61 @@ export async function getStatusById(statusId: string): Promise<StatusItem> {
   return response.data;
 }
 
+export async function getMyStatuses(): Promise<StatusItem[]> {
+  const response = await apiRequest<DataResponse<StatusItem[]>>('/statuses/me', {
+    method: 'GET',
+  });
+  return response.data;
+}
+
+export type StatusReactionUser = {
+  id: string;
+  name: string;
+  username: string;
+  avatarUrl: string | null;
+};
+
+export type StatusReactionLiker = {
+  user: StatusReactionUser;
+  reaction: string;
+  reactedAt: string;
+};
+
+export type PaginatedStatusReactions = {
+  items: StatusReactionLiker[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+};
+
+type PaginatedStatusReactionsResponse = {
+  success: boolean;
+  data: StatusReactionLiker[];
+  pagination: PaginatedStatusReactions['pagination'];
+};
+
+/**
+ * Owner-only liker list for one status (backend enforces ownership with
+ * 403 STATUS_REACTION_FORBIDDEN for everyone else).
+ */
+export async function getStatusReactions(
+  statusId: string,
+  page = 1,
+  limit = 30
+): Promise<PaginatedStatusReactions> {
+  const response = await apiRequest<PaginatedStatusReactionsResponse>(
+    `/statuses/${encodeURIComponent(statusId)}/reactions`,
+    { method: 'GET', query: { page, limit } }
+  );
+  return {
+    items: response.data,
+    pagination: response.pagination,
+  };
+}
+
 export async function createTextStatus(input: {
   textContent: string;
   backgroundColor?: string;

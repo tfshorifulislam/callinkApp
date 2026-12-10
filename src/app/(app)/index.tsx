@@ -1,10 +1,11 @@
-import { router } from "expo-router";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
   AppState,
+  BackHandler,
   FlatList,
   Modal,
   Pressable,
@@ -14,7 +15,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import {
   BottomNavBar,
@@ -25,10 +26,10 @@ import { ConversationRow } from "@/components/home/ConversationRow";
 import { FavoritesPanel } from "@/components/home/FavoritesPanel";
 import { NewChatModal } from "@/components/home/NewChatModal";
 import { NewGroupModal } from "@/components/home/NewGroupModal";
-import { SettingsModal } from "@/components/home/SettingsModal";
-import { StatusPanel } from "@/components/home/StatusPanel";
-import { StatusComposerModal } from "@/components/home/StatusComposerModal";
 import { OfflineBanner } from "@/components/home/OfflineBanner";
+import { SettingsModal } from "@/components/home/SettingsModal";
+import { StatusComposerModal } from "@/components/home/StatusComposerModal";
+import { StatusPanel } from "@/components/home/StatusPanel";
 import { Brand } from "@/constants/brand";
 import { useTheme } from "@/hooks/use-theme";
 import { useAuth } from "@/providers/auth-provider";
@@ -45,10 +46,15 @@ import {
 import { markConversationRead } from "@/services/api/messages.api";
 import { getMyProfile } from "@/services/api/users.api";
 import {
+  getMemoryCachedConversations,
+  getMemoryCachedProfile,
   isNetworkError,
   loadCachedConversations,
+  loadCachedProfile,
   pruneSharedCache,
+  runDeduped,
   saveCachedConversations,
+  saveCachedProfile,
 } from "@/services/cache/offline-cache";
 import {
   getActivePushConversationId,
@@ -68,12 +74,18 @@ export default function HomeScreen() {
   const [dmFilter, setDmFilter] = useState<DmFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
 
-  const [chats, setChats] = useState<Chat[]>([]);
+  // Tier 1 (RAM) seeds: instant first render on re-mount; effects below
+  // then apply tier 2 (disk) and revalidate from the API in the background.
+  const [chats, setChats] = useState<Chat[]>(
+    () => getMemoryCachedConversations(currentUserId) ?? [],
+  );
   const [loadingChats, setLoadingChats] = useState(true);
   const [refreshingChats, setRefreshingChats] = useState(false);
   const [chatsError, setChatsError] = useState<string | null>(null);
 
-  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [profile, setProfile] = useState<UserProfile | null>(
+    () => getMemoryCachedProfile(currentUserId),
+  );
   const [socketOnline, setSocketOnline] = useState(false);
   const [isOffline, setIsOffline] = useState(false);
 
@@ -86,6 +98,107 @@ export default function HomeScreen() {
 
   const seenMessageIdsRef = useRef<Set<string>>(new Set());
 
+  // --- Android hardware back -------------------------------------------------
+  // Notifications/Mutual navigate here with `homeTab=status` (+ timestamp)
+  // when their hardware back is pressed, so this screen always lands on
+  // the Status tab rather than whichever tab was active before.
+  const { homeTab, homeTabAt } = useLocalSearchParams<{
+    homeTab?: string | string[];
+    homeTabAt?: string | string[];
+  }>();
+  const handledHomeTabAtRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const tabParam = Array.isArray(homeTab) ? homeTab[0] : homeTab;
+    const atParam = Array.isArray(homeTabAt) ? homeTabAt[0] : homeTabAt;
+    if (tabParam !== "status" || !atParam) return;
+    if (handledHomeTabAtRef.current === atParam) return;
+    handledHomeTabAtRef.current = atParam;
+    setActiveTab("status");
+  }, [homeTab, homeTabAt]);
+
+  // Hardware back per home tab:
+  // - Chat (Messages): go straight to the Status tab, consume the press,
+  //   no exit and no "Tap again to exit" toast.
+  // - Contacts: unchanged (not intercepted; default back behavior).
+  // - Status: double-back-to-exit — first press shows a small toast and
+  //   arms a 2-second window; a second press inside the window exits (by
+  //   returning false and letting the default back behavior run); after the
+  //   window the next press starts a fresh toast/window.
+  const insets = useSafeAreaInsets();
+  const [showExitToast, setShowExitToast] = useState(false);
+  const exitToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeTabRef = useRef<HomeBottomTab>("status");
+  const anyModalOpenRef = useRef(false);
+
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
+
+  useEffect(() => {
+    anyModalOpenRef.current =
+      newChatOpen || newGroupOpen || settingsOpen || writePostOpen || menuChat !== null;
+  }, [menuChat, newChatOpen, newGroupOpen, settingsOpen, writePostOpen]);
+
+  const disarmExitToast = useCallback(() => {
+    if (exitToastTimerRef.current) {
+      clearTimeout(exitToastTimerRef.current);
+      exitToastTimerRef.current = null;
+    }
+    setShowExitToast(false);
+  }, []);
+
+  const handleSelectTab = useCallback(
+    (tab: HomeBottomTab) => {
+      if (tab !== "status") disarmExitToast();
+      setActiveTab(tab);
+    },
+    [disarmExitToast],
+  );
+
+  // Focus-scoped: while Notifications/Mutual (or any pushed screen) covers
+  // this screen, this handler is removed and theirs takes over.
+  useFocusEffect(
+    useCallback(() => {
+      const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+        if (anyModalOpenRef.current) return false;
+        if (activeTabRef.current === "chat") {
+          // Messages -> Status Home: switch tab and consume the press.
+          // No exit, no toast, and make sure no exit window is armed.
+          if (exitToastTimerRef.current) {
+            clearTimeout(exitToastTimerRef.current);
+            exitToastTimerRef.current = null;
+          }
+          setShowExitToast(false);
+          activeTabRef.current = "status";
+          setActiveTab("status");
+          return true;
+        }
+        if (activeTabRef.current !== "status") return false;
+        if (exitToastTimerRef.current) {
+          clearTimeout(exitToastTimerRef.current);
+          exitToastTimerRef.current = null;
+          setShowExitToast(false);
+          return false;
+        }
+        setShowExitToast(true);
+        exitToastTimerRef.current = setTimeout(() => {
+          exitToastTimerRef.current = null;
+          setShowExitToast(false);
+        }, 2000);
+        return true;
+      });
+      return () => {
+        sub.remove();
+        if (exitToastTimerRef.current) {
+          clearTimeout(exitToastTimerRef.current);
+          exitToastTimerRef.current = null;
+        }
+        setShowExitToast(false);
+      };
+    }, []),
+  );
+
   const loadHomeData = useCallback(
     async (isRefresh = false) => {
       if (isRefresh) setRefreshingChats(true);
@@ -94,14 +207,21 @@ export default function HomeScreen() {
 
       try {
         const [convRes, myProf] = await Promise.all([
-          listConversations({ page: 1, limit: 50 }),
-          getMyProfile().catch(() => null),
+          runDeduped(`conversations:list:${currentUserId}:50`, () =>
+            listConversations({ page: 1, limit: 50 })
+          ),
+          runDeduped(`profile:me:${currentUserId}`, () => getMyProfile()).catch(
+            () => null
+          ),
         ]);
         setChats(convRes.items);
         setIsOffline(false);
         void saveCachedConversations(currentUserId, convRes.items);
         void pruneSharedCache();
-        if (myProf) setProfile(myProf);
+        if (myProf) {
+          setProfile(myProf);
+          void saveCachedProfile(currentUserId, myProf);
+        }
       } catch (err) {
         const cached = await loadCachedConversations(currentUserId);
         if (cached.length > 0 || isNetworkError(err)) {
@@ -139,9 +259,19 @@ export default function HomeScreen() {
       }
     });
 
+    void loadCachedProfile(currentUserId).then((cachedProfile) => {
+      if (active && cachedProfile) {
+        setProfile((prev) => prev ?? cachedProfile);
+      }
+    });
+
     void Promise.all([
-      listConversations({ page: 1, limit: 50 }),
-      getMyProfile().catch(() => null),
+      runDeduped(`conversations:list:${currentUserId}:50`, () =>
+        listConversations({ page: 1, limit: 50 })
+      ),
+      runDeduped(`profile:me:${currentUserId}`, () => getMyProfile()).catch(
+        () => null
+      ),
     ])
       .then(([convRes, myProf]) => {
         if (!active) return;
@@ -149,7 +279,10 @@ export default function HomeScreen() {
         setIsOffline(false);
         void saveCachedConversations(currentUserId, convRes.items);
         void pruneSharedCache();
-        if (myProf) setProfile(myProf);
+        if (myProf) {
+          setProfile(myProf);
+          void saveCachedProfile(currentUserId, myProf);
+        }
         setChatsError(null);
       })
       .catch(async (err) => {
@@ -427,57 +560,56 @@ export default function HomeScreen() {
       style={[styles.screen, { backgroundColor: theme.background }]}
       edges={["top", "bottom"]}
     >
-        {/* Main content area */}
-        <View style={[styles.mainPane, { backgroundColor: theme.background }]}>
-          {activeTab === "status" ? (
-            <StatusPanel
-              currentUserId={currentUserId}
-              chats={chats}
-              refreshKey={statusRefreshKey}
-              isOffline={isOffline}
-              onBack={() => setActiveTab("chat")}
-              onOpenChatWithUser={(userId) =>
-                void handleOpenUserChat({ id: userId })
-              }
-            />
-          ) : activeTab === "contacts" ? (
-            <ContactsPanel onSelectUser={(u) => void handleOpenUserChat(u)} />
-          ) : (
-            <View style={styles.flex}>
-              {/* Conversation Header with Search */}
-              <View
-                style={[styles.convHeader, { borderBottomColor: theme.border }]}
-              >
-                <View style={styles.convHeaderTop}>
-                  <Text style={[styles.convTitle, { color: theme.text }]}>
-                    Message
-                  </Text>
-                  <Pressable
-                    accessibilityLabel="New conversation"
-                    onPress={() =>
-                      dmFilter === "groups"
-                        ? setNewGroupOpen(true)
-                        : setNewChatOpen(true)
-                    }
-                    style={({ pressed }) => [
-                      styles.headerPlusBtn,
-                      { backgroundColor: Brand.colors.primary },
-                      pressed && { opacity: 0.85 },
-                    ]}
-                  >
-                    <SymbolView
-                      name={{
-                        ios: "square.and.pencil",
-                        android: "edit",
-                        web: "edit",
-                      }}
-                      size={16}
-                      tintColor={Brand.colors.primaryForeground}
-                    />
-                  </Pressable>
-                </View>
+      {/* Main content area */}
+      <View style={[styles.mainPane, { backgroundColor: theme.background }]}>
+        {activeTab === "status" ? (
+          <StatusPanel
+            currentUserId={currentUserId}
+            chats={chats}
+            refreshKey={statusRefreshKey}
+            isOffline={isOffline}
+            onOpenChatWithUser={(userId) =>
+              void handleOpenUserChat({ id: userId })
+            }
+          />
+        ) : activeTab === "contacts" ? (
+          <ContactsPanel onSelectUser={(u) => void handleOpenUserChat(u)} />
+        ) : (
+          <View style={styles.flex}>
+            {/* Conversation Header with Search */}
+            <View
+              style={[styles.convHeader, { borderBottomColor: theme.border }]}
+            >
+              <View style={styles.convHeaderTop}>
+                <Text style={[styles.convTitle, { color: theme.text }]}>
+                  Message
+                </Text>
+                <Pressable
+                  accessibilityLabel="New conversation"
+                  onPress={() =>
+                    dmFilter === "groups"
+                      ? setNewGroupOpen(true)
+                      : setNewChatOpen(true)
+                  }
+                  style={({ pressed }) => [
+                    styles.headerPlusBtn,
+                    { backgroundColor: Brand.colors.primary },
+                    pressed && { opacity: 0.85 },
+                  ]}
+                >
+                  <SymbolView
+                    name={{
+                      ios: "square.and.pencil",
+                      android: "edit",
+                      web: "edit",
+                    }}
+                    size={16}
+                    tintColor={Brand.colors.primaryForeground}
+                  />
+                </Pressable>
+              </View>
 
-                {dmFilter !== "favorites" ? (
+              {dmFilter !== "favorites" ? (
                 <View
                   style={[
                     styles.searchBox,
@@ -514,148 +646,169 @@ export default function HomeScreen() {
                     </Pressable>
                   ) : null}
                 </View>
-                ) : null}
+              ) : null}
 
-                {/* Direct Messages Section & Filter Pills */}
-                <View style={styles.sectionHeader}>
-                  <Text
-                    style={[
-                      styles.sectionLabel,
-                      { color: theme.textSecondary },
-                    ]}
-                  >
-                    {dmFilter === "favorites"
-                      ? "FAVORITES"
-                      : dmFilter === "groups"
-                        ? "GROUP CHANNELS"
-                        : "DIRECT MESSAGES"}
-                  </Text>
-                </View>
-
-                <OfflineBanner visible={isOffline} />
-
-                <View style={styles.filterRow}>
-                    {(
-                      [
-                        { id: "all", label: "All" },
-                        {
-                          id: "unread",
-                          label:
-                            unreadTotal > 0
-                              ? `Unread (${unreadTotal})`
-                              : "Unread",
-                        },
-                        { id: "groups", label: "Groups" },
-                        { id: "favorites", label: "Favorites" },
-                      ] as const
-                    ).map((f) => {
-                      const active = dmFilter === f.id;
-                      return (
-                        <Pressable
-                          key={f.id}
-                          onPress={() => setDmFilter(f.id)}
-                          style={[
-                            styles.filterPill,
-                            {
-                              backgroundColor: active
-                                ? Brand.colors.primary
-                                : theme.backgroundElement,
-                              borderColor: active
-                                ? Brand.colors.primaryRing
-                                : theme.border,
-                            },
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.filterText,
-                              {
-                                color: active
-                                  ? Brand.colors.primaryForeground
-                                  : theme.textSecondary,
-                              },
-                            ]}
-                          >
-                            {f.label}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                </View>
+              {/* Direct Messages Section & Filter Pills */}
+              <View style={styles.sectionHeader}>
+                <Text
+                  style={[styles.sectionLabel, { color: theme.textSecondary }]}
+                >
+                  {dmFilter === "favorites"
+                    ? "FAVORITES"
+                    : dmFilter === "groups"
+                      ? "GROUP CHANNELS"
+                      : "DIRECT MESSAGES"}
+                </Text>
               </View>
 
-              {/* Conversation List / Favorites */}
-              {dmFilter === "favorites" ? (
-                <FavoritesPanel
-                  hideHeader
-                  pinnedChats={pinnedChats}
-                  onOpenChat={(c) => openChatById(c.id)}
-                  onOpenChatById={openChatById}
-                  onOpenMenu={(c) => setMenuChat(c)}
-                />
-              ) : loadingChats && chats.length === 0 ? (
-                <View style={styles.centered}>
-                  <ActivityIndicator color={Brand.colors.primary} />
-                </View>
-              ) : chatsError && chats.length === 0 ? (
-                <View style={styles.centered}>
-                  <Text style={[styles.errorText, { color: theme.error }]}>
-                    {chatsError}
-                  </Text>
-                  <Pressable
-                    onPress={() => void loadHomeData()}
-                    style={[styles.retryBtn, { borderColor: theme.border }]}
-                  >
-                    <Text style={{ color: theme.text, fontWeight: "600" }}>
-                      Retry
-                    </Text>
-                  </Pressable>
-                </View>
-              ) : (
-                <FlatList
-                  data={filteredChats}
-                  keyExtractor={(item) => item.id}
-                  contentContainerStyle={styles.listContent}
-                  refreshControl={
-                    <RefreshControl
-                      refreshing={refreshingChats}
-                      onRefresh={() => void loadHomeData(true)}
-                      tintColor={Brand.colors.primary}
-                    />
-                  }
-                  ListEmptyComponent={
-                    <View style={styles.centered}>
-                      <Text style={[styles.emptyTitle, { color: theme.text }]}>
-                        {searchQuery.trim()
-                          ? "No matching conversations"
-                          : effectiveFilter === "unread"
-                            ? "All caught up!"
-                            : effectiveFilter === "groups"
-                              ? "No groups yet"
-                              : "No conversations yet"}
-                      </Text>
+              <OfflineBanner visible={isOffline} />
+
+              <View style={styles.filterRow}>
+                {(
+                  [
+                    { id: "all", label: "All" },
+                    {
+                      id: "unread",
+                      label:
+                        unreadTotal > 0 ? `Unread (${unreadTotal})` : "Unread",
+                    },
+                    { id: "groups", label: "Groups" },
+                    { id: "favorites", label: "Favorites" },
+                  ] as const
+                ).map((f) => {
+                  const active = dmFilter === f.id;
+                  return (
+                    <Pressable
+                      key={f.id}
+                      onPress={() => setDmFilter(f.id)}
+                      style={[
+                        styles.filterPill,
+                        {
+                          backgroundColor: active
+                            ? Brand.colors.primary
+                            : theme.backgroundElement,
+                          borderColor: active
+                            ? Brand.colors.primaryRing
+                            : theme.border,
+                        },
+                      ]}
+                    >
                       <Text
                         style={[
-                          styles.emptySub,
-                          { color: theme.textSecondary },
+                          styles.filterText,
+                          {
+                            color: active
+                              ? Brand.colors.primaryForeground
+                              : theme.textSecondary,
+                          },
                         ]}
                       >
-                        Tap the compose icon to start messaging on Callink.
+                        {f.label}
                       </Text>
-                    </View>
-                  }
-                  renderItem={({ item }) => (
-                    <ConversationRow
-                      chat={item}
-                      onPress={(c) => openChatById(c.id)}
-                      onOpenMenu={(c) => setMenuChat(c)}
-                    />
-                  )}
-                />
-              )}
+                    </Pressable>
+                  );
+                })}
+
+                <Pressable
+                  accessibilityLabel="Contacts"
+                  accessibilityRole="button"
+                  onPress={() => setActiveTab("contacts")}
+                  style={[
+                    styles.filterPill,
+                    styles.contactsPill,
+                    {
+                      backgroundColor: theme.backgroundElement,
+                      borderColor: theme.border,
+                    },
+                  ]}
+                >
+                  <SymbolView
+                    name={{
+                      ios: "person.2.fill",
+                      android: "people",
+                      web: "people",
+                    }}
+                    size={12}
+                    tintColor={theme.textSecondary}
+                  />
+                  <Text
+                    style={[styles.filterText, { color: theme.textSecondary }]}
+                  >
+                    Contacts
+                  </Text>
+                </Pressable>
+              </View>
             </View>
-          )}
-        </View>
+
+            {/* Conversation List / Favorites */}
+            {dmFilter === "favorites" ? (
+              <FavoritesPanel
+                hideHeader
+                pinnedChats={pinnedChats}
+                onOpenChat={(c) => openChatById(c.id)}
+                onOpenChatById={openChatById}
+                onOpenMenu={(c) => setMenuChat(c)}
+              />
+            ) : loadingChats && chats.length === 0 ? (
+              <View style={styles.centered}>
+                <ActivityIndicator color={Brand.colors.primary} />
+              </View>
+            ) : chatsError && chats.length === 0 ? (
+              <View style={styles.centered}>
+                <Text style={[styles.errorText, { color: theme.error }]}>
+                  {chatsError}
+                </Text>
+                <Pressable
+                  onPress={() => void loadHomeData()}
+                  style={[styles.retryBtn, { borderColor: theme.border }]}
+                >
+                  <Text style={{ color: theme.text, fontWeight: "600" }}>
+                    Retry
+                  </Text>
+                </Pressable>
+              </View>
+            ) : (
+              <FlatList
+                data={filteredChats}
+                keyExtractor={(item) => item.id}
+                contentContainerStyle={styles.listContent}
+                refreshControl={
+                  <RefreshControl
+                    refreshing={refreshingChats}
+                    onRefresh={() => void loadHomeData(true)}
+                    tintColor={Brand.colors.primary}
+                  />
+                }
+                ListEmptyComponent={
+                  <View style={styles.centered}>
+                    <Text style={[styles.emptyTitle, { color: theme.text }]}>
+                      {searchQuery.trim()
+                        ? "No matching conversations"
+                        : effectiveFilter === "unread"
+                          ? "All caught up!"
+                          : effectiveFilter === "groups"
+                            ? "No groups yet"
+                            : "No conversations yet"}
+                    </Text>
+                    <Text
+                      style={[styles.emptySub, { color: theme.textSecondary }]}
+                    >
+                      Tap the compose icon to start messaging on Callink.
+                    </Text>
+                  </View>
+                }
+                renderItem={({ item }) => (
+                  <ConversationRow
+                    chat={item}
+                    onPress={(c) => openChatById(c.id)}
+                    onOpenMenu={(c) => setMenuChat(c)}
+                  />
+                )}
+              />
+            )}
+          </View>
+        )}
+      </View>
 
       <BottomNavBar
         activeTab={activeTab}
@@ -663,10 +816,21 @@ export default function HomeScreen() {
         avatarUrl={displayAvatar}
         name={displayName}
         online={socketOnline}
-        onSelectTab={setActiveTab}
+        onSelectTab={handleSelectTab}
         onPost={() => setWritePostOpen(true)}
         onProfile={() => setSettingsOpen(true)}
       />
+
+      {showExitToast ? (
+        <View
+          pointerEvents="none"
+          style={[styles.exitToastWrap, { bottom: insets.bottom + 80 }]}
+        >
+          <View style={styles.exitToast}>
+            <Text style={styles.exitToastText}>Tap again to exit</Text>
+          </View>
+        </View>
+      ) : null}
 
       {/* Conversation Menu Modal */}
       <Modal
@@ -825,6 +989,7 @@ export default function HomeScreen() {
         onClose={() => setSettingsOpen(false)}
         onProfileUpdated={(next) => {
           setProfile(next);
+          void saveCachedProfile(currentUserId, next);
           updateSessionUser({
             name: next.name,
             avatarUrl: next.avatarUrl ?? undefined,
@@ -883,6 +1048,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 5,
   },
+  contactsPill: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 5,
+  },
   filterText: { fontSize: 12, fontWeight: "700" },
   listContent: { gap: 4, padding: 10 },
   centered: {
@@ -935,4 +1105,19 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
   },
   offlineText: { fontSize: 12, fontWeight: "600" },
+  exitToastWrap: {
+    alignItems: "center",
+    left: 0,
+    position: "absolute",
+    right: 0,
+  },
+  exitToast: {
+    backgroundColor: "#273A48",
+    borderColor: "rgba(255,255,255,0.18)",
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+  },
+  exitToastText: { color: "#FFFFFF", fontSize: 13, fontWeight: "600" },
 });

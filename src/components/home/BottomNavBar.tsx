@@ -1,3 +1,4 @@
+import { useRouter } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
@@ -30,6 +31,7 @@ export function BottomNavBar({
   onProfile,
 }: BottomNavBarProps) {
   const theme = useTheme();
+  const router = useRouter();
   const tabs: {
     id: HomeBottomTab;
     label: string;
@@ -123,22 +125,15 @@ export function BottomNavBar({
         </View>
       </Pressable>
 
+      {/* Mutual (moved from the Status header into the Contacts slot;
+          Contacts itself is now reached from the Messages page). */}
       <Pressable
-        accessibilityRole="tab"
-        accessibilityLabel="Contacts"
-        accessibilityState={{ selected: activeTab === "contacts" }}
-        onPress={() => onSelectTab("contacts")}
+        accessibilityRole="button"
+        accessibilityLabel="Mutual"
+        onPress={() => router.push("/mutual")}
         style={({ pressed }) => [styles.item, pressed && styles.pressed]}
       >
-        <View
-          style={[
-            styles.iconWrap,
-            activeTab === "contacts" && {
-              backgroundColor: theme.backgroundSelected,
-              borderRadius: 999,
-            },
-          ]}
-        >
+        <View style={styles.iconWrap}>
           <SymbolView
             name={{
               ios: "person.2.fill",
@@ -146,9 +141,7 @@ export function BottomNavBar({
               web: "people",
             }}
             size={20}
-            tintColor={
-              activeTab === "contacts" ? theme.text : theme.textSecondary
-            }
+            tintColor={theme.textSecondary}
           />
         </View>
       </Pressable>

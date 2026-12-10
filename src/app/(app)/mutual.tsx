@@ -4,6 +4,7 @@ import { useCallback, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  BackHandler,
   FlatList,
   Pressable,
   RefreshControl,
@@ -17,25 +18,29 @@ import { AvatarBadge } from '@/components/home/AvatarBadge';
 import { OfflineBanner } from '@/components/home/OfflineBanner';
 import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
+import { useAuth } from '@/providers/auth-provider';
 import { createConversation } from '@/services/api/conversations.api';
 import {
   acceptMutualRequest,
   cancelMutualRequest,
   getIncomingMutualRequests,
-  getMutualFriends,
   getOutgoingMutualRequests,
   rejectMutualRequest,
-  unmutualUser,
-  type MutualFriend,
-  type MutualListPage,
   type MutualRequest,
   type MutualUser,
 } from '@/services/api/friendships.api';
-import { isNetworkError } from '@/services/cache/offline-cache';
+import {
+  getMemoryCachedMutualList,
+  isNetworkError,
+  loadCachedMutualList,
+  runDeduped,
+  saveCachedMutualList,
+  type CachedListPage,
+} from '@/services/cache/offline-cache';
 
 const PAGE_LIMIT = 20;
 
-type TabKey = 'incoming' | 'all' | 'outgoing';
+type TabKey = 'incoming' | 'outgoing';
 type LoadMode = 'initial' | 'refresh' | 'more';
 
 type ListState<T> = {
@@ -50,7 +55,7 @@ type ListState<T> = {
   loaded: boolean;
 };
 
-type AnyListState = ListState<MutualRequest | MutualFriend>;
+type AnyListState = ListState<MutualRequest>;
 type AnySetter = (
   updater: (prev: AnyListState) => AnyListState
 ) => void;
@@ -85,13 +90,12 @@ function dedupeByKey<T>(
 export default function MutualScreen() {
   const theme = useTheme();
   const router = useRouter();
+  const { session } = useAuth();
+  const userId = session?.user.id ?? '';
 
   const [activeTab, setActiveTab] = useState<TabKey>('incoming');
   const [incoming, setIncoming] = useState<ListState<MutualRequest>>(() =>
     initialListState<MutualRequest>()
-  );
-  const [allMutual, setAllMutual] = useState<ListState<MutualFriend>>(() =>
-    initialListState<MutualFriend>()
   );
   const [outgoing, setOutgoing] = useState<ListState<MutualRequest>>(() =>
     initialListState<MutualRequest>()
@@ -102,14 +106,12 @@ export default function MutualScreen() {
   const activeTabRef = useRef<TabKey>('incoming');
   const loadSeqRefs = useRef<Record<TabKey, number>>({
     incoming: 0,
-    all: 0,
     outgoing: 0,
   });
   const openingChatRef = useRef(false);
 
   const setters: Record<TabKey, AnySetter> = {
     incoming: setIncoming as unknown as AnySetter,
-    all: setAllMutual as unknown as AnySetter,
     outgoing: setOutgoing as unknown as AnySetter,
   };
 
@@ -125,21 +127,55 @@ export default function MutualScreen() {
       error: null,
     }));
 
+    // Cache-first (SWR): seed page 1 from RAM, then disk, without
+    // overwriting fresher already-displayed items; the API call below
+    // always revalidates and replaces on success.
+    if (page === 1 && userId) {
+      const applyCached = (cached: CachedListPage<MutualRequest> | null) => {
+        if (!cached || cached.items.length === 0) return;
+        if (seq !== loadSeqRefs.current[tab]) return;
+        setState((prev) =>
+          prev.items.length > 0
+            ? prev
+            : {
+                ...prev,
+                items: cached.items,
+                page: cached.page,
+                totalPages: cached.totalPages,
+                total: cached.total,
+                loaded: true,
+                error: null,
+              }
+        );
+      };
+      applyCached(getMemoryCachedMutualList<MutualRequest>(userId, tab));
+      void loadCachedMutualList<MutualRequest>(userId, tab).then(applyCached);
+    }
+
     try {
-      const result: MutualListPage<MutualRequest | MutualFriend> =
+      const result =
         tab === 'incoming'
-          ? await getIncomingMutualRequests(page, PAGE_LIMIT)
-          : tab === 'all'
-            ? await getMutualFriends(page, PAGE_LIMIT)
-            : await getOutgoingMutualRequests(page, PAGE_LIMIT);
+          ? await runDeduped(
+              `mutual:${userId}:${tab}:${page}:${PAGE_LIMIT}`,
+              () => getIncomingMutualRequests(page, PAGE_LIMIT)
+            )
+          : await runDeduped(
+              `mutual:${userId}:${tab}:${page}:${PAGE_LIMIT}`,
+              () => getOutgoingMutualRequests(page, PAGE_LIMIT)
+            );
       if (seq !== loadSeqRefs.current[tab]) return;
 
       setIsOffline(false);
+      if (page === 1 && mode !== 'more' && userId) {
+        void saveCachedMutualList<MutualRequest>(userId, tab, {
+          items: result.items,
+          page: result.pagination.page,
+          totalPages: result.pagination.totalPages,
+          total: result.pagination.total,
+        });
+      }
       setState((prev) => {
-        const keyOf = (item: MutualRequest | MutualFriend) =>
-          tab === 'all'
-            ? (item as MutualFriend).user.id
-            : (item as MutualRequest).requestId;
+        const keyOf = (item: MutualRequest) => item.requestId;
         return {
           ...prev,
           items:
@@ -171,14 +207,30 @@ export default function MutualScreen() {
     }
     // setters is rebuilt per render from stable state setters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [userId]);
 
   const activeState: AnyListState =
-    activeTab === 'incoming'
-      ? incoming
-      : activeTab === 'all'
-        ? allMutual
-        : outgoing;
+    activeTab === 'incoming' ? incoming : outgoing;
+
+  // Hardware back goes straight to Status Home (never Messages, never
+  // exits). Registered only while this screen is focused so it cannot
+  // fight the home screen's own back handling underneath the stack.
+  const goToStatusHome = useCallback(() => {
+    router.navigate({
+      pathname: '/',
+      params: { homeTab: 'status', homeTabAt: String(Date.now()) },
+    } as never);
+  }, [router]);
+
+  useFocusEffect(
+    useCallback(() => {
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+        goToStatusHome();
+        return true;
+      });
+      return () => sub.remove();
+    }, [goToStatusHome])
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -220,30 +272,34 @@ export default function MutualScreen() {
     [actingIds]
   );
 
+  // Keep the page-1 cache coherent after a successful mutation; the next
+  // focus/API refresh reconciles it with the server regardless.
+  const persistMutualCache = (tab: TabKey, state: ListState<MutualRequest>) => {
+    if (!userId) return;
+    void saveCachedMutualList<MutualRequest>(userId, tab, {
+      items: state.items,
+      page: state.page,
+      totalPages: state.totalPages,
+      total: state.total,
+    });
+  };
+
   const handleAccept = (request: MutualRequest) => {
     void withActing(request.requestId, async () => {
       await acceptMutualRequest(request.requestId);
+      const nextItems = incoming.items.filter(
+        (item) => item.requestId !== request.requestId
+      );
+      const nextTotal = Math.max(0, incoming.total - 1);
       setIncoming((prev) => ({
         ...prev,
         items: prev.items.filter((item) => item.requestId !== request.requestId),
         total: Math.max(0, prev.total - 1),
       }));
-      setAllMutual((prev) => {
-        if (prev.items.some((friend) => friend.user.id === request.user.id)) {
-          return prev;
-        }
-        return {
-          ...prev,
-          items: [
-            {
-              user: request.user,
-              friendshipId: null,
-              createdAt: request.createdAt,
-            },
-            ...prev.items,
-          ],
-          total: prev.total + 1,
-        };
+      persistMutualCache('incoming', {
+        ...incoming,
+        items: nextItems,
+        total: nextTotal,
       });
     });
   };
@@ -251,49 +307,41 @@ export default function MutualScreen() {
   const handleReject = (request: MutualRequest) => {
     void withActing(request.requestId, async () => {
       await rejectMutualRequest(request.requestId);
+      const nextItems = incoming.items.filter(
+        (item) => item.requestId !== request.requestId
+      );
+      const nextTotal = Math.max(0, incoming.total - 1);
       setIncoming((prev) => ({
         ...prev,
         items: prev.items.filter((item) => item.requestId !== request.requestId),
         total: Math.max(0, prev.total - 1),
       }));
+      persistMutualCache('incoming', {
+        ...incoming,
+        items: nextItems,
+        total: nextTotal,
+      });
     });
   };
 
   const handleCancel = (request: MutualRequest) => {
     void withActing(request.requestId, async () => {
       await cancelMutualRequest(request.requestId);
+      const nextItems = outgoing.items.filter(
+        (item) => item.requestId !== request.requestId
+      );
+      const nextTotal = Math.max(0, outgoing.total - 1);
       setOutgoing((prev) => ({
         ...prev,
         items: prev.items.filter((item) => item.requestId !== request.requestId),
         total: Math.max(0, prev.total - 1),
       }));
+      persistMutualCache('outgoing', {
+        ...outgoing,
+        items: nextItems,
+        total: nextTotal,
+      });
     });
-  };
-
-  const handleUnmutual = (friend: MutualFriend) => {
-    Alert.alert(
-      'Unmutual',
-      `Remove ${friend.user.name} from your mutual friends?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Unmutual',
-          style: 'destructive',
-          onPress: () => {
-            void withActing(`unmutual:${friend.user.id}`, async () => {
-              await unmutualUser(friend.user.id);
-              setAllMutual((prev) => ({
-                ...prev,
-                items: prev.items.filter(
-                  (item) => item.user.id !== friend.user.id
-                ),
-                total: Math.max(0, prev.total - 1),
-              }));
-            });
-          },
-        },
-      ]
-    );
   };
 
   const openUserChat = (user: MutualUser) => {
@@ -392,56 +440,6 @@ export default function MutualScreen() {
     );
   };
 
-  const renderAllItem = ({ item }: { item: MutualFriend }) => {
-    const acting = actingIds.has(`unmutual:${item.user.id}`);
-    return (
-      <View
-        style={[
-          styles.rowCard,
-          { backgroundColor: theme.card, borderColor: theme.border },
-        ]}>
-        <Pressable
-          accessibilityLabel={`Open chat with ${item.user.name}`}
-          onPress={() => openUserChat(item.user)}
-          style={styles.rowMainPressable}>
-          <AvatarBadge uri={item.user.avatarUrl} name={item.user.name} size={48} />
-          {renderUserMeta(item.user)}
-        </Pressable>
-        <View style={styles.rowSideColumn}>
-          <View
-            style={[
-              styles.statusChip,
-              { backgroundColor: theme.brandSoft, borderColor: theme.border },
-            ]}>
-            <Text
-              style={[
-                styles.statusChipText,
-                { color: Brand.colors.primaryForeground },
-              ]}>
-              Mutual
-            </Text>
-          </View>
-          <Pressable
-            accessibilityLabel={`Unmutual ${item.user.name}`}
-            disabled={acting}
-            onPress={() => handleUnmutual(item)}
-            style={[
-              styles.cancelButton,
-              { borderColor: theme.border, opacity: acting ? 0.6 : 1 },
-            ]}>
-            {acting ? (
-              <ActivityIndicator size="small" color={theme.error} />
-            ) : (
-              <Text style={[styles.cancelButtonText, { color: theme.error }]}>
-                Unmutual
-              </Text>
-            )}
-          </Pressable>
-        </View>
-      </View>
-    );
-  };
-
   const renderOutgoingItem = ({ item }: { item: MutualRequest }) => {
     const acting = actingIds.has(item.requestId);
     return (
@@ -532,16 +530,13 @@ export default function MutualScreen() {
 
   const tabs: { key: TabKey; label: string }[] = [
     { key: 'incoming', label: 'Mutual Request' },
-    { key: 'all', label: 'All Mutual' },
     { key: 'outgoing', label: 'Mutual Sends' },
   ];
 
   const emptyText =
     activeTab === 'incoming'
       ? 'No mutual requests yet'
-      : activeTab === 'all'
-        ? "You don't have any mutual friends yet"
-        : 'No pending requests';
+      : 'No pending requests';
 
   return (
     <SafeAreaView
@@ -551,7 +546,7 @@ export default function MutualScreen() {
         <Pressable
           accessibilityLabel="Go back"
           hitSlop={8}
-          onPress={() => router.back()}
+          onPress={() => goToStatusHome()}
           style={[
             styles.backButton,
             {
@@ -658,25 +653,14 @@ export default function MutualScreen() {
           </Pressable>
         </View>
       ) : (
-        <FlatList<MutualRequest | MutualFriend>
-          data={
-            activeTab === 'incoming'
-              ? incoming.items
-              : activeTab === 'all'
-                ? allMutual.items
-                : outgoing.items
-          }
-          keyExtractor={(item) =>
-            'requestId' in item ? item.requestId : item.user.id
-          }
+        <FlatList<MutualRequest>
+          data={activeTab === 'incoming' ? incoming.items : outgoing.items}
+          keyExtractor={(item) => item.requestId}
           renderItem={({ item }) => {
             if (activeTab === 'incoming') {
-              return renderIncomingItem({ item: item as MutualRequest });
+              return renderIncomingItem({ item });
             }
-            if (activeTab === 'all') {
-              return renderAllItem({ item: item as MutualFriend });
-            }
-            return renderOutgoingItem({ item: item as MutualRequest });
+            return renderOutgoingItem({ item });
           }}
           contentContainerStyle={
             activeState.items.length === 0

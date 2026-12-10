@@ -67,11 +67,14 @@ import {
 } from '@/services/api/messages.api';
 import { decryptMediaBytes, encryptMediaBytes } from '@/services/e2ee/media-crypto';
 import {
+  getMemoryCachedConversationDetail,
+  getMemoryCachedMessages,
   isNetworkError,
   loadCachedConversationDetail,
   loadCachedMessages,
   mergeMessages,
   registerCachedMediaFile,
+  runDeduped,
   saveCachedConversationDetail,
   saveCachedMessages,
   type CacheMediaKind,
@@ -147,9 +150,23 @@ export default function ChatRoomScreen() {
   } = useE2ee();
   const currentUserId = session?.user.id ?? '';
 
-  const [chat, setChat] = useState<Chat | null>(null);
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [loading, setLoading] = useState(true);
+  // Tier 1 (RAM) seeds for instant reopen; effects below then apply
+  // tier 2 (disk) and revalidate from the API in the background.
+  const memoryChatPreview = getMemoryCachedConversationDetail(
+    currentUserId,
+    conversationId
+  );
+  const memoryMessagesPreview = getMemoryCachedMessages(
+    currentUserId,
+    conversationId
+  );
+  const [chat, setChat] = useState<Chat | null>(memoryChatPreview);
+  const [messages, setMessages] = useState<Message[]>(
+    memoryMessagesPreview ?? []
+  );
+  const [loading, setLoading] = useState(
+    !(memoryMessagesPreview && memoryMessagesPreview.length > 0)
+  );
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
@@ -201,8 +218,12 @@ export default function ChatRoomScreen() {
 
     try {
       const [conv, msgRes] = await Promise.all([
-        getConversation(conversationId),
-        getMessages(conversationId, { page: 1, limit: 50 }),
+        runDeduped(`conversation:${conversationId}`, () =>
+          getConversation(conversationId)
+        ),
+        runDeduped(`messages:${conversationId}:1:50`, () =>
+          getMessages(conversationId, { page: 1, limit: 50 })
+        ),
       ]);
       const decryptedItems = (await decryptMessages(msgRes.items)).filter(
         (m) => !m.isKeyDistribution
@@ -259,8 +280,12 @@ export default function ChatRoomScreen() {
     });
 
     void Promise.all([
-      getConversation(conversationId),
-      getMessages(conversationId, { page: 1, limit: 50 }),
+      runDeduped(`conversation:${conversationId}`, () =>
+        getConversation(conversationId)
+      ),
+      runDeduped(`messages:${conversationId}:1:50`, () =>
+        getMessages(conversationId, { page: 1, limit: 50 })
+      ),
     ])
       .then(async ([conv, msgRes]) => {
         const decryptedItems = (await decryptMessages(msgRes.items)).filter(

@@ -6,7 +6,6 @@ import {
   ActivityIndicator,
   Alert,
   AppState,
-  BackHandler,
   FlatList,
   Modal,
   Pressable,
@@ -19,6 +18,7 @@ import {
 
 import { Brand } from "@/constants/brand";
 import { useTheme } from "@/hooks/use-theme";
+import { useNotifications } from "@/providers/notifications-provider";
 import { ApiError } from "@/services/api/client";
 import {
   acceptMutualRequest,
@@ -44,10 +44,16 @@ import {
 import {
   cacheMediaFile,
   getCachedMediaUri,
+  getMemoryCachedFriendshipStatuses,
+  getMemoryCachedStatuses,
   isNetworkError,
+  loadCachedFriendshipStatuses,
   loadCachedStatuses,
+  runDeduped,
+  saveCachedFriendshipStatuses,
   saveCachedStatuses,
   setCachedMediaInUse,
+  type CachedFriendshipStatuses,
 } from "@/services/cache/offline-cache";
 import { SOCKET_EVENTS, getSocket } from "@/services/socket";
 import type { Chat, StatusItem } from "@/types/chat";
@@ -200,7 +206,8 @@ type PostFriendshipButtonProps = {
  * Memoized with primitive props so a friendship state change for one
  * author does not re-render other authors' buttons. While an action is
  * in flight the optimistic label stays visible (disabled, dimmed) —
- * no spinner swap — so the tap feels instant.
+ * no spinner swap — so the tap feels instant. While the friendship
+ * status is still loading the reserved button area stays empty.
  */
 const PostFriendshipButton = memo(function PostFriendshipButton({
   authorId,
@@ -211,19 +218,20 @@ const PostFriendshipButton = memo(function PostFriendshipButton({
   onPress,
 }: PostFriendshipButtonProps) {
   if (status === undefined) {
+    // Status still loading in the background: reserve the exact button
+    // area (same dimensions, so the header never shifts) but render it
+    // completely empty — no spinner, skeleton, pill, or placeholder
+    // button until the real status arrives.
     return (
       <View
-        accessibilityLabel="Loading friendship status"
         style={[
           styles.friendshipButton,
           {
-            backgroundColor: theme.backgroundElement,
-            borderColor: theme.border,
+            backgroundColor: "transparent",
+            borderColor: "transparent",
           },
         ]}
-      >
-        <ActivityIndicator size="small" color={theme.textSecondary} />
-      </View>
+      />
     );
   }
 
@@ -318,7 +326,6 @@ const PostFriendshipButton = memo(function PostFriendshipButton({
 type StatusPanelProps = {
   currentUserId: string;
   chats: Chat[];
-  onBack?: () => void;
   onOpenChatWithUser: (userId: string) => void;
   /** Bump after a new post is created (PostsButton composer) to refresh the feed. */
   refreshKey?: number;
@@ -329,17 +336,24 @@ type StatusPanelProps = {
 export function StatusPanel({
   currentUserId,
   chats,
-  onBack,
   onOpenChatWithUser,
   refreshKey,
   isOffline: isOfflineProp,
 }: StatusPanelProps) {
   const theme = useTheme();
   const router = useRouter();
+  const { unreadCount: unreadNotificationCount } = useNotifications();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
-  const [items, setItems] = useState<StatusItem[]>([]);
-  const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
+  // Tier 1 (RAM) seed so a re-mounted feed renders instantly; the effect
+  // below then applies tier 2 (disk) and revalidates from the API.
+  const memoryStatusesPreview = getMemoryCachedStatuses(currentUserId);
+  const [items, setItems] = useState<StatusItem[]>(
+    memoryStatusesPreview?.items ?? [],
+  );
+  const [page, setPage] = useState(memoryStatusesPreview?.page ?? 1);
+  const [totalPages, setTotalPages] = useState(
+    memoryStatusesPreview?.totalPages ?? 1,
+  );
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -396,17 +410,7 @@ export function StatusPanel({
   const friendshipActingRef = useRef<Set<string>>(new Set()); // sync duplicate-tap guard
   const friendshipSeqRef = useRef<Map<string, number>>(new Map()); // bumped by user actions; stale status loads must not overwrite newer optimistic state
   const mutualSendUsageRef = useRef<Map<string, MutualUsageState>>(new Map()); // per-user send counters for approaching-limit warnings
-
-  // Hardware/gesture back returns to the previous tab (existing behavior).
-  useEffect(() => {
-    if (!onBack) return;
-    const handler = () => {
-      onBack();
-      return true;
-    };
-    const sub = BackHandler.addEventListener("hardwareBackPress", handler);
-    return () => sub.remove();
-  }, [onBack]);
+  const friendshipCacheReadyRef = useRef(false); // true once the persistent friendship cache has been read (guards the persist effect below)
 
   // Pause videos while the app is backgrounded; resume if still visible.
   useEffect(() => {
@@ -501,7 +505,9 @@ export function StatusPanel({
       else setLoading(true);
       setError(null);
       try {
-        const res = await getPublicStatuses({ page: 1, limit: PAGE_SIZE });
+        const res = await runDeduped(`statuses:public:1:${PAGE_SIZE}`, () =>
+          getPublicStatuses({ page: 1, limit: PAGE_SIZE })
+        );
         if (seq !== feedSeqRef.current) return;
         setOwnOffline(false);
         setItems(dedupeStatuses(res.items));
@@ -557,7 +563,9 @@ export function StatusPanel({
       setLoading(false);
     });
 
-    void getPublicStatuses({ page: 1, limit: PAGE_SIZE })
+    void runDeduped(`statuses:public:1:${PAGE_SIZE}`, () =>
+      getPublicStatuses({ page: 1, limit: PAGE_SIZE })
+    )
       .then((res) => {
         fetched = true;
         if (!active || seq !== feedSeqRef.current) return;
@@ -646,6 +654,46 @@ export function StatusPanel({
     friendshipSeqRef.current.set(authorId, next);
     return next;
   }, []);
+
+  // Cache-first friendship buttons: seed from RAM, then the persistent
+  // per-user record, without marking authors as fetched — the existing
+  // per-author status load below still revalidates every author in the
+  // background and its sequence guard protects optimistic actions.
+  useEffect(() => {
+    let active = true;
+    const seed = (record: CachedFriendshipStatuses | null) => {
+      if (record) {
+        for (const [authorId, entry] of Object.entries(record)) {
+          if (!authorId || authorId === currentUserId) continue;
+          if (friendshipByUserRef.current.has(authorId)) continue;
+          if (!entry || typeof entry.status !== "string") continue;
+          applyPostFriendshipEntry(authorId, {
+            status: entry.status as PostFriendshipStatus,
+            requestId:
+              typeof entry.requestId === "string" ? entry.requestId : null,
+          });
+        }
+      }
+      friendshipCacheReadyRef.current = true;
+    };
+    const memoryRecord = getMemoryCachedFriendshipStatuses(currentUserId);
+    if (memoryRecord) seed(memoryRecord);
+    void loadCachedFriendshipStatuses(currentUserId).then((record) => {
+      if (active) seed(record);
+    });
+    return () => {
+      active = false;
+    };
+  }, [applyPostFriendshipEntry, currentUserId]);
+
+  // Persist friendship entries (seeds, revalidations, optimistic actions)
+  // once the cache has been read, so the next mount renders buttons
+  // instantly. Errors from the background status load already fall back
+  // to a "Mutual" button without touching this record.
+  useEffect(() => {
+    if (!friendshipCacheReadyRef.current) return;
+    void saveCachedFriendshipStatuses(currentUserId, friendshipByUser);
+  }, [currentUserId, friendshipByUser]);
 
   const getMutualUsageState = useCallback(
     (userKey: string): MutualUsageState => {
@@ -991,7 +1039,10 @@ export function StatusPanel({
     const nextPage = page + 1;
     setLoadingMore(true);
     try {
-      const res = await getPublicStatuses({ page: nextPage, limit: PAGE_SIZE });
+      const res = await runDeduped(
+        `statuses:public:${nextPage}:${PAGE_SIZE}`,
+        () => getPublicStatuses({ page: nextPage, limit: PAGE_SIZE })
+      );
       if (seq !== feedSeqRef.current) return;
       const nextItems = dedupeStatuses(res.items);
       setItems((prev) => {
@@ -1236,20 +1287,48 @@ export function StatusPanel({
               <Text style={styles.feedTitle}>qmeet</Text>
               <View style={styles.feedHeaderSideRight}>
                 <Pressable
-                  accessibilityLabel="Mutual"
+                  accessibilityLabel={
+                    unreadNotificationCount > 0
+                      ? `Notifications, ${unreadNotificationCount > 99 ? "99+" : unreadNotificationCount} unread`
+                      : "Notifications"
+                  }
                   accessibilityRole="button"
                   hitSlop={8}
-                  onPress={() => router.push("/mutual")}
+                  onPress={() => router.push("/notifications")}
                 >
-                  <SymbolView
-                    name={{
-                      ios: "person.2.fill",
-                      android: "people",
-                      web: "people",
-                    }}
-                    size={22}
-                    tintColor={theme.text}
-                  />
+                  <View style={styles.notificationBadgeWrap}>
+                    <SymbolView
+                      name={{
+                        ios: "bell.fill",
+                        android: "notifications",
+                        web: "notifications",
+                      }}
+                      size={22}
+                      tintColor={theme.text}
+                    />
+                    {unreadNotificationCount > 0 ? (
+                      <View
+                        style={[
+                          styles.notificationBadge,
+                          {
+                            backgroundColor: Brand.colors.primary,
+                            borderColor: theme.background,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.notificationBadgeText,
+                            { color: Brand.colors.primaryForeground },
+                          ]}
+                        >
+                          {unreadNotificationCount > 99
+                            ? "99+"
+                            : unreadNotificationCount}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
                 </Pressable>
               </View>
             </View>
@@ -1695,6 +1774,28 @@ const styles = StyleSheet.create({
   feedHeaderSideRight: {
     alignItems: "flex-end",
     flex: 1,
+  },
+
+  notificationBadgeWrap: {
+    position: "relative",
+  },
+
+  notificationBadge: {
+    alignItems: "center",
+    borderRadius: 999,
+    borderWidth: 1.5,
+    height: 18,
+    justifyContent: "center",
+    minWidth: 18,
+    paddingHorizontal: 4,
+    position: "absolute",
+    right: -7,
+    top: -6,
+  },
+
+  notificationBadgeText: {
+    fontSize: 9,
+    fontWeight: "700",
   },
 
   feedTitle: {

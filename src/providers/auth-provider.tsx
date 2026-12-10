@@ -11,6 +11,7 @@ import {
 } from 'react';
 
 import { registerApiTokenGetter } from '@/services/api/client';
+import { clearAllMemoryCaches } from '@/services/cache/offline-cache';
 import {
   completeOAuthFromCallbackUrl,
   fetchCurrentUser,
@@ -218,6 +219,10 @@ export function AuthProvider({ children }: PropsWithChildren) {
     } catch {
       setError(null);
     } finally {
+      // Drop every in-memory cache entry so no previous-account data can
+      // be rendered for the next sign-in. Per-user persistent files stay
+      // on disk, keyed by user id, for later offline use by that account.
+      clearAllMemoryCaches();
       applySession(null);
       setStatus('unauthenticated');
     }

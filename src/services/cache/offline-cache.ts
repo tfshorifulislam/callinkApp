@@ -2,11 +2,13 @@ import { Directory, File, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
 
 import { ApiError } from '@/services/api/client';
-import type { Chat, Message, StatusItem } from '@/types/chat';
+import type { AppNotification } from '@/services/api/notifications.api';
+import type { Chat, Message, PublicUser, StatusItem, UserProfile } from '@/types/chat';
 
 const CACHE_DIR_NAME = 'callink_offline_cache';
 const MAX_CACHED_CONVERSATIONS = 50;
 const MAX_CACHED_MESSAGES = 100;
+const MAX_CACHED_NOTIFICATIONS = 100;
 
 function sanitizeKey(raw: string): string {
   return raw.replace(/[^A-Za-z0-9._-]/g, '_');
@@ -18,6 +20,70 @@ function getCacheDir(): Directory {
     dir.create({ idempotent: true });
   }
   return dir;
+}
+
+// ---------------------------------------------------------------------------
+// Cache-first loading tiers: (1) in-memory RAM, (2) persistent JSON files
+// below, (3) backend API. Every save/load pair in this module checks RAM
+// first and populates RAM on a persistent hit (and on every save), so
+// screens that re-mount within a session render instantly without disk I/O.
+// RAM keys always embed the owning user id (`prefix:<userId>[:<id>]`) for
+// per-user isolation; `clearAllMemoryCaches` is called on logout.
+// ---------------------------------------------------------------------------
+
+const memoryCache = new Map<string, unknown>();
+const inFlightRequests = new Map<string, Promise<unknown>>();
+
+export function getMemoryCachedJson<T>(key: string): T | null {
+  if (!key || !memoryCache.has(key)) return null;
+  return memoryCache.get(key) as T;
+}
+
+export function setMemoryCachedJson(key: string, value: unknown): void {
+  if (!key) return;
+  if (value === undefined || value === null) {
+    memoryCache.delete(key);
+    return;
+  }
+  memoryCache.set(key, value);
+}
+
+export function clearAllMemoryCaches(): void {
+  memoryCache.clear();
+}
+
+/** Drops every RAM entry owned by `userId` (other users' entries remain). */
+export function clearMemoryCacheForUser(userId: string): void {
+  if (!userId) return;
+  const segment = sanitizeKey(userId);
+  for (const key of Array.from(memoryCache.keys())) {
+    if (key.includes(segment)) memoryCache.delete(key);
+  }
+}
+
+/**
+ * Shares one in-flight promise between concurrent identical requests
+ * (same key). The entry is removed as soon as the request settles, so
+ * later (non-concurrent) background refreshes still hit the network.
+ */
+export function runDeduped<T>(
+  key: string,
+  task: () => Promise<T>
+): Promise<T> {
+  const existing = inFlightRequests.get(key);
+  if (existing) return existing as Promise<T>;
+  const promise = task();
+  inFlightRequests.set(key, promise);
+  const cleanup = () => {
+    if (inFlightRequests.get(key) === promise) inFlightRequests.delete(key);
+  };
+  void promise.then(cleanup, cleanup);
+  return promise;
+}
+
+function memoryKey(prefix: string, userId: string, extra?: string): string {
+  const owner = sanitizeKey(userId || 'anon');
+  return extra ? `${prefix}:${owner}:${sanitizeKey(extra)}` : `${prefix}:${owner}`;
 }
 
 async function readJson<T>(fileName: string): Promise<T | null> {
@@ -120,18 +186,31 @@ export async function saveCachedConversations(
   chats: Chat[]
 ): Promise<void> {
   if (!userId) return;
-  await writeJson(
-    `conversations_${sanitizeKey(userId)}.json`,
-    chats.slice(0, MAX_CACHED_CONVERSATIONS)
-  );
+  const trimmed = chats.slice(0, MAX_CACHED_CONVERSATIONS);
+  setMemoryCachedJson(memoryKey('conversations', userId), trimmed);
+  await writeJson(`conversations_${sanitizeKey(userId)}.json`, trimmed);
 }
 
 export async function loadCachedConversations(userId: string): Promise<Chat[]> {
   if (!userId) return [];
+  const memory = getMemoryCachedJson<Chat[]>(
+    memoryKey('conversations', userId)
+  );
+  if (memory) return memory;
   const data = await readJson<Chat[]>(
     `conversations_${sanitizeKey(userId)}.json`
   );
-  return Array.isArray(data) ? data : [];
+  const result = Array.isArray(data) ? data : [];
+  if (result.length > 0) {
+    setMemoryCachedJson(memoryKey('conversations', userId), result);
+  }
+  return result;
+}
+
+/** Synchronous RAM-only read for instant first render (null on RAM miss). */
+export function getMemoryCachedConversations(userId: string): Chat[] | null {
+  if (!userId) return null;
+  return getMemoryCachedJson<Chat[]>(memoryKey('conversations', userId));
 }
 
 export async function saveCachedConversationDetail(
@@ -139,6 +218,7 @@ export async function saveCachedConversationDetail(
   chat: Chat
 ): Promise<void> {
   if (!userId || !chat?.id) return;
+  setMemoryCachedJson(memoryKey('chat', userId, chat.id), chat);
   await writeJson(
     `chat_${sanitizeKey(userId)}_${sanitizeKey(chat.id)}.json`,
     chat
@@ -150,9 +230,26 @@ export async function loadCachedConversationDetail(
   conversationId: string
 ): Promise<Chat | null> {
   if (!userId || !conversationId) return null;
-  return readJson<Chat>(
+  const memory = getMemoryCachedJson<Chat>(
+    memoryKey('chat', userId, conversationId)
+  );
+  if (memory) return memory;
+  const data = await readJson<Chat>(
     `chat_${sanitizeKey(userId)}_${sanitizeKey(conversationId)}.json`
   );
+  if (data) {
+    setMemoryCachedJson(memoryKey('chat', userId, conversationId), data);
+  }
+  return data;
+}
+
+/** Synchronous RAM-only read for instant first render (null on RAM miss). */
+export function getMemoryCachedConversationDetail(
+  userId: string,
+  conversationId: string
+): Chat | null {
+  if (!userId || !conversationId) return null;
+  return getMemoryCachedJson<Chat>(memoryKey('chat', userId, conversationId));
 }
 
 export async function saveCachedMessages(
@@ -162,6 +259,7 @@ export async function saveCachedMessages(
 ): Promise<void> {
   if (!userId || !conversationId) return;
   const trimmed = messages.slice(-MAX_CACHED_MESSAGES);
+  setMemoryCachedJson(memoryKey('messages', userId, conversationId), trimmed);
   await writeJson(
     `messages_${sanitizeKey(userId)}_${sanitizeKey(conversationId)}.json`,
     trimmed
@@ -173,10 +271,298 @@ export async function loadCachedMessages(
   conversationId: string
 ): Promise<Message[]> {
   if (!userId || !conversationId) return [];
+  const memory = getMemoryCachedJson<Message[]>(
+    memoryKey('messages', userId, conversationId)
+  );
+  if (memory) return memory;
   const data = await readJson<Message[]>(
     `messages_${sanitizeKey(userId)}_${sanitizeKey(conversationId)}.json`
   );
-  return Array.isArray(data) ? data : [];
+  const result = Array.isArray(data) ? data : [];
+  if (result.length > 0) {
+    setMemoryCachedJson(
+      memoryKey('messages', userId, conversationId),
+      result
+    );
+  }
+  return result;
+}
+
+/** Synchronous RAM-only read for instant first render (null on RAM miss). */
+export function getMemoryCachedMessages(
+  userId: string,
+  conversationId: string
+): Message[] | null {
+  if (!userId || !conversationId) return null;
+  return getMemoryCachedJson<Message[]>(
+    memoryKey('messages', userId, conversationId)
+  );
+}
+
+export async function saveCachedNotifications(
+  userId: string,
+  notifications: AppNotification[]
+): Promise<void> {
+  if (!userId) return;
+  const trimmed = notifications.slice(0, MAX_CACHED_NOTIFICATIONS);
+  setMemoryCachedJson(memoryKey('notifications', userId), trimmed);
+  await writeJson(
+    `notifications_${sanitizeKey(userId)}.json`,
+    trimmed
+  );
+}
+
+export async function loadCachedNotifications(
+  userId: string
+): Promise<AppNotification[]> {
+  if (!userId) return [];
+  const memory = getMemoryCachedJson<AppNotification[]>(
+    memoryKey('notifications', userId)
+  );
+  if (memory) return memory;
+  const data = await readJson<AppNotification[]>(
+    `notifications_${sanitizeKey(userId)}.json`
+  );
+  const result = Array.isArray(data) ? data : [];
+  if (result.length > 0) {
+    setMemoryCachedJson(memoryKey('notifications', userId), result);
+  }
+  return result;
+}
+
+/** Synchronous RAM-only read for instant first render (null on RAM miss). */
+export function getMemoryCachedNotifications(
+  userId: string
+): AppNotification[] | null {
+  if (!userId) return null;
+  return getMemoryCachedJson<AppNotification[]>(
+    memoryKey('notifications', userId)
+  );
+}
+
+function sanitizeUnreadCount(count: unknown): number {
+  return typeof count === 'number' && Number.isFinite(count) && count > 0
+    ? Math.floor(count)
+    : 0;
+}
+
+export async function saveCachedUnreadNotificationCount(
+  userId: string,
+  count: number
+): Promise<void> {
+  if (!userId) return;
+  const safeCount = sanitizeUnreadCount(count);
+  setMemoryCachedJson(
+    memoryKey('notifications_unread', userId),
+    safeCount
+  );
+  await writeJson(`notifications_unread_${sanitizeKey(userId)}.json`, {
+    count: safeCount,
+  });
+}
+
+export async function loadCachedUnreadNotificationCount(
+  userId: string
+): Promise<number> {
+  if (!userId) return 0;
+  const memory = getMemoryCachedJson<number>(
+    memoryKey('notifications_unread', userId)
+  );
+  if (memory !== null) return memory;
+  const data = await readJson<{ count?: unknown }>(
+    `notifications_unread_${sanitizeKey(userId)}.json`
+  );
+  const count = sanitizeUnreadCount(data?.count);
+  setMemoryCachedJson(memoryKey('notifications_unread', userId), count);
+  return count;
+}
+
+/** Synchronous RAM-only read (null on RAM miss; 0 is a valid cached value). */
+export function getMemoryCachedUnreadNotificationCount(
+  userId: string
+): number | null {
+  if (!userId) return null;
+  return getMemoryCachedJson<number>(
+    memoryKey('notifications_unread', userId)
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Contacts / profile / Mutual lists / friendship statuses. Same tiers as
+// above: RAM first, then the per-user persistent JSON file, then the API
+// (callers always background-refresh and replace, so fresh server data
+// remains the source of truth). Mutual lists cache the first page only;
+// later pages keep using live pagination as before.
+// ---------------------------------------------------------------------------
+
+const MAX_CACHED_CONTACTS = 500;
+
+export async function saveCachedContacts(
+  userId: string,
+  contacts: PublicUser[]
+): Promise<void> {
+  if (!userId || !Array.isArray(contacts)) return;
+  const trimmed = contacts.slice(0, MAX_CACHED_CONTACTS);
+  setMemoryCachedJson(memoryKey('contacts', userId), trimmed);
+  await writeJson(`contacts_${sanitizeKey(userId)}.json`, trimmed);
+}
+
+export async function loadCachedContacts(
+  userId: string
+): Promise<PublicUser[]> {
+  if (!userId) return [];
+  const memory = getMemoryCachedJson<PublicUser[]>(
+    memoryKey('contacts', userId)
+  );
+  if (memory) return memory;
+  const data = await readJson<PublicUser[]>(
+    `contacts_${sanitizeKey(userId)}.json`
+  );
+  const result = Array.isArray(data) ? data : [];
+  if (result.length > 0) {
+    setMemoryCachedJson(memoryKey('contacts', userId), result);
+  }
+  return result;
+}
+
+/** Synchronous RAM-only read for instant first render (null on RAM miss). */
+export function getMemoryCachedContacts(
+  userId: string
+): PublicUser[] | null {
+  if (!userId) return null;
+  return getMemoryCachedJson<PublicUser[]>(memoryKey('contacts', userId));
+}
+
+export async function saveCachedProfile(
+  userId: string,
+  profile: UserProfile
+): Promise<void> {
+  if (!userId || !profile?.id) return;
+  setMemoryCachedJson(memoryKey('profile', userId), profile);
+  await writeJson(`profile_${sanitizeKey(userId)}.json`, profile);
+}
+
+export async function loadCachedProfile(
+  userId: string
+): Promise<UserProfile | null> {
+  if (!userId) return null;
+  const memory = getMemoryCachedJson<UserProfile>(
+    memoryKey('profile', userId)
+  );
+  if (memory) return memory;
+  const data = await readJson<UserProfile>(
+    `profile_${sanitizeKey(userId)}.json`
+  );
+  if (data?.id) {
+    setMemoryCachedJson(memoryKey('profile', userId), data);
+    return data;
+  }
+  return null;
+}
+
+/** Synchronous RAM-only read for instant first render (null on RAM miss). */
+export function getMemoryCachedProfile(userId: string): UserProfile | null {
+  if (!userId) return null;
+  return getMemoryCachedJson<UserProfile>(memoryKey('profile', userId));
+}
+
+export type CachedListPage<T> = {
+  items: T[];
+  page: number;
+  totalPages: number;
+  total: number;
+  savedAt: number;
+};
+
+export async function saveCachedMutualList<T>(
+  userId: string,
+  tab: 'incoming' | 'outgoing',
+  value: Omit<CachedListPage<T>, 'savedAt'>
+): Promise<void> {
+  if (!userId || !Array.isArray(value?.items)) return;
+  const payload: CachedListPage<T> = { ...value, savedAt: Date.now() };
+  setMemoryCachedJson(memoryKey('mutual', userId, tab), payload);
+  await writeJson(
+    `mutual_${sanitizeKey(userId)}_${sanitizeKey(tab)}.json`,
+    payload
+  );
+}
+
+export async function loadCachedMutualList<T>(
+  userId: string,
+  tab: 'incoming' | 'outgoing'
+): Promise<CachedListPage<T> | null> {
+  if (!userId) return null;
+  const memory = getMemoryCachedJson<CachedListPage<T>>(
+    memoryKey('mutual', userId, tab)
+  );
+  if (memory) return memory;
+  const data = await readJson<CachedListPage<T>>(
+    `mutual_${sanitizeKey(userId)}_${sanitizeKey(tab)}.json`
+  );
+  if (!data || !Array.isArray(data.items)) return null;
+  const result: CachedListPage<T> = {
+    items: data.items,
+    page: typeof data.page === 'number' ? data.page : 1,
+    totalPages: typeof data.totalPages === 'number' ? data.totalPages : 1,
+    total: typeof data.total === 'number' ? data.total : data.items.length,
+    savedAt: typeof data.savedAt === 'number' ? data.savedAt : 0,
+  };
+  setMemoryCachedJson(memoryKey('mutual', userId, tab), result);
+  return result;
+}
+
+/** Synchronous RAM-only read for instant first render (null on RAM miss). */
+export function getMemoryCachedMutualList<T>(
+  userId: string,
+  tab: 'incoming' | 'outgoing'
+): CachedListPage<T> | null {
+  if (!userId) return null;
+  return getMemoryCachedJson<CachedListPage<T>>(
+    memoryKey('mutual', userId, tab)
+  );
+}
+
+export type CachedFriendshipEntry = {
+  status: string;
+  requestId: string | null;
+};
+
+export type CachedFriendshipStatuses = Record<string, CachedFriendshipEntry>;
+
+export async function saveCachedFriendshipStatuses(
+  userId: string,
+  statuses: CachedFriendshipStatuses
+): Promise<void> {
+  if (!userId || !statuses || typeof statuses !== 'object') return;
+  setMemoryCachedJson(memoryKey('friendships', userId), statuses);
+  await writeJson(`friendships_${sanitizeKey(userId)}.json`, statuses);
+}
+
+export async function loadCachedFriendshipStatuses(
+  userId: string
+): Promise<CachedFriendshipStatuses | null> {
+  if (!userId) return null;
+  const memory = getMemoryCachedJson<CachedFriendshipStatuses>(
+    memoryKey('friendships', userId)
+  );
+  if (memory) return memory;
+  const data = await readJson<CachedFriendshipStatuses>(
+    `friendships_${sanitizeKey(userId)}.json`
+  );
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+  setMemoryCachedJson(memoryKey('friendships', userId), data);
+  return data;
+}
+
+/** Synchronous RAM-only read for instant first render (null on RAM miss). */
+export function getMemoryCachedFriendshipStatuses(
+  userId: string
+): CachedFriendshipStatuses | null {
+  if (!userId) return null;
+  return getMemoryCachedJson<CachedFriendshipStatuses>(
+    memoryKey('friendships', userId)
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -775,25 +1161,43 @@ export async function saveCachedStatuses(
     seen.add(item.id);
     return true;
   });
-  await writeJson(statusesCacheFileName(userId), {
+  const payload: CachedStatuses = {
     items: deduped.slice(0, MAX_CACHED_STATUSES),
     page,
     totalPages,
     savedAt: Date.now(),
-  } satisfies CachedStatuses);
+  };
+  setMemoryCachedJson(memoryKey('statuses', userId), payload);
+  await writeJson(statusesCacheFileName(userId), payload satisfies CachedStatuses);
 }
 
 export async function loadCachedStatuses(
   userId: string
 ): Promise<CachedStatuses | null> {
+  const memory = getMemoryCachedJson<CachedStatuses>(
+    memoryKey('statuses', userId)
+  );
+  if (memory) return memory;
   const data = await readJson<CachedStatuses>(statusesCacheFileName(userId));
   if (!data || !Array.isArray(data.items)) return null;
-  return {
+  const result: CachedStatuses = {
     items: data.items.filter((item) => Boolean(item?.id)),
     page: typeof data.page === 'number' ? data.page : 1,
     totalPages: typeof data.totalPages === 'number' ? data.totalPages : 1,
     savedAt: typeof data.savedAt === 'number' ? data.savedAt : 0,
   };
+  setMemoryCachedJson(memoryKey('statuses', userId), result);
+  return result;
+}
+
+/** Synchronous RAM-only read for instant first render (null on RAM miss). */
+export function getMemoryCachedStatuses(
+  userId: string
+): CachedStatuses | null {
+  if (!userId) return null;
+  return getMemoryCachedJson<CachedStatuses>(
+    memoryKey('statuses', userId)
+  );
 }
 
 export async function removeCachedStatus(

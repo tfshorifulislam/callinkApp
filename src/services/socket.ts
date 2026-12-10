@@ -28,6 +28,7 @@ export const SOCKET_EVENTS = {
   MESSAGE_UPDATED: 'message:updated',
   MESSAGE_DELETED: 'message:deleted',
   MESSAGE_STATUS: 'message:status',
+  NOTIFICATION_NEW: 'notification:new',
   STATUS_REACTION_UPDATED: 'status:reaction:updated',
   TYPING_START: 'typing:start',
   TYPING_STOP: 'typing:stop',
@@ -251,6 +252,17 @@ export type E2eeDeviceRevokedPayload = {
   userId: string;
   deviceId: number;
   revokedAt: string;
+};
+
+/** Actual backend `notification:new` payload (status-like notifications). */
+export type NotificationNewPayload = {
+  id: string;
+  type: string;
+  actorId: string;
+  recipientId: string;
+  statusId: string;
+  readAt: string | null;
+  createdAt: string;
 };
 
 function emitWithAck<T = unknown>(

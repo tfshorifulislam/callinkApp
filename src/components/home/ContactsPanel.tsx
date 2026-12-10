@@ -1,5 +1,5 @@
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -13,9 +13,18 @@ import {
 
 import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
+import { useAuth } from '@/providers/auth-provider';
 import { getContacts, searchUsers } from '@/services/api/users.api';
+import {
+  getMemoryCachedContacts,
+  isNetworkError,
+  loadCachedContacts,
+  runDeduped,
+  saveCachedContacts,
+} from '@/services/cache/offline-cache';
 import type { PublicUser } from '@/types/chat';
 import { AvatarBadge } from './AvatarBadge';
+import { OfflineBanner } from './OfflineBanner';
 
 type ContactsPanelProps = {
   onSelectUser: (user: PublicUser) => void;
@@ -23,38 +32,95 @@ type ContactsPanelProps = {
 
 export function ContactsPanel({ onSelectUser }: ContactsPanelProps) {
   const theme = useTheme();
+  const { session } = useAuth();
+  const userId = session?.user.id ?? '';
+  // Tier 1 (RAM) seed; tier 2 (disk) + API revalidation happen in loadContacts.
+  const memoryContactsPreview = getMemoryCachedContacts(userId);
   const [query, setQuery] = useState('');
-  const [contacts, setContacts] = useState<PublicUser[]>([]);
+  const [contacts, setContacts] = useState<PublicUser[]>(
+    memoryContactsPreview ?? []
+  );
   const [results, setResults] = useState<PublicUser[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(
+    !(memoryContactsPreview && memoryContactsPreview.length > 0)
+  );
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  const loadContacts = useCallback(async (isRefresh = false) => {
-    if (isRefresh) setRefreshing(true);
-    else setLoading(true);
-    setError(null);
-    try {
-      const list = await getContacts();
-      setContacts(list);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load contacts');
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, []);
+  const [isOffline, setIsOffline] = useState(false);
+  const isMountedRef = useRef(true);
 
   useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  const seedFromCache = useCallback(() => {
+    if (!userId) return;
+    const memory = getMemoryCachedContacts(userId);
+    if (memory && memory.length > 0) {
+      setContacts((prev) => (prev.length > 0 ? prev : memory));
+    }
+    void loadCachedContacts(userId).then((list) => {
+      if (!isMountedRef.current || list.length === 0) return;
+      setContacts((prev) => (prev.length > 0 ? prev : list));
+    });
+  }, [userId]);
+
+  const loadContacts = useCallback(
+    async (isRefresh = false) => {
+      if (isRefresh) setRefreshing(true);
+      else setLoading(true);
+      setError(null);
+      seedFromCache();
+      try {
+        const list = await runDeduped(`contacts:list:${userId}`, () =>
+          getContacts()
+        );
+        if (!isMountedRef.current) return;
+        setContacts(list);
+        setIsOffline(false);
+        if (userId) void saveCachedContacts(userId, list);
+      } catch (err) {
+        if (!isMountedRef.current) return;
+        // Keep any cached contacts visible; only an empty list shows the
+        // error screen (with Retry) below.
+        setIsOffline(isNetworkError(err));
+        setError(err instanceof Error ? err.message : 'Failed to load contacts');
+      } finally {
+        if (isMountedRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      }
+    },
+    [seedFromCache, userId]
+  );
+
+  // Initial load: state is only updated from async callbacks here (RAM
+  // already seeded the initial state; loading starts true when empty).
+  useEffect(() => {
     let active = true;
-    void getContacts()
+    if (userId) {
+      void loadCachedContacts(userId).then((list) => {
+        if (active && list.length > 0) {
+          setContacts((prev) => (prev.length > 0 ? prev : list));
+          setLoading(false);
+        }
+      });
+    }
+    void runDeduped(`contacts:list:${userId}`, () => getContacts())
       .then((list) => {
-        if (active) setContacts(list);
+        if (!active) return;
+        setContacts(list);
+        setIsOffline(false);
+        if (userId) void saveCachedContacts(userId, list);
       })
       .catch((err) => {
-        if (active) {
-          setError(err instanceof Error ? err.message : 'Failed to load contacts');
-        }
+        if (!active) return;
+        setIsOffline(isNetworkError(err));
+        setError(err instanceof Error ? err.message : 'Failed to load contacts');
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -62,7 +128,7 @@ export function ContactsPanel({ onSelectUser }: ContactsPanelProps) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [userId]);
 
   useEffect(() => {
     const trimmed = query.trim();
@@ -124,6 +190,8 @@ export function ContactsPanel({ onSelectUser }: ContactsPanelProps) {
           ) : null}
         </View>
       </View>
+
+      <OfflineBanner visible={isOffline} />
 
       {loading && contacts.length === 0 ? (
         <View style={styles.centered}>
