@@ -37,22 +37,31 @@ import {
 } from "@/services/api/friendships.api";
 import {
   deleteStatus,
-  getPublicStatuses,
   resolveStatusMediaUrl,
   toggleStatusReaction,
 } from "@/services/api/statuses.api";
 import {
+  getPersonalizedFeed,
+  hideFeedPost,
+  sendFeedImpressions,
+} from "@/services/api/feed.api";
+import {
   cacheMediaFile,
+  enqueuePendingFeedImpressions,
   getCachedMediaUri,
+  getMemoryCachedFeed,
   getMemoryCachedFriendshipStatuses,
-  getMemoryCachedStatuses,
+  getMemoryCachedJson,
   isNetworkError,
+  loadCachedFeed,
   loadCachedFriendshipStatuses,
-  loadCachedStatuses,
+  loadPendingFeedImpressions,
+  removePendingFeedImpressions,
   runDeduped,
+  saveCachedFeed,
   saveCachedFriendshipStatuses,
-  saveCachedStatuses,
   setCachedMediaInUse,
+  setMemoryCachedJson,
   type CachedFriendshipStatuses,
 } from "@/services/cache/offline-cache";
 import { SOCKET_EVENTS, getSocket } from "@/services/socket";
@@ -64,7 +73,7 @@ import { ShareStatusModal } from "./ShareStatusModal";
 import { StatusMusicBadge } from "./StatusMusicBadge";
 import { StatusVideoPlayer } from "./StatusVideoPlayer";
 
-const PAGE_SIZE = 10;
+const FEED_PAGE_SIZE = 20;
 
 function statusImageKey(statusId: string): string {
   return `status-image:${statusId}`;
@@ -345,15 +354,17 @@ export function StatusPanel({
   const { unreadCount: unreadNotificationCount } = useNotifications();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   // Tier 1 (RAM) seed so a re-mounted feed renders instantly; the effect
-  // below then applies tier 2 (disk) and revalidates from the API.
-  const memoryStatusesPreview = getMemoryCachedStatuses(currentUserId);
+  // below then applies tier 2 (disk) and revalidates from the personalized
+  // feed API. The legacy chronological statuses cache is intentionally not
+  // read here — it was not personalized.
+  const memoryFeedPreview = getMemoryCachedFeed(currentUserId);
   const [items, setItems] = useState<StatusItem[]>(
-    memoryStatusesPreview?.items ?? [],
+    memoryFeedPreview?.items ?? [],
   );
-  const [page, setPage] = useState(memoryStatusesPreview?.page ?? 1);
-  const [totalPages, setTotalPages] = useState(
-    memoryStatusesPreview?.totalPages ?? 1,
+  const [nextCursor, setNextCursor] = useState<string | null>(
+    memoryFeedPreview?.nextCursor ?? null,
   );
+  const [hasMore, setHasMore] = useState(memoryFeedPreview?.hasMore ?? false);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -411,6 +422,95 @@ export function StatusPanel({
   const friendshipSeqRef = useRef<Map<string, number>>(new Map()); // bumped by user actions; stale status loads must not overwrite newer optimistic state
   const mutualSendUsageRef = useRef<Map<string, MutualUsageState>>(new Map()); // per-user send counters for approaching-limit warnings
   const friendshipCacheReadyRef = useRef(false); // true once the persistent friendship cache has been read (guards the persist effect below)
+
+  // --- Personalized-feed impression tracking --------------------------------
+  // Only posts that actually become viewable are recorded. IDs are deduped
+  // for the session (RAM-backed, survives tab switches), batched, and sent
+  // after a short debounce (or immediately at 20). Failures (e.g. offline)
+  // are queued in the persistent pending-impressions store and retried on
+  // mount / on the next flush; tracking never blocks scrolling/rendering.
+  const impressionSeenRef = useRef<Set<string>>(new Set());
+  const impressionBatchRef = useRef<string[]>([]);
+  const impressionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const impressionUserIdRef = useRef(currentUserId);
+  const hiddenFeedIdsRef = useRef<Set<string>>(new Set()); // posts hidden this session; in-flight responses must not resurrect them
+
+  const flushFeedImpressions = useCallback(async () => {
+    if (impressionTimerRef.current) {
+      clearTimeout(impressionTimerRef.current);
+      impressionTimerRef.current = null;
+    }
+    const batch = impressionBatchRef.current.splice(0);
+    if (batch.length === 0) return;
+    const userId = impressionUserIdRef.current;
+    try {
+      await sendFeedImpressions(batch);
+      if (userId) void removePendingFeedImpressions(userId, batch);
+    } catch {
+      if (userId) void enqueuePendingFeedImpressions(userId, batch);
+    }
+  }, []);
+
+  const recordFeedImpressions = useCallback(
+    (postIds: string[]) => {
+      const userId = impressionUserIdRef.current;
+      if (!userId) return;
+      const seen = impressionSeenRef.current;
+      const fresh = postIds.filter((id) => id && !seen.has(id));
+      if (fresh.length === 0) return;
+      for (const id of fresh) seen.add(id);
+      impressionBatchRef.current.push(...fresh);
+      setMemoryCachedJson(
+        `feed_impressions_seen:${userId}`,
+        Array.from(seen).slice(-500)
+      );
+      if (impressionBatchRef.current.length >= 20) {
+        void flushFeedImpressions();
+        return;
+      }
+      if (!impressionTimerRef.current) {
+        impressionTimerRef.current = setTimeout(() => {
+          impressionTimerRef.current = null;
+          void flushFeedImpressions();
+        }, 3000);
+      }
+    },
+    [flushFeedImpressions],
+  );
+
+  // Restore session impression dedupe from RAM and retry queued offline
+  // impressions in the background.
+  useEffect(() => {
+    if (!currentUserId) return;
+    impressionUserIdRef.current = currentUserId;
+    const priorSeen = getMemoryCachedJson<string[]>(
+      `feed_impressions_seen:${currentUserId}`,
+    );
+    if (priorSeen && priorSeen.length > 0) {
+      impressionSeenRef.current = new Set(priorSeen);
+    }
+    let active = true;
+    void loadPendingFeedImpressions(currentUserId).then(async (pending) => {
+      if (!active || pending.length === 0) return;
+      try {
+        await sendFeedImpressions(pending);
+        if (active) void removePendingFeedImpressions(currentUserId, pending);
+      } catch {
+        // Still offline/unreachable: keep the queue for the next pass.
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [currentUserId]);
+
+  // Best-effort flush of the in-memory batch when the panel unmounts
+  // (tab switch); failures land in the persistent pending queue.
+  useEffect(() => {
+    return () => {
+      void flushFeedImpressions();
+    };
+  }, [flushFeedImpressions]);
 
   // Pause videos while the app is backgrounded; resume if still visible.
   useEffect(() => {
@@ -485,8 +585,16 @@ export function StatusPanel({
           }
         });
       }
+
+      // Track impressions only for posts actually on screen (batched,
+      // deduped, non-blocking; see recordFeedImpressions).
+      const viewableIds = viewableItems
+        .filter((v) => v.isViewable)
+        .map((v) => v.item?.id)
+        .filter((id): id is string => typeof id === "string" && id.length > 0);
+      if (viewableIds.length > 0) recordFeedImpressions(viewableIds);
     },
-    [],
+    [recordFeedImpressions],
   );
 
   const dedupeStatuses = useCallback((list: StatusItem[]): StatusItem[] => {
@@ -498,6 +606,16 @@ export function StatusPanel({
     });
   }, []);
 
+  // Drops posts hidden this session so a response that started before a
+  // hide cannot resurrect the post when it lands.
+  const withoutHiddenFeedPosts = useCallback(
+    (list: StatusItem[]): StatusItem[] => {
+      if (hiddenFeedIdsRef.current.size === 0) return list;
+      return list.filter((s) => !hiddenFeedIdsRef.current.has(s.id));
+    },
+    [],
+  );
+
   const fetchStatuses = useCallback(
     async (isRefresh = false) => {
       const seq = ++feedSeqRef.current;
@@ -505,24 +623,25 @@ export function StatusPanel({
       else setLoading(true);
       setError(null);
       try {
-        const res = await runDeduped(`statuses:public:1:${PAGE_SIZE}`, () =>
-          getPublicStatuses({ page: 1, limit: PAGE_SIZE })
+        const res = await runDeduped(
+          `feed:${currentUserId}:first:${FEED_PAGE_SIZE}`,
+          () => getPersonalizedFeed({ limit: FEED_PAGE_SIZE })
         );
         if (seq !== feedSeqRef.current) return;
         setOwnOffline(false);
-        setItems(dedupeStatuses(res.items));
-        setPage(res.pagination.page);
-        setTotalPages(res.pagination.totalPages);
+        setItems(dedupeStatuses(withoutHiddenFeedPosts(res.items)));
+        setNextCursor(res.nextCursor);
+        setHasMore(res.hasMore);
       } catch (err) {
         if (seq !== feedSeqRef.current) return;
         if (isNetworkError(err)) {
           setOwnOffline(true);
-          const cached = await loadCachedStatuses(currentUserId);
+          const cached = await loadCachedFeed(currentUserId);
           if (cached && cached.items.length > 0) {
             if (seq !== feedSeqRef.current) return;
-            setItems(cached.items);
-            setPage(cached.page);
-            setTotalPages(cached.totalPages);
+            setItems(withoutHiddenFeedPosts(cached.items));
+            setNextCursor(cached.nextCursor);
+            setHasMore(cached.hasMore);
             setError(null);
             return;
           }
@@ -535,7 +654,7 @@ export function StatusPanel({
         }
       }
     },
-    [currentUserId, dedupeStatuses],
+    [currentUserId, dedupeStatuses, withoutHiddenFeedPosts],
   );
 
   // Initial load, and refetch whenever a new post triggers refreshKey.
@@ -545,9 +664,9 @@ export function StatusPanel({
     let fetched = false;
     const seq = ++feedSeqRef.current;
 
-    // Show previously fetched posts immediately (identical UI), then
+    // Show previously fetched personalized posts immediately, then
     // replace them when the network fetch succeeds.
-    void loadCachedStatuses(currentUserId).then((cached) => {
+    void loadCachedFeed(currentUserId).then((cached) => {
       if (
         !active ||
         fetched ||
@@ -557,34 +676,34 @@ export function StatusPanel({
       ) {
         return;
       }
-      setItems(cached.items);
-      setPage(cached.page);
-      setTotalPages(cached.totalPages);
+      setItems(withoutHiddenFeedPosts(cached.items));
+      setNextCursor(cached.nextCursor);
+      setHasMore(cached.hasMore);
       setLoading(false);
     });
 
-    void runDeduped(`statuses:public:1:${PAGE_SIZE}`, () =>
-      getPublicStatuses({ page: 1, limit: PAGE_SIZE })
+    void runDeduped(`feed:${currentUserId}:first:${FEED_PAGE_SIZE}`, () =>
+      getPersonalizedFeed({ limit: FEED_PAGE_SIZE })
     )
       .then((res) => {
         fetched = true;
         if (!active || seq !== feedSeqRef.current) return;
         setOwnOffline(false);
-        setItems(dedupeStatuses(res.items));
-        setPage(res.pagination.page);
-        setTotalPages(res.pagination.totalPages);
+        setItems(dedupeStatuses(withoutHiddenFeedPosts(res.items)));
+        setNextCursor(res.nextCursor);
+        setHasMore(res.hasMore);
       })
       .catch(async (err) => {
         fetched = true;
         if (!active || seq !== feedSeqRef.current) return;
         if (isNetworkError(err)) {
           setOwnOffline(true);
-          const cached = await loadCachedStatuses(currentUserId);
+          const cached = await loadCachedFeed(currentUserId);
           if (!active || seq !== feedSeqRef.current) return;
           if (cached && cached.items.length > 0) {
-            setItems(cached.items);
-            setPage(cached.page);
-            setTotalPages(cached.totalPages);
+            setItems(withoutHiddenFeedPosts(cached.items));
+            setNextCursor(cached.nextCursor);
+            setHasMore(cached.hasMore);
             setError(null);
             return;
           }
@@ -597,14 +716,15 @@ export function StatusPanel({
     return () => {
       active = false;
     };
-  }, [currentUserId, dedupeStatuses, refreshKey]);
+  }, [currentUserId, dedupeStatuses, withoutHiddenFeedPosts, refreshKey]);
 
-  // Persist feed metadata (order preserved) whenever it changes — this also
-  // keeps deletions and reaction updates in sync for the next offline open.
+  // Persist the personalized feed (order, cursor, hasMore) whenever it
+  // changes — this also keeps hides, deletions and reaction updates in
+  // sync for the next offline open.
   useEffect(() => {
     if (items.length === 0) return;
-    void saveCachedStatuses(currentUserId, items, page, totalPages);
-  }, [currentUserId, items, page, totalPages]);
+    void saveCachedFeed(currentUserId, items, nextCursor, hasMore);
+  }, [currentUserId, items, nextCursor, hasMore]);
 
   // Resolve which feed media files are already stored locally.
   useEffect(() => {
@@ -1033,24 +1153,50 @@ export function StatusPanel({
     ],
   );
 
+  // Dismisses a recommended post: optimistic removal (persisted via the
+  // feed persist effect above), then POST /feed/:postId/hide, rolling
+  // back to the original index if the request fails. Recommended only.
+  const handleHideFeedPost = (post: StatusItem) => {
+    if (post.feedSource !== "recommended") return;
+    const index = items.findIndex((s) => s.id === post.id);
+    if (index < 0) return;
+    const removed = items[index];
+    hiddenFeedIdsRef.current.add(post.id);
+    setItems((prev) => prev.filter((s) => s.id !== post.id));
+    void hideFeedPost(post.id).catch((err) => {
+      hiddenFeedIdsRef.current.delete(post.id);
+      setItems((prev) =>
+        prev.some((s) => s.id === removed.id)
+          ? prev
+          : [...prev.slice(0, index), removed, ...prev.slice(index)]
+      );
+      Alert.alert(
+        "Feed",
+        err instanceof Error
+          ? err.message
+          : "Couldn't hide this post. Please try again."
+      );
+    });
+  };
+
   const handleLoadMore = useCallback(async () => {
-    if (loadingMore || page >= totalPages) return;
+    if (loadingMore || !hasMore || !nextCursor) return;
     const seq = feedSeqRef.current;
-    const nextPage = page + 1;
+    const cursor = nextCursor;
     setLoadingMore(true);
     try {
       const res = await runDeduped(
-        `statuses:public:${nextPage}:${PAGE_SIZE}`,
-        () => getPublicStatuses({ page: nextPage, limit: PAGE_SIZE })
+        `feed:${currentUserId}:${cursor}:${FEED_PAGE_SIZE}`,
+        () => getPersonalizedFeed({ cursor, limit: FEED_PAGE_SIZE })
       );
       if (seq !== feedSeqRef.current) return;
-      const nextItems = dedupeStatuses(res.items);
+      const nextItems = dedupeStatuses(withoutHiddenFeedPosts(res.items));
       setItems((prev) => {
         const seen = new Set(prev.map((s) => s.id));
         return [...prev, ...nextItems.filter((s) => !seen.has(s.id))];
       });
-      setPage(res.pagination.page);
-      setTotalPages(res.pagination.totalPages);
+      setNextCursor(res.nextCursor);
+      setHasMore(res.hasMore);
       setOwnOffline(false);
     } catch (err) {
       // Keep existing items; pull-to-refresh can retry.
@@ -1058,7 +1204,14 @@ export function StatusPanel({
     } finally {
       setLoadingMore(false);
     }
-  }, [dedupeStatuses, loadingMore, page, totalPages]);
+  }, [
+    currentUserId,
+    dedupeStatuses,
+    hasMore,
+    loadingMore,
+    nextCursor,
+    withoutHiddenFeedPosts,
+  ]);
 
   // Live love/reaction updates from other users.
   useEffect(() => {
@@ -1434,6 +1587,33 @@ export function StatusPanel({
                       @{item.author?.username} ·{" "}
                       {formatRelativeTime(item.createdAt)}
                     </Text>
+
+                    {item.feedSource === "recommended" && !isMine ? (
+                      <View style={styles.suggestedRow}>
+                        <Text
+                          style={[
+                            styles.suggestedLabel,
+                            { color: theme.textSecondary },
+                          ]}
+                        >
+                          Suggested for you
+                        </Text>
+                        <Pressable
+                          accessibilityLabel="Hide this suggested post"
+                          hitSlop={8}
+                          onPress={() => handleHideFeedPost(item)}
+                        >
+                          <Text
+                            style={[
+                              styles.suggestedHideText,
+                              { color: theme.textSecondary },
+                            ]}
+                          >
+                            Hide
+                          </Text>
+                        </Pressable>
+                      </View>
+                    ) : null}
                   </View>
 
                   {!isMine && (
@@ -1859,6 +2039,21 @@ const styles = StyleSheet.create({
 
   authorSub: {
     fontSize: 12,
+  },
+  suggestedRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 10,
+    marginTop: 2,
+  },
+  suggestedLabel: {
+    fontSize: 11,
+    fontWeight: "600",
+  },
+  suggestedHideText: {
+    fontSize: 11,
+    fontWeight: "700",
+    textDecorationLine: "underline",
   },
 
   // Full-width image and video

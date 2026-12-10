@@ -1213,3 +1213,128 @@ export async function removeCachedStatus(
     cached.totalPages
   );
 }
+
+// ---------------------------------------------------------------------------
+// Personalized feed cache. Deliberately separate from the legacy global
+// chronological statuses cache above (`statuses_<user>.json`): old cached
+// pages were not personalized, so the feed lives in `feed_<user>.json`
+// (RAM key prefix `feed`) with its cursor state. Items are the usual
+// StatusItem shape plus feedSource/recommendationReason.
+// ---------------------------------------------------------------------------
+
+export type CachedFeed = {
+  items: StatusItem[];
+  nextCursor: string | null;
+  hasMore: boolean;
+  savedAt: number;
+};
+
+const MAX_CACHED_FEED_ITEMS = 50;
+
+function feedCacheFileName(userId: string): string {
+  return `feed_${sanitizeKey(userId || 'anon')}.json`;
+}
+
+export async function saveCachedFeed(
+  userId: string,
+  items: StatusItem[],
+  nextCursor: string | null,
+  hasMore: boolean
+): Promise<void> {
+  const seen = new Set<string>();
+  const deduped = items.filter((item) => {
+    if (!item?.id || seen.has(item.id)) return false;
+    seen.add(item.id);
+    return true;
+  });
+  const payload: CachedFeed = {
+    items: deduped.slice(0, MAX_CACHED_FEED_ITEMS),
+    nextCursor: typeof nextCursor === 'string' && nextCursor ? nextCursor : null,
+    hasMore: Boolean(hasMore),
+    savedAt: Date.now(),
+  };
+  setMemoryCachedJson(memoryKey('feed', userId), payload);
+  await writeJson(feedCacheFileName(userId), payload);
+}
+
+export async function loadCachedFeed(
+  userId: string
+): Promise<CachedFeed | null> {
+  const memory = getMemoryCachedJson<CachedFeed>(memoryKey('feed', userId));
+  if (memory) return memory;
+  const data = await readJson<CachedFeed>(feedCacheFileName(userId));
+  if (!data || !Array.isArray(data.items)) return null;
+  const result: CachedFeed = {
+    items: data.items.filter((item) => Boolean(item?.id)),
+    nextCursor:
+      typeof data.nextCursor === 'string' && data.nextCursor
+        ? data.nextCursor
+        : null,
+    hasMore: Boolean(data.hasMore),
+    savedAt: typeof data.savedAt === 'number' ? data.savedAt : 0,
+  };
+  setMemoryCachedJson(memoryKey('feed', userId), result);
+  return result;
+}
+
+/** Synchronous RAM-only read for instant first render (null on RAM miss). */
+export function getMemoryCachedFeed(userId: string): CachedFeed | null {
+  if (!userId) return null;
+  return getMemoryCachedJson<CachedFeed>(memoryKey('feed', userId));
+}
+
+// Pending (unsent) feed impressions, persisted so offline impression
+// tracking survives restarts and flushes on the next online pass.
+const MAX_PENDING_FEED_IMPRESSIONS = 500;
+
+function pendingImpressionsFileName(userId: string): string {
+  return `feed_impressions_pending_${sanitizeKey(userId || 'anon')}.json`;
+}
+
+/** Appends IDs to the per-user pending-impressions queue (deduped, capped). */
+export async function enqueuePendingFeedImpressions(
+  userId: string,
+  postIds: string[]
+): Promise<void> {
+  if (!userId || !Array.isArray(postIds) || postIds.length === 0) return;
+  const existing = await loadPendingFeedImpressions(userId);
+  const merged = Array.from(new Set([...existing, ...postIds])).slice(
+    -MAX_PENDING_FEED_IMPRESSIONS
+  );
+  setMemoryCachedJson(memoryKey('feed_impressions', userId), merged);
+  await writeJson(pendingImpressionsFileName(userId), merged);
+}
+
+export async function loadPendingFeedImpressions(
+  userId: string
+): Promise<string[]> {
+  if (!userId) return [];
+  const memory = getMemoryCachedJson<string[]>(
+    memoryKey('feed_impressions', userId)
+  );
+  if (memory) return memory;
+  const data = await readJson<string[]>(pendingImpressionsFileName(userId));
+  const result = Array.isArray(data)
+    ? data.filter((id) => typeof id === 'string' && id.length > 0)
+    : [];
+  if (result.length > 0) {
+    setMemoryCachedJson(memoryKey('feed_impressions', userId), result);
+  }
+  return result;
+}
+
+/** Removes successfully-sent IDs from the pending queue (keeps newer ones). */
+export async function removePendingFeedImpressions(
+  userId: string,
+  sentPostIds: string[]
+): Promise<void> {
+  if (!userId || !Array.isArray(sentPostIds) || sentPostIds.length === 0) {
+    return;
+  }
+  const sent = new Set(sentPostIds);
+  const remaining = (await loadPendingFeedImpressions(userId)).filter(
+    (id) => !sent.has(id)
+  );
+  setMemoryCachedJson(memoryKey('feed_impressions', userId), remaining);
+  await writeJson(pendingImpressionsFileName(userId), remaining);
+}

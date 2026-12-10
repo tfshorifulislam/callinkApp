@@ -201,6 +201,8 @@ export type StatusMusicSelection = {
   track: MusicTrack;
 };
 
+export type FeedSource = 'mutual' | 'public' | 'recommended';
+
 export type StatusItem = {
   id: string;
   userId: string;
@@ -216,6 +218,10 @@ export type StatusItem = {
   reactedByMe?: boolean;
   music?: StatusMusicSelection | null;
   author: StatusAuthor;
+  /** Personalized-feed provenance; absent on non-feed status responses. */
+  feedSource?: FeedSource;
+  /** Optional backend-provided explanation for recommended posts. */
+  recommendationReason?: string | null;
 };
 
 export type PaginatedStatuses = {
