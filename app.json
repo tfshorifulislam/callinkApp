@@ -4,7 +4,7 @@
     "slug": "callink-mobile",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/images/icon.png",
+    "icon": "./assets/images/app-icon.png",
     "scheme": "callink",
     "userInterfaceStyle": "automatic",
     "ios": {
@@ -22,7 +22,7 @@
     "android": {
       "adaptiveIcon": {
   "backgroundColor": "#BFD535",
-  "foregroundImage": "./assets/images/icon.png"
+  "foregroundImage": "./assets/images/app-icon.png"
 },
       "predictiveBackGestureEnabled": false,
       "package": "com.tfshorifulislam2.callinkmobile",
@@ -54,7 +54,7 @@
         "expo-splash-screen",
         {
           "backgroundColor": "#17232C",
-          "image": "./assets/images/callink-splash-icon.png",
+          "image": "./assets/images/qmeet-splash-icon.png",
           "imageWidth": 156
         }
       ],
@@ -62,7 +62,7 @@
      [
   "expo-notifications",
   {
-    "icon": "./assets/images/icon.png",
+    "icon": "./assets/images/app-icon.png",
     "color": "#BFD535",
     "defaultChannel": "messages"
   }
