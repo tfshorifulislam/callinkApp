@@ -4,6 +4,7 @@ import { useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  KeyboardAvoidingView,
   Modal,
   Pressable,
   ScrollView,
@@ -71,6 +72,12 @@ export function StatusComposerModal({
   // The ref flips immediately on the first tap and clears on completion, so
   // accidental double-taps are ignored while deliberate retries still work.
   const publishingRef = useRef(false);
+  // Auto-scroll guard: while the text input is focused, keep the
+  // growing input (and cursor) scrolled into view above the keyboard.
+  const scrollRef = useRef<{
+    scrollToEnd: (options?: { animated?: boolean }) => void;
+  } | null>(null);
+  const inputFocusedRef = useRef(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
@@ -253,7 +260,19 @@ export function StatusComposerModal({
       animationType="slide"
       transparent
       onRequestClose={onClose}>
+      {/* Single keyboard-avoiding container: lifts the bottom-sheet
+          card above the keyboard on both platforms (the Android
+          Modal window does not resize with adjustResize, so
+          Android needs the padding behavior too), and restores the
+          normal layout when the keyboard closes. */}
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
       <View style={styles.modalBackdrop}>
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={onClose}
+          accessibilityRole="button"
+          accessibilityLabel="Close composer"
+        />
         <View
           style={[
             styles.modalCard,
@@ -273,8 +292,16 @@ export function StatusComposerModal({
           </View>
 
           <ScrollView
+            ref={(node) => {
+              scrollRef.current = node;
+            }}
             contentContainerStyle={styles.scrollContent}
-            keyboardShouldPersistTaps="handled">
+            keyboardShouldPersistTaps="handled"
+            onContentSizeChange={() => {
+              if (inputFocusedRef.current) {
+                scrollRef.current?.scrollToEnd({ animated: true });
+              }
+            }}>
             {/* Media preview */}
             {pickedMedia ? (
               <View style={styles.pickedWrap}>
@@ -378,6 +405,12 @@ export function StatusComposerModal({
                 }
                 value={content}
                 onChangeText={setContent}
+                onFocus={() => {
+                  inputFocusedRef.current = true;
+                }}
+                onBlur={() => {
+                  inputFocusedRef.current = false;
+                }}
                 style={[
                   styles.composerInput,
                   {
@@ -461,6 +494,7 @@ export function StatusComposerModal({
           </ScrollView>
         </View>
       </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

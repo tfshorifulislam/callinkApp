@@ -1193,10 +1193,13 @@ export default function HomeScreen() {
         transparent
         onRequestClose={() => setMenuChat(null)}
       >
-        <Pressable
-          style={styles.menuBackdrop}
-          onPress={() => setMenuChat(null)}
-        >
+        <View style={styles.menuBackdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setMenuChat(null)}
+            accessibilityRole="button"
+            accessibilityLabel="Close menu"
+          />
           {menuChat ? (
             <View
               style={[
@@ -1308,7 +1311,7 @@ export default function HomeScreen() {
               </Pressable>
             </View>
           ) : null}
-        </Pressable>
+        </View>
       </Modal>
 
       <NewChatModal

@@ -1670,6 +1670,12 @@ export default function ChatRoomScreen() {
         transparent
         onRequestClose={() => setProfileModalOpen(false)}>
         <View style={styles.profileBackdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setProfileModalOpen(false)}
+            accessibilityRole="button"
+            accessibilityLabel="Close"
+          />
           <View
             style={[
               styles.profileCard,
@@ -1872,6 +1878,14 @@ export default function ChatRoomScreen() {
           if (!forwardSending) setForwardTarget(null);
         }}>
         <View style={styles.profileBackdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => {
+              if (!forwardSending) setForwardTarget(null);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Close"
+          />
           <View
             style={[
               styles.profileCard,
@@ -1983,6 +1997,14 @@ export default function ChatRoomScreen() {
           if (!reportSubmitting) setReportModalOpen(false);
         }}>
         <View style={styles.profileBackdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => {
+              if (!reportSubmitting) setReportModalOpen(false);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Close"
+          />
           <View
             style={[
               styles.profileCard,

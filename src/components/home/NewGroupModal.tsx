@@ -85,6 +85,12 @@ export function NewGroupModal({ visible, onClose, onCreated }: NewGroupModalProp
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <View style={styles.backdrop}>
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={onClose}
+          accessibilityRole="button"
+          accessibilityLabel="Close"
+        />
         <View
           style={[
             styles.card,

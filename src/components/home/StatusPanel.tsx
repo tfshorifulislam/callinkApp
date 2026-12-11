@@ -2249,7 +2249,13 @@ function StatusPanelInner({
         transparent
         onRequestClose={closeMenu}
       >
-        <Pressable style={styles.menuBackdrop} onPress={closeMenu}>
+        <View style={styles.menuBackdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={closeMenu}
+            accessibilityRole="button"
+            accessibilityLabel="Close menu"
+          />
           <View
             style={[
               styles.menuCard,
@@ -2273,7 +2279,7 @@ function StatusPanelInner({
               </Pressable>
             ) : null}
           </View>
-        </Pressable>
+        </View>
       </Modal>
 
       <ShareStatusModal

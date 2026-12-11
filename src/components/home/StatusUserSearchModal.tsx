@@ -135,6 +135,12 @@ export function StatusUserSearchModal({
       onRequestClose={handleClose}
     >
       <View style={styles.backdrop}>
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={handleClose}
+          accessibilityRole="button"
+          accessibilityLabel="Close"
+        />
         <View
           style={[
             styles.card,
