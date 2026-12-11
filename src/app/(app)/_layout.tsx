@@ -24,6 +24,12 @@ export default function AppLayout() {
                 name="mutual"
                 options={{ animation: 'none', gestureEnabled: false }}
               />
+              {/* Utility screens pushed from the shell: short fade instead
+                  of the default slide (tab-like responsiveness). Chat
+                  detail keeps its native slide (drill-in pattern). */}
+              <Stack.Screen name="notifications" options={{ animation: 'fade' }} />
+              <Stack.Screen name="settings" options={{ animation: 'fade' }} />
+              <Stack.Screen name="status-search" options={{ animation: 'fade' }} />
             </Stack>
             <CallOverlay />
             <GroupCallOverlay />

@@ -381,7 +381,7 @@ type StatusPanelProps = {
   focusStatus?: { id: string; nonce: string } | null;
 };
 
-export function StatusPanel({
+function StatusPanelInner({
   currentUserId,
   chats,
   onOpenChatWithUser,
@@ -2290,6 +2290,10 @@ export function StatusPanel({
     </View>
   );
 }
+
+// Memoized: the home shell keeps this pane mounted (hidden) after first
+// visit, so unrelated shell updates must not re-render the whole feed.
+export const StatusPanel = memo(StatusPanelInner);
 
 const styles = StyleSheet.create({
   container: {

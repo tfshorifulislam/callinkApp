@@ -796,12 +796,47 @@ export default function HomeScreen() {
     [openChatById],
   );
 
+  // Stable callback identities for the memoized tab panes below (the
+  // panes re-render only when their data actually changes, not on every
+  // home-shell update such as socket/search state changes).
+  const openChatWithUserId = useCallback(
+    (userId: string) => {
+      void handleOpenUserChat({ id: userId });
+    },
+    [handleOpenUserChat],
+  );
+  const openSettings = useCallback(() => {
+    router.push("/settings" as never);
+  }, []);
+
   const displayName = profile?.name || session?.user.name || "Callink User";
   const displayAvatar = profile?.avatarUrl ?? session?.user.avatarUrl ?? null;
   const viewedProfile =
     viewingUser && viewedProfileState.id === viewingUser.id
       ? viewedProfileState.profile
       : null;
+
+  // Keep-mounted tab panes: a pane mounts on its first visit and then
+  // stays mounted (hidden with display:'none' when inactive), so tab
+  // switches never remount screens, lose scroll/state, or repeat
+  // mount-time API work. Prev-value adjustment (same pattern as the
+  // viewUser* params above) records each visited tab exactly once.
+  const [visitedState, setVisitedState] = useState<{
+    tab: string;
+    visited: ReadonlySet<string>;
+  }>({ tab: "status", visited: new Set(["status"]) });
+  if (visitedState.tab !== activeTab) {
+    const next = new Set(visitedState.visited);
+    next.add(activeTab);
+    setVisitedState({ tab: activeTab, visited: next });
+  }
+  const visitedTabs = new Set(visitedState.visited);
+  visitedTabs.add(activeTab);
+  const showChat =
+    !viewingUser &&
+    activeTab !== "status" &&
+    activeTab !== "contacts" &&
+    activeTab !== "profile";
 
   return (
     <SafeAreaView
@@ -813,6 +848,11 @@ export default function HomeScreen() {
         style={[styles.mainPane, { backgroundColor: theme.background }]}
         {...mainPageSwipeHandlers}
       >
+        {/* Tab panes: mounted on first visit, then kept mounted and
+            toggled with display:'none' (see visitedTabs above) so tab
+            switches are instant and state/scroll/data survive. The
+            viewed-user pane still mounts per user (its identity is the
+            viewed user, not a tab). */}
         {viewingUser ? (
           <ProfilePanel
             currentUserId={currentUserId}
@@ -824,44 +864,35 @@ export default function HomeScreen() {
             chats={chats}
             isOffline={isOffline}
             refreshKey={statusRefreshKey}
-            onOpenChatWithUser={(userId) =>
-              void handleOpenUserChat({ id: userId })
-            }
+            onOpenChatWithUser={openChatWithUserId}
             onOpenAuthorProfile={openViewedProfile}
           />
-        ) : activeTab === "status" ? (
-          <StatusPanel
-            currentUserId={currentUserId}
-            chats={chats}
-            refreshKey={statusRefreshKey}
-            isOffline={isOffline}
-            focusStatus={focusStatus}
-            onOpenChatWithUser={(userId) =>
-              void handleOpenUserChat({ id: userId })
-            }
-            onOpenAuthorProfile={openViewedProfile}
-          />
-        ) : activeTab === "contacts" ? (
-          <ContactsPanel onSelectUser={(u) => void handleOpenUserChat(u)} />
-        ) : activeTab === "profile" ? (
-          <ProfilePanel
-            currentUserId={currentUserId}
-            viewedUserId={currentUserId}
-            isOwnProfile
-            name={displayName}
-            username={profile?.username ?? ""}
-            avatarUrl={displayAvatar}
-            chats={chats}
-            isOffline={isOffline}
-            refreshKey={statusRefreshKey}
-            onEditProfile={() => router.push("/settings" as never)}
-            onOpenChatWithUser={(userId) =>
-              void handleOpenUserChat({ id: userId })
-            }
-            onOpenAuthorProfile={openViewedProfile}
-          />
-        ) : (
-          <View style={styles.flex}>
+        ) : null}
+        {visitedTabs.has("status") ? (
+          <View
+            style={[
+              styles.flex,
+              !viewingUser && activeTab === "status"
+                ? styles.paneVisible
+                : styles.paneHidden,
+            ]}>
+            <StatusPanel
+              currentUserId={currentUserId}
+              chats={chats}
+              refreshKey={statusRefreshKey}
+              isOffline={isOffline}
+              focusStatus={focusStatus}
+              onOpenChatWithUser={openChatWithUserId}
+              onOpenAuthorProfile={openViewedProfile}
+            />
+          </View>
+        ) : null}
+        {visitedTabs.has("chat") ? (
+          <View
+            style={[
+              styles.flex,
+              showChat ? styles.paneVisible : styles.paneHidden,
+            ]}>
             {/* Conversation Header with Search */}
             <View
               style={[styles.convHeader, { borderBottomColor: theme.border }]}
@@ -1090,7 +1121,42 @@ export default function HomeScreen() {
               />
             )}
           </View>
-        )}
+        ) : null}
+        {visitedTabs.has("contacts") ? (
+          <View
+            style={[
+              styles.flex,
+              !viewingUser && activeTab === "contacts"
+                ? styles.paneVisible
+                : styles.paneHidden,
+            ]}>
+            <ContactsPanel onSelectUser={handleOpenUserChat} />
+          </View>
+        ) : null}
+        {visitedTabs.has("profile") ? (
+          <View
+            style={[
+              styles.flex,
+              !viewingUser && activeTab === "profile"
+                ? styles.paneVisible
+                : styles.paneHidden,
+            ]}>
+            <ProfilePanel
+              currentUserId={currentUserId}
+              viewedUserId={currentUserId}
+              isOwnProfile
+              name={displayName}
+              username={profile?.username ?? ""}
+              avatarUrl={displayAvatar}
+              chats={chats}
+              isOffline={isOffline}
+              refreshKey={statusRefreshKey}
+              onEditProfile={openSettings}
+              onOpenChatWithUser={openChatWithUserId}
+              onOpenAuthorProfile={openViewedProfile}
+            />
+          </View>
+        ) : null}
       </View>
 
       <BottomNavBar
@@ -1277,6 +1343,8 @@ const styles = StyleSheet.create({
   screen: { flex: 1 },
   mainPane: { flex: 1, minWidth: 0 },
   flex: { flex: 1 },
+  paneVisible: { display: "flex" },
+  paneHidden: { display: "none" },
   convHeader: {
     borderBottomWidth: StyleSheet.hairlineWidth,
     gap: 10,

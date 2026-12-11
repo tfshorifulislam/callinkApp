@@ -1,6 +1,6 @@
 import { SymbolView } from "expo-symbols";
 import { useRouter } from "expo-router";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -78,7 +78,7 @@ function formatCount(value: number | null): string {
   return value === null ? "—" : String(value);
 }
 
-export function ProfilePanel({
+function ProfilePanelInner({
   currentUserId,
   viewedUserId,
   isOwnProfile,
@@ -859,6 +859,10 @@ export function ProfilePanel({
     </View>
   );
 }
+
+// Memoized: the home shell keeps this pane mounted (hidden) after first
+// visit, so unrelated shell updates must not re-render the profile.
+export const ProfilePanel = memo(ProfilePanelInner);
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
