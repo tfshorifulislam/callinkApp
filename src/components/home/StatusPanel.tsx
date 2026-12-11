@@ -2130,6 +2130,7 @@ function StatusPanelInner({
                     onPress={() => void handleToggleLike(item)}
                     style={({ pressed }) => [
                       styles.actionBtn,
+                      styles.actionBtnStart,
                       { transform: [{ scale: pressed ? 0.88 : 1 }] },
                     ]}
                     hitSlop={8}
@@ -2195,7 +2196,7 @@ function StatusPanelInner({
                       accessibilityLabel={`Message ${item.author?.name ?? "author"}`}
                       accessibilityRole="button"
                       onPress={() => onOpenChatWithUser(item.userId)}
-                      style={styles.actionBtn}
+                      style={[styles.actionBtn, styles.actionBtnEnd]}
                       hitSlop={8}
                     >
                       <SymbolView
@@ -2214,7 +2215,7 @@ function StatusPanelInner({
                       </Text>
                     </Pressable>
                   ) : (
-                    <View style={styles.actionBtn} />
+                    <View style={[styles.actionBtn, styles.actionBtnEnd]} />
                   )}
                 </View>
 
@@ -2532,13 +2533,15 @@ const styles = StyleSheet.create({
     paddingTop: 10,
   },
 
-  // Love, Share, Message
-
+  // Love, Share, Message — three equal cells spanning the same content
+  // box as the post header (paddingHorizontal 14, like postHeader), so
+  // Love's content starts at the avatar's left edge and Message's
+  // content ends at the Mutual button's right edge.
   actionBar: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     paddingVertical: 10,
     minHeight: 54,
   },
@@ -2551,6 +2554,16 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
+  },
+
+  // Edge cells hug the header boundaries; the center cell (Share) stays
+  // centered, keeping the distribution balanced.
+  actionBtnStart: {
+    justifyContent: "flex-start",
+  },
+
+  actionBtnEnd: {
+    justifyContent: "flex-end",
   },
 
   actionLabel: {

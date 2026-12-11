@@ -861,6 +861,7 @@ export default function HomeScreen() {
             name={viewedProfile?.name ?? viewingUser.name}
             username={viewedProfile?.username ?? viewingUser.username}
             avatarUrl={viewedProfile?.avatarUrl ?? viewingUser.avatarUrl}
+            mutualCount={viewedProfile?.mutualCount}
             chats={chats}
             isOffline={isOffline}
             refreshKey={statusRefreshKey}
@@ -1148,6 +1149,7 @@ export default function HomeScreen() {
               name={displayName}
               username={profile?.username ?? ""}
               avatarUrl={displayAvatar}
+              mutualCount={profile?.mutualCount}
               chats={chats}
               isOffline={isOffline}
               refreshKey={statusRefreshKey}

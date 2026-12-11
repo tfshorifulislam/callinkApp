@@ -21,7 +21,6 @@ import {
   acceptMutualRequest,
   cancelMutualRequest,
   getFriendshipStatus,
-  getMutualFriends,
   sendMutualRequest,
   unmutualUser,
   type FriendshipStatus,
@@ -48,6 +47,10 @@ type ProfilePanelProps = {
   name: string;
   username: string;
   avatarUrl: string | null;
+  /** Profile owner's accepted-Mutual total from the owner's profile
+   * response (`GET /users/me` for own, `GET /users/:username` for
+   * others). Undefined while the profile hasn't loaded yet. */
+  mutualCount?: number;
   chats: Chat[];
   isOffline: boolean;
   refreshKey?: number;
@@ -56,23 +59,6 @@ type ProfilePanelProps = {
   onOpenChatWithUser: (userId: string) => void;
   onOpenAuthorProfile?: (author: StatusAuthor) => void;
 };
-
-const MUTUAL_COUNT_PAGE_LIMIT = 50;
-const MUTUAL_COUNT_MAX_PAGES = 20;
-
-/** Total Mutual connections from the existing All Mutual API. Sums pages
- * (limit 50) until a short page or the last page, so the count is accurate
- * whether or not the server pagination total is present. */
-async function fetchMutualCount(): Promise<number> {
-  let total = 0;
-  for (let page = 1; page <= MUTUAL_COUNT_MAX_PAGES; page += 1) {
-    const res = await getMutualFriends(page, MUTUAL_COUNT_PAGE_LIMIT);
-    total += res.items.length;
-    if (res.items.length < MUTUAL_COUNT_PAGE_LIMIT) break;
-    if (page >= res.pagination.totalPages) break;
-  }
-  return total;
-}
 
 function formatCount(value: number | null): string {
   return value === null ? "—" : String(value);
@@ -85,6 +71,7 @@ function ProfilePanelInner({
   name,
   username,
   avatarUrl,
+  mutualCount,
   chats,
   isOffline,
   refreshKey,
@@ -113,25 +100,33 @@ function ProfilePanelInner({
     isOwnProfile && !username ? ownCachedProfile?.name ?? name : name;
   const shownAvatarUrl =
     avatarUrl ?? (isOwnProfile ? ownCachedProfile?.avatarUrl ?? null : null);
+  // Owner-specific Mutual total, from the profile owner's profile
+  // response — the same flow as the Posts count (which is fetched for
+  // viewedUserId). Index passes it from the owner's loaded profile
+  // (own: `profile` from GET /users/me; other: viewed profile from
+  // GET /users/:username, itself cache-seeded then background
+  // refreshed). Own profile additionally falls back to the cached
+  // own profile while the prop is still loading. The logged-in
+  // viewer's count is never substituted, so every viewer sees the
+  // same number for the same owner; 0 is a real value, null (not yet
+  // loaded / older cache without the field) renders "—".
+  const ownerMutualCount =
+    typeof mutualCount === "number" && Number.isFinite(mutualCount)
+      ? mutualCount
+      : isOwnProfile
+        ? ownCachedProfile?.mutualCount
+        : undefined;
+  const shownMutualCount =
+    typeof ownerMutualCount === "number" && Number.isFinite(ownerMutualCount)
+      ? ownerMutualCount
+      : null;
   const fetchKey = `${viewedUserId}:${refreshKey ?? 0}`;
   const [postCountState, setPostCountState] = useState<{
     key: string;
     value: number | null;
   }>({ key: "", value: null });
-  const [mutualCountState, setMutualCountState] = useState<{
-    key: string;
-    value: number | null;
-  }>({ key: "", value: null });
   // Counts from a previous fetch key count as still loading for this key.
   const postCount = postCountState.key === fetchKey ? postCountState.value : null;
-  // The All Mutual API is scoped to the logged-in user, so another user's
-  // Mutual total cannot be fetched from it; it stays "—" (never a
-  // fabricated number) on other users' profiles.
-  const mutualCount = isOwnProfile
-    ? mutualCountState.key === fetchKey
-      ? mutualCountState.value
-      : null
-    : null;
 
   useEffect(() => {
     if (!viewedUserId) return;
@@ -150,19 +145,6 @@ function ProfilePanelInner({
       .catch(() => {
         if (!cancelled) setPostCountState({ key: fetchKey, value: null });
       });
-
-    if (isOwnProfile) {
-      void runDeduped(
-        `profile:mutualcount:${currentUserId}:${refreshKey ?? 0}`,
-        fetchMutualCount
-      )
-        .then((total) => {
-          if (!cancelled) setMutualCountState({ key: fetchKey, value: total });
-        })
-        .catch(() => {
-          if (!cancelled) setMutualCountState({ key: fetchKey, value: null });
-        });
-    }
 
     return () => {
       cancelled = true;
@@ -695,7 +677,7 @@ function ProfilePanelInner({
                 ]}
               >
                 <Text style={[styles.statValue, { color: theme.text }]}>
-                  {formatCount(mutualCount)}
+                  {formatCount(shownMutualCount)}
                 </Text>
                 <Text
                   style={[styles.statLabel, { color: theme.textSecondary }]}

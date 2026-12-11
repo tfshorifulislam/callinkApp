@@ -6,6 +6,11 @@ export type PublicUser = {
   bio: string;
   online: boolean;
   lastSeen: string | null;
+  /** Profile owner's accepted-Mutual total. Present on profile
+   * responses (`GET /users/me`, `GET /users/:username`); absent on
+   * search/contacts/list payloads. Always belongs to this user,
+   * never to the viewer. */
+  mutualCount?: number;
   isBlocked?: boolean;
   blockedByMe?: boolean;
 };
