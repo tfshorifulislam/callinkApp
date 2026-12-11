@@ -290,6 +290,50 @@ export default function NotificationsScreen() {
     [decrementUnreadCount, refreshUnreadCount, updateItems]
   );
 
+  // Sender taps (avatar/name/username) open that sender's profile in the
+  // home shell via the existing viewUser* navigation (same contract the
+  // Mutual screen and Status author taps use). Never the signed-in user.
+  // The tap also marks the notification read (existing row behavior).
+  const openActorProfile = useCallback(
+    (item: AppNotification) => {
+      handleItemPress(item);
+      const actor = item.actor;
+      if (!actor?.id || actor.id === userId) return;
+      router.navigate({
+        pathname: '/',
+        params: {
+          homeTab: 'profile',
+          viewUserId: actor.id,
+          viewUsername: actor.username ?? '',
+          viewName: actor.name ?? '',
+          viewAvatarUrl: actor.avatarUrl ?? '',
+          viewUserAt: String(Date.now()),
+        },
+      } as never);
+    },
+    [handleItemPress, router, userId]
+  );
+
+  // Post-preview taps open the exact post (status.id) pinned at the top
+  // of the Status feed via the home shell's focusStatus* params.
+  const openNotificationPost = useCallback(
+    (item: AppNotification) => {
+      handleItemPress(item);
+      const statusId = item.status?.id;
+      if (!statusId) return;
+      router.navigate({
+        pathname: '/',
+        params: {
+          homeTab: 'status',
+          homeTabAt: String(Date.now()),
+          focusStatusId: statusId,
+          focusStatusAt: String(Date.now()),
+        },
+      } as never);
+    },
+    [handleItemPress, router]
+  );
+
   const renderStatusThumbnail = (status: AppNotification['status']) => {
     if (!status) {
       return (
@@ -358,41 +402,58 @@ export default function NotificationsScreen() {
   const renderItem = ({ item }: { item: AppNotification }) => {
     const unread = !item.readAt;
     const actorName = item.actor?.name || 'Someone';
-    const subText = item.actor?.username
-      ? `@${item.actor.username} ${
-          item.type === 'status_like' ? 'liked your status' : 'reacted to your status'
-        }`
-      : item.type === 'status_like'
+    const actionText =
+      item.type === 'status_like'
         ? 'liked your status'
         : 'reacted to your status';
+    const subText = item.actor?.username
+      ? `@${item.actor.username} ${actionText}`
+      : actionText;
+    const restText = item.actor?.username ? ` ${actionText}` : actionText;
 
     return (
-      <Pressable
-        accessibilityLabel={`${actorName} ${subText}`}
-        accessibilityRole="button"
-        accessibilityState={{ disabled: !unread }}
-        disabled={!unread}
-        onPress={() => handleItemPress(item)}
-        style={({ pressed }) => [
+      <View
+        style={[
           styles.rowCard,
           {
             backgroundColor: unread ? theme.backgroundSelected : theme.card,
             borderColor: theme.border,
-            opacity: pressed && unread ? 0.85 : 1,
           },
         ]}>
-        <AvatarBadge
-          uri={item.actor?.avatarUrl}
-          name={actorName}
-          size={44}
-        />
-        <View style={styles.meta}>
+        {/* Sender avatar/name/username -> sender profile. The inner
+            pressables win the touch over the meta mark-read pressable;
+            each nav handler also marks the notification read. */}
+        <Pressable
+          accessibilityLabel={`View profile of ${actorName}`}
+          accessibilityRole="button"
+          hitSlop={4}
+          onPress={() => openActorProfile(item)}>
+          <AvatarBadge
+            uri={item.actor?.avatarUrl}
+            name={actorName}
+            size={44}
+          />
+        </Pressable>
+        <Pressable
+          accessibilityLabel={`${actorName} ${subText}`}
+          accessibilityRole="button"
+          onPress={() => handleItemPress(item)}
+          style={({ pressed }) => [
+            styles.meta,
+            pressed && unread ? styles.pressed : null,
+          ]}>
           <View style={styles.nameRow}>
-            <Text
-              numberOfLines={1}
-              style={[styles.name, { color: theme.text }]}>
-              {actorName}
-            </Text>
+            <Pressable
+              accessibilityLabel={`View profile of ${actorName}`}
+              accessibilityRole="button"
+              hitSlop={2}
+              onPress={() => openActorProfile(item)}>
+              <Text
+                numberOfLines={1}
+                style={[styles.name, { color: theme.text }]}>
+                {actorName}
+              </Text>
+            </Pressable>
             {unread ? (
               <View
                 style={[
@@ -402,15 +463,41 @@ export default function NotificationsScreen() {
               />
             ) : null}
           </View>
-          <Text numberOfLines={1} style={[styles.sub, { color: theme.textSecondary }]}>
-            {subText}
-          </Text>
+          <View style={styles.subRow}>
+            {item.actor?.username ? (
+              <Pressable
+                accessibilityLabel={`View profile of ${actorName}`}
+                accessibilityRole="button"
+                hitSlop={2}
+                onPress={() => openActorProfile(item)}>
+                <Text
+                  numberOfLines={1}
+                  style={[styles.sub, { color: theme.textSecondary }]}>
+                  @{item.actor.username}
+                </Text>
+              </Pressable>
+            ) : null}
+            <Text
+              numberOfLines={1}
+              style={[styles.sub, { color: theme.textSecondary }]}>
+              {restText}
+            </Text>
+          </View>
           <Text style={[styles.time, { color: theme.textSecondary }]}>
             {formatRelativeTime(item.createdAt)}
           </Text>
-        </View>
-        {renderStatusThumbnail(item.status)}
-      </Pressable>
+        </Pressable>
+        {item.status?.id ? (
+          <Pressable
+            accessibilityLabel="Open post"
+            accessibilityRole="button"
+            onPress={() => openNotificationPost(item)}>
+            {renderStatusThumbnail(item.status)}
+          </Pressable>
+        ) : (
+          renderStatusThumbnail(item.status)
+        )}
+      </View>
     );
   };
 
@@ -633,6 +720,14 @@ const styles = StyleSheet.create({
   },
   sub: {
     fontSize: 13,
+  },
+  subRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    minWidth: 0,
+  },
+  pressed: {
+    opacity: 0.85,
   },
   time: {
     fontSize: 11,

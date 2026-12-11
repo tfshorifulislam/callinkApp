@@ -148,6 +148,8 @@ export default function HomeScreen() {
     viewName,
     viewAvatarUrl,
     viewUserAt,
+    focusStatusId,
+    focusStatusAt,
   } = useLocalSearchParams<{
     homeTab?: string | string[];
     homeTabAt?: string | string[];
@@ -157,6 +159,8 @@ export default function HomeScreen() {
     viewName?: string | string[];
     viewAvatarUrl?: string | string[];
     viewUserAt?: string | string[];
+    focusStatusId?: string | string[];
+    focusStatusAt?: string | string[];
   }>();
   // Pushed screens (Mutual bottom bar / back) navigate here with
   // homeTab+timestamp (and optionally openComposerAt for the Post
@@ -220,6 +224,23 @@ export default function HomeScreen() {
         profile: getMemoryCachedPublicProfile(id),
       });
     }
+  }
+
+  // Notification post-preview taps navigate here with focusStatus* params:
+  // pin that exact post at the top of the Status feed. Same consume-once
+  // prev-value pattern as viewUser* above.
+  const [prevFocusStatusAt, setPrevFocusStatusAt] = useState<string | null>(
+    null
+  );
+  const [focusStatus, setFocusStatus] = useState<{
+    id: string;
+    nonce: string;
+  } | null>(null);
+  const focusStatusAtValue = firstParam(focusStatusAt);
+  if (focusStatusAtValue && focusStatusAtValue !== prevFocusStatusAt) {
+    setPrevFocusStatusAt(focusStatusAtValue);
+    const fid = firstParam(focusStatusId);
+    if (fid) setFocusStatus({ id: fid, nonce: focusStatusAtValue });
   }
 
   // Cache-first viewed profile (separate from own profile): RAM was
@@ -814,6 +835,7 @@ export default function HomeScreen() {
             chats={chats}
             refreshKey={statusRefreshKey}
             isOffline={isOffline}
+            focusStatus={focusStatus}
             onOpenChatWithUser={(userId) =>
               void handleOpenUserChat({ id: userId })
             }

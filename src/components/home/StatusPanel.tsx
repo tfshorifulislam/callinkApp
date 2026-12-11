@@ -39,6 +39,7 @@ import {
 import {
   deleteStatus,
   getPublicStatuses,
+  getStatusById,
   resolveStatusMediaUrl,
   toggleStatusReaction,
 } from "@/services/api/statuses.api";
@@ -372,6 +373,12 @@ type StatusPanelProps = {
    * shell with viewUser* params so the profile opens there.
    */
   onOpenAuthorProfile?: (author: StatusAuthor) => void;
+  /**
+   * Exact-post focus (e.g. a notification preview tap): fetch this post
+   * by id, pin it to the top of the feed and scroll to it. Keyed by
+   * nonce so repeat taps re-apply. Feed mode only.
+   */
+  focusStatus?: { id: string; nonce: string } | null;
 };
 
 export function StatusPanel({
@@ -383,6 +390,7 @@ export function StatusPanel({
   authorFilterUserIds,
   hideFeedHeader,
   onOpenAuthorProfile,
+  focusStatus,
 }: StatusPanelProps) {
   const theme = useTheme();
   const router = useRouter();
@@ -395,6 +403,7 @@ export function StatusPanel({
     .filter((id) => typeof id === "string" && id.length > 0)
     .join(",");
   const isAuthorFilterMode = authorFilterKey.length > 0;
+  const feedListRef = useRef<FlatList<StatusItem>>(null);
   const authorFilterModeRef = useRef(isAuthorFilterMode);
   useEffect(() => {
     authorFilterModeRef.current = isAuthorFilterMode;
@@ -916,6 +925,35 @@ export function StatusPanel({
     withoutHiddenFeedPosts,
     refreshKey,
   ]);
+
+  // Exact-post focus (notification preview tap): fetch the post by id,
+  // pin it above the feed items (deduped) and scroll to the top so the
+  // exact post is what the user sees. Failures keep the current feed
+  // (the offline banner already signals connectivity); no error UI.
+  useEffect(() => {
+    const focus = focusStatus;
+    if (!focus?.id || isAuthorFilterMode) return;
+    let active = true;
+    void runDeduped(`status:focus:${focus.id}:${focus.nonce}`, () =>
+      getStatusById(focus.id)
+    )
+      .then((post) => {
+        if (!active || !post?.id) return;
+        setOwnOffline(false);
+        setItems((prev) =>
+          dedupeStatuses([post, ...withoutHiddenFeedPosts(prev)])
+        );
+        requestAnimationFrame(() => {
+          feedListRef.current?.scrollToOffset({ offset: 0, animated: false });
+        });
+      })
+      .catch((err) => {
+        if (active && isNetworkError(err)) setOwnOffline(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [focusStatus, isAuthorFilterMode, dedupeStatuses, withoutHiddenFeedPosts]);
 
   // Persist the personalized feed (order, cursor, hasMore) whenever it
   // changes — this also keeps hides, deletions and reaction updates in
@@ -1704,6 +1742,7 @@ export function StatusPanel({
         </View>
       ) : (
         <FlatList
+          ref={feedListRef}
           data={items}
           keyExtractor={(item) => item.id}
           contentContainerStyle={styles.feedContent}
@@ -2109,8 +2148,18 @@ export function StatusPanel({
                       />
                     )}
 
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.actionLabel, { color: theme.text }]}>
+                      Love
+                    </Text>
                     {reactionCount > 0 && (
-                      <Text style={[styles.actionCount, { color: theme.text }]}>
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.actionCount,
+                          { color: theme.textSecondary },
+                        ]}>
                         {reactionCount}
                       </Text>
                     )}
@@ -2133,6 +2182,11 @@ export function StatusPanel({
                       size={22}
                       tintColor={theme.text}
                     />
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.actionLabel, { color: theme.text }]}>
+                      Share
+                    </Text>
                   </Pressable>
 
                   {/* RIGHT: MESSAGE */}
@@ -2153,6 +2207,11 @@ export function StatusPanel({
                         size={24}
                         tintColor={theme.text}
                       />
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.actionLabel, { color: theme.text }]}>
+                        Message
+                      </Text>
                     </Pressable>
                   ) : (
                     <View style={styles.actionBtn} />
@@ -2481,12 +2540,19 @@ const styles = StyleSheet.create({
   },
 
   actionBtn: {
-    width: 48,
+    flex: 1,
+    minWidth: 0,
     height: 44,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
+  },
+
+  actionLabel: {
+    fontSize: 13,
+    fontWeight: "600",
+    includeFontPadding: false,
   },
 
   actionCount: {
