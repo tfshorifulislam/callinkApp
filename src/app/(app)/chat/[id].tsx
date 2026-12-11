@@ -36,6 +36,7 @@ import { VoiceMessageBubble } from '@/components/chat/VoiceMessageBubble';
 import { ManagedRemoteImage } from '@/components/ManagedRemoteImage';
 import { AvatarBadge } from '@/components/home/AvatarBadge';
 import { OfflineBanner } from '@/components/home/OfflineBanner';
+import { StatusVideoPlayer } from '@/components/home/StatusVideoPlayer';
 import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/providers/auth-provider';
@@ -101,6 +102,69 @@ type PendingAttachment = {
   byteSize: number;
   isImage: boolean;
 };
+
+const OPTIMISTIC_ID_PREFIX = 'temp-';
+
+function isOptimisticMessageId(id: string): boolean {
+  return id.startsWith(OPTIMISTIC_ID_PREFIX);
+}
+
+function isLocalAttachmentUri(url: string): boolean {
+  return /^(file|content|ph|assets-library):\/\//i.test(url);
+}
+
+/** Everything needed to (re)attempt an optimistic send without
+ * re-uploading media that already reached the server. */
+type OptimisticRetryContext = {
+  text: string;
+  attachment: PendingAttachment | null;
+  replyToId?: string;
+  uploadedToken?: string;
+  mediaDescriptor?: NonNullable<Message['e2eeMedia']>;
+  distributionSent?: boolean;
+};
+
+/** Small segmented circular ring showing real upload progress
+ * (0–100% of bytes). Pointer-transparent so the preview underneath
+ * stays tappable/visible. */
+function UploadProgressRing({ percent }: { percent: number }) {
+  const size = 28;
+  const dotSize = 3;
+  const radius = 10;
+  const segments = 28;
+  const clamped = Math.min(100, Math.max(0, percent));
+  const filledCount = Math.round((clamped / 100) * segments);
+  return (
+    <View
+      pointerEvents="none"
+      accessibilityLabel={`Uploading ${Math.round(clamped)}%`}
+      style={{
+        width: size,
+        height: size,
+        borderRadius: size / 2,
+        backgroundColor: 'rgba(0,0,0,0.35)',
+      }}>
+      {Array.from({ length: segments }, (_, i) => {
+        const angle = (i / segments) * Math.PI * 2 - Math.PI / 2;
+        return (
+          <View
+            key={i}
+            style={{
+              position: 'absolute',
+              width: dotSize,
+              height: dotSize,
+              borderRadius: dotSize / 2,
+              left: size / 2 + radius * Math.cos(angle) - dotSize / 2,
+              top: size / 2 + radius * Math.sin(angle) - dotSize / 2,
+              backgroundColor:
+                i < filledCount ? Brand.colors.primary : 'rgba(255,255,255,0.45)',
+            }}
+          />
+        );
+      })}
+    </View>
+  );
+}
 
 const REPORT_REASONS = [
   'Spam',
@@ -175,6 +239,18 @@ export default function ChatRoomScreen() {
   const [pendingAttachment, setPendingAttachment] =
     useState<PendingAttachment | null>(null);
   const [uploadProgress, setUploadProgress] = useState(0);
+  // Optimistic sends: per-temp-message upload progress (media) and
+  // failed ids awaiting retry. Temp messages are never persisted to
+  // the disk cache; only the reconciled server message is saved.
+  const [optimisticProgress, setOptimisticProgress] = useState<
+    Record<string, number>
+  >({});
+  const [failedOptimisticIds, setFailedOptimisticIds] =
+    useState<ReadonlySet<string>>(new Set());
+  const failedOptimisticRef = useRef<ReadonlySet<string>>(new Set());
+  const retryContextsRef = useRef<Map<string, OptimisticRetryContext>>(
+    new Map()
+  );
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [isOffline, setIsOffline] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
@@ -201,6 +277,65 @@ export default function ChatRoomScreen() {
 
   const listRef = useRef<FlatList<Message> | null>(null);
   const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const markOptimisticFailed = (tempId: string) => {
+    const next = new Set(failedOptimisticRef.current);
+    next.add(tempId);
+    failedOptimisticRef.current = next;
+    setFailedOptimisticIds(next);
+  };
+
+  const clearOptimisticFailed = (tempId: string) => {
+    if (!failedOptimisticRef.current.has(tempId)) return;
+    const next = new Set(failedOptimisticRef.current);
+    next.delete(tempId);
+    failedOptimisticRef.current = next;
+    setFailedOptimisticIds(next);
+  };
+
+  const cleanupOptimistic = (tempId: string) => {
+    retryContextsRef.current.delete(tempId);
+    clearOptimisticFailed(tempId);
+    setOptimisticProgress((prev) => {
+      if (!(tempId in prev)) return prev;
+      const next = { ...prev };
+      delete next[tempId];
+      return next;
+    });
+  };
+
+  // Socket echo of my own just-sent message: swap out the matching
+  // optimistic temp instead of showing both until the HTTP response
+  // reconciles. Only one send is ever in flight, and failed temps
+  // (awaiting retry) are excluded from matching.
+  const mergeIncomingMessage = useCallback(
+    (prev: Message[], incoming: Message): Message[] => {
+    if (
+      incoming.senderId === currentUserId &&
+      !isOptimisticMessageId(incoming.id)
+    ) {
+      const idx = prev.findIndex(
+        (m) =>
+          isOptimisticMessageId(m.id) &&
+          m.status === 'sending' &&
+          !failedOptimisticRef.current.has(m.id) &&
+          m.messageType === incoming.messageType &&
+          (incoming.messageType !== 'text' ||
+            m.content === incoming.content ||
+            !incoming.content ||
+            incoming.content === '[Encrypted message]')
+      );
+      if (idx >= 0) {
+        return mergeMessages(
+          prev.filter((_, i) => i !== idx),
+          [incoming]
+        );
+      }
+    }
+    return mergeMessages(prev, [incoming]);
+    },
+    [currentUserId]
+  );
 
   const loadChatAndMessages = useCallback(async () => {
     if (!conversationId) return;
@@ -334,7 +469,7 @@ export default function ChatRoomScreen() {
         .then((decrypted) => {
           if (!active || decrypted.isKeyDistribution) return;
           setMessages((prev) => {
-            const next = mergeMessages(prev, [decrypted]);
+            const next = mergeIncomingMessage(prev, decrypted);
             void saveCachedMessages(currentUserId, conversationId, next);
             return next;
           });
@@ -429,7 +564,7 @@ export default function ChatRoomScreen() {
       }
       if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
     };
-  }, [conversationId, currentUserId, decryptMessage, loadChatAndMessages]);
+  }, [conversationId, currentUserId, decryptMessage, loadChatAndMessages, mergeIncomingMessage]);
 
   const handleDraftChange = (val: string) => {
     setDraft(val);
@@ -516,6 +651,12 @@ export default function ChatRoomScreen() {
     attachment: NonNullable<Message['attachment']>,
     e2eeMedia?: Message['e2eeMedia']
   ) => {
+    if (isOptimisticMessageId(attachment.id)) {
+      if (failedOptimisticRef.current.has(attachment.id)) {
+        void handleRetryOptimistic(attachment.id);
+      }
+      return;
+    }
     const url = resolveAttachmentUrl(attachment.url);
     if (!url || downloadingId) return;
     setDownloadingId(attachment.id);
@@ -686,45 +827,27 @@ export default function ChatRoomScreen() {
     }
   };
 
-  const handleSend = async () => {
-    const trimmed = draft.trim();
-    const attachmentToSend = pendingAttachment;
-    if ((!trimmed && !attachmentToSend) || !conversationId || sending) return;
-    setSending(true);
-    setUploadProgress(0);
-    setDraft('');
-    emitTyping(conversationId, false);
-    try {
-      if (editingMessage) {
-        if (!trimmed) {
-          throw new Error('Edited message cannot be empty.');
-        }
-        const updated = await editMessage(editingMessage.id, trimmed);
-        setEditingMessage(null);
-        setMessages((prev) => {
-          const next = prev.map((m) =>
-            m.id === updated.id ? { ...m, ...updated, content: updated.content || trimmed } : m
-          );
-          void saveCachedMessages(currentUserId, conversationId, next);
-          return next;
-        });
-        return;
-      }
-
-      let sent: Message;
+  // One send attempt for an optimistic message. Reuses the existing
+  // E2EE + upload + sendMessage pipeline; retry contexts let a retry
+  // skip work that already succeeded (media upload, group key
+  // distribution) instead of duplicating it.
+  const performSendAttempt = async (
+    tempId: string,
+    ctx: OptimisticRetryContext
+  ): Promise<Message> => {
+    const trimmed = ctx.text;
+    const attachmentToSend = ctx.attachment;
+    if (!conversationId) throw new Error('Conversation unavailable.');
+    let sent: Message;
       if (attachmentToSend) {
+      let mediaDescriptor = ctx.mediaDescriptor;
+      if (!ctx.uploadedToken || !mediaDescriptor) {
         const sourceRes = await fetch(attachmentToSend.uri);
         const plainBuffer = await sourceRes.arrayBuffer();
         const encryptedMedia = await encryptMediaBytes(
           new Uint8Array(plainBuffer)
         );
-        const uploaded = await uploadEncryptedMessageAttachment(
-          conversationId,
-          encryptedMedia.ciphertext,
-          attachmentToSend.fileName,
-          setUploadProgress
-        );
-        const mediaDescriptor = {
+        mediaDescriptor = {
           keyBase64: encryptedMedia.keyBase64,
           ivBase64: encryptedMedia.ivBase64,
           sha256Base64: encryptedMedia.sha256Base64,
@@ -732,6 +855,20 @@ export default function ChatRoomScreen() {
           mimeType: attachmentToSend.mimeType,
           byteSize: attachmentToSend.byteSize || plainBuffer.byteLength,
         };
+        const uploaded = await uploadEncryptedMessageAttachment(
+          conversationId,
+          encryptedMedia.ciphertext,
+          attachmentToSend.fileName,
+          (pct) => {
+            setOptimisticProgress((prev) => ({ ...prev, [tempId]: pct }));
+          }
+        );
+        ctx.uploadedToken = uploaded.attachmentToken;
+        ctx.mediaDescriptor = mediaDescriptor;
+      }
+      if (!ctx.uploadedToken || !mediaDescriptor) {
+        throw new Error('Media upload failed.');
+      }
         const messageType: 'image' | 'file' = attachmentToSend.isImage
           ? 'image'
           : 'file';
@@ -751,8 +888,8 @@ export default function ChatRoomScreen() {
           sent = await sendMessage(conversationId, {
             content: '[Encrypted message]',
             messageType,
-            replyToId: replyingTo?.id,
-            attachmentToken: uploaded.attachmentToken,
+            replyToId: ctx.replyToId,
+            attachmentToken: ctx.uploadedToken,
             isEncrypted: true,
             encryptionVersion: 1,
             senderDeviceId: encrypted.senderDeviceId,
@@ -770,6 +907,7 @@ export default function ChatRoomScreen() {
             trimmed || undefined
           );
           if (
+            !ctx.distributionSent &&
             encrypted.distributionEnvelopes &&
             encrypted.distributionEnvelopes.length > 0
           ) {
@@ -781,12 +919,13 @@ export default function ChatRoomScreen() {
               senderDeviceId: encrypted.senderDeviceId,
               encryptedEnvelopes: encrypted.distributionEnvelopes,
             });
+            ctx.distributionSent = true;
           }
           sent = await sendMessage(conversationId, {
             content: '[Encrypted message]',
             messageType,
-            replyToId: replyingTo?.id,
-            attachmentToken: uploaded.attachmentToken,
+            replyToId: ctx.replyToId,
+            attachmentToken: ctx.uploadedToken,
             isEncrypted: true,
             encryptionVersion: 1,
             senderDeviceId: encrypted.senderDeviceId,
@@ -825,18 +964,18 @@ export default function ChatRoomScreen() {
         const encrypted = await encryptPrivateTextMessage(
           recipientUserId,
           trimmed,
-          replyingTo?.id
+          ctx.replyToId
         );
         sent = await sendMessage(conversationId, {
           content: '[Encrypted message]',
           messageType: 'text',
-          replyToId: replyingTo?.id,
+          replyToId: ctx.replyToId,
           isEncrypted: true,
           encryptionVersion: 1,
           senderDeviceId: encrypted.senderDeviceId,
           encryptedEnvelopes: encrypted.envelopes,
         });
-        await cacheSentMessagePlaintext(sent.id, trimmed, replyingTo?.id);
+        await cacheSentMessagePlaintext(sent.id, trimmed, ctx.replyToId);
         sent = { ...sent, content: trimmed, decryptionError: null };
       } else if (chat?.type === 'group') {
         const participants = await getConversationParticipants(conversationId);
@@ -847,7 +986,7 @@ export default function ChatRoomScreen() {
           conversationId,
           memberIds,
           trimmed,
-          replyingTo?.id
+          ctx.replyToId
         );
         if (
           encrypted.distributionEnvelopes &&
@@ -865,31 +1004,141 @@ export default function ChatRoomScreen() {
         sent = await sendMessage(conversationId, {
           content: '[Encrypted message]',
           messageType: 'text',
-          replyToId: replyingTo?.id,
+          replyToId: ctx.replyToId,
           isEncrypted: true,
           encryptionVersion: 1,
           senderDeviceId: encrypted.senderDeviceId,
           encryptedEnvelopes: encrypted.envelopes,
         });
-        await cacheSentMessagePlaintext(sent.id, trimmed, replyingTo?.id);
+        await cacheSentMessagePlaintext(sent.id, trimmed, ctx.replyToId);
         sent = { ...sent, content: trimmed, decryptionError: null };
       } else {
         throw new Error('Conversation details unavailable for encryption.');
       }
-      setPendingAttachment(null);
-      setUploadProgress(0);
-      setReplyingTo(null);
-      setMessages((prev) => {
-        const next = mergeMessages(prev, [sent]);
-        void saveCachedMessages(currentUserId, conversationId, next);
-        return next;
-      });
-    } catch (err) {
-      setDraft(trimmed);
-      Alert.alert(
-        'Message failed',
-        err instanceof Error ? err.message : 'Could not send message.'
-      );
+      return sent;
+  };
+
+  // Replace the optimistic temp with the confirmed server message
+  // (and drop the temp even if the socket echo already inserted the
+  // real one — mergeMessages dedupes by server id).
+  const reconcileOptimisticMessage = (tempId: string, sent: Message) => {
+    cleanupOptimistic(tempId);
+    setMessages((prev) => {
+      const withoutTemp = prev.filter((m) => m.id !== tempId);
+      const next = mergeMessages(withoutTemp, [sent]);
+      void saveCachedMessages(currentUserId, conversationId, next);
+      return next;
+    });
+  };
+
+  const handleRetryOptimistic = async (tempId: string) => {
+    const ctx = retryContextsRef.current.get(tempId);
+    if (!ctx || sending) return;
+    clearOptimisticFailed(tempId);
+    setSending(true);
+    try {
+      const sent = await performSendAttempt(tempId, ctx);
+      reconcileOptimisticMessage(tempId, sent);
+    } catch {
+      markOptimisticFailed(tempId);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleSend = async () => {
+    const trimmed = draft.trim();
+    const attachmentToSend = pendingAttachment;
+    if ((!trimmed && !attachmentToSend) || !conversationId || sending) return;
+
+    if (editingMessage) {
+      setSending(true);
+      try {
+        if (!trimmed) {
+          throw new Error('Edited message cannot be empty.');
+        }
+        const updated = await editMessage(editingMessage.id, trimmed);
+        setEditingMessage(null);
+        setMessages((prev) => {
+          const next = prev.map((m) =>
+            m.id === updated.id ? { ...m, ...updated, content: updated.content || trimmed } : m
+          );
+          void saveCachedMessages(currentUserId, conversationId, next);
+          return next;
+        });
+      } catch (err) {
+        Alert.alert(
+          'Message failed',
+          err instanceof Error ? err.message : 'Could not send message.'
+        );
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
+
+    const tempId = `${OPTIMISTIC_ID_PREFIX}${Date.now()}-${Math.random()
+      .toString(36)
+      .slice(2, 10)}`;
+    const ctx: OptimisticRetryContext = {
+      text: trimmed,
+      attachment: attachmentToSend,
+      replyToId: replyingTo?.id,
+    };
+    retryContextsRef.current.set(tempId, ctx);
+
+    const nowIso = new Date().toISOString();
+    const optimisticMessage: Message = {
+      id: tempId,
+      clientKey: tempId,
+      conversationId,
+      senderId: currentUserId,
+      replyToId: ctx.replyToId ?? null,
+      content: trimmed,
+      messageType: attachmentToSend
+        ? attachmentToSend.isImage
+          ? 'image'
+          : 'file'
+        : 'text',
+      isEncrypted: false,
+      encryptionVersion: null,
+      senderDeviceId: null,
+      encryptedEnvelopes: null,
+      decryptionError: null,
+      e2eeMedia: null,
+      reactions: [],
+      isPinned: false,
+      isStarred: false,
+      isForwarded: false,
+      sharedStatus: null,
+      attachment: attachmentToSend
+        ? {
+            id: tempId,
+            fileName: attachmentToSend.fileName,
+            mimeType: attachmentToSend.mimeType,
+            byteSize: attachmentToSend.byteSize,
+            url: attachmentToSend.uri,
+          }
+        : null,
+      voice: null,
+      status: 'sending',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      deletedAt: null,
+    };
+    setMessages((prev) => mergeMessages(prev, [optimisticMessage]));
+    setDraft('');
+    setPendingAttachment(null);
+    setReplyingTo(null);
+    setUploadProgress(0);
+    emitTyping(conversationId, false);
+
+    setSending(true);
+    try {
+      const sent = await performSendAttempt(tempId, ctx);
+      reconcileOptimisticMessage(tempId, sent);
+    } catch {
+      markOptimisticFailed(tempId);
     } finally {
       setSending(false);
     }
@@ -897,6 +1146,12 @@ export default function ChatRoomScreen() {
 
   const handleMessageLongPress = (msg: Message) => {
     if (msg.deletedAt) return;
+    if (isOptimisticMessageId(msg.id)) {
+      if (failedOptimisticRef.current.has(msg.id)) {
+        void handleRetryOptimistic(msg.id);
+      }
+      return;
+    }
     const isMine = msg.senderId === currentUserId;
     const buttons: Parameters<typeof Alert.alert>[2] = [
       { text: 'Reply', onPress: () => setReplyingTo(msg) },
@@ -1277,6 +1532,14 @@ export default function ChatRoomScreen() {
               const isImageAttachment = Boolean(
                 attachment?.mimeType?.startsWith('image/') && attachmentUrl
               );
+              const isLocalAttachment = Boolean(
+                attachment && isLocalAttachmentUri(attachment.url)
+              );
+              const isLocalVideo = Boolean(
+                attachment?.mimeType?.startsWith('video/') && isLocalAttachment
+              );
+              const optimisticPercent = optimisticProgress[item.id];
+              const isOptimisticFailed = failedOptimisticIds.has(item.id);
               const authToken = getApiAccessToken();
               const voice = !isDeleted ? item.voice : null;
               const showTextLine =
@@ -1297,7 +1560,48 @@ export default function ChatRoomScreen() {
                     },
                   ]}>
                   {attachment ? (
-                    isImageAttachment && attachmentUrl ? (
+                    <View style={styles.optimisticMediaWrap}>
+                    {isLocalAttachment && attachment.mimeType.startsWith('image/') ? (
+                      <Pressable
+                        onPress={() =>
+                          void handleOpenAttachment(attachment, item.e2eeMedia)
+                        }
+                        style={styles.attachmentImageWrap}>
+                        <Image
+                          source={{ uri: attachment.url }}
+                          style={styles.attachmentImage}
+                          contentFit="cover"
+                        />
+                        <View style={styles.attachmentImageFooter}>
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.attachmentMetaSmall, { color: theme.textSecondary }]}>
+                            {attachment.fileName} · {formatBytes(attachment.byteSize)}
+                          </Text>
+                        </View>
+                      </Pressable>
+                    ) : isLocalVideo ? (
+                      <Pressable
+                        onPress={() =>
+                          void handleOpenAttachment(attachment, item.e2eeMedia)
+                        }
+                        style={styles.attachmentImageWrap}>
+                        <StatusVideoPlayer
+                          uri={attachment.url}
+                          style={styles.attachmentImage}
+                          contentFit="cover"
+                          autoplay={false}
+                          muted
+                        />
+                        <View style={styles.attachmentImageFooter}>
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.attachmentMetaSmall, { color: theme.textSecondary }]}>
+                            {attachment.fileName} · {formatBytes(attachment.byteSize)}
+                          </Text>
+                        </View>
+                      </Pressable>
+                    ) : isImageAttachment && attachmentUrl ? (
                       <Pressable
                         onPress={() =>
                           void handleOpenAttachment(attachment, item.e2eeMedia)
@@ -1377,7 +1681,31 @@ export default function ChatRoomScreen() {
                           tintColor={theme.textSecondary}
                         />
                       </Pressable>
-                    )
+                    )}
+                    {typeof optimisticPercent === 'number' && !isOptimisticFailed ? (
+                      <View style={styles.uploadRingWrap}>
+                        <UploadProgressRing percent={optimisticPercent} />
+                      </View>
+                    ) : null}
+                    {isOptimisticFailed ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Retry sending"
+                        hitSlop={6}
+                        onPress={() => void handleRetryOptimistic(item.id)}
+                        style={styles.uploadRetryBtn}>
+                        <SymbolView
+                          name={{
+                            ios: 'arrow.clockwise',
+                            android: 'refresh',
+                            web: 'refresh',
+                          }}
+                          size={16}
+                          tintColor="#FFFFFF"
+                        />
+                      </Pressable>
+                    ) : null}
+                    </View>
                   ) : null}
                   {voice ? <VoiceMessageBubble voice={voice} /> : null}
                   {showTextLine ? (
@@ -1409,6 +1737,33 @@ export default function ChatRoomScreen() {
                     {item.reactions && item.reactions.length > 0 ? (
                       <Text style={styles.reactionTag}>
                         {item.reactions.map((r) => `${r.emoji} ${r.count}`).join(' ')}
+                      </Text>
+                    ) : null}
+                    {isMine && isOptimisticFailed ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Retry sending"
+                        hitSlop={6}
+                        onPress={() => void handleRetryOptimistic(item.id)}>
+                        <Text style={[styles.msgTime, { color: theme.error }]}>
+                          Failed · Retry
+                        </Text>
+                      </Pressable>
+                    ) : isMine && item.status === 'sending' ? (
+                      <Text style={[styles.msgTime, { color: theme.textSecondary }]}>
+                        Sending...
+                      </Text>
+                    ) : isMine && item.status === 'sent' ? (
+                      <Text style={[styles.msgTime, { color: theme.textSecondary }]}>
+                        Sent
+                      </Text>
+                    ) : isMine && item.status === 'delivered' ? (
+                      <Text style={[styles.msgTime, { color: theme.textSecondary }]}>
+                        Delivered
+                      </Text>
+                    ) : isMine && item.status === 'read' ? (
+                      <Text style={[styles.msgTime, { color: Brand.colors.primaryRing }]}>
+                        Seen
                       </Text>
                     ) : null}
                     <Text style={[styles.msgTime, { color: theme.textSecondary }]}>
@@ -2278,6 +2633,25 @@ const styles = StyleSheet.create({
   progressFill: { height: '100%' },
   attachmentImageWrap: {
     gap: 4,
+  },
+  optimisticMediaWrap: {
+    position: 'relative',
+  },
+  uploadRingWrap: {
+    position: 'absolute',
+    right: 6,
+    bottom: 6,
+  },
+  uploadRetryBtn: {
+    alignItems: 'center',
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    borderRadius: 999,
+    height: 28,
+    justifyContent: 'center',
+    position: 'absolute',
+    right: 6,
+    bottom: 6,
+    width: 28,
   },
   attachmentImage: {
     borderRadius: 10,
