@@ -4,7 +4,7 @@
     "slug": "callink-mobile",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/images/qmeet icon2.png",
+    "icon": "./assets/images/qmeet-final-app-icon.png",
     "scheme": "callink",
     "userInterfaceStyle": "automatic",
     "ios": {
@@ -22,7 +22,7 @@
     "android": {
       "adaptiveIcon": {
   "backgroundColor": "#BFD535",
-  "foregroundImage": "./assets/images/qmeet icon2.png"
+  "foregroundImage": "./assets/images/qmeet-final-app-icon.png"
 },
       "predictiveBackGestureEnabled": false,
       "package": "com.qmeet.app",
@@ -54,8 +54,9 @@
         "expo-splash-screen",
         {
           "backgroundColor": "#17232C",
-          "image": "./assets/images/qmeet-splash-icon2.png",
-          "imageWidth": 156
+          "image": "./assets/images/qmeet final splash icon.png",
+          "imageWidth": 156,
+          "resizeMode": "contain"
         }
       ],
       "expo-secure-store",

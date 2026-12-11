@@ -1,7 +1,7 @@
 import { Image } from "expo-image";
 import { useRouter } from "expo-router";
 import { SymbolView } from "expo-symbols";
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -9,6 +9,7 @@ import {
   AppState,
   FlatList,
   Modal,
+  Platform,
   Pressable,
   RefreshControl,
   StyleSheet,
@@ -380,6 +381,419 @@ type StatusPanelProps = {
    */
   focusStatus?: { id: string; nonce: string } | null;
 };
+
+type StatusPostCardProps = {
+  item: StatusItem;
+  theme: ThemeColors;
+  isMine: boolean;
+  postFriendshipStatus: PostFriendshipStatus | undefined;
+  postFriendshipActing: boolean;
+  localVideoUri?: string;
+  localImageUri?: string;
+  remoteVideoUrl?: string;
+  remoteImageUrl?: string;
+  mediaUnavailableOffline: boolean;
+  isActiveVideo: boolean;
+  videoMuted: boolean;
+  onAuthorPress: (author: StatusAuthor | undefined) => void;
+  onHidePost: (post: StatusItem) => void;
+  onPostFriendshipPress: (authorId: string) => void;
+  onOpenMenu: (item: StatusItem) => void;
+  registerMenuButton: (id: string, node: MenuAnchorNode | null) => void;
+  onToggleLike: (item: StatusItem) => void;
+  onShare: (item: StatusItem) => void;
+  onOpenChatWithUser: (userId: string) => void;
+  onToggleMute: () => void;
+};
+
+/**
+ * One feed post. Memoized with primitive/derived props so parent
+ * re-renders (scroll-driven active-video changes, notifications
+ * badge, refresh state) only re-render the affected card.
+ */
+const StatusPostCard = memo(function StatusPostCard({
+  item,
+  theme,
+  isMine,
+  postFriendshipStatus,
+  postFriendshipActing,
+  localVideoUri,
+  localImageUri,
+  remoteVideoUrl,
+  remoteImageUrl,
+  mediaUnavailableOffline,
+  isActiveVideo,
+  videoMuted,
+  onAuthorPress,
+  onHidePost,
+  onPostFriendshipPress,
+  onOpenMenu,
+  registerMenuButton,
+  onToggleLike,
+  onShare,
+  onOpenChatWithUser,
+  onToggleMute,
+}: StatusPostCardProps) {
+            const reacted = Boolean(item.reactedByMe);
+            const reactionCount = item.reactionCount ?? 0;
+            const textBg = item.backgroundColor || "#17232C";
+            const textFg = getContrastTextColor(textBg);
+
+            const fontSize =
+              (item.textContent?.length ?? 0) <= 90
+                ? 28
+                : (item.textContent?.length ?? 0) <= 300
+                  ? 22
+                  : 17;
+
+            const unavailableMediaPlaceholder = (
+              <View style={styles.mediaBox}>
+                <View style={styles.videoPlaceholder}>
+                  <SymbolView
+                    name={{
+                      ios: "exclamationmark.triangle",
+                      android: "warning",
+                      web: "warning",
+                    }}
+                    size={28}
+                    tintColor="#FFFFFF"
+                  />
+                </View>
+              </View>
+            );
+            const imageExpiresAt = Date.parse(item.expiresAt);
+            const authorId = item.userId;
+            const imageKey =
+              item.type === "image" && item.imageUrl
+                ? statusImageKey(item.id)
+                : null;
+
+            return (
+              <View style={styles.postItem}>
+                {/* Profile Header: author info left, friendship button far right. */}
+                <View style={styles.postHeader}>
+                  <Pressable
+                    accessibilityLabel={`View ${item.author?.name ?? "author"}'s profile`}
+                    accessibilityRole="button"
+                    hitSlop={4}
+                    onPress={() => onAuthorPress(item.author)}
+                  >
+                    <AvatarBadge
+                      uri={item.author?.avatarUrl}
+                      name={item.author?.name}
+                      size={42}
+                    />
+                  </Pressable>
+
+                  <View style={styles.authorMeta}>
+                    <Pressable
+                      accessibilityLabel={`View ${item.author?.name ?? "author"}'s profile`}
+                      accessibilityRole="button"
+                      hitSlop={4}
+                      onPress={() => onAuthorPress(item.author)}
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.authorName, { color: theme.text }]}
+                      >
+                        {item.author?.name}
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      accessibilityLabel={`View ${item.author?.name ?? "author"}'s profile`}
+                      accessibilityRole="button"
+                      hitSlop={4}
+                      onPress={() => onAuthorPress(item.author)}
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.authorSub, { color: theme.textSecondary }]}
+                      >
+                        @{item.author?.username} ·{" "}
+                        {formatRelativeTime(item.createdAt)}
+                      </Text>
+                    </Pressable>
+
+                    {item.feedSource === "recommended" && !isMine ? (
+                      <View style={styles.suggestedRow}>
+                        <Text
+                          style={[
+                            styles.suggestedLabel,
+                            { color: theme.textSecondary },
+                          ]}
+                        >
+                          Suggested for you
+                        </Text>
+                        <Pressable
+                          accessibilityLabel="Hide this suggested post"
+                          hitSlop={8}
+                          onPress={() => onHidePost(item)}
+                        >
+                          <Text
+                            style={[
+                              styles.suggestedHideText,
+                              { color: theme.textSecondary },
+                            ]}
+                          >
+                            Hide
+                          </Text>
+                        </Pressable>
+                      </View>
+                    ) : null}
+                  </View>
+
+                  {!isMine && (
+                    <PostFriendshipButton
+                      authorId={authorId}
+                      authorName={item.author?.name}
+                      status={postFriendshipStatus}
+                      acting={postFriendshipActing}
+                      theme={theme}
+                      onPress={onPostFriendshipPress}
+                    />
+                  )}
+
+                  {isMine && (
+                    <Pressable
+                      ref={(node) => registerMenuButton(item.id, node)}
+                      accessibilityLabel="Post options"
+                      onPress={() => onOpenMenu(item)}
+                      hitSlop={10}
+                    >
+                      <SymbolView
+                        name={{
+                          ios: "ellipsis",
+                          android: "more_vert",
+                          web: "more_vert",
+                        }}
+                        size={22}
+                        tintColor={theme.textSecondary}
+                      />
+                    </Pressable>
+                  )}
+                </View>
+
+                {/* Full-width Media - No Card */}
+                {item.type === "text" ? (
+                  <View style={[styles.textStage, { backgroundColor: textBg }]}>
+                    <Text
+                      style={[
+                        styles.postTextBody,
+                        {
+                          color: textFg,
+                          fontSize,
+                          lineHeight: Math.round(fontSize * 1.3),
+                        },
+                      ]}
+                    >
+                      {item.textContent}
+                    </Text>
+                  </View>
+                ) : item.type === "video" && item.videoUrl ? (
+                  mediaUnavailableOffline ? (
+                    unavailableMediaPlaceholder
+                  ) : (
+                    <View style={styles.videoMediaBox}>
+                      <StatusVideoPlayer
+                        uri={localVideoUri ?? remoteVideoUrl ?? item.videoUrl}
+                      style={styles.videoFill}
+                      loop={false}
+                      muted={videoMuted}
+                      isActive={isActiveVideo}
+                      contentFit="cover"
+                      dynamicAspectRatio
+                    />
+                    <Pressable
+                      accessibilityLabel={
+                        videoMuted ? "Unmute video" : "Mute video"
+                      }
+                      accessibilityRole="button"
+                      onPress={() => onToggleMute()}
+                      style={styles.muteButton}
+                      hitSlop={8}
+                    >
+                      <SymbolView
+                        name={{
+                          ios: videoMuted
+                            ? "speaker.slash.fill"
+                            : "speaker.wave.2.fill",
+                          android: videoMuted ? "volume_off" : "volume_up",
+                          web: videoMuted ? "volume_off" : "volume_up",
+                        }}
+                        size={18}
+                        tintColor="#FFFFFF"
+                      />
+                    </Pressable>
+                    </View>
+                  )
+                ) : item.imageUrl ? (
+                  mediaUnavailableOffline ? (
+                    unavailableMediaPlaceholder
+                  ) : localImageUri ? (
+                    <View style={styles.mediaBox}>
+                      <Image
+                        source={{ uri: localImageUri }}
+                        style={styles.mediaFill}
+                        contentFit="cover"
+                        recyclingKey={item.id}
+                      />
+                    </View>
+                  ) : remoteImageUrl && imageKey ? (
+                    <View style={styles.mediaBox}>
+                      <ManagedRemoteImage
+                        cacheKey={imageKey}
+                        url={remoteImageUrl}
+                        scope="status"
+                        expiresAt={
+                          Number.isFinite(imageExpiresAt)
+                            ? imageExpiresAt
+                            : null
+                        }
+                        style={styles.mediaFill}
+                        contentFit="cover"
+                        recyclingKey={item.id}
+                      />
+                    </View>
+                  ) : (
+                    unavailableMediaPlaceholder
+                  )
+                ) : (
+                  unavailableMediaPlaceholder
+                )}
+
+                {/* Music */}
+                {item.music && (
+                  <View style={styles.musicRow}>
+                    <StatusMusicBadge
+                      track={item.music.track}
+                      startSeconds={item.music.startSeconds}
+                      endSeconds={item.music.endSeconds}
+                    />
+                  </View>
+                )}
+
+                {/* Actions */}
+
+                <View style={styles.actionBar}>
+                  {/* LEFT: LIKE */}
+                  <Pressable
+                    accessibilityLabel={reacted ? "Remove love" : "Love post"}
+                    accessibilityRole="button"
+                    onPress={() => void onToggleLike(item)}
+                    style={({ pressed }) => [
+                      styles.actionBtn,
+                      styles.actionBtnStart,
+                      { transform: [{ scale: pressed ? 0.88 : 1 }] },
+                    ]}
+                    hitSlop={8}
+                  >
+                    {reacted ? (
+                      <FilledHeartIcon size={25} color="#BFD535" />
+                    ) : (
+                      <SymbolView
+                        name={{
+                          ios: "heart",
+                          android: "favorite_border",
+                          web: "favorite_border",
+                        }}
+                        size={25}
+                        tintColor={theme.text}
+                      />
+                    )}
+
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.actionLabel, { color: theme.text }]}>
+                      Love
+                    </Text>
+                    {reactionCount > 0 && (
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.actionCount,
+                          { color: theme.textSecondary },
+                        ]}>
+                        {reactionCount}
+                      </Text>
+                    )}
+                  </Pressable>
+
+                  {/* CENTER: SHARE */}
+                  <Pressable
+                    accessibilityLabel="Share post"
+                    accessibilityRole="button"
+                    onPress={() => onShare(item)}
+                    hitSlop={8}
+                    style={styles.actionBtn}
+                  >
+                    <SymbolView
+                      name={{
+                        ios: "square.and.arrow.up",
+                        android: "share",
+                        web: "share",
+                      }}
+                      size={22}
+                      tintColor={theme.text}
+                    />
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.actionLabel, { color: theme.text }]}>
+                      Share
+                    </Text>
+                  </Pressable>
+
+                  {/* RIGHT: MESSAGE */}
+                  {!isMine ? (
+                    <Pressable
+                      accessibilityLabel={`Message ${item.author?.name ?? "author"}`}
+                      accessibilityRole="button"
+                      onPress={() => onOpenChatWithUser(item.userId)}
+                      style={[styles.actionBtn, styles.actionBtnEnd]}
+                      hitSlop={8}
+                    >
+                      <SymbolView
+                        name={{
+                          ios: "bubble.left.and.bubble.right",
+                          android: "chat",
+                          web: "chat",
+                        }}
+                        size={24}
+                        tintColor={theme.text}
+                      />
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.actionLabel, { color: theme.text }]}>
+                        Message
+                      </Text>
+                    </Pressable>
+                  ) : (
+                    <View style={[styles.actionBtn, styles.actionBtnEnd]} />
+                  )}
+                </View>
+
+                {/* Caption */}
+                {item.type !== "text" && item.textContent ? (
+                  <Text style={[styles.captionText, { color: theme.text }]}>
+                    <Text style={styles.captionAuthor}>
+                      {item.author?.name}{" "}
+                    </Text>
+                    {item.textContent}
+                  </Text>
+                ) : null}
+
+                {/* Post Separator */}
+                <View
+                  style={[
+                    styles.postSeparator,
+                    { backgroundColor: theme.border },
+                  ]}
+                />
+              </View>
+            );
+});
+
+const statusKeyExtractor = (item: StatusItem) => item.id;
 
 function StatusPanelInner({
   currentUserId,
@@ -1699,6 +2113,234 @@ function StatusPanelInner({
     ]);
   }, [closeMenu]);
 
+  // Stable callbacks for the memoized post cards: the plain
+  // (non-memoized) hide handler and the shell chat callback are
+  // forwarded through refs so card props stay stable across renders.
+  const handleHideFeedPostRef = useRef(handleHideFeedPost);
+  useEffect(() => {
+    handleHideFeedPostRef.current = handleHideFeedPost;
+  });
+  const handleHideFeedPostStable = useCallback(
+    (post: StatusItem) => handleHideFeedPostRef.current(post),
+    []
+  );
+  const onOpenChatWithUserRef = useRef(onOpenChatWithUser);
+  useEffect(() => {
+    onOpenChatWithUserRef.current = onOpenChatWithUser;
+  });
+  const onOpenChatWithUserStable = useCallback(
+    (userId: string) => onOpenChatWithUserRef.current(userId),
+    []
+  );
+  const toggleVideoMute = useCallback(() => {
+    setVideoMuted((m) => !m);
+  }, []);
+  const registerMenuButton = useCallback(
+    (id: string, node: MenuAnchorNode | null) => {
+      if (node) menuButtonRefs.current.set(id, node);
+      else menuButtonRefs.current.delete(id);
+    },
+    []
+  );
+
+  const renderPostItem = useCallback(
+    ({ item }: { item: StatusItem }) => {
+      const authorId = item.userId;
+      const videoKey =
+        item.type === "video" && item.videoUrl ? statusVideoKey(item.id) : null;
+      const imageKey =
+        item.type === "image" && item.imageUrl ? statusImageKey(item.id) : null;
+      const localVideoUri = videoKey ? localMedia[videoKey] : undefined;
+      const localImageUri = imageKey ? localMedia[imageKey] : undefined;
+      const mediaUnavailableOffline =
+        effectiveOffline &&
+        ((videoKey !== null &&
+          Boolean(mediaChecked[videoKey]) &&
+          !localVideoUri) ||
+          (imageKey !== null &&
+            Boolean(mediaChecked[imageKey]) &&
+            !localImageUri));
+      return (
+        <StatusPostCard
+          item={item}
+          theme={theme}
+          isMine={item.userId === currentUserId}
+          postFriendshipStatus={friendshipByUser[authorId]?.status}
+          postFriendshipActing={friendshipActingIds.has(authorId)}
+          localVideoUri={localVideoUri}
+          localImageUri={localImageUri}
+          remoteVideoUrl={
+            resolveStatusMediaUrl(item.videoUrl) ?? item.videoUrl ?? undefined
+          }
+          remoteImageUrl={
+            resolveStatusMediaUrl(item.imageUrl) ?? item.imageUrl ?? undefined
+          }
+          mediaUnavailableOffline={mediaUnavailableOffline}
+          isActiveVideo={isAppActive && activeVideoId === item.id}
+          videoMuted={videoMuted}
+          onAuthorPress={handleAuthorPress}
+          onHidePost={handleHideFeedPostStable}
+          onPostFriendshipPress={handlePostFriendshipPress}
+          onOpenMenu={openMenu}
+          registerMenuButton={registerMenuButton}
+          onToggleLike={handleToggleLike}
+          onShare={setShareTarget}
+          onOpenChatWithUser={onOpenChatWithUserStable}
+          onToggleMute={toggleVideoMute}
+        />
+      );
+    },
+    [
+      theme,
+      currentUserId,
+      friendshipByUser,
+      friendshipActingIds,
+      effectiveOffline,
+      localMedia,
+      mediaChecked,
+      isAppActive,
+      activeVideoId,
+      videoMuted,
+      handleAuthorPress,
+      handleHideFeedPostStable,
+      handlePostFriendshipPress,
+      openMenu,
+      registerMenuButton,
+      handleToggleLike,
+      onOpenChatWithUserStable,
+      toggleVideoMute,
+    ]
+  );
+
+  const handleEndReached = useCallback(() => {
+    void handleLoadMore();
+  }, [handleLoadMore]);
+
+  // Memoized FlatList chrome: rebuilding these elements inline caused the
+  // header/footer/refresh control to re-render on every parent render
+  // (scroll-driven active-video changes, notification badge polls, etc.).
+  const feedRefreshControl = useMemo(
+    () => (
+      <RefreshControl
+        refreshing={refreshing}
+        onRefresh={() => void fetchStatuses(true)}
+        tintColor={Brand.colors.primary}
+      />
+    ),
+    [refreshing, fetchStatuses]
+  );
+
+  const feedHeader = useMemo(
+    () =>
+      hideFeedHeader ? undefined : (
+        <View style={styles.feedHeader}>
+          <View style={styles.feedHeaderSide}>
+            {!isAuthorFilterMode ? (
+              <Pressable
+                accessibilityLabel="Search users"
+                accessibilityRole="button"
+                hitSlop={8}
+                onPress={() => setSearchOpen(true)}
+              >
+                <SymbolView
+                  name={{
+                    ios: "magnifyingglass",
+                    android: "search",
+                    web: "search",
+                  }}
+                  size={22}
+                  tintColor={theme.text}
+                />
+              </Pressable>
+            ) : null}
+          </View>
+          <Text style={[styles.feedTitle, { color: theme.text }]}>qmeet</Text>
+          <View style={styles.feedHeaderSideRight}>
+            <Pressable
+              accessibilityLabel={
+                unreadNotificationCount > 0
+                  ? `Notifications, ${unreadNotificationCount > 99 ? "99+" : unreadNotificationCount} unread`
+                  : "Notifications"
+              }
+              accessibilityRole="button"
+              hitSlop={8}
+              onPress={() => router.push("/notifications")}
+            >
+              <View style={styles.notificationBadgeWrap}>
+                <SymbolView
+                  name={{
+                    ios: "bell.fill",
+                    android: "notifications",
+                    web: "notifications",
+                  }}
+                  size={22}
+                  tintColor={theme.text}
+                />
+                {unreadNotificationCount > 0 ? (
+                  <View
+                    style={[
+                      styles.notificationBadge,
+                      {
+                        backgroundColor: Brand.colors.primary,
+                        borderColor: theme.background,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.notificationBadgeText,
+                        { color: Brand.colors.primaryForeground },
+                      ]}
+                    >
+                      {unreadNotificationCount > 99
+                        ? "99+"
+                        : unreadNotificationCount}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+            </Pressable>
+          </View>
+        </View>
+      ),
+    [
+      hideFeedHeader,
+      isAuthorFilterMode,
+      unreadNotificationCount,
+      theme,
+      router,
+      setSearchOpen,
+    ]
+  );
+
+  const feedEmpty = useMemo(
+    () => (
+      <View style={styles.centered}>
+        <Text style={[styles.emptyTitle, { color: theme.text }]}>
+          {isAuthorFilterMode ? "No posts found" : "No posts yet"}
+        </Text>
+        <Text style={[styles.emptySub, { color: theme.textSecondary }]}>
+          {isAuthorFilterMode
+            ? authorFilterKey.includes(",")
+              ? "None of these users have posted yet."
+              : "This user hasn't posted anything yet."
+            : "Posts from QMeet users will appear here. Tap Post below to create your first post."}
+        </Text>
+      </View>
+    ),
+    [isAuthorFilterMode, authorFilterKey, theme]
+  );
+
+  const feedFooter = useMemo(
+    () =>
+      loadingMore ? (
+        <View style={styles.loadingFooter}>
+          <ActivityIndicator color={Brand.colors.primary} />
+        </View>
+      ) : undefined,
+    [loadingMore]
+  );
+
   // Anchor the delete menu to the three-dot button that opened it, clamped
   // inside the window so it never renders off-screen or clipped.
   const effectiveAnchor = menuAnchor ?? {
@@ -1744,501 +2386,21 @@ function StatusPanelInner({
         <FlatList
           ref={feedListRef}
           data={items}
-          keyExtractor={(item) => item.id}
+          keyExtractor={statusKeyExtractor}
           contentContainerStyle={styles.feedContent}
           initialNumToRender={4}
+          windowSize={7}
+          maxToRenderPerBatch={6}
+          removeClippedSubviews={Platform.OS === "android"}
           viewabilityConfig={FEED_VIEWABILITY_CONFIG}
           onViewableItemsChanged={handleViewableItemsChanged}
-          onEndReached={() => void handleLoadMore()}
+          onEndReached={handleEndReached}
           onEndReachedThreshold={0.4}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={() => void fetchStatuses(true)}
-              tintColor={Brand.colors.primary}
-            />
-          }
-          ListHeaderComponent={
-            hideFeedHeader ? undefined : (
-            <View style={styles.feedHeader}>
-              <View style={styles.feedHeaderSide}>
-                {!isAuthorFilterMode ? (
-                  <Pressable
-                    accessibilityLabel="Search users"
-                    accessibilityRole="button"
-                    hitSlop={8}
-                    onPress={() => setSearchOpen(true)}
-                  >
-                    <SymbolView
-                      name={{
-                        ios: "magnifyingglass",
-                        android: "search",
-                        web: "search",
-                      }}
-                      size={22}
-                      tintColor={theme.text}
-                    />
-                  </Pressable>
-                ) : null}
-              </View>
-              <Text style={[styles.feedTitle, { color: theme.text }]}>
-                qmeet
-              </Text>
-              <View style={styles.feedHeaderSideRight}>
-                <Pressable
-                  accessibilityLabel={
-                    unreadNotificationCount > 0
-                      ? `Notifications, ${unreadNotificationCount > 99 ? "99+" : unreadNotificationCount} unread`
-                      : "Notifications"
-                  }
-                  accessibilityRole="button"
-                  hitSlop={8}
-                  onPress={() => router.push("/notifications")}
-                >
-                  <View style={styles.notificationBadgeWrap}>
-                    <SymbolView
-                      name={{
-                        ios: "bell.fill",
-                        android: "notifications",
-                        web: "notifications",
-                      }}
-                      size={22}
-                      tintColor={theme.text}
-                    />
-                    {unreadNotificationCount > 0 ? (
-                      <View
-                        style={[
-                          styles.notificationBadge,
-                          {
-                            backgroundColor: Brand.colors.primary,
-                            borderColor: theme.background,
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.notificationBadgeText,
-                            { color: Brand.colors.primaryForeground },
-                          ]}
-                        >
-                          {unreadNotificationCount > 99
-                            ? "99+"
-                            : unreadNotificationCount}
-                        </Text>
-                      </View>
-                    ) : null}
-                  </View>
-                </Pressable>
-              </View>
-            </View>
-            )
-          }
-          ListEmptyComponent={
-            <View style={styles.centered}>
-              <Text style={[styles.emptyTitle, { color: theme.text }]}>
-                {isAuthorFilterMode ? "No posts found" : "No posts yet"}
-              </Text>
-              <Text style={[styles.emptySub, { color: theme.textSecondary }]}>
-                {isAuthorFilterMode
-                  ? authorFilterKey.includes(",")
-                    ? "None of these users have posted yet."
-                    : "This user hasn't posted anything yet."
-                  : "Posts from QMeet users will appear here. Tap Post below to create your first post."}
-              </Text>
-            </View>
-          }
-          ListFooterComponent={
-            loadingMore ? (
-              <View style={styles.loadingFooter}>
-                <ActivityIndicator color={Brand.colors.primary} />
-              </View>
-            ) : undefined
-          }
-          renderItem={({ item }) => {
-            const isMine = item.userId === currentUserId;
-            const reacted = Boolean(item.reactedByMe);
-            const reactionCount = item.reactionCount ?? 0;
-            const textBg = item.backgroundColor || "#17232C";
-            const textFg = getContrastTextColor(textBg);
-
-            const fontSize =
-              (item.textContent?.length ?? 0) <= 90
-                ? 28
-                : (item.textContent?.length ?? 0) <= 300
-                  ? 22
-                  : 17;
-
-            const remoteVideoUrl =
-              resolveStatusMediaUrl(item.videoUrl) ?? item.videoUrl ?? undefined;
-            const remoteImageUrl =
-              resolveStatusMediaUrl(item.imageUrl) ??
-              item.imageUrl ??
-              undefined;
-            const videoKey =
-              item.type === "video" && item.videoUrl
-                ? statusVideoKey(item.id)
-                : null;
-            const imageKey =
-              item.type === "image" && item.imageUrl
-                ? statusImageKey(item.id)
-                : null;
-            const localVideoUri = videoKey ? localMedia[videoKey] : undefined;
-            const localImageUri = imageKey ? localMedia[imageKey] : undefined;
-            const mediaUnavailableOffline =
-              effectiveOffline &&
-              ((videoKey !== null &&
-                Boolean(mediaChecked[videoKey]) &&
-                !localVideoUri) ||
-                (imageKey !== null &&
-                  Boolean(mediaChecked[imageKey]) &&
-                  !localImageUri));
-            const unavailableMediaPlaceholder = (
-              <View style={styles.mediaBox}>
-                <View style={styles.videoPlaceholder}>
-                  <SymbolView
-                    name={{
-                      ios: "exclamationmark.triangle",
-                      android: "warning",
-                      web: "warning",
-                    }}
-                    size={28}
-                    tintColor="#FFFFFF"
-                  />
-                </View>
-              </View>
-            );
-            const imageExpiresAt = Date.parse(item.expiresAt);
-            const authorId = item.userId;
-            const postFriendshipEntry = friendshipByUser[authorId];
-            const postFriendshipActing = friendshipActingIds.has(authorId);
-
-            return (
-              <View style={styles.postItem}>
-                {/* Profile Header: author info left, friendship button far right. */}
-                <View style={styles.postHeader}>
-                  <Pressable
-                    accessibilityLabel={`View ${item.author?.name ?? "author"}'s profile`}
-                    accessibilityRole="button"
-                    hitSlop={4}
-                    onPress={() => handleAuthorPress(item.author)}
-                  >
-                    <AvatarBadge
-                      uri={item.author?.avatarUrl}
-                      name={item.author?.name}
-                      size={42}
-                    />
-                  </Pressable>
-
-                  <View style={styles.authorMeta}>
-                    <Pressable
-                      accessibilityLabel={`View ${item.author?.name ?? "author"}'s profile`}
-                      accessibilityRole="button"
-                      hitSlop={4}
-                      onPress={() => handleAuthorPress(item.author)}
-                    >
-                      <Text
-                        numberOfLines={1}
-                        style={[styles.authorName, { color: theme.text }]}
-                      >
-                        {item.author?.name}
-                      </Text>
-                    </Pressable>
-
-                    <Pressable
-                      accessibilityLabel={`View ${item.author?.name ?? "author"}'s profile`}
-                      accessibilityRole="button"
-                      hitSlop={4}
-                      onPress={() => handleAuthorPress(item.author)}
-                    >
-                      <Text
-                        numberOfLines={1}
-                        style={[styles.authorSub, { color: theme.textSecondary }]}
-                      >
-                        @{item.author?.username} ·{" "}
-                        {formatRelativeTime(item.createdAt)}
-                      </Text>
-                    </Pressable>
-
-                    {item.feedSource === "recommended" && !isMine ? (
-                      <View style={styles.suggestedRow}>
-                        <Text
-                          style={[
-                            styles.suggestedLabel,
-                            { color: theme.textSecondary },
-                          ]}
-                        >
-                          Suggested for you
-                        </Text>
-                        <Pressable
-                          accessibilityLabel="Hide this suggested post"
-                          hitSlop={8}
-                          onPress={() => handleHideFeedPost(item)}
-                        >
-                          <Text
-                            style={[
-                              styles.suggestedHideText,
-                              { color: theme.textSecondary },
-                            ]}
-                          >
-                            Hide
-                          </Text>
-                        </Pressable>
-                      </View>
-                    ) : null}
-                  </View>
-
-                  {!isMine && (
-                    <PostFriendshipButton
-                      authorId={authorId}
-                      authorName={item.author?.name}
-                      status={postFriendshipEntry?.status}
-                      acting={postFriendshipActing}
-                      theme={theme}
-                      onPress={handlePostFriendshipPress}
-                    />
-                  )}
-
-                  {isMine && (
-                    <Pressable
-                      ref={(node) => {
-                        if (node) menuButtonRefs.current.set(item.id, node);
-                        else menuButtonRefs.current.delete(item.id);
-                      }}
-                      accessibilityLabel="Post options"
-                      onPress={() => openMenu(item)}
-                      hitSlop={10}
-                    >
-                      <SymbolView
-                        name={{
-                          ios: "ellipsis",
-                          android: "more_vert",
-                          web: "more_vert",
-                        }}
-                        size={22}
-                        tintColor={theme.textSecondary}
-                      />
-                    </Pressable>
-                  )}
-                </View>
-
-                {/* Full-width Media - No Card */}
-                {item.type === "text" ? (
-                  <View style={[styles.textStage, { backgroundColor: textBg }]}>
-                    <Text
-                      style={[
-                        styles.postTextBody,
-                        {
-                          color: textFg,
-                          fontSize,
-                          lineHeight: Math.round(fontSize * 1.3),
-                        },
-                      ]}
-                    >
-                      {item.textContent}
-                    </Text>
-                  </View>
-                ) : item.type === "video" && item.videoUrl ? (
-                  mediaUnavailableOffline ? (
-                    unavailableMediaPlaceholder
-                  ) : (
-                    <View style={styles.videoMediaBox}>
-                      <StatusVideoPlayer
-                        uri={localVideoUri ?? remoteVideoUrl ?? item.videoUrl}
-                      style={styles.videoFill}
-                      loop={false}
-                      muted={videoMuted}
-                      isActive={isAppActive && activeVideoId === item.id}
-                      contentFit="cover"
-                      dynamicAspectRatio
-                    />
-                    <Pressable
-                      accessibilityLabel={
-                        videoMuted ? "Unmute video" : "Mute video"
-                      }
-                      accessibilityRole="button"
-                      onPress={() => setVideoMuted((m) => !m)}
-                      style={styles.muteButton}
-                      hitSlop={8}
-                    >
-                      <SymbolView
-                        name={{
-                          ios: videoMuted
-                            ? "speaker.slash.fill"
-                            : "speaker.wave.2.fill",
-                          android: videoMuted ? "volume_off" : "volume_up",
-                          web: videoMuted ? "volume_off" : "volume_up",
-                        }}
-                        size={18}
-                        tintColor="#FFFFFF"
-                      />
-                    </Pressable>
-                    </View>
-                  )
-                ) : item.imageUrl ? (
-                  mediaUnavailableOffline ? (
-                    unavailableMediaPlaceholder
-                  ) : localImageUri ? (
-                    <View style={styles.mediaBox}>
-                      <Image
-                        source={{ uri: localImageUri }}
-                        style={styles.mediaFill}
-                        contentFit="cover"
-                        recyclingKey={item.id}
-                      />
-                    </View>
-                  ) : remoteImageUrl && imageKey ? (
-                    <View style={styles.mediaBox}>
-                      <ManagedRemoteImage
-                        cacheKey={imageKey}
-                        url={remoteImageUrl}
-                        scope="status"
-                        expiresAt={
-                          Number.isFinite(imageExpiresAt)
-                            ? imageExpiresAt
-                            : null
-                        }
-                        style={styles.mediaFill}
-                        contentFit="cover"
-                        recyclingKey={item.id}
-                      />
-                    </View>
-                  ) : (
-                    unavailableMediaPlaceholder
-                  )
-                ) : (
-                  unavailableMediaPlaceholder
-                )}
-
-                {/* Music */}
-                {item.music && (
-                  <View style={styles.musicRow}>
-                    <StatusMusicBadge
-                      track={item.music.track}
-                      startSeconds={item.music.startSeconds}
-                      endSeconds={item.music.endSeconds}
-                    />
-                  </View>
-                )}
-
-                {/* Actions */}
-
-                <View style={styles.actionBar}>
-                  {/* LEFT: LIKE */}
-                  <Pressable
-                    accessibilityLabel={reacted ? "Remove love" : "Love post"}
-                    accessibilityRole="button"
-                    onPress={() => void handleToggleLike(item)}
-                    style={({ pressed }) => [
-                      styles.actionBtn,
-                      styles.actionBtnStart,
-                      { transform: [{ scale: pressed ? 0.88 : 1 }] },
-                    ]}
-                    hitSlop={8}
-                  >
-                    {reacted ? (
-                      <FilledHeartIcon size={25} color="#BFD535" />
-                    ) : (
-                      <SymbolView
-                        name={{
-                          ios: "heart",
-                          android: "favorite_border",
-                          web: "favorite_border",
-                        }}
-                        size={25}
-                        tintColor={theme.text}
-                      />
-                    )}
-
-                    <Text
-                      numberOfLines={1}
-                      style={[styles.actionLabel, { color: theme.text }]}>
-                      Love
-                    </Text>
-                    {reactionCount > 0 && (
-                      <Text
-                        numberOfLines={1}
-                        style={[
-                          styles.actionCount,
-                          { color: theme.textSecondary },
-                        ]}>
-                        {reactionCount}
-                      </Text>
-                    )}
-                  </Pressable>
-
-                  {/* CENTER: SHARE */}
-                  <Pressable
-                    accessibilityLabel="Share post"
-                    accessibilityRole="button"
-                    onPress={() => setShareTarget(item)}
-                    hitSlop={8}
-                    style={styles.actionBtn}
-                  >
-                    <SymbolView
-                      name={{
-                        ios: "square.and.arrow.up",
-                        android: "share",
-                        web: "share",
-                      }}
-                      size={22}
-                      tintColor={theme.text}
-                    />
-                    <Text
-                      numberOfLines={1}
-                      style={[styles.actionLabel, { color: theme.text }]}>
-                      Share
-                    </Text>
-                  </Pressable>
-
-                  {/* RIGHT: MESSAGE */}
-                  {!isMine ? (
-                    <Pressable
-                      accessibilityLabel={`Message ${item.author?.name ?? "author"}`}
-                      accessibilityRole="button"
-                      onPress={() => onOpenChatWithUser(item.userId)}
-                      style={[styles.actionBtn, styles.actionBtnEnd]}
-                      hitSlop={8}
-                    >
-                      <SymbolView
-                        name={{
-                          ios: "bubble.left.and.bubble.right",
-                          android: "chat",
-                          web: "chat",
-                        }}
-                        size={24}
-                        tintColor={theme.text}
-                      />
-                      <Text
-                        numberOfLines={1}
-                        style={[styles.actionLabel, { color: theme.text }]}>
-                        Message
-                      </Text>
-                    </Pressable>
-                  ) : (
-                    <View style={[styles.actionBtn, styles.actionBtnEnd]} />
-                  )}
-                </View>
-
-                {/* Caption */}
-                {item.type !== "text" && item.textContent ? (
-                  <Text style={[styles.captionText, { color: theme.text }]}>
-                    <Text style={styles.captionAuthor}>
-                      {item.author?.name}{" "}
-                    </Text>
-                    {item.textContent}
-                  </Text>
-                ) : null}
-
-                {/* Post Separator */}
-                <View
-                  style={[
-                    styles.postSeparator,
-                    { backgroundColor: theme.border },
-                  ]}
-                />
-              </View>
-            );
-          }}
+          refreshControl={feedRefreshControl}
+          ListHeaderComponent={feedHeader}
+          ListEmptyComponent={feedEmpty}
+          ListFooterComponent={feedFooter}
+          renderItem={renderPostItem}
         />
       )}
 

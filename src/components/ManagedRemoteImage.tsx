@@ -1,5 +1,5 @@
 import { Image } from "expo-image";
-import { useEffect, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import type { StyleProp, ImageStyle } from "react-native";
 
 import {
@@ -25,7 +25,7 @@ type ManagedRemoteImageProps = {
  * background after a successful online render. The displayed image is
  * identical either way.
  */
-export function ManagedRemoteImage({
+export const ManagedRemoteImage = memo(function ManagedRemoteImage({
   cacheKey,
   url,
   scope,
@@ -66,15 +66,20 @@ export function ManagedRemoteImage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cacheKey, scope, url, expiresAt]);
 
+  const source = useMemo(
+    () => ({
+      uri: localUri ?? url,
+      headers: localUri ? undefined : headers,
+    }),
+    [localUri, url, headers]
+  );
+
   return (
     <Image
-      source={{
-        uri: localUri ?? url,
-        headers: localUri ? undefined : headers,
-      }}
+      source={source}
       style={style}
       contentFit={contentFit}
       recyclingKey={recyclingKey ?? cacheKey}
     />
   );
-}
+});

@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { Brand } from '@/constants/brand';
@@ -17,7 +17,7 @@ type AvatarBadgeProps = {
   isGroup?: boolean;
 };
 
-export function AvatarBadge({
+export const AvatarBadge = memo(function AvatarBadge({
   uri,
   name,
   size = 44,
@@ -120,7 +120,7 @@ export function AvatarBadge({
       ) : null}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   wrap: {
