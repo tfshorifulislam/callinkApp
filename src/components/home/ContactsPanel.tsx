@@ -1,8 +1,9 @@
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  Platform,
   Pressable,
   RefreshControl,
   StyleSheet,
@@ -29,6 +30,45 @@ import { OfflineBanner } from './OfflineBanner';
 type ContactsPanelProps = {
   onSelectUser: (user: PublicUser) => void;
 };
+
+type ThemeColors = ReturnType<typeof useTheme>;
+
+const contactKeyExtractor = (item: PublicUser) => item.id;
+
+const ContactRow = memo(function ContactRow({
+  item,
+  theme,
+  onSelectUser,
+}: {
+  item: PublicUser;
+  theme: ThemeColors;
+  onSelectUser: (user: PublicUser) => void;
+}) {
+  return (
+    <Pressable
+      onPress={() => onSelectUser(item)}
+      style={({ pressed }) => [
+        styles.row,
+        { borderColor: theme.border },
+        pressed && { backgroundColor: theme.backgroundElement },
+      ]}>
+      <AvatarBadge uri={item.avatarUrl} name={item.name} size={44} online={item.online} />
+      <View style={styles.meta}>
+        <Text numberOfLines={1} style={[styles.name, { color: theme.text }]}>
+          {item.name}
+        </Text>
+        <Text numberOfLines={1} style={[styles.username, { color: theme.textSecondary }]}>
+          @{item.username}
+        </Text>
+      </View>
+      <SymbolView
+        name={{ ios: 'bubble.left.fill', android: 'chat', web: 'chat' }}
+        size={18}
+        tintColor={Brand.colors.primaryRing}
+      />
+    </Pressable>
+  );
+});
 
 export function ContactsPanel({ onSelectUser }: ContactsPanelProps) {
   const theme = useTheme();
@@ -147,15 +187,49 @@ export function ContactsPanel({ onSelectUser }: ContactsPanelProps) {
   // The contacts/search endpoints can return the same user more than once
   // (and occasionally entries without a usable id). Deduplicate by unique
   // id — keeping the first occurrence — so FlatList keys stay unique.
-  const seenContactIds = new Set<string>();
-  const listData = (Array.isArray(sourceList) ? sourceList : []).filter(
-    (item) => {
+  // Memoized: previously rebuilt on every render, including each keystroke
+  // in the search box, which handed FlatList a new data array every time.
+  const listData = useMemo(() => {
+    const seenContactIds = new Set<string>();
+    return (Array.isArray(sourceList) ? sourceList : []).filter((item) => {
       if (!item?.id || typeof item.id !== 'string' || seenContactIds.has(item.id)) {
         return false;
       }
       seenContactIds.add(item.id);
       return true;
-    }
+    });
+  }, [sourceList]);
+
+  const renderContactItem = useCallback(
+    ({ item }: { item: PublicUser }) => (
+      <ContactRow item={item} theme={theme} onSelectUser={onSelectUser} />
+    ),
+    [theme, onSelectUser]
+  );
+
+  const refreshControl = useMemo(
+    () => (
+      <RefreshControl
+        refreshing={refreshing}
+        onRefresh={() => void loadContacts(true)}
+        tintColor={Brand.colors.primary}
+      />
+    ),
+    [refreshing, loadContacts]
+  );
+
+  const listEmpty = useMemo(
+    () => (
+      <View style={styles.centered}>
+        <Text style={[styles.emptyTitle, { color: theme.text }]}>
+          {query.trim() ? 'No matching users' : 'No contacts yet'}
+        </Text>
+        <Text style={[styles.emptySub, { color: theme.textSecondary }]}>
+          Search by name or username above to start a conversation.
+        </Text>
+      </View>
+    ),
+    [query, theme]
   );
 
   return (
@@ -209,49 +283,15 @@ export function ContactsPanel({ onSelectUser }: ContactsPanelProps) {
       ) : (
         <FlatList
           data={listData}
-          keyExtractor={(item) => item.id}
+          keyExtractor={contactKeyExtractor}
           contentContainerStyle={styles.listContent}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={() => void loadContacts(true)}
-              tintColor={Brand.colors.primary}
-            />
-          }
-          ListEmptyComponent={
-            <View style={styles.centered}>
-              <Text style={[styles.emptyTitle, { color: theme.text }]}>
-                {query.trim() ? 'No matching users' : 'No contacts yet'}
-              </Text>
-              <Text style={[styles.emptySub, { color: theme.textSecondary }]}>
-                Search by name or username above to start a conversation.
-              </Text>
-            </View>
-          }
-          renderItem={({ item }) => (
-            <Pressable
-              onPress={() => onSelectUser(item)}
-              style={({ pressed }) => [
-                styles.row,
-                { borderColor: theme.border },
-                pressed && { backgroundColor: theme.backgroundElement },
-              ]}>
-              <AvatarBadge uri={item.avatarUrl} name={item.name} size={44} online={item.online} />
-              <View style={styles.meta}>
-                <Text numberOfLines={1} style={[styles.name, { color: theme.text }]}>
-                  {item.name}
-                </Text>
-                <Text numberOfLines={1} style={[styles.username, { color: theme.textSecondary }]}>
-                  @{item.username}
-                </Text>
-              </View>
-              <SymbolView
-                name={{ ios: 'bubble.left.fill', android: 'chat', web: 'chat' }}
-                size={18}
-                tintColor={Brand.colors.primaryRing}
-              />
-            </Pressable>
-          )}
+          initialNumToRender={10}
+          windowSize={7}
+          maxToRenderPerBatch={6}
+          removeClippedSubviews={Platform.OS === 'android'}
+          refreshControl={refreshControl}
+          ListEmptyComponent={listEmpty}
+          renderItem={renderContactItem}
         />
       )}
     </View>

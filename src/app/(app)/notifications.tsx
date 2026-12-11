@@ -1,10 +1,11 @@
 import { SymbolView } from 'expo-symbols';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   BackHandler,
   FlatList,
+  Platform,
   Pressable,
   RefreshControl,
   StyleSheet,
@@ -78,6 +79,197 @@ function displayError(err: unknown): string {
   }
   return 'Please try again.';
 }
+
+type NotificationThemeColors = ReturnType<typeof useTheme>;
+
+function NotificationThumbnail({
+  status,
+  theme,
+}: {
+  status: AppNotification['status'];
+  theme: NotificationThemeColors;
+}) {
+    if (!status) {
+      return (
+        <View
+          style={[
+            styles.thumb,
+            styles.thumbFallback,
+            { backgroundColor: theme.backgroundElement, borderColor: theme.border },
+          ]}>
+          <SymbolView
+            name={{ ios: 'photo', android: 'image', web: 'image' }}
+            size={18}
+            tintColor={theme.textSecondary}
+          />
+        </View>
+      );
+    }
+
+    const thumbUri = resolveStatusMediaUrl(
+      status.thumbnailUrl || (status.type === 'image' ? status.mediaUrl : null)
+    );
+    if (thumbUri) {
+      return (
+        <ManagedRemoteImage
+          cacheKey={`status-image:${status.id}`}
+          url={thumbUri}
+          scope="status"
+          style={styles.thumb}
+        />
+      );
+    }
+
+    if (status.type === 'video') {
+      return (
+        <View
+          style={[
+            styles.thumb,
+            styles.thumbFallback,
+            { backgroundColor: theme.backgroundElement, borderColor: theme.border },
+          ]}>
+          <SymbolView
+            name={{ ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' }}
+            size={18}
+            tintColor={theme.text}
+          />
+        </View>
+      );
+    }
+
+    return (
+      <View
+        style={[
+          styles.thumb,
+          styles.thumbFallback,
+          { backgroundColor: theme.backgroundElement, borderColor: theme.border },
+        ]}>
+        <Text
+          numberOfLines={3}
+          style={[styles.thumbText, { color: theme.text }]}>
+          {status.text?.trim() || 'Status'}
+        </Text>
+      </View>
+    );
+}
+
+type NotificationRowProps = {
+  item: AppNotification;
+  theme: NotificationThemeColors;
+  onItemPress: (item: AppNotification) => void;
+  onOpenActorProfile: (item: AppNotification) => void;
+  onOpenPost: (item: AppNotification) => void;
+};
+
+const NotificationRow = memo(function NotificationRow({
+  item,
+  theme,
+  onItemPress,
+  onOpenActorProfile,
+  onOpenPost,
+}: NotificationRowProps) {
+    const unread = !item.readAt;
+    const actorName = item.actor?.name || 'Someone';
+    const actionText =
+      item.type === 'status_like'
+        ? 'liked your status'
+        : 'reacted to your status';
+    const subText = item.actor?.username
+      ? `@${item.actor.username} ${actionText}`
+      : actionText;
+    const restText = item.actor?.username ? ` ${actionText}` : actionText;
+
+    return (
+      <View
+        style={[
+          styles.rowCard,
+          {
+            backgroundColor: unread ? theme.backgroundSelected : theme.card,
+            borderColor: theme.border,
+          },
+        ]}>
+        {/* Sender avatar/name/username -> sender profile. The inner
+            pressables win the touch over the meta mark-read pressable;
+            each nav handler also marks the notification read. */}
+        <Pressable
+          accessibilityLabel={`View profile of ${actorName}`}
+          accessibilityRole="button"
+          hitSlop={4}
+          onPress={() => onOpenActorProfile(item)}>
+          <AvatarBadge
+            uri={item.actor?.avatarUrl}
+            name={actorName}
+            size={44}
+          />
+        </Pressable>
+        <Pressable
+          accessibilityLabel={`${actorName} ${subText}`}
+          accessibilityRole="button"
+          onPress={() => onItemPress(item)}
+          style={({ pressed }) => [
+            styles.meta,
+            pressed && unread ? styles.pressed : null,
+          ]}>
+          <View style={styles.nameRow}>
+            <Pressable
+              accessibilityLabel={`View profile of ${actorName}`}
+              accessibilityRole="button"
+              hitSlop={2}
+              onPress={() => onOpenActorProfile(item)}>
+              <Text
+                numberOfLines={1}
+                style={[styles.name, { color: theme.text }]}>
+                {actorName}
+              </Text>
+            </Pressable>
+            {unread ? (
+              <View
+                style={[
+                  styles.unreadDot,
+                  { backgroundColor: Brand.colors.primary },
+                ]}
+              />
+            ) : null}
+          </View>
+          <View style={styles.subRow}>
+            {item.actor?.username ? (
+              <Pressable
+                accessibilityLabel={`View profile of ${actorName}`}
+                accessibilityRole="button"
+                hitSlop={2}
+                onPress={() => onOpenActorProfile(item)}>
+                <Text
+                  numberOfLines={1}
+                  style={[styles.sub, { color: theme.textSecondary }]}>
+                  @{item.actor.username}
+                </Text>
+              </Pressable>
+            ) : null}
+            <Text
+              numberOfLines={1}
+              style={[styles.sub, { color: theme.textSecondary }]}>
+              {restText}
+            </Text>
+          </View>
+          <Text style={[styles.time, { color: theme.textSecondary }]}>
+            {formatRelativeTime(item.createdAt)}
+          </Text>
+        </Pressable>
+        {item.status?.id ? (
+          <Pressable
+            accessibilityLabel="Open post"
+            accessibilityRole="button"
+            onPress={() => onOpenPost(item)}>
+            {<NotificationThumbnail status={item.status} theme={theme} />}
+          </Pressable>
+        ) : (
+          <NotificationThumbnail status={item.status} theme={theme} />
+        )}
+      </View>
+    );
+});
+
+const notificationKeyExtractor = (item: AppNotification) => item.id;
 
 export default function NotificationsScreen() {
   const theme = useTheme();
@@ -334,172 +526,7 @@ export default function NotificationsScreen() {
     [handleItemPress, router]
   );
 
-  const renderStatusThumbnail = (status: AppNotification['status']) => {
-    if (!status) {
-      return (
-        <View
-          style={[
-            styles.thumb,
-            styles.thumbFallback,
-            { backgroundColor: theme.backgroundElement, borderColor: theme.border },
-          ]}>
-          <SymbolView
-            name={{ ios: 'photo', android: 'image', web: 'image' }}
-            size={18}
-            tintColor={theme.textSecondary}
-          />
-        </View>
-      );
-    }
 
-    const thumbUri = resolveStatusMediaUrl(
-      status.thumbnailUrl || (status.type === 'image' ? status.mediaUrl : null)
-    );
-    if (thumbUri) {
-      return (
-        <ManagedRemoteImage
-          cacheKey={`status-image:${status.id}`}
-          url={thumbUri}
-          scope="status"
-          style={styles.thumb}
-        />
-      );
-    }
-
-    if (status.type === 'video') {
-      return (
-        <View
-          style={[
-            styles.thumb,
-            styles.thumbFallback,
-            { backgroundColor: theme.backgroundElement, borderColor: theme.border },
-          ]}>
-          <SymbolView
-            name={{ ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' }}
-            size={18}
-            tintColor={theme.text}
-          />
-        </View>
-      );
-    }
-
-    return (
-      <View
-        style={[
-          styles.thumb,
-          styles.thumbFallback,
-          { backgroundColor: theme.backgroundElement, borderColor: theme.border },
-        ]}>
-        <Text
-          numberOfLines={3}
-          style={[styles.thumbText, { color: theme.text }]}>
-          {status.text?.trim() || 'Status'}
-        </Text>
-      </View>
-    );
-  };
-
-  const renderItem = ({ item }: { item: AppNotification }) => {
-    const unread = !item.readAt;
-    const actorName = item.actor?.name || 'Someone';
-    const actionText =
-      item.type === 'status_like'
-        ? 'liked your status'
-        : 'reacted to your status';
-    const subText = item.actor?.username
-      ? `@${item.actor.username} ${actionText}`
-      : actionText;
-    const restText = item.actor?.username ? ` ${actionText}` : actionText;
-
-    return (
-      <View
-        style={[
-          styles.rowCard,
-          {
-            backgroundColor: unread ? theme.backgroundSelected : theme.card,
-            borderColor: theme.border,
-          },
-        ]}>
-        {/* Sender avatar/name/username -> sender profile. The inner
-            pressables win the touch over the meta mark-read pressable;
-            each nav handler also marks the notification read. */}
-        <Pressable
-          accessibilityLabel={`View profile of ${actorName}`}
-          accessibilityRole="button"
-          hitSlop={4}
-          onPress={() => openActorProfile(item)}>
-          <AvatarBadge
-            uri={item.actor?.avatarUrl}
-            name={actorName}
-            size={44}
-          />
-        </Pressable>
-        <Pressable
-          accessibilityLabel={`${actorName} ${subText}`}
-          accessibilityRole="button"
-          onPress={() => handleItemPress(item)}
-          style={({ pressed }) => [
-            styles.meta,
-            pressed && unread ? styles.pressed : null,
-          ]}>
-          <View style={styles.nameRow}>
-            <Pressable
-              accessibilityLabel={`View profile of ${actorName}`}
-              accessibilityRole="button"
-              hitSlop={2}
-              onPress={() => openActorProfile(item)}>
-              <Text
-                numberOfLines={1}
-                style={[styles.name, { color: theme.text }]}>
-                {actorName}
-              </Text>
-            </Pressable>
-            {unread ? (
-              <View
-                style={[
-                  styles.unreadDot,
-                  { backgroundColor: Brand.colors.primary },
-                ]}
-              />
-            ) : null}
-          </View>
-          <View style={styles.subRow}>
-            {item.actor?.username ? (
-              <Pressable
-                accessibilityLabel={`View profile of ${actorName}`}
-                accessibilityRole="button"
-                hitSlop={2}
-                onPress={() => openActorProfile(item)}>
-                <Text
-                  numberOfLines={1}
-                  style={[styles.sub, { color: theme.textSecondary }]}>
-                  @{item.actor.username}
-                </Text>
-              </Pressable>
-            ) : null}
-            <Text
-              numberOfLines={1}
-              style={[styles.sub, { color: theme.textSecondary }]}>
-              {restText}
-            </Text>
-          </View>
-          <Text style={[styles.time, { color: theme.textSecondary }]}>
-            {formatRelativeTime(item.createdAt)}
-          </Text>
-        </Pressable>
-        {item.status?.id ? (
-          <Pressable
-            accessibilityLabel="Open post"
-            accessibilityRole="button"
-            onPress={() => openNotificationPost(item)}>
-            {renderStatusThumbnail(item.status)}
-          </Pressable>
-        ) : (
-          renderStatusThumbnail(item.status)
-        )}
-      </View>
-    );
-  };
 
   const renderSkeleton = () => (
     <View style={styles.skeletonList}>
@@ -539,6 +566,76 @@ export default function NotificationsScreen() {
         </View>
       ))}
     </View>
+  );
+
+  const renderNotificationItem = useCallback(
+    ({ item }: { item: AppNotification }) => (
+      <NotificationRow
+        item={item}
+        theme={theme}
+        onItemPress={handleItemPress}
+        onOpenActorProfile={openActorProfile}
+        onOpenPost={openNotificationPost}
+      />
+    ),
+    [theme, handleItemPress, openActorProfile, openNotificationPost]
+  );
+
+  const handleEndReached = useCallback(() => {
+    if (hasMore && !loadingMoreRef.current) {
+      void loadPage(paginationRef.current.page + 1, 'more');
+    }
+  }, [hasMore, loadPage]);
+
+  const notificationsRefreshControl = useMemo(
+    () => (
+      <RefreshControl
+        refreshing={refreshing}
+        onRefresh={() => void loadPage(1, 'refresh')}
+        tintColor={Brand.colors.primary}
+      />
+    ),
+    [refreshing, loadPage]
+  );
+
+  const notificationsEmpty = useMemo(
+    () =>
+      loaded ? (
+        <View style={styles.centered}>
+          <Text style={[styles.emptyTitle, { color: theme.text }]}>
+            No notifications yet
+          </Text>
+          <Text style={[styles.emptySub, { color: theme.textSecondary }]}>
+            When someone likes your status, you’ll see it here.
+          </Text>
+        </View>
+      ) : undefined,
+    [loaded, theme]
+  );
+
+  const notificationsFooter = useMemo(
+    () =>
+      loadingMore ? (
+        <View style={styles.footer}>
+          <ActivityIndicator color={Brand.colors.primary} />
+        </View>
+      ) : loadMoreError ? (
+        <View style={styles.footer}>
+          <Text style={[styles.inlineError, { color: theme.error }]}>
+            {loadMoreError}
+          </Text>
+          <Pressable
+            accessibilityLabel="Retry loading more notifications"
+            hitSlop={8}
+            onPress={() => void loadPage(paginationRef.current.page + 1, 'more')}
+            style={styles.footerRetry}>
+            <Text style={[styles.footerRetryText, { color: theme.text }]}>
+              Retry
+            </Text>
+          </Pressable>
+        </View>
+      ) : undefined,
+    [loadingMore, loadMoreError, theme, loadPage]
   );
 
   return (
@@ -601,58 +698,18 @@ export default function NotificationsScreen() {
       ) : (
         <FlatList
           data={items}
-          keyExtractor={(item) => item.id}
+          keyExtractor={notificationKeyExtractor}
           contentContainerStyle={styles.listContent}
-          renderItem={renderItem}
-          onEndReached={() => {
-            if (hasMore && !loadingMoreRef.current) {
-              void loadPage(paginationRef.current.page + 1, 'more');
-            }
-          }}
+          initialNumToRender={8}
+          windowSize={7}
+          maxToRenderPerBatch={6}
+          removeClippedSubviews={Platform.OS === 'android'}
+          renderItem={renderNotificationItem}
+          onEndReached={handleEndReached}
           onEndReachedThreshold={0.4}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={() => void loadPage(1, 'refresh')}
-              tintColor={Brand.colors.primary}
-            />
-          }
-          ListEmptyComponent={
-            loaded ? (
-              <View style={styles.centered}>
-                <Text style={[styles.emptyTitle, { color: theme.text }]}>
-                  No notifications yet
-                </Text>
-                <Text style={[styles.emptySub, { color: theme.textSecondary }]}>
-                  When someone likes your status, you’ll see it here.
-                </Text>
-              </View>
-            ) : undefined
-          }
-          ListFooterComponent={
-            loadingMore ? (
-              <View style={styles.footer}>
-                <ActivityIndicator color={Brand.colors.primary} />
-              </View>
-            ) : loadMoreError ? (
-              <View style={styles.footer}>
-                <Text style={[styles.inlineError, { color: theme.error }]}>
-                  {loadMoreError}
-                </Text>
-                <Pressable
-                  accessibilityLabel="Retry loading more notifications"
-                  hitSlop={8}
-                  onPress={() =>
-                    void loadPage(paginationRef.current.page + 1, 'more')
-                  }
-                  style={styles.footerRetry}>
-                  <Text style={[styles.footerRetryText, { color: theme.text }]}>
-                    Retry
-                  </Text>
-                </Pressable>
-              </View>
-            ) : undefined
-          }
+          refreshControl={notificationsRefreshControl}
+          ListEmptyComponent={notificationsEmpty}
+          ListFooterComponent={notificationsFooter}
         />
       )}
     </SafeAreaView>

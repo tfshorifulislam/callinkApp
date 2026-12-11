@@ -1,5 +1,6 @@
 import { usePathname, useRouter } from "expo-router";
 import { SymbolView } from "expo-symbols";
+import { memo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { useTheme } from "@/hooks/use-theme";
@@ -26,7 +27,7 @@ type BottomNavBarProps = {
   onPost: () => void;
 };
 
-export function BottomNavBar({
+export const BottomNavBar = memo(function BottomNavBar({
   activeTab,
   unreadTotal,
   mutualUnreadCount,
@@ -207,7 +208,7 @@ export function BottomNavBar({
       </Pressable>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   bar: {

@@ -5,6 +5,7 @@ import {
   Alert,
   FlatList,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -123,6 +124,9 @@ export function ShareStatusModal({
           <FlatList
             data={filteredChats}
             keyExtractor={(c) => c.id}
+            windowSize={7}
+            maxToRenderPerBatch={6}
+            removeClippedSubviews={Platform.OS === 'android'}
             style={styles.list}
             ListEmptyComponent={
               <Text style={[styles.empty, { color: theme.textSecondary }]}>

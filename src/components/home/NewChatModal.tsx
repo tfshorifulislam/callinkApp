@@ -4,6 +4,7 @@ import {
   ActivityIndicator,
   FlatList,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -128,6 +129,9 @@ export function NewChatModal({
             <FlatList
               data={dedupedUsers}
               keyExtractor={(u) => u.id}
+              windowSize={7}
+              maxToRenderPerBatch={6}
+              removeClippedSubviews={Platform.OS === 'android'}
               style={styles.list}
               ListEmptyComponent={
                 <Text style={[styles.empty, { color: theme.textSecondary }]}>

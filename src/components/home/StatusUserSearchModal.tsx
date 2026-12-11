@@ -4,6 +4,7 @@ import {
   ActivityIndicator,
   FlatList,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -217,6 +218,9 @@ export function StatusUserSearchModal({
             <FlatList
               data={displayResults}
               keyExtractor={(u) => u.id}
+              windowSize={7}
+              maxToRenderPerBatch={6}
+              removeClippedSubviews={Platform.OS === 'android'}
               style={styles.list}
               keyboardShouldPersistTaps="handled"
               renderItem={({ item }) => (

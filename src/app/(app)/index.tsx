@@ -8,6 +8,7 @@ import {
   BackHandler,
   FlatList,
   Modal,
+  Platform,
   Pressable,
   RefreshControl,
   StyleSheet,
@@ -92,6 +93,8 @@ type ViewingUser = {
   name: string;
   avatarUrl: string | null;
 };
+
+const chatListKeyExtractor = (item: Chat) => item.id;
 
 export default function HomeScreen() {
   const { session } = useAuth();
@@ -809,6 +812,63 @@ export default function HomeScreen() {
     router.push("/settings" as never);
   }, []);
 
+  // Stable row handlers + memoized chat-list chrome (same pattern as the
+  // Status feed): ConversationRow is memoized, so these identities must
+  // not change per render or every row re-renders on socket/search updates.
+  const handleConversationPress = useCallback(
+    (chat: Chat) => openChatById(chat.id),
+    [openChatById]
+  );
+  const handleConversationMenu = useCallback((chat: Chat) => {
+    setMenuChat(chat);
+  }, []);
+  const handleNavPost = useCallback(() => {
+    setViewingUser(null);
+    setWritePostOpen(true);
+  }, []);
+
+  const renderChatItem = useCallback(
+    ({ item }: { item: Chat }) => (
+      <ConversationRow
+        chat={item}
+        onPress={handleConversationPress}
+        onOpenMenu={handleConversationMenu}
+      />
+    ),
+    [handleConversationPress, handleConversationMenu]
+  );
+
+  const chatRefreshControl = useMemo(
+    () => (
+      <RefreshControl
+        refreshing={refreshingChats}
+        onRefresh={() => void loadHomeData(true)}
+        tintColor={Brand.colors.primary}
+      />
+    ),
+    [refreshingChats, loadHomeData]
+  );
+
+  const chatListEmpty = useMemo(
+    () => (
+      <View style={styles.centered}>
+        <Text style={[styles.emptyTitle, { color: theme.text }]}>
+          {searchQuery.trim()
+            ? "No matching conversations"
+            : effectiveFilter === "unread"
+              ? "All caught up!"
+              : effectiveFilter === "groups"
+                ? "No groups yet"
+                : "No conversations yet"}
+        </Text>
+        <Text style={[styles.emptySub, { color: theme.textSecondary }]}>
+          Tap the compose icon to start messaging on QMeet.
+        </Text>
+      </View>
+    ),
+    [searchQuery, effectiveFilter, theme]
+  );
+
   const displayName = profile?.name || session?.user.name || "QMeet User";
   const displayAvatar = profile?.avatarUrl ?? session?.user.avatarUrl ?? null;
   const viewedProfile =
@@ -1060,9 +1120,9 @@ export default function HomeScreen() {
               <FavoritesPanel
                 hideHeader
                 pinnedChats={pinnedChats}
-                onOpenChat={(c) => openChatById(c.id)}
+                onOpenChat={handleConversationPress}
                 onOpenChatById={openChatById}
-                onOpenMenu={(c) => setMenuChat(c)}
+                onOpenMenu={handleConversationMenu}
               />
             ) : loadingChats && chats.length === 0 ? (
               <View style={styles.centered}>
@@ -1085,40 +1145,15 @@ export default function HomeScreen() {
             ) : (
               <FlatList
                 data={filteredChats}
-                keyExtractor={(item) => item.id}
+                keyExtractor={chatListKeyExtractor}
                 contentContainerStyle={styles.listContent}
-                refreshControl={
-                  <RefreshControl
-                    refreshing={refreshingChats}
-                    onRefresh={() => void loadHomeData(true)}
-                    tintColor={Brand.colors.primary}
-                  />
-                }
-                ListEmptyComponent={
-                  <View style={styles.centered}>
-                    <Text style={[styles.emptyTitle, { color: theme.text }]}>
-                      {searchQuery.trim()
-                        ? "No matching conversations"
-                        : effectiveFilter === "unread"
-                          ? "All caught up!"
-                          : effectiveFilter === "groups"
-                            ? "No groups yet"
-                            : "No conversations yet"}
-                    </Text>
-                    <Text
-                      style={[styles.emptySub, { color: theme.textSecondary }]}
-                    >
-                      Tap the compose icon to start messaging on QMeet.
-                    </Text>
-                  </View>
-                }
-                renderItem={({ item }) => (
-                  <ConversationRow
-                    chat={item}
-                    onPress={(c) => openChatById(c.id)}
-                    onOpenMenu={(c) => setMenuChat(c)}
-                  />
-                )}
+                initialNumToRender={10}
+                windowSize={7}
+                maxToRenderPerBatch={6}
+                removeClippedSubviews={Platform.OS === "android"}
+                refreshControl={chatRefreshControl}
+                ListEmptyComponent={chatListEmpty}
+                renderItem={renderChatItem}
               />
             )}
           </View>
@@ -1169,10 +1204,7 @@ export default function HomeScreen() {
         name={displayName}
         online={socketOnline}
         onSelectTab={handleSelectTab}
-        onPost={() => {
-          setViewingUser(null);
-          setWritePostOpen(true);
-        }}
+        onPost={handleNavPost}
       />
 
       {showExitToast ? (

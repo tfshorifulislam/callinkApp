@@ -1,8 +1,9 @@
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  Platform,
   Pressable,
   RefreshControl,
   StyleSheet,
@@ -24,6 +25,51 @@ type FavoritesPanelProps = {
   /** Hide the panel's own "Favorites" header when embedded in the Chat screen. */
   hideHeader?: boolean;
 };
+
+type ThemeColors = ReturnType<typeof useTheme>;
+
+const starredKeyExtractor = (item: Message) => item.id;
+
+const StarredMessageRow = memo(function StarredMessageRow({
+  item,
+  theme,
+  onOpenChatById,
+  onUnstar,
+}: {
+  item: Message;
+  theme: ThemeColors;
+  onOpenChatById: (conversationId: string) => void;
+  onUnstar: (messageId: string) => void;
+}) {
+  return (
+    <Pressable
+      onPress={() => onOpenChatById(item.conversationId)}
+      style={({ pressed }) => [
+        styles.msgCard,
+        { backgroundColor: theme.card, borderColor: theme.border },
+        pressed && { opacity: 0.85 },
+      ]}>
+      <View style={styles.msgBody}>
+        <Text numberOfLines={3} style={[styles.msgText, { color: theme.text }]}>
+          {item.content || '[Media message]'}
+        </Text>
+        <Text style={[styles.msgTime, { color: theme.textSecondary }]}>
+          {new Date(item.createdAt).toLocaleDateString('en-US', {
+            month: 'short',
+            day: 'numeric',
+          })}
+        </Text>
+      </View>
+      <Pressable onPress={() => onUnstar(item.id)} hitSlop={8}>
+        <SymbolView
+          name={{ ios: 'star.fill', android: 'star', web: 'star' }}
+          size={18}
+          tintColor={Brand.colors.primary}
+        />
+      </Pressable>
+    </Pressable>
+  );
+});
 
 export function FavoritesPanel({
   pinnedChats,
@@ -66,14 +112,87 @@ export function FavoritesPanel({
     };
   }, []);
 
-  const handleUnstar = async (messageId: string) => {
-    setStarred((prev) => prev.filter((m) => m.id !== messageId));
-    try {
-      await unstarMessage(messageId);
-    } catch {
-      void loadStarred(true);
-    }
-  };
+  const handleUnstar = useCallback(
+    async (messageId: string) => {
+      setStarred((prev) => prev.filter((m) => m.id !== messageId));
+      try {
+        await unstarMessage(messageId);
+      } catch {
+        void loadStarred(true);
+      }
+    },
+    [loadStarred]
+  );
+
+  const renderStarredItem = useCallback(
+    ({ item }: { item: Message }) => (
+      <StarredMessageRow
+        item={item}
+        theme={theme}
+        onOpenChatById={onOpenChatById}
+        onUnstar={handleUnstar}
+      />
+    ),
+    [theme, onOpenChatById, handleUnstar]
+  );
+
+  const refreshControl = useMemo(
+    () => (
+      <RefreshControl
+        refreshing={refreshing}
+        onRefresh={() => void loadStarred(true)}
+        tintColor={Brand.colors.primary}
+      />
+    ),
+    [refreshing, loadStarred]
+  );
+
+  const listHeader = useMemo(
+    () =>
+      pinnedChats.length > 0 ? (
+        <View style={styles.section}>
+          <Text style={[styles.sectionLabel, { color: theme.textSecondary }]}>
+            PINNED CONVERSATIONS
+          </Text>
+          {pinnedChats.map((chat) => (
+            <ConversationRow
+              key={chat.id}
+              chat={chat}
+              onPress={onOpenChat}
+              onOpenMenu={onOpenMenu}
+            />
+          ))}
+          <Text
+            style={[styles.sectionLabel, { color: theme.textSecondary, marginTop: 12 }]}>
+            STARRED MESSAGES
+          </Text>
+        </View>
+      ) : (
+        <Text style={[styles.sectionLabel, { color: theme.textSecondary }]}>
+          STARRED MESSAGES
+        </Text>
+      ),
+    [pinnedChats, onOpenChat, onOpenMenu, theme]
+  );
+
+  const listEmpty = useMemo(
+    () =>
+      loading ? (
+        <View style={styles.centered}>
+          <ActivityIndicator color={Brand.colors.primary} />
+        </View>
+      ) : (
+        <View style={styles.centered}>
+          <Text style={[styles.emptyTitle, { color: theme.text }]}>
+            No starred messages yet
+          </Text>
+          <Text style={[styles.emptySub, { color: theme.textSecondary }]}>
+            Long-press any message in a chat to star it for quick access.
+          </Text>
+        </View>
+      ),
+    [loading, theme]
+  );
 
   return (
     <View style={styles.container}>
@@ -85,87 +204,16 @@ export function FavoritesPanel({
 
       <FlatList
         data={starred}
-        keyExtractor={(item) => item.id}
+        keyExtractor={starredKeyExtractor}
         contentContainerStyle={styles.listContent}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={() => void loadStarred(true)}
-            tintColor={Brand.colors.primary}
-          />
-        }
-        ListHeaderComponent={
-          pinnedChats.length > 0 ? (
-            <View style={styles.section}>
-              <Text style={[styles.sectionLabel, { color: theme.textSecondary }]}>
-                PINNED CONVERSATIONS
-              </Text>
-              {pinnedChats.map((chat) => (
-                <ConversationRow
-                  key={chat.id}
-                  chat={chat}
-                  onPress={onOpenChat}
-                  onOpenMenu={onOpenMenu}
-                />
-              ))}
-              <Text
-                style={[
-                  styles.sectionLabel,
-                  { color: theme.textSecondary, marginTop: 12 },
-                ]}>
-                STARRED MESSAGES
-              </Text>
-            </View>
-          ) : (
-            <Text style={[styles.sectionLabel, { color: theme.textSecondary }]}>
-              STARRED MESSAGES
-            </Text>
-          )
-        }
-        ListEmptyComponent={
-          loading ? (
-            <View style={styles.centered}>
-              <ActivityIndicator color={Brand.colors.primary} />
-            </View>
-          ) : (
-            <View style={styles.centered}>
-              <Text style={[styles.emptyTitle, { color: theme.text }]}>
-                No starred messages yet
-              </Text>
-              <Text style={[styles.emptySub, { color: theme.textSecondary }]}>
-                Long-press any message in a chat to star it for quick access.
-              </Text>
-            </View>
-          )
-        }
-        renderItem={({ item }) => (
-          <Pressable
-            onPress={() => onOpenChatById(item.conversationId)}
-            style={({ pressed }) => [
-              styles.msgCard,
-              { backgroundColor: theme.card, borderColor: theme.border },
-              pressed && { opacity: 0.85 },
-            ]}>
-            <View style={styles.msgBody}>
-              <Text numberOfLines={3} style={[styles.msgText, { color: theme.text }]}>
-                {item.content || '[Media message]'}
-              </Text>
-              <Text style={[styles.msgTime, { color: theme.textSecondary }]}>
-                {new Date(item.createdAt).toLocaleDateString('en-US', {
-                  month: 'short',
-                  day: 'numeric',
-                })}
-              </Text>
-            </View>
-            <Pressable onPress={() => void handleUnstar(item.id)} hitSlop={8}>
-              <SymbolView
-                name={{ ios: 'star.fill', android: 'star', web: 'star' }}
-                size={18}
-                tintColor={Brand.colors.primary}
-              />
-            </Pressable>
-          </Pressable>
-        )}
+        initialNumToRender={8}
+        windowSize={7}
+        maxToRenderPerBatch={6}
+        removeClippedSubviews={Platform.OS === 'android'}
+        refreshControl={refreshControl}
+        ListHeaderComponent={listHeader}
+        ListEmptyComponent={listEmpty}
+        renderItem={renderStarredItem}
       />
     </View>
   );

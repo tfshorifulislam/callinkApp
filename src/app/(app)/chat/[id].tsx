@@ -12,7 +12,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { router, useLocalSearchParams } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -188,6 +188,293 @@ function formatDurationMs(ms: number): string {
   const secs = totalSec % 60;
   return `${mins}:${String(secs).padStart(2, '0')}`;
 }
+
+type ChatThemeColors = ReturnType<typeof useTheme>;
+
+type MessageBubbleProps = {
+  item: Message;
+  theme: ChatThemeColors;
+  isMine: boolean;
+  optimisticPercent?: number;
+  isOptimisticFailed: boolean;
+  isDownloading: boolean;
+  authToken: string | null;
+  onLongPress: (msg: Message) => void;
+  onOpenAttachment: (
+    attachment: NonNullable<Message['attachment']>,
+    e2eeMedia?: Message['e2eeMedia']
+  ) => void;
+  onRetryOptimistic: (tempId: string) => void;
+};
+
+/**
+ * One chat message bubble. Memoized with primitive/derived props so
+ * upload-progress ticks and unrelated screen state changes only
+ * re-render the affected message instead of the whole list.
+ */
+const MessageBubble = memo(function MessageBubble({
+  item,
+  theme,
+  isMine,
+  optimisticPercent,
+  isOptimisticFailed,
+  isDownloading,
+  authToken,
+  onLongPress,
+  onOpenAttachment,
+  onRetryOptimistic,
+}: MessageBubbleProps) {
+              const isDeleted = Boolean(item.deletedAt);
+              const attachment = !isDeleted ? item.attachment : null;
+              const attachmentUrl = attachment
+                ? resolveAttachmentUrl(attachment.url)
+                : null;
+              const isImageAttachment = Boolean(
+                attachment?.mimeType?.startsWith('image/') && attachmentUrl
+              );
+              const isLocalAttachment = Boolean(
+                attachment && isLocalAttachmentUri(attachment.url)
+              );
+              const isLocalVideo = Boolean(
+                attachment?.mimeType?.startsWith('video/') && isLocalAttachment
+              );
+              const voice = !isDeleted ? item.voice : null;
+              const showTextLine =
+                isDeleted ||
+                Boolean(item.decryptionError) ||
+                Boolean(item.content) ||
+                (!attachment && !voice);
+
+              return (
+                <Pressable
+                  onLongPress={() => onLongPress(item)}
+                  style={[
+                    styles.bubble,
+                    {
+                      alignSelf: isMine ? 'flex-end' : 'flex-start',
+                      backgroundColor: isMine ? theme.bubbleOut : theme.bubbleIn,
+                      borderColor: theme.border,
+                    },
+                  ]}>
+                  {attachment ? (
+                    <View style={styles.optimisticMediaWrap}>
+                    {isLocalAttachment && attachment.mimeType.startsWith('image/') ? (
+                      <Pressable
+                        onPress={() =>
+                          void onOpenAttachment(attachment, item.e2eeMedia)
+                        }
+                        style={styles.attachmentImageWrap}>
+                        <Image
+                          source={{ uri: attachment.url }}
+                          style={styles.attachmentImage}
+                          contentFit="cover"
+                        />
+                        <View style={styles.attachmentImageFooter}>
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.attachmentMetaSmall, { color: theme.textSecondary }]}>
+                            {attachment.fileName} · {formatBytes(attachment.byteSize)}
+                          </Text>
+                        </View>
+                      </Pressable>
+                    ) : isLocalVideo ? (
+                      <Pressable
+                        onPress={() =>
+                          void onOpenAttachment(attachment, item.e2eeMedia)
+                        }
+                        style={styles.attachmentImageWrap}>
+                        <StatusVideoPlayer
+                          uri={attachment.url}
+                          style={styles.attachmentImage}
+                          contentFit="cover"
+                          autoplay={false}
+                          muted
+                        />
+                        <View style={styles.attachmentImageFooter}>
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.attachmentMetaSmall, { color: theme.textSecondary }]}>
+                            {attachment.fileName} · {formatBytes(attachment.byteSize)}
+                          </Text>
+                        </View>
+                      </Pressable>
+                    ) : isImageAttachment && attachmentUrl ? (
+                      <Pressable
+                        onPress={() =>
+                          void onOpenAttachment(attachment, item.e2eeMedia)
+                        }
+                        style={styles.attachmentImageWrap}>
+                        {item.e2eeMedia ? (
+                          <EncryptedAttachmentImage
+                            attachmentId={attachment.id}
+                            url={attachmentUrl}
+                            media={item.e2eeMedia}
+                            style={styles.attachmentImage}
+                          />
+                        ) : (
+                          <ManagedRemoteImage
+                            cacheKey={`chat-attachment:${attachment.id}`}
+                            url={attachmentUrl}
+                            scope="chat"
+                            headers={
+                              authToken
+                                ? { Authorization: `Bearer ${authToken}` }
+                                : undefined
+                            }
+                            style={styles.attachmentImage}
+                            contentFit="cover"
+                          />
+                        )}
+                        <View style={styles.attachmentImageFooter}>
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.attachmentMetaSmall, { color: theme.textSecondary }]}>
+                            {attachment.fileName} · {formatBytes(attachment.byteSize)}
+                          </Text>
+                        </View>
+                      </Pressable>
+                    ) : (
+                      <Pressable
+                        onPress={() =>
+                          void onOpenAttachment(attachment, item.e2eeMedia)
+                        }
+                        style={[
+                          styles.fileCard,
+                          {
+                            backgroundColor: theme.backgroundElement,
+                            borderColor: theme.border,
+                          },
+                        ]}>
+                        <View style={styles.fileIconWrap}>
+                          {isDownloading ? (
+                            <ActivityIndicator size="small" color={Brand.colors.primary} />
+                          ) : (
+                            <SymbolView
+                              name={{ ios: 'doc.fill', android: 'description', web: 'description' }}
+                              size={20}
+                              tintColor={Brand.colors.primary}
+                            />
+                          )}
+                        </View>
+                        <View style={styles.fileInfo}>
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.fileName, { color: theme.text }]}>
+                            {attachment.fileName}
+                          </Text>
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.fileSub, { color: theme.textSecondary }]}>
+                            {attachment.mimeType} · {formatBytes(attachment.byteSize)}
+                          </Text>
+                        </View>
+                        <SymbolView
+                          name={{
+                            ios: 'arrow.down.circle',
+                            android: 'download',
+                            web: 'download',
+                          }}
+                          size={18}
+                          tintColor={theme.textSecondary}
+                        />
+                      </Pressable>
+                    )}
+                    {typeof optimisticPercent === 'number' && !isOptimisticFailed ? (
+                      <View style={styles.uploadRingWrap}>
+                        <UploadProgressRing percent={optimisticPercent} />
+                      </View>
+                    ) : null}
+                    {isOptimisticFailed ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Retry sending"
+                        hitSlop={6}
+                        onPress={() => void onRetryOptimistic(item.id)}
+                        style={styles.uploadRetryBtn}>
+                        <SymbolView
+                          name={{
+                            ios: 'arrow.clockwise',
+                            android: 'refresh',
+                            web: 'refresh',
+                          }}
+                          size={16}
+                          tintColor="#FFFFFF"
+                        />
+                      </Pressable>
+                    ) : null}
+                    </View>
+                  ) : null}
+                  {voice ? <VoiceMessageBubble voice={voice} /> : null}
+                  {showTextLine ? (
+                    <Text
+                      style={[
+                        styles.msgContent,
+                        {
+                          color: item.decryptionError ? theme.textSecondary : theme.text,
+                          fontStyle:
+                            isDeleted || Boolean(item.decryptionError) ? 'italic' : 'normal',
+                          opacity: isDeleted || Boolean(item.decryptionError) ? 0.65 : 1,
+                        },
+                      ]}>
+                      {isDeleted
+                        ? 'This message was deleted'
+                        : item.isEncrypted && item.decryptionError
+                          ? 'Unable to decrypt message on this device'
+                          : item.isEncrypted && !item.content
+                            ? 'Encrypted message'
+                            : item.content || `[${item.messageType}]`}
+                    </Text>
+                  ) : null}
+                  <View style={styles.bubbleMeta}>
+                    {item.isPinned ? (
+                      <Text style={[styles.msgTime, { color: Brand.colors.primaryRing }]}>
+                        Pinned
+                      </Text>
+                    ) : null}
+                    {item.reactions && item.reactions.length > 0 ? (
+                      <Text style={styles.reactionTag}>
+                        {item.reactions.map((r) => `${r.emoji} ${r.count}`).join(' ')}
+                      </Text>
+                    ) : null}
+                    {isMine && isOptimisticFailed ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Retry sending"
+                        hitSlop={6}
+                        onPress={() => void onRetryOptimistic(item.id)}>
+                        <Text style={[styles.msgTime, { color: theme.error }]}>
+                          Failed · Retry
+                        </Text>
+                      </Pressable>
+                    ) : isMine && item.status === 'sending' ? (
+                      <Text style={[styles.msgTime, { color: theme.textSecondary }]}>
+                        Sending...
+                      </Text>
+                    ) : isMine && item.status === 'sent' ? (
+                      <Text style={[styles.msgTime, { color: theme.textSecondary }]}>
+                        Sent
+                      </Text>
+                    ) : isMine && item.status === 'delivered' ? (
+                      <Text style={[styles.msgTime, { color: theme.textSecondary }]}>
+                        Delivered
+                      </Text>
+                    ) : isMine && item.status === 'read' ? (
+                      <Text style={[styles.msgTime, { color: Brand.colors.primaryRing }]}>
+                        Seen
+                      </Text>
+                    ) : null}
+                    <Text style={[styles.msgTime, { color: theme.textSecondary }]}>
+                      {new Date(item.createdAt).toLocaleTimeString('en-US', {
+                        hour: 'numeric',
+                        minute: '2-digit',
+                      })}
+                    </Text>
+                  </View>
+                </Pressable>
+              );
+});
+
+const messageKeyExtractor = (item: Message) => item.id;
 
 export default function ChatRoomScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -1332,6 +1619,66 @@ export default function ChatRoomScreen() {
     }
   };
 
+  // Stable forwards for the memoized message bubbles: the plain
+  // (non-memoized) handlers are forwarded through refs so bubble
+  // props stay stable across renders (upload progress ticks, typing
+  // state, socket updates must not re-render the whole list).
+  const handleOpenAttachmentRef = useRef(handleOpenAttachment);
+  useEffect(() => {
+    handleOpenAttachmentRef.current = handleOpenAttachment;
+  });
+  const handleOpenAttachmentStable = useCallback(
+    (attachment: NonNullable<Message['attachment']>, e2eeMedia?: Message['e2eeMedia']) =>
+      handleOpenAttachmentRef.current(attachment, e2eeMedia),
+    []
+  );
+  const handleRetryOptimisticRef = useRef(handleRetryOptimistic);
+  useEffect(() => {
+    handleRetryOptimisticRef.current = handleRetryOptimistic;
+  });
+  const handleRetryOptimisticStable = useCallback(
+    (tempId: string) => handleRetryOptimisticRef.current(tempId),
+    []
+  );
+  const handleMessageLongPressRef = useRef(handleMessageLongPress);
+  useEffect(() => {
+    handleMessageLongPressRef.current = handleMessageLongPress;
+  });
+  const handleMessageLongPressStable = useCallback(
+    (msg: Message) => handleMessageLongPressRef.current(msg),
+    []
+  );
+  const handleContentSizeChange = useCallback(() => {
+    listRef.current?.scrollToEnd({ animated: false });
+  }, []);
+
+  const renderMessageItem = useCallback(
+    ({ item }: { item: Message }) => (
+      <MessageBubble
+        item={item}
+        theme={theme}
+        isMine={item.senderId === currentUserId}
+        optimisticPercent={optimisticProgress[item.id]}
+        isOptimisticFailed={failedOptimisticIds.has(item.id)}
+        isDownloading={downloadingId === item.attachment?.id}
+        authToken={getApiAccessToken()}
+        onLongPress={handleMessageLongPressStable}
+        onOpenAttachment={handleOpenAttachmentStable}
+        onRetryOptimistic={handleRetryOptimisticStable}
+      />
+    ),
+    [
+      theme,
+      currentUserId,
+      optimisticProgress,
+      failedOptimisticIds,
+      downloadingId,
+      handleMessageLongPressStable,
+      handleOpenAttachmentStable,
+      handleRetryOptimisticStable,
+    ]
+  );
+
   return (
     <SafeAreaView
       style={[styles.screen, { backgroundColor: theme.background }]}
@@ -1512,9 +1859,12 @@ export default function ChatRoomScreen() {
           <FlatList
             ref={listRef}
             data={messages}
-            keyExtractor={(item) => item.id}
+            keyExtractor={messageKeyExtractor}
             contentContainerStyle={styles.msgList}
-            onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: false })}
+            windowSize={7}
+            maxToRenderPerBatch={6}
+            removeClippedSubviews={Platform.OS === 'android'}
+            onContentSizeChange={handleContentSizeChange}
             ListEmptyComponent={
               <View style={styles.centered}>
                 <Text style={{ color: theme.textSecondary, fontSize: 13 }}>
@@ -1522,260 +1872,7 @@ export default function ChatRoomScreen() {
                 </Text>
               </View>
             }
-            renderItem={({ item }) => {
-              const isMine = item.senderId === currentUserId;
-              const isDeleted = Boolean(item.deletedAt);
-              const attachment = !isDeleted ? item.attachment : null;
-              const attachmentUrl = attachment
-                ? resolveAttachmentUrl(attachment.url)
-                : null;
-              const isImageAttachment = Boolean(
-                attachment?.mimeType?.startsWith('image/') && attachmentUrl
-              );
-              const isLocalAttachment = Boolean(
-                attachment && isLocalAttachmentUri(attachment.url)
-              );
-              const isLocalVideo = Boolean(
-                attachment?.mimeType?.startsWith('video/') && isLocalAttachment
-              );
-              const optimisticPercent = optimisticProgress[item.id];
-              const isOptimisticFailed = failedOptimisticIds.has(item.id);
-              const authToken = getApiAccessToken();
-              const voice = !isDeleted ? item.voice : null;
-              const showTextLine =
-                isDeleted ||
-                Boolean(item.decryptionError) ||
-                Boolean(item.content) ||
-                (!attachment && !voice);
-
-              return (
-                <Pressable
-                  onLongPress={() => handleMessageLongPress(item)}
-                  style={[
-                    styles.bubble,
-                    {
-                      alignSelf: isMine ? 'flex-end' : 'flex-start',
-                      backgroundColor: isMine ? theme.bubbleOut : theme.bubbleIn,
-                      borderColor: theme.border,
-                    },
-                  ]}>
-                  {attachment ? (
-                    <View style={styles.optimisticMediaWrap}>
-                    {isLocalAttachment && attachment.mimeType.startsWith('image/') ? (
-                      <Pressable
-                        onPress={() =>
-                          void handleOpenAttachment(attachment, item.e2eeMedia)
-                        }
-                        style={styles.attachmentImageWrap}>
-                        <Image
-                          source={{ uri: attachment.url }}
-                          style={styles.attachmentImage}
-                          contentFit="cover"
-                        />
-                        <View style={styles.attachmentImageFooter}>
-                          <Text
-                            numberOfLines={1}
-                            style={[styles.attachmentMetaSmall, { color: theme.textSecondary }]}>
-                            {attachment.fileName} · {formatBytes(attachment.byteSize)}
-                          </Text>
-                        </View>
-                      </Pressable>
-                    ) : isLocalVideo ? (
-                      <Pressable
-                        onPress={() =>
-                          void handleOpenAttachment(attachment, item.e2eeMedia)
-                        }
-                        style={styles.attachmentImageWrap}>
-                        <StatusVideoPlayer
-                          uri={attachment.url}
-                          style={styles.attachmentImage}
-                          contentFit="cover"
-                          autoplay={false}
-                          muted
-                        />
-                        <View style={styles.attachmentImageFooter}>
-                          <Text
-                            numberOfLines={1}
-                            style={[styles.attachmentMetaSmall, { color: theme.textSecondary }]}>
-                            {attachment.fileName} · {formatBytes(attachment.byteSize)}
-                          </Text>
-                        </View>
-                      </Pressable>
-                    ) : isImageAttachment && attachmentUrl ? (
-                      <Pressable
-                        onPress={() =>
-                          void handleOpenAttachment(attachment, item.e2eeMedia)
-                        }
-                        style={styles.attachmentImageWrap}>
-                        {item.e2eeMedia ? (
-                          <EncryptedAttachmentImage
-                            attachmentId={attachment.id}
-                            url={attachmentUrl}
-                            media={item.e2eeMedia}
-                            style={styles.attachmentImage}
-                          />
-                        ) : (
-                          <ManagedRemoteImage
-                            cacheKey={`chat-attachment:${attachment.id}`}
-                            url={attachmentUrl}
-                            scope="chat"
-                            headers={
-                              authToken
-                                ? { Authorization: `Bearer ${authToken}` }
-                                : undefined
-                            }
-                            style={styles.attachmentImage}
-                            contentFit="cover"
-                          />
-                        )}
-                        <View style={styles.attachmentImageFooter}>
-                          <Text
-                            numberOfLines={1}
-                            style={[styles.attachmentMetaSmall, { color: theme.textSecondary }]}>
-                            {attachment.fileName} · {formatBytes(attachment.byteSize)}
-                          </Text>
-                        </View>
-                      </Pressable>
-                    ) : (
-                      <Pressable
-                        onPress={() =>
-                          void handleOpenAttachment(attachment, item.e2eeMedia)
-                        }
-                        style={[
-                          styles.fileCard,
-                          {
-                            backgroundColor: theme.backgroundElement,
-                            borderColor: theme.border,
-                          },
-                        ]}>
-                        <View style={styles.fileIconWrap}>
-                          {downloadingId === attachment.id ? (
-                            <ActivityIndicator size="small" color={Brand.colors.primary} />
-                          ) : (
-                            <SymbolView
-                              name={{ ios: 'doc.fill', android: 'description', web: 'description' }}
-                              size={20}
-                              tintColor={Brand.colors.primary}
-                            />
-                          )}
-                        </View>
-                        <View style={styles.fileInfo}>
-                          <Text
-                            numberOfLines={1}
-                            style={[styles.fileName, { color: theme.text }]}>
-                            {attachment.fileName}
-                          </Text>
-                          <Text
-                            numberOfLines={1}
-                            style={[styles.fileSub, { color: theme.textSecondary }]}>
-                            {attachment.mimeType} · {formatBytes(attachment.byteSize)}
-                          </Text>
-                        </View>
-                        <SymbolView
-                          name={{
-                            ios: 'arrow.down.circle',
-                            android: 'download',
-                            web: 'download',
-                          }}
-                          size={18}
-                          tintColor={theme.textSecondary}
-                        />
-                      </Pressable>
-                    )}
-                    {typeof optimisticPercent === 'number' && !isOptimisticFailed ? (
-                      <View style={styles.uploadRingWrap}>
-                        <UploadProgressRing percent={optimisticPercent} />
-                      </View>
-                    ) : null}
-                    {isOptimisticFailed ? (
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel="Retry sending"
-                        hitSlop={6}
-                        onPress={() => void handleRetryOptimistic(item.id)}
-                        style={styles.uploadRetryBtn}>
-                        <SymbolView
-                          name={{
-                            ios: 'arrow.clockwise',
-                            android: 'refresh',
-                            web: 'refresh',
-                          }}
-                          size={16}
-                          tintColor="#FFFFFF"
-                        />
-                      </Pressable>
-                    ) : null}
-                    </View>
-                  ) : null}
-                  {voice ? <VoiceMessageBubble voice={voice} /> : null}
-                  {showTextLine ? (
-                    <Text
-                      style={[
-                        styles.msgContent,
-                        {
-                          color: item.decryptionError ? theme.textSecondary : theme.text,
-                          fontStyle:
-                            isDeleted || Boolean(item.decryptionError) ? 'italic' : 'normal',
-                          opacity: isDeleted || Boolean(item.decryptionError) ? 0.65 : 1,
-                        },
-                      ]}>
-                      {isDeleted
-                        ? 'This message was deleted'
-                        : item.isEncrypted && item.decryptionError
-                          ? 'Unable to decrypt message on this device'
-                          : item.isEncrypted && !item.content
-                            ? 'Encrypted message'
-                            : item.content || `[${item.messageType}]`}
-                    </Text>
-                  ) : null}
-                  <View style={styles.bubbleMeta}>
-                    {item.isPinned ? (
-                      <Text style={[styles.msgTime, { color: Brand.colors.primaryRing }]}>
-                        Pinned
-                      </Text>
-                    ) : null}
-                    {item.reactions && item.reactions.length > 0 ? (
-                      <Text style={styles.reactionTag}>
-                        {item.reactions.map((r) => `${r.emoji} ${r.count}`).join(' ')}
-                      </Text>
-                    ) : null}
-                    {isMine && isOptimisticFailed ? (
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel="Retry sending"
-                        hitSlop={6}
-                        onPress={() => void handleRetryOptimistic(item.id)}>
-                        <Text style={[styles.msgTime, { color: theme.error }]}>
-                          Failed · Retry
-                        </Text>
-                      </Pressable>
-                    ) : isMine && item.status === 'sending' ? (
-                      <Text style={[styles.msgTime, { color: theme.textSecondary }]}>
-                        Sending...
-                      </Text>
-                    ) : isMine && item.status === 'sent' ? (
-                      <Text style={[styles.msgTime, { color: theme.textSecondary }]}>
-                        Sent
-                      </Text>
-                    ) : isMine && item.status === 'delivered' ? (
-                      <Text style={[styles.msgTime, { color: theme.textSecondary }]}>
-                        Delivered
-                      </Text>
-                    ) : isMine && item.status === 'read' ? (
-                      <Text style={[styles.msgTime, { color: Brand.colors.primaryRing }]}>
-                        Seen
-                      </Text>
-                    ) : null}
-                    <Text style={[styles.msgTime, { color: theme.textSecondary }]}>
-                      {new Date(item.createdAt).toLocaleTimeString('en-US', {
-                        hour: 'numeric',
-                        minute: '2-digit',
-                      })}
-                    </Text>
-                  </View>
-                </Pressable>
-              );
-            }}
+            renderItem={renderMessageItem}
           />
         )}
 

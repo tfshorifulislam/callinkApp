@@ -4,6 +4,7 @@ import {
   ActivityIndicator,
   FlatList,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -152,6 +153,9 @@ export function CallHistoryModal({
             <FlatList
               data={items}
               keyExtractor={(item) => item.id}
+              windowSize={7}
+              maxToRenderPerBatch={6}
+              removeClippedSubviews={Platform.OS === 'android'}
               contentContainerStyle={styles.list}
               onEndReached={() => {
                 if (!loadingMore && page < totalPages) {

@@ -245,8 +245,10 @@ export async function toggleStatusReaction(
   return response.data;
 }
 
-export const MAX_STATUS_VIDEO_BYTES = 30 * 1024 * 1024;
-export const MAX_STATUS_VIDEO_DURATION_SECONDS = 30;
+// Post video limits (backend rules): up to 100 MB and 60 seconds per
+// video, with no daily upload count restriction.
+export const MAX_STATUS_VIDEO_BYTES = 104857600;
+export const MAX_STATUS_VIDEO_DURATION_SECONDS = 60;
 
 export type VideoStatusQuota = {
   limit: number;
@@ -311,13 +313,19 @@ export async function createVideoStatus(
   onProgress?: (percent: number) => void
 ): Promise<StatusItem> {
   if (input.byteSize <= 0 || input.byteSize > MAX_STATUS_VIDEO_BYTES) {
-    throw new ApiError('Video exceeds maximum size of 30 MB.', 413);
+    throw new ApiError(
+      `Video exceeds maximum size of ${MAX_STATUS_VIDEO_BYTES / (1024 * 1024)} MB.`,
+      413
+    );
   }
   if (
     input.durationSeconds <= 0 ||
     input.durationSeconds > MAX_STATUS_VIDEO_DURATION_SECONDS
   ) {
-    throw new ApiError('Video duration cannot exceed 30 seconds.', 400);
+    throw new ApiError(
+      `Video duration cannot exceed ${MAX_STATUS_VIDEO_DURATION_SECONDS} seconds.`,
+      400
+    );
   }
 
   const safeName = input.fileName || `status-${Date.now()}.mp4`;

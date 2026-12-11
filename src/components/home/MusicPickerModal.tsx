@@ -6,6 +6,7 @@ import {
   ActivityIndicator,
   FlatList,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -229,6 +230,9 @@ export function MusicPickerModal({
             <FlatList
               data={tracks}
               keyExtractor={(item) => item.id}
+              windowSize={7}
+              maxToRenderPerBatch={6}
+              removeClippedSubviews={Platform.OS === 'android'}
               contentContainerStyle={styles.list}
               ListEmptyComponent={
                 <View style={styles.centered}>

@@ -5,6 +5,7 @@ import {
   Alert,
   FlatList,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -158,6 +159,9 @@ export function NewGroupModal({ visible, onClose, onCreated }: NewGroupModalProp
             <FlatList
               data={users}
               keyExtractor={(u) => u.id}
+              windowSize={7}
+              maxToRenderPerBatch={6}
+              removeClippedSubviews={Platform.OS === 'android'}
               style={styles.list}
               renderItem={({ item }) => {
                 const selected = selectedIds.has(item.id);

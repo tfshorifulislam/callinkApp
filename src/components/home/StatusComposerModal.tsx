@@ -169,7 +169,10 @@ export function StatusComposerModal({
       return;
     }
     if (byteSize > MAX_STATUS_VIDEO_BYTES) {
-      Alert.alert('File too large', 'Status videos must be 30 MB or smaller.');
+      Alert.alert(
+        'File too large',
+        `Status videos must be ${MAX_STATUS_VIDEO_BYTES / (1024 * 1024)} MB or smaller.`
+      );
       return;
     }
 
@@ -215,9 +218,9 @@ export function StatusComposerModal({
           (pct) => setUploadProgress(pct)
         );
       } else if (mediaType === 'video' && pickedMedia) {
-        // No client-side quota pre-check: /authorize validates quota
-        // server-side and returns it, so a separate quota GET only adds a
-        // redundant request against the same rate limits on every publish.
+        // No client-side quota pre-check and no daily video cap on the
+        // client: /authorize is the only gate, so a separate quota GET
+        // would add a redundant request on every publish.
         await createVideoStatus(
           {
             uri: pickedMedia.uri,

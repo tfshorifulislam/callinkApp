@@ -1,12 +1,13 @@
 import { SymbolView } from 'expo-symbols';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   BackHandler,
   Dimensions,
   FlatList,
+  Platform,
   Pressable,
   RefreshControl,
   StyleSheet,
@@ -99,6 +100,222 @@ function dedupeByKey<T>(
     return true;
   });
 }
+
+type MutualThemeColors = ReturnType<typeof useTheme>;
+
+function MutualUserMeta({
+  user,
+  theme,
+}: {
+  user: MutualUser;
+  theme: MutualThemeColors;
+}) {
+  return (
+    <View style={styles.userMeta}>
+      <Text numberOfLines={1} style={[styles.userName, { color: theme.text }]}>
+        {user.name}
+      </Text>
+      <Text
+        numberOfLines={1}
+        style={[styles.userUsername, { color: theme.textSecondary }]}>
+        @{user.username}
+      </Text>
+    </View>
+  );
+}
+
+type MutualIncomingRowProps = {
+  item: MutualRequest;
+  theme: MutualThemeColors;
+  acting: boolean;
+  onOpenProfile: (user: MutualUser) => void;
+  onMarkViewed: (item: MutualRequest) => void;
+  onAccept: (item: MutualRequest) => void;
+  onReject: (item: MutualRequest) => void;
+};
+
+const MutualIncomingRow = memo(function MutualIncomingRow({
+  item,
+  theme,
+  acting,
+  onOpenProfile,
+  onMarkViewed,
+  onAccept,
+  onReject,
+}: MutualIncomingRowProps) {
+    return (
+      <View
+        style={[
+          styles.rowCard,
+          { backgroundColor: theme.card, borderColor: theme.border },
+        ]}>
+        <Pressable
+          accessibilityLabel={`View profile of ${item.user.name}`}
+          onPress={() => {
+            onMarkViewed(item);
+            onOpenProfile(item.user);
+          }}
+          style={styles.rowMainPressable}>
+          <AvatarBadge uri={item.user.avatarUrl} name={item.user.name} size={48} />
+          {<MutualUserMeta user={item.user} theme={theme} />}
+        </Pressable>
+        <View style={styles.rowActions}>
+          <Pressable
+            accessibilityLabel={`Reject request from ${item.user.name}`}
+            disabled={acting}
+            onPress={() => onReject(item)}
+            style={[
+              styles.rejectButton,
+              { borderColor: theme.border, opacity: acting ? 0.6 : 1 },
+            ]}>
+            {acting ? (
+              <ActivityIndicator size="small" color={theme.error} />
+            ) : (
+              <Text style={[styles.rejectButtonText, { color: theme.error }]}>
+                Reject
+              </Text>
+            )}
+          </Pressable>
+          <Pressable
+            accessibilityLabel={`Accept request from ${item.user.name}`}
+            disabled={acting}
+            onPress={() => onAccept(item)}
+            style={[
+              styles.acceptButton,
+              {
+                backgroundColor: Brand.colors.primary,
+                opacity: acting ? 0.6 : 1,
+              },
+            ]}>
+            <Text
+              style={[
+                styles.acceptButtonText,
+                { color: Brand.colors.primaryForeground },
+              ]}>
+              Accept
+            </Text>
+          </Pressable>
+        </View>
+      </View>
+    );
+});
+
+type MutualOutgoingRowProps = {
+  item: MutualRequest;
+  theme: MutualThemeColors;
+  acting: boolean;
+  onOpenProfile: (user: MutualUser) => void;
+  onCancel: (item: MutualRequest) => void;
+};
+
+const MutualOutgoingRow = memo(function MutualOutgoingRow({
+  item,
+  theme,
+  acting,
+  onOpenProfile,
+  onCancel,
+}: MutualOutgoingRowProps) {
+    return (
+      <View
+        style={[
+          styles.rowCard,
+          { backgroundColor: theme.card, borderColor: theme.border },
+        ]}>
+        <Pressable
+          accessibilityLabel={`View profile of ${item.user.name}`}
+          onPress={() => onOpenProfile(item.user)}
+          style={styles.rowMainPressable}>
+          <AvatarBadge uri={item.user.avatarUrl} name={item.user.name} size={48} />
+          {<MutualUserMeta user={item.user} theme={theme} />}
+        </Pressable>
+        <View style={styles.rowSideColumn}>
+          <View
+            style={[
+              styles.statusChip,
+              {
+                backgroundColor: theme.backgroundElement,
+                borderColor: theme.border,
+              },
+            ]}>
+            <Text
+              style={[
+                styles.statusChipText,
+                { color: theme.textSecondary },
+              ]}>
+              Pending
+            </Text>
+          </View>
+          <Pressable
+            accessibilityLabel={`Cancel request sent to ${item.user.name}`}
+            disabled={acting}
+            onPress={() => onCancel(item)}
+            style={[
+              styles.cancelButton,
+              { borderColor: theme.border, opacity: acting ? 0.6 : 1 },
+            ]}>
+            {acting ? (
+              <ActivityIndicator size="small" color={theme.textSecondary} />
+            ) : (
+              <Text
+                style={[styles.cancelButtonText, { color: theme.text }]}>
+                Cancel Request
+              </Text>
+            )}
+          </Pressable>
+        </View>
+      </View>
+    );
+});
+
+type MutualAllRowProps = {
+  item: MutualFriend;
+  theme: MutualThemeColors;
+  acting: boolean;
+  onOpenProfile: (user: MutualUser) => void;
+  onUnmutual: (item: MutualFriend) => void;
+};
+
+const MutualAllRow = memo(function MutualAllRow({
+  item,
+  theme,
+  acting,
+  onOpenProfile,
+  onUnmutual,
+}: MutualAllRowProps) {
+    return (
+      <View
+        style={[
+          styles.rowCard,
+          { backgroundColor: theme.card, borderColor: theme.border },
+        ]}>
+        <Pressable
+          accessibilityLabel={`View profile of ${item.user.name}`}
+          onPress={() => onOpenProfile(item.user)}
+          style={styles.rowMainPressable}>
+          <AvatarBadge uri={item.user.avatarUrl} name={item.user.name} size={48} />
+          {<MutualUserMeta user={item.user} theme={theme} />}
+        </Pressable>
+        <Pressable
+          accessibilityLabel={`Unmutual ${item.user.name}`}
+          disabled={acting}
+          onPress={() => onUnmutual(item)}
+          style={[
+            styles.cancelButton,
+            { borderColor: theme.border, opacity: acting ? 0.6 : 1 },
+          ]}>
+          {acting ? (
+            <ActivityIndicator size="small" color={theme.textSecondary} />
+          ) : (
+            <Text style={[styles.cancelButtonText, { color: theme.text }]}>
+              Unmutual
+            </Text>
+          )}
+        </Pressable>
+      </View>
+    );
+});
+
+const mutualKeyExtractor = (item: MutualRequest | MutualFriend) => 'requestId' in item ? item.requestId : item.user.id;
 
 export default function MutualScreen() {
   const theme = useTheme();
@@ -665,166 +882,9 @@ export default function MutualScreen() {
     void loadActiveTab(activeTab, state.page + 1, 'more');
   };
 
-  const renderUserMeta = (user: MutualUser) => (
-    <View style={styles.userMeta}>
-      <Text numberOfLines={1} style={[styles.userName, { color: theme.text }]}>
-        {user.name}
-      </Text>
-      <Text
-        numberOfLines={1}
-        style={[styles.userUsername, { color: theme.textSecondary }]}>
-        @{user.username}
-      </Text>
-    </View>
-  );
 
-  const renderIncomingItem = ({ item }: { item: MutualRequest }) => {
-    const acting = actingIds.has(item.requestId);
-    return (
-      <View
-        style={[
-          styles.rowCard,
-          { backgroundColor: theme.card, borderColor: theme.border },
-        ]}>
-        <Pressable
-          accessibilityLabel={`View profile of ${item.user.name}`}
-          onPress={() => {
-            markIncomingViewed(item);
-            openUserProfile(item.user);
-          }}
-          style={styles.rowMainPressable}>
-          <AvatarBadge uri={item.user.avatarUrl} name={item.user.name} size={48} />
-          {renderUserMeta(item.user)}
-        </Pressable>
-        <View style={styles.rowActions}>
-          <Pressable
-            accessibilityLabel={`Reject request from ${item.user.name}`}
-            disabled={acting}
-            onPress={() => handleReject(item)}
-            style={[
-              styles.rejectButton,
-              { borderColor: theme.border, opacity: acting ? 0.6 : 1 },
-            ]}>
-            {acting ? (
-              <ActivityIndicator size="small" color={theme.error} />
-            ) : (
-              <Text style={[styles.rejectButtonText, { color: theme.error }]}>
-                Reject
-              </Text>
-            )}
-          </Pressable>
-          <Pressable
-            accessibilityLabel={`Accept request from ${item.user.name}`}
-            disabled={acting}
-            onPress={() => handleAccept(item)}
-            style={[
-              styles.acceptButton,
-              {
-                backgroundColor: Brand.colors.primary,
-                opacity: acting ? 0.6 : 1,
-              },
-            ]}>
-            <Text
-              style={[
-                styles.acceptButtonText,
-                { color: Brand.colors.primaryForeground },
-              ]}>
-              Accept
-            </Text>
-          </Pressable>
-        </View>
-      </View>
-    );
-  };
 
-  const renderOutgoingItem = ({ item }: { item: MutualRequest }) => {
-    const acting = actingIds.has(item.requestId);
-    return (
-      <View
-        style={[
-          styles.rowCard,
-          { backgroundColor: theme.card, borderColor: theme.border },
-        ]}>
-        <Pressable
-          accessibilityLabel={`View profile of ${item.user.name}`}
-          onPress={() => openUserProfile(item.user)}
-          style={styles.rowMainPressable}>
-          <AvatarBadge uri={item.user.avatarUrl} name={item.user.name} size={48} />
-          {renderUserMeta(item.user)}
-        </Pressable>
-        <View style={styles.rowSideColumn}>
-          <View
-            style={[
-              styles.statusChip,
-              {
-                backgroundColor: theme.backgroundElement,
-                borderColor: theme.border,
-              },
-            ]}>
-            <Text
-              style={[
-                styles.statusChipText,
-                { color: theme.textSecondary },
-              ]}>
-              Pending
-            </Text>
-          </View>
-          <Pressable
-            accessibilityLabel={`Cancel request sent to ${item.user.name}`}
-            disabled={acting}
-            onPress={() => handleCancel(item)}
-            style={[
-              styles.cancelButton,
-              { borderColor: theme.border, opacity: acting ? 0.6 : 1 },
-            ]}>
-            {acting ? (
-              <ActivityIndicator size="small" color={theme.textSecondary} />
-            ) : (
-              <Text
-                style={[styles.cancelButtonText, { color: theme.text }]}>
-                Cancel Request
-              </Text>
-            )}
-          </Pressable>
-        </View>
-      </View>
-    );
-  };
 
-  const renderAllItem = ({ item }: { item: MutualFriend }) => {
-    const acting = actingIds.has(item.user.id);
-    return (
-      <View
-        style={[
-          styles.rowCard,
-          { backgroundColor: theme.card, borderColor: theme.border },
-        ]}>
-        <Pressable
-          accessibilityLabel={`View profile of ${item.user.name}`}
-          onPress={() => openUserProfile(item.user)}
-          style={styles.rowMainPressable}>
-          <AvatarBadge uri={item.user.avatarUrl} name={item.user.name} size={48} />
-          {renderUserMeta(item.user)}
-        </Pressable>
-        <Pressable
-          accessibilityLabel={`Unmutual ${item.user.name}`}
-          disabled={acting}
-          onPress={() => handleUnmutual(item)}
-          style={[
-            styles.cancelButton,
-            { borderColor: theme.border, opacity: acting ? 0.6 : 1 },
-          ]}>
-          {acting ? (
-            <ActivityIndicator size="small" color={theme.textSecondary} />
-          ) : (
-            <Text style={[styles.cancelButtonText, { color: theme.text }]}>
-              Unmutual
-            </Text>
-          )}
-        </Pressable>
-      </View>
-    );
-  };
 
   const renderSkeleton = () => (
     <View style={styles.skeletonList}>
@@ -872,6 +932,133 @@ export default function MutualScreen() {
       : activeTab === 'all'
         ? "You don't have any mutual friends yet"
         : 'No pending requests';
+
+  // Stable forwards for the memoized Mutual rows: the plain
+  // (non-memoized) action handlers are forwarded through refs so
+  // row props stay stable; only the acted-on row re-renders when
+  // its `acting` flag flips.
+  const handleAcceptRef = useRef(handleAccept);
+  useEffect(() => {
+    handleAcceptRef.current = handleAccept;
+  });
+  const handleAcceptStable = useCallback(
+    (request: MutualRequest) => handleAcceptRef.current(request),
+    []
+  );
+  const handleRejectRef = useRef(handleReject);
+  useEffect(() => {
+    handleRejectRef.current = handleReject;
+  });
+  const handleRejectStable = useCallback(
+    (request: MutualRequest) => handleRejectRef.current(request),
+    []
+  );
+  const handleCancelRef = useRef(handleCancel);
+  useEffect(() => {
+    handleCancelRef.current = handleCancel;
+  });
+  const handleCancelStable = useCallback(
+    (request: MutualRequest) => handleCancelRef.current(request),
+    []
+  );
+  const handleUnmutualRef = useRef(handleUnmutual);
+  useEffect(() => {
+    handleUnmutualRef.current = handleUnmutual;
+  });
+  const handleUnmutualStable = useCallback(
+    (friend: MutualFriend) => handleUnmutualRef.current(friend),
+    []
+  );
+  const handleLoadMoreRef = useRef(handleLoadMore);
+  useEffect(() => {
+    handleLoadMoreRef.current = handleLoadMore;
+  });
+  const handleLoadMoreStable = useCallback(() => {
+    handleLoadMoreRef.current();
+  }, []);
+
+  const renderMutualItem = useCallback(
+    ({ item }: { item: MutualRequest | MutualFriend }) => {
+      if (activeTab === 'incoming') {
+        const req = item as MutualRequest;
+        return (
+          <MutualIncomingRow
+            item={req}
+            theme={theme}
+            acting={actingIds.has(req.requestId)}
+            onOpenProfile={openUserProfile}
+            onMarkViewed={markIncomingViewed}
+            onAccept={handleAcceptStable}
+            onReject={handleRejectStable}
+          />
+        );
+      }
+      if (activeTab === 'all') {
+        const friend = item as MutualFriend;
+        return (
+          <MutualAllRow
+            item={friend}
+            theme={theme}
+            acting={actingIds.has(friend.user.id)}
+            onOpenProfile={openUserProfile}
+            onUnmutual={handleUnmutualStable}
+          />
+        );
+      }
+      const req = item as MutualRequest;
+      return (
+        <MutualOutgoingRow
+          item={req}
+          theme={theme}
+          acting={actingIds.has(req.requestId)}
+          onOpenProfile={openUserProfile}
+          onCancel={handleCancelStable}
+        />
+      );
+    },
+    [
+      activeTab,
+      theme,
+      actingIds,
+      openUserProfile,
+      markIncomingViewed,
+      handleAcceptStable,
+      handleRejectStable,
+      handleCancelStable,
+      handleUnmutualStable,
+    ]
+  );
+
+  const mutualRefreshControl = useMemo(
+    () => (
+      <RefreshControl
+        refreshing={activeState.refreshing}
+        onRefresh={() => void loadActiveTab(activeTab, 1, 'refresh')}
+        tintColor={Brand.colors.primary}
+      />
+    ),
+    [activeState.refreshing, activeTab, loadActiveTab]
+  );
+
+  const mutualListEmpty = useMemo(
+    () => (
+      <View style={styles.centered}>
+        <Text style={[styles.emptyTitle, { color: theme.text }]}>{emptyText}</Text>
+      </View>
+    ),
+    [emptyText, theme]
+  );
+
+  const mutualListFooter = useMemo(
+    () =>
+      activeState.loadingMore ? (
+        <View style={styles.footerLoading}>
+          <ActivityIndicator color={Brand.colors.primary} />
+        </View>
+      ) : undefined,
+    [activeState.loadingMore]
+  );
+
 
   return (
     <SafeAreaView
@@ -987,46 +1174,22 @@ export default function MutualScreen() {
                 ? outgoing.items
                 : allMutual.items
           }
-          keyExtractor={(item) =>
-            'requestId' in item ? item.requestId : item.user.id
-          }
-          renderItem={({ item }) => {
-            if (activeTab === 'incoming') {
-              return renderIncomingItem({ item: item as MutualRequest });
-            }
-            if (activeTab === 'all') {
-              return renderAllItem({ item: item as MutualFriend });
-            }
-            return renderOutgoingItem({ item: item as MutualRequest });
-          }}
+          keyExtractor={mutualKeyExtractor}
+          renderItem={renderMutualItem}
+          initialNumToRender={8}
+          windowSize={7}
+          maxToRenderPerBatch={6}
+          removeClippedSubviews={Platform.OS === 'android'}
           contentContainerStyle={
             activeState.items.length === 0
               ? styles.listContentEmpty
               : styles.listContent
           }
-          refreshControl={
-            <RefreshControl
-              refreshing={activeState.refreshing}
-              onRefresh={() => void loadActiveTab(activeTab, 1, 'refresh')}
-              tintColor={Brand.colors.primary}
-            />
-          }
-          onEndReached={handleLoadMore}
+          refreshControl={mutualRefreshControl}
+          onEndReached={handleLoadMoreStable}
           onEndReachedThreshold={0.4}
-          ListEmptyComponent={
-            <View style={styles.centered}>
-              <Text style={[styles.emptyTitle, { color: theme.text }]}>
-                {emptyText}
-              </Text>
-            </View>
-          }
-          ListFooterComponent={
-            activeState.loadingMore ? (
-              <View style={styles.footerLoading}>
-                <ActivityIndicator color={Brand.colors.primary} />
-              </View>
-            ) : undefined
-          }
+          ListEmptyComponent={mutualListEmpty}
+          ListFooterComponent={mutualListFooter}
         />
       )}
       </View>

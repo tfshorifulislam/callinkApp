@@ -1,4 +1,5 @@
 import { SymbolView } from 'expo-symbols';
+import { memo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Brand } from '@/constants/brand';
@@ -39,7 +40,11 @@ type ConversationRowProps = {
   onOpenMenu: (chat: Chat) => void;
 };
 
-export function ConversationRow({ chat, onPress, onOpenMenu }: ConversationRowProps) {
+export const ConversationRow = memo(function ConversationRow({
+  chat,
+  onPress,
+  onOpenMenu,
+}: ConversationRowProps) {
   const theme = useTheme();
   const isGroup = chat.type === 'group';
   const isBlocked =
@@ -153,7 +158,7 @@ export function ConversationRow({ chat, onPress, onOpenMenu }: ConversationRowPr
       </View>
     </Pressable>
   );
-}
+});
 
 const styles = StyleSheet.create({
   row: {
