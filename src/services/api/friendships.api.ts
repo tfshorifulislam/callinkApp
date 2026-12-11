@@ -39,6 +39,12 @@ export type MutualRequest = {
   requestId: string;
   user: MutualUser;
   createdAt: string | null;
+  /**
+   * When the recipient viewed this request (backend recipient_read_at);
+   * null while unread. Undefined on older cached payloads — treat
+   * missing as unread for incoming rows.
+   */
+  recipientReadAt?: string | null;
 };
 
 export type MutualFriend = {
@@ -255,6 +261,7 @@ function toMutualRequest(item: Record<string, unknown>): MutualRequest | null {
     requestId,
     user,
     createdAt: pickString(item, ['createdAt', 'created_at']),
+    recipientReadAt: pickString(item, ['recipientReadAt', 'recipient_read_at']),
   };
 }
 
@@ -332,6 +339,62 @@ export async function unmutualUser(userId: string): Promise<void> {
     `/friendships/${encodeURIComponent(userId)}`,
     { method: 'DELETE' }
   );
+}
+
+/**
+ * Authoritative number of unread pending INCOMING Mutual requests
+ * (backend recipient_read_at IS NULL). Drives the bottom-nav Mutual
+ * badge. Tolerates older backends without the endpoint by throwing —
+ * callers keep the last known/cached count in that case.
+ */
+export async function getUnreadIncomingMutualCount(): Promise<number> {
+  const response = await apiRequest<{
+    success: boolean;
+    data?: { unreadCount?: unknown; count?: unknown };
+  }>('/friendships/requests/incoming/unread-count', { method: 'GET' });
+  const raw = response.data?.unreadCount ?? response.data?.count;
+  const count =
+    typeof raw === 'number' && Number.isFinite(raw) && raw > 0
+      ? Math.floor(raw)
+      : 0;
+  return count;
+}
+
+export type MarkMutualRequestReadResult = {
+  /** Authoritative unread count after the stamp (when the backend reports it). */
+  unreadCount: number | null;
+  recipientReadAt: string | null;
+};
+
+/**
+ * Stamp an incoming request as viewed by the recipient (idempotent on
+ * the backend). Returns the fresh unread count when reported so the
+ * badge can update immediately without a second round-trip.
+ */
+export async function markMutualRequestAsRead(
+  requestId: string
+): Promise<MarkMutualRequestReadResult> {
+  const response = await apiRequest<{
+    success: boolean;
+    data?: {
+      unreadCount?: unknown;
+      request?: { recipientReadAt?: unknown; recipient_read_at?: unknown };
+    };
+  }>(`/friendships/requests/${encodeURIComponent(requestId)}/read`, {
+    method: 'POST',
+  });
+  const rawCount = response.data?.unreadCount;
+  return {
+    unreadCount:
+      typeof rawCount === 'number' && Number.isFinite(rawCount) && rawCount >= 0
+        ? Math.floor(rawCount)
+        : null,
+    recipientReadAt:
+      pickString(response.data?.request ?? {}, [
+        'recipientReadAt',
+        'recipient_read_at',
+      ]),
+  };
 }
 
 const MUTUAL_TRUE_KEYS = [

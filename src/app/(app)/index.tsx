@@ -31,8 +31,13 @@ import { ProfilePanel } from "@/components/home/ProfilePanel";
 import { StatusComposerModal } from "@/components/home/StatusComposerModal";
 import { StatusPanel } from "@/components/home/StatusPanel";
 import { Brand } from "@/constants/brand";
+import {
+  useHorizontalSwipe,
+  type HorizontalSwipeInfo,
+} from "@/hooks/use-horizontal-swipe";
 import { useTheme } from "@/hooks/use-theme";
 import { useAuth } from "@/providers/auth-provider";
+import { useMutualUnread } from "@/providers/mutual-unread-provider";
 import {
   archiveConversation,
   createConversation,
@@ -74,6 +79,12 @@ import type {
 
 type DmFilter = "all" | "unread" | "groups" | "favorites";
 
+/** Logical main-page order for horizontal swipe navigation. The center
+ * Post button is an action, not a page, so Mutual sits between Chat and
+ * Profile. */
+const MAIN_PAGE_ORDER = ["status", "chat", "mutual", "profile"] as const;
+type MainPageKey = (typeof MAIN_PAGE_ORDER)[number];
+
 /** Another user's profile being viewed in the home shell (post author tap). */
 type ViewingUser = {
   id: string;
@@ -84,6 +95,7 @@ type ViewingUser = {
 
 export default function HomeScreen() {
   const { session } = useAuth();
+  const { mutualUnreadCount } = useMutualUnread();
   const theme = useTheme();
   const currentUserId = session?.user.id ?? "";
 
@@ -295,6 +307,32 @@ export default function HomeScreen() {
     },
     [disarmExitToast],
   );
+
+  // Horizontal page swipes: Status ⇄ Messages ⇄ Mutual ⇄ Profile.
+  // Passive touch tracking on the pane container only (the bottom bar,
+  // including the Post action, sits outside it), so buttons, inputs,
+  // list scrolling and media controls are unaffected. viewingUser counts
+  // as Profile (last page); contacts counts as Messages (its entry point).
+  const handleMainPageSwipe = useCallback(
+    (info: HorizontalSwipeInfo) => {
+      const current: MainPageKey = viewingUser
+        ? "profile"
+        : activeTab === "contacts"
+          ? "chat"
+          : (activeTab as MainPageKey);
+      const idx = MAIN_PAGE_ORDER.indexOf(current);
+      const targetIdx = info.direction === "left" ? idx + 1 : idx - 1;
+      if (targetIdx < 0 || targetIdx >= MAIN_PAGE_ORDER.length) return;
+      const target = MAIN_PAGE_ORDER[targetIdx];
+      if (target === "mutual") {
+        router.push("/mutual" as never);
+        return;
+      }
+      handleSelectTab(target);
+    },
+    [viewingUser, activeTab, handleSelectTab],
+  );
+  const mainPageSwipeHandlers = useHorizontalSwipe(handleMainPageSwipe);
 
   // Post author tap inside the shell: own author -> own Profile tab,
   // anyone else -> their profile pane replacing the active tab content.
@@ -749,8 +787,11 @@ export default function HomeScreen() {
       style={[styles.screen, { backgroundColor: theme.background }]}
       edges={["top", "bottom"]}
     >
-      {/* Main content area */}
-      <View style={[styles.mainPane, { backgroundColor: theme.background }]}>
+      {/* Main content area (passive horizontal page-swipe tracking) */}
+      <View
+        style={[styles.mainPane, { backgroundColor: theme.background }]}
+        {...mainPageSwipeHandlers}
+      >
         {viewingUser ? (
           <ProfilePanel
             currentUserId={currentUserId}
@@ -1033,6 +1074,7 @@ export default function HomeScreen() {
       <BottomNavBar
         activeTab={viewingUser ? "profile" : activeTab}
         unreadTotal={unreadTotal}
+        mutualUnreadCount={mutualUnreadCount}
         avatarUrl={displayAvatar}
         name={displayName}
         online={socketOnline}

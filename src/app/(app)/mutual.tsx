@@ -5,6 +5,7 @@ import {
   ActivityIndicator,
   Alert,
   BackHandler,
+  Dimensions,
   FlatList,
   Pressable,
   RefreshControl,
@@ -18,8 +19,13 @@ import { AvatarBadge } from '@/components/home/AvatarBadge';
 import { BottomNavBar, type HomeBottomTab } from '@/components/home/BottomNavBar';
 import { OfflineBanner } from '@/components/home/OfflineBanner';
 import { Brand } from '@/constants/brand';
+import {
+  useHorizontalSwipe,
+  type HorizontalSwipeInfo,
+} from '@/hooks/use-horizontal-swipe';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/providers/auth-provider';
+import { useMutualUnread } from '@/providers/mutual-unread-provider';
 import {
   acceptMutualRequest,
   cancelMutualRequest,
@@ -98,6 +104,8 @@ export default function MutualScreen() {
   const theme = useTheme();
   const router = useRouter();
   const { session } = useAuth();
+  const { mutualUnreadCount, refreshMutualUnreadCount, markMutualRequestRead } =
+    useMutualUnread();
   const userId = session?.user.id ?? '';
 
   // Deep-link entry (e.g. Profile page taps the Mutual count with
@@ -471,6 +479,7 @@ export default function MutualScreen() {
   const handleAccept = (request: MutualRequest) => {
     void withActing(request.requestId, async () => {
       await acceptMutualRequest(request.requestId);
+      void refreshMutualUnreadCount();
       const nextItems = incoming.items.filter(
         (item) => item.requestId !== request.requestId
       );
@@ -491,6 +500,7 @@ export default function MutualScreen() {
   const handleReject = (request: MutualRequest) => {
     void withActing(request.requestId, async () => {
       await rejectMutualRequest(request.requestId);
+      void refreshMutualUnreadCount();
       const nextItems = incoming.items.filter(
         (item) => item.requestId !== request.requestId
       );
@@ -606,6 +616,44 @@ export default function MutualScreen() {
     [router]
   );
 
+  // Viewing an incoming request (row tap -> profile) stamps it read via
+  // the provider (server recipient_read_at); already-read rows are skipped.
+  const markIncomingViewed = useCallback(
+    (item: MutualRequest) => {
+      if (item.recipientReadAt) return;
+      void markMutualRequestRead(item.requestId);
+      setIncoming((prev) => ({
+        ...prev,
+        items: prev.items.map((i) =>
+          i.requestId === item.requestId
+            ? { ...i, recipientReadAt: new Date().toISOString() }
+            : i
+        ),
+      }));
+    },
+    [markMutualRequestRead]
+  );
+
+  // Horizontal swipes on the content area, banded by distance so the two
+  // levels never conflict: a short flick switches Mutual tabs
+  // (incoming ⇄ all ⇄ outgoing, existing order); a long swipe covering
+  // ~45%+ of the screen width navigates main pages (→ Messages / Profile).
+  const handleContentSwipe = useCallback(
+    (info: HorizontalSwipeInfo) => {
+      if (Math.abs(info.dx) >= Dimensions.get('window').width * 0.45) {
+        handleSelectTab(info.direction === 'left' ? 'profile' : 'chat');
+        return;
+      }
+      const order: TabKey[] = ['incoming', 'all', 'outgoing'];
+      const idx = order.indexOf(activeTabRef.current);
+      const nextIdx = info.direction === 'left' ? idx + 1 : idx - 1;
+      if (nextIdx < 0 || nextIdx >= order.length) return;
+      handleTabPress(order[nextIdx]);
+    },
+    [handleSelectTab, handleTabPress]
+  );
+  const contentSwipeHandlers = useHorizontalSwipe(handleContentSwipe);
+
   const handleLoadMore = () => {
     const state = activeState;
     if (state.loading || state.refreshing || state.loadingMore) return;
@@ -636,7 +684,10 @@ export default function MutualScreen() {
         ]}>
         <Pressable
           accessibilityLabel={`View profile of ${item.user.name}`}
-          onPress={() => openUserProfile(item.user)}
+          onPress={() => {
+            markIncomingViewed(item);
+            openUserProfile(item.user);
+          }}
           style={styles.rowMainPressable}>
           <AvatarBadge uri={item.user.avatarUrl} name={item.user.name} size={48} />
           {renderUserMeta(item.user)}
@@ -903,7 +954,7 @@ export default function MutualScreen() {
         </Text>
       ) : null}
 
-      <View style={styles.flex}>
+      <View style={styles.flex} {...contentSwipeHandlers}>
       {activeState.loading && activeState.items.length === 0 ? (
         renderSkeleton()
       ) : activeState.error && activeState.items.length === 0 ? (
@@ -987,8 +1038,9 @@ export default function MutualScreen() {
       </View>
 
       <BottomNavBar
-        activeTab="status"
+        activeTab="mutual"
         unreadTotal={navUnreadTotal}
+        mutualUnreadCount={mutualUnreadCount}
         avatarUrl={session?.user.avatarUrl ?? null}
         name={session?.user.name ?? 'Callink User'}
         online={navOnline}

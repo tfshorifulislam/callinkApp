@@ -1,4 +1,4 @@
-import { useRouter } from "expo-router";
+import { usePathname, useRouter } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
@@ -7,11 +7,18 @@ import { useTheme } from "@/hooks/use-theme";
 import { AvatarBadge } from "./AvatarBadge";
 
 /** Screens shown in the main pane. Status is the initial screen. */
-export type HomeBottomTab = "status" | "chat" | "contacts" | "profile";
+export type HomeBottomTab =
+  | "status"
+  | "chat"
+  | "contacts"
+  | "profile"
+  | "mutual";
 
 type BottomNavBarProps = {
   activeTab: HomeBottomTab;
   unreadTotal: number;
+  /** Unread incoming Mutual requests; badge hidden at zero/undefined. */
+  mutualUnreadCount?: number;
   avatarUrl?: string | null;
   name: string;
   online: boolean;
@@ -22,6 +29,7 @@ type BottomNavBarProps = {
 export function BottomNavBar({
   activeTab,
   unreadTotal,
+  mutualUnreadCount,
   avatarUrl,
   name,
   online,
@@ -30,6 +38,14 @@ export function BottomNavBar({
 }: BottomNavBarProps) {
   const theme = useTheme();
   const router = useRouter();
+  const pathname = usePathname();
+  // Route is the source of truth on the Mutual page: this bar is also
+  // rendered there, where no home-shell tab is current. Deriving the
+  // active tab from the actual pathname prevents a stale/hardcoded
+  // activeTab prop from highlighting the wrong icon.
+  const effectiveActiveTab: HomeBottomTab =
+    pathname === "/mutual" ? "mutual" : activeTab;
+  const mutualActive = effectiveActiveTab === "mutual";
   const tabs: {
     id: HomeBottomTab;
     label: string;
@@ -58,7 +74,7 @@ export function BottomNavBar({
       ]}
     >
       {tabs.map((item) => {
-        const active = activeTab === item.id;
+        const active = effectiveActiveTab === item.id;
         return (
           <Pressable
             key={item.id}
@@ -126,12 +142,23 @@ export function BottomNavBar({
       {/* Mutual (moved from the Status header into the Contacts slot;
           Contacts itself is now reached from the Messages page). */}
       <Pressable
-        accessibilityRole="button"
+        accessibilityRole="tab"
         accessibilityLabel="Mutual"
-        onPress={() => router.push("/mutual")}
+        accessibilityState={{ selected: mutualActive }}
+        onPress={() => {
+          if (!mutualActive) router.push("/mutual");
+        }}
         style={({ pressed }) => [styles.item, pressed && styles.pressed]}
       >
-        <View style={styles.iconWrap}>
+        <View
+          style={[
+            styles.iconWrap,
+            mutualActive && {
+              backgroundColor: theme.backgroundSelected,
+              borderRadius: 999,
+            },
+          ]}
+        >
           <SymbolView
             name={{
               ios: "person.2.fill",
@@ -139,22 +166,37 @@ export function BottomNavBar({
               web: "people",
             }}
             size={20}
-            tintColor={theme.textSecondary}
+            tintColor={mutualActive ? theme.text : theme.textSecondary}
           />
+          {mutualUnreadCount !== undefined && mutualUnreadCount > 0 ? (
+            <View
+              style={[
+                styles.badge,
+                {
+                  backgroundColor: theme.error,
+                  borderColor: theme.background,
+                },
+              ]}
+            >
+              <Text style={styles.badgeText}>
+                {mutualUnreadCount > 99 ? "99+" : mutualUnreadCount}
+              </Text>
+            </View>
+          ) : null}
         </View>
       </Pressable>
 
       <Pressable
         accessibilityRole="tab"
         accessibilityLabel="Profile"
-        accessibilityState={{ selected: activeTab === "profile" }}
+        accessibilityState={{ selected: effectiveActiveTab === "profile" }}
         onPress={() => onSelectTab("profile")}
         style={({ pressed }) => [styles.item, pressed && styles.pressed]}
       >
         <View
           style={[
             styles.iconWrap,
-            activeTab === "profile" && {
+            effectiveActiveTab === "profile" && {
               backgroundColor: theme.backgroundSelected,
               borderRadius: 999,
             },

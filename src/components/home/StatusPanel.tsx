@@ -5,6 +5,7 @@ import { memo, useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  Animated,
   AppState,
   FlatList,
   Modal,
@@ -158,13 +159,27 @@ function FilledHeartIcon({
   // and the geometry fits inside the `size` box so nothing is clipped.
   const lobe = size * 0.52;
   const square = size * 0.52;
+  // Subtle spring pop when the filled (loved) state mounts, so loving a
+  // post feels physical without oversizing or flashing the icon.
+  const [popScale] = useState(() => new Animated.Value(0.6));
+  useEffect(() => {
+    const animation = Animated.spring(popScale, {
+      toValue: 1,
+      speed: 18,
+      bounciness: 14,
+      useNativeDriver: true,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [popScale]);
   return (
-    <View
+    <Animated.View
       style={{
         width: size,
         height: size,
         alignItems: "center",
         justifyContent: "center",
+        transform: [{ scale: popScale }],
       }}
     >
       <View
@@ -199,7 +214,7 @@ function FilledHeartIcon({
           right: size * 0.12,
         }}
       />
-    </View>
+    </Animated.View>
   );
 }
 
@@ -1727,7 +1742,9 @@ export function StatusPanel({
                   </Pressable>
                 ) : null}
               </View>
-              <Text style={styles.feedTitle}>qmeet</Text>
+              <Text style={[styles.feedTitle, { color: theme.text }]}>
+                qmeet
+              </Text>
               <View style={styles.feedHeaderSideRight}>
                 <Pressable
                   accessibilityLabel={
@@ -2072,7 +2089,10 @@ export function StatusPanel({
                     accessibilityLabel={reacted ? "Remove love" : "Love post"}
                     accessibilityRole="button"
                     onPress={() => void handleToggleLike(item)}
-                    style={styles.actionBtn}
+                    style={({ pressed }) => [
+                      styles.actionBtn,
+                      { transform: [{ scale: pressed ? 0.88 : 1 }] },
+                    ]}
                     hitSlop={8}
                   >
                     {reacted ? (
@@ -2102,20 +2122,15 @@ export function StatusPanel({
                     accessibilityRole="button"
                     onPress={() => setShareTarget(item)}
                     hitSlop={8}
-                    style={{
-                      width: 44,
-                      height: 44,
-                      alignItems: "center",
-                      justifyContent: "center",
-                    }}
+                    style={styles.actionBtn}
                   >
                     <SymbolView
                       name={{
-                        ios: "paperplane",
-                        android: "send",
-                        web: "send",
+                        ios: "square.and.arrow.up",
+                        android: "share",
+                        web: "share",
                       }}
-                      size={21}
+                      size={22}
                       tintColor={theme.text}
                     />
                   </Pressable>

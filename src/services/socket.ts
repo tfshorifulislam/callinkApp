@@ -29,6 +29,7 @@ export const SOCKET_EVENTS = {
   MESSAGE_DELETED: 'message:deleted',
   MESSAGE_STATUS: 'message:status',
   NOTIFICATION_NEW: 'notification:new',
+  FRIENDSHIP_REQUEST_NEW: 'friendship:request_new',
   STATUS_REACTION_UPDATED: 'status:reaction:updated',
   TYPING_START: 'typing:start',
   TYPING_STOP: 'typing:stop',
@@ -262,6 +263,14 @@ export type NotificationNewPayload = {
   recipientId: string;
   statusId: string;
   readAt: string | null;
+  createdAt: string;
+};
+
+/** Backend `friendship:request_new` payload (emitted to user:<recipientId>). */
+export type FriendshipRequestNewPayload = {
+  requestId: string;
+  senderId: string;
+  recipientId: string;
   createdAt: string;
 };
 

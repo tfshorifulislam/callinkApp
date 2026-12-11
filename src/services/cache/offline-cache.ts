@@ -387,6 +387,50 @@ export function getMemoryCachedUnreadNotificationCount(
   );
 }
 
+// Unread incoming Mutual-request count (bottom-nav badge): same tiers as
+// the notification count above. The server count remains authoritative;
+// this only seeds the badge instantly on launch (including offline).
+export async function saveCachedMutualUnreadCount(
+  userId: string,
+  count: number
+): Promise<void> {
+  if (!userId) return;
+  const safeCount = sanitizeUnreadCount(count);
+  setMemoryCachedJson(
+    memoryKey('mutual_unread', userId),
+    safeCount
+  );
+  await writeJson(`mutual_unread_${sanitizeKey(userId)}.json`, {
+    count: safeCount,
+  });
+}
+
+export async function loadCachedMutualUnreadCount(
+  userId: string
+): Promise<number> {
+  if (!userId) return 0;
+  const memory = getMemoryCachedJson<number>(
+    memoryKey('mutual_unread', userId)
+  );
+  if (memory !== null) return memory;
+  const data = await readJson<{ count?: unknown }>(
+    `mutual_unread_${sanitizeKey(userId)}.json`
+  );
+  const count = sanitizeUnreadCount(data?.count);
+  setMemoryCachedJson(memoryKey('mutual_unread', userId), count);
+  return count;
+}
+
+/** Synchronous RAM-only read (null on RAM miss; 0 is a valid cached value). */
+export function getMemoryCachedMutualUnreadCount(
+  userId: string
+): number | null {
+  if (!userId) return null;
+  return getMemoryCachedJson<number>(
+    memoryKey('mutual_unread', userId)
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Contacts / profile / Mutual lists / friendship statuses. Same tiers as
 // above: RAM first, then the per-user persistent JSON file, then the API
