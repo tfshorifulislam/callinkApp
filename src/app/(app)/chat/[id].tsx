@@ -1238,7 +1238,7 @@ export default function ChatRoomScreen() {
 
       <KeyboardAvoidingView
         style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior="padding"
         keyboardVerticalOffset={Platform.OS === 'ios' ? 8 : 0}>
         {loading ? (
           <View style={styles.centered}>
@@ -1606,6 +1606,14 @@ export default function ChatRoomScreen() {
             <TextInput
               value={draft}
               onChangeText={handleDraftChange}
+              onFocus={() => {
+                // Keyboard opening shrinks the list viewport (KAV
+                // padding); keep the latest messages visible above
+                // the keyboard once the adjustment settles.
+                setTimeout(() => {
+                  listRef.current?.scrollToEnd({ animated: false });
+                }, 250);
+              }}
               placeholder={pendingAttachment ? 'Add a caption (optional)...' : 'Message...'}
               placeholderTextColor={theme.textSecondary}
               multiline
