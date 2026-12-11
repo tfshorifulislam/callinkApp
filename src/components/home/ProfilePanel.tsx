@@ -45,7 +45,7 @@ type ProfilePanelProps = {
   chats: Chat[];
   isOffline: boolean;
   refreshKey?: number;
-  /** Own profile only: opens the existing SettingsModal in the home shell. */
+  /** Own profile only: opens the dedicated Settings page. */
   onEditProfile?: () => void;
   onOpenChatWithUser: (userId: string) => void;
   onOpenAuthorProfile?: (author: StatusAuthor) => void;

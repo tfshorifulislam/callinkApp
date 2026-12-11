@@ -28,7 +28,6 @@ import { NewChatModal } from "@/components/home/NewChatModal";
 import { NewGroupModal } from "@/components/home/NewGroupModal";
 import { OfflineBanner } from "@/components/home/OfflineBanner";
 import { ProfilePanel } from "@/components/home/ProfilePanel";
-import { SettingsModal } from "@/components/home/SettingsModal";
 import { StatusComposerModal } from "@/components/home/StatusComposerModal";
 import { StatusPanel } from "@/components/home/StatusPanel";
 import { Brand } from "@/constants/brand";
@@ -49,13 +48,16 @@ import { getMyProfile, getPublicUser } from "@/services/api/users.api";
 import {
   getMemoryCachedConversations,
   getMemoryCachedProfile,
+  getMemoryCachedPublicProfile,
   isNetworkError,
   loadCachedConversations,
   loadCachedProfile,
+  loadCachedPublicProfile,
   pruneSharedCache,
   runDeduped,
   saveCachedConversations,
   saveCachedProfile,
+  saveCachedPublicProfile,
 } from "@/services/cache/offline-cache";
 import {
   getActivePushConversationId,
@@ -81,7 +83,7 @@ type ViewingUser = {
 };
 
 export default function HomeScreen() {
-  const { session, signOut, updateSessionUser } = useAuth();
+  const { session } = useAuth();
   const theme = useTheme();
   const currentUserId = session?.user.id ?? "";
 
@@ -115,7 +117,6 @@ export default function HomeScreen() {
 
   const [newChatOpen, setNewChatOpen] = useState(false);
   const [newGroupOpen, setNewGroupOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [menuChat, setMenuChat] = useState<Chat | null>(null);
   const [writePostOpen, setWritePostOpen] = useState(false);
   const [statusRefreshKey, setStatusRefreshKey] = useState(0);
@@ -200,23 +201,53 @@ export default function HomeScreen() {
         name: firstParam(viewName) ?? "",
         avatarUrl: firstParam(viewAvatarUrl) || null,
       });
+      // Cache-first: seed the viewed profile from RAM synchronously so
+      // the pane renders real data on its first frame.
+      setViewedProfileState({
+        id,
+        profile: getMemoryCachedPublicProfile(id),
+      });
     }
   }
 
-  // Fetch the viewed user's actual profile (separate from own profile).
+  // Cache-first viewed profile (separate from own profile): RAM was
+  // seeded at tap time, the disk cache applies next without overwriting
+  // fresher data, then the deduped API call revalidates in the
+  // background. Responses arriving after switching users are discarded;
+  // failures keep whatever the cache already showed (offline-safe).
   useEffect(() => {
-    if (!viewingUser?.username) return;
+    if (!viewingUser) return;
     let cancelled = false;
     const targetId = viewingUser.id;
-    void runDeduped(`profile:user:${viewingUser.username}`, () =>
-      getPublicUser(viewingUser.username)
-    )
-      .then((next) => {
-        if (!cancelled) setViewedProfileState({ id: targetId, profile: next });
-      })
-      .catch(() => {
-        if (!cancelled) setViewedProfileState({ id: targetId, profile: null });
-      });
+
+    void loadCachedPublicProfile(targetId).then((cached) => {
+      if (cancelled || !cached) return;
+      setViewedProfileState((prev) =>
+        prev.id === targetId && !prev.profile
+          ? { id: targetId, profile: cached }
+          : prev
+      );
+    });
+
+    if (viewingUser.username) {
+      void runDeduped(`profile:user:${viewingUser.username}`, () =>
+        getPublicUser(viewingUser.username)
+      )
+        .then((next) => {
+          if (cancelled) return;
+          void saveCachedPublicProfile(targetId, next);
+          setViewedProfileState({ id: targetId, profile: next });
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setViewedProfileState((prev) =>
+            prev.id === targetId && !prev.profile
+              ? { id: targetId, profile: null }
+              : prev
+          );
+        });
+    }
+
     return () => {
       cancelled = true;
     };
@@ -245,8 +276,8 @@ export default function HomeScreen() {
 
   useEffect(() => {
     anyModalOpenRef.current =
-      newChatOpen || newGroupOpen || settingsOpen || writePostOpen || menuChat !== null;
-  }, [menuChat, newChatOpen, newGroupOpen, settingsOpen, writePostOpen]);
+      newChatOpen || newGroupOpen || writePostOpen || menuChat !== null;
+  }, [menuChat, newChatOpen, newGroupOpen, writePostOpen]);
 
   const disarmExitToast = useCallback(() => {
     if (exitToastTimerRef.current) {
@@ -281,12 +312,28 @@ export default function HomeScreen() {
         name: author.name ?? "",
         avatarUrl: author.avatarUrl ?? null,
       });
+      // Cache-first: seed from RAM synchronously at tap time.
+      setViewedProfileState({
+        id: author.id,
+        profile: getMemoryCachedPublicProfile(author.id),
+      });
     },
     [currentUserId],
   );
 
   // Focus-scoped: while Notifications/Mutual (or any pushed screen) covers
   // this screen, this handler is removed and theirs takes over.
+  // Returning from pushed screens (e.g. the Settings page, which writes
+  // the RAM/disk profile cache): resync own profile state from cache.
+  useFocusEffect(
+    useCallback(() => {
+      if (!currentUserId) return;
+      void loadCachedProfile(currentUserId).then((cached) => {
+        if (cached) setProfile(cached);
+      });
+    }, [currentUserId])
+  );
+
   useFocusEffect(
     useCallback(() => {
       const sub = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -744,7 +791,7 @@ export default function HomeScreen() {
             chats={chats}
             isOffline={isOffline}
             refreshKey={statusRefreshKey}
-            onEditProfile={() => setSettingsOpen(true)}
+            onEditProfile={() => router.push("/settings" as never)}
             onOpenChatWithUser={(userId) =>
               void handleOpenUserChat({ id: userId })
             }
@@ -1158,20 +1205,6 @@ export default function HomeScreen() {
         }}
       />
 
-      <SettingsModal
-        visible={settingsOpen}
-        profile={profile}
-        onClose={() => setSettingsOpen(false)}
-        onProfileUpdated={(next) => {
-          setProfile(next);
-          void saveCachedProfile(currentUserId, next);
-          updateSessionUser({
-            name: next.name,
-            avatarUrl: next.avatarUrl ?? undefined,
-          });
-        }}
-        onSignOut={signOut}
-      />
     </SafeAreaView>
   );
 }

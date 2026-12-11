@@ -1,10 +1,10 @@
 import * as ImagePicker from 'expo-image-picker';
 import { SymbolView } from 'expo-symbols';
-import { useState } from 'react';
+import { useRouter } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -13,23 +13,34 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { AvatarBadge } from '@/components/home/AvatarBadge';
 import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
+import { useAuth } from '@/providers/auth-provider';
 import { useE2ee } from '@/providers/e2ee-provider';
 import { useThemePreference } from '@/providers/theme-preference-provider';
 import {
   getContacts,
+  getMyProfile,
   updateMyProfile,
   updateMySettings,
   uploadProfileAvatar,
 } from '@/services/api/users.api';
+import {
+  MAX_SHARED_CACHE_BYTES,
+  clearAllAppCaches,
+  getCacheDiagnostics,
+  getMemoryCachedProfile,
+  loadCachedProfile,
+  saveCachedProfile,
+} from '@/services/cache/offline-cache';
 import type {
   PublicUser,
   UserPrivacySettings,
   UserProfile,
 } from '@/types/chat';
-import { AvatarBadge } from './AvatarBadge';
 
 function formatSafetyNumber(raw: string): string {
   const digits = raw.replace(/\s+/g, '');
@@ -37,23 +48,18 @@ function formatSafetyNumber(raw: string): string {
   return groups ? groups.join(' ') : raw;
 }
 
-type SettingsModalProps = {
-  visible: boolean;
-  profile: UserProfile | null;
-  onClose: () => void;
-  onProfileUpdated: (next: UserProfile) => void;
-  onSignOut: () => Promise<void>;
-};
+function formatCacheMb(bytes: number): string {
+  const mb = bytes / (1024 * 1024);
+  const rounded = mb >= 100 ? String(Math.round(mb)) : String(Math.round(mb * 10) / 10);
+  return `${rounded} MB`;
+}
 
-export function SettingsModal({
-  visible,
-  profile,
-  onClose,
-  onProfileUpdated,
-  onSignOut,
-}: SettingsModalProps) {
+export default function SettingsScreen() {
   const theme = useTheme();
   const themePref = useThemePreference();
+  const router = useRouter();
+  const { session, signOut, updateSessionUser } = useAuth();
+  const userId = session?.user.id ?? '';
   const {
     deviceId: currentDeviceId,
     devices,
@@ -61,6 +67,24 @@ export function SettingsModal({
     revokeDevice,
     computeSafetyNumber,
   } = useE2ee();
+
+  // Own profile, cache-first (RAM seed, then disk, then API revalidate).
+  const [profile, setProfile] = useState<UserProfile | null>(() =>
+    getMemoryCachedProfile(userId)
+  );
+
+  const goBack = useCallback(() => {
+    router.back();
+  }, [router]);
+
+  const handleProfileUpdated = (next: UserProfile) => {
+    setProfile(next);
+    void saveCachedProfile(userId, next);
+    updateSessionUser({
+      name: next.name,
+      avatarUrl: next.avatarUrl ?? undefined,
+    });
+  };
 
   const [name, setName] = useState(profile?.name ?? '');
   const [username, setUsername] = useState(profile?.username ?? '');
@@ -90,23 +114,110 @@ export function SettingsModal({
   const [safetyNumber, setSafetyNumber] = useState<string | null>(null);
   const [safetyLoading, setSafetyLoading] = useState(false);
 
-  const handleModalShow = () => {
-    setPickedAvatar(null);
-    setAvatarProgress(0);
-    setSelectedContact(null);
-    setSafetyNumber(null);
+  // Storage & Cache: actual on-disk usage from cache diagnostics
+  // (expo-file-system file sizes), against the shared 500 MB budget.
+  const [cacheBytes, setCacheBytes] = useState<number | null>(null);
+  const [cacheCapacityBytes, setCacheCapacityBytes] = useState(
+    MAX_SHARED_CACHE_BYTES
+  );
+  const [clearingCache, setClearingCache] = useState(false);
+
+  const refreshCacheUsage = useCallback(async () => {
+    try {
+      const diagnostics = await getCacheDiagnostics();
+      setCacheBytes(diagnostics.totalCacheSizeBytes);
+      setCacheCapacityBytes(diagnostics.maxCacheSizeBytes);
+    } catch {
+      // Keep the last known usage; the next mount retries.
+    }
+  }, []);
+
+  useEffect(() => {
+    void getCacheDiagnostics()
+      .then((diagnostics) => {
+        setCacheBytes(diagnostics.totalCacheSizeBytes);
+        setCacheCapacityBytes(diagnostics.maxCacheSizeBytes);
+      })
+      .catch(() => {
+        // Keep the last known usage; the next mount retries.
+      });
+  }, []);
+
+  const cachePercent =
+    cacheBytes === null || cacheCapacityBytes <= 0
+      ? 0
+      : Math.min(100, Math.max(0, (cacheBytes / cacheCapacityBytes) * 100));
+
+  const handleClearCache = () => {
+    if (clearingCache) return;
+    Alert.alert(
+      'Clear cache?',
+      'All offline cached data (messages, media, and profiles) will be deleted. Your account, login, and settings are not affected. Cached content will download again when needed.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Clear Cache',
+          style: 'destructive',
+          onPress: () => {
+            void (async () => {
+              setClearingCache(true);
+              try {
+                await clearAllAppCaches();
+              } catch (err) {
+                Alert.alert(
+                  'Clear cache failed',
+                  err instanceof Error
+                    ? err.message
+                    : 'Some cached data could not be cleared.'
+                );
+              } finally {
+                setClearingCache(false);
+                await refreshCacheUsage();
+              }
+            })();
+          },
+        },
+      ]
+    );
+  };
+
+  // Mount init (formerly Modal onShow): devices/contacts refresh plus
+  // cache-first profile load (disk, then API revalidation).
+  useEffect(() => {
     void refreshDevices().catch(() => {});
     void getContacts()
       .then((list) => setContacts(list))
       .catch(() => {});
-    if (!profile) return;
+    if (!userId) return;
+    let cancelled = false;
+    void loadCachedProfile(userId).then((cached) => {
+      if (!cancelled && cached) setProfile((prev) => prev ?? cached);
+    });
+    void getMyProfile()
+      .then((next) => {
+        if (cancelled) return;
+        setProfile(next);
+        void saveCachedProfile(userId, next);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [userId, refreshDevices]);
+
+  // Sync form fields once when the profile first becomes available
+  // (the RAM seed already feeds the initializers; this covers the
+  // disk/API arrival when memory was empty).
+  const [syncedProfileId, setSyncedProfileId] = useState('');
+  if (profile && syncedProfileId !== profile.id) {
+    setSyncedProfileId(profile.id);
     setName(profile.name);
     setUsername(profile.username);
     setBio(profile.bio || '');
     if (profile.settings) {
       setSettings(profile.settings);
     }
-  };
+  }
 
   const handleRefreshDevices = async () => {
     setDevicesLoading(true);
@@ -196,7 +307,7 @@ export function SettingsModal({
       const updated = await uploadProfileAvatar(pickedAvatar, (pct) =>
         setAvatarProgress(pct)
       );
-      onProfileUpdated(updated);
+      handleProfileUpdated(updated);
       setPickedAvatar(null);
       setAvatarProgress(0);
     } catch (err) {
@@ -221,7 +332,7 @@ export function SettingsModal({
           setAvatarBusy(true);
           void updateMyProfile({ avatarUrl: null })
             .then((updated) => {
-              onProfileUpdated(updated);
+              handleProfileUpdated(updated);
             })
             .catch((err) => {
               Alert.alert(
@@ -244,7 +355,7 @@ export function SettingsModal({
         username: username.trim().replace(/^@+/, ''),
         bio: bio.trim(),
       });
-      onProfileUpdated(updated);
+      handleProfileUpdated(updated);
       Alert.alert('Saved', 'Your profile has been updated.');
     } catch (err) {
       Alert.alert(
@@ -263,7 +374,7 @@ export function SettingsModal({
       const saved = await updateMySettings({ [key]: val });
       setSettings(saved);
       if (profile) {
-        onProfileUpdated({ ...profile, settings: saved });
+        handleProfileUpdated({ ...profile, settings: saved });
       }
     } catch {
       setSettings(settings);
@@ -283,30 +394,29 @@ export function SettingsModal({
   );
 
   return (
-    <Modal
-      visible={visible}
-      animationType="slide"
-      transparent
-      onShow={handleModalShow}
-      onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <View
+    <SafeAreaView
+      edges={['top', 'bottom']}
+      style={[styles.screen, { backgroundColor: theme.background }]}>
+      <View style={[styles.header, { borderBottomColor: theme.border }]}>
+        <Pressable
+          accessibilityLabel="Back"
+          accessibilityRole="button"
+          hitSlop={8}
+          onPress={goBack}
           style={[
-            styles.card,
-            { backgroundColor: theme.card, borderColor: theme.border },
+            styles.backButton,
+            { backgroundColor: theme.backgroundElement, borderColor: theme.border },
           ]}>
-          <View style={styles.header}>
-            <Text style={[styles.title, { color: theme.text }]}>Profile & Settings</Text>
-            <Pressable onPress={onClose} hitSlop={8}>
-              <SymbolView
-                name={{ ios: 'xmark', android: 'close', web: 'close' }}
-                size={20}
-                tintColor={theme.textSecondary}
-              />
-            </Pressable>
-          </View>
+          <SymbolView
+            name={{ ios: 'chevron.left', android: 'arrow_back', web: 'arrow_back' }}
+            size={20}
+            tintColor={theme.text}
+          />
+        </Pressable>
+        <Text style={[styles.title, { color: theme.text }]}>Profile & Settings</Text>
+      </View>
 
-          <ScrollView contentContainerStyle={styles.body}>
+      <ScrollView contentContainerStyle={styles.body}>
             <View style={styles.avatarSection}>
               <AvatarBadge
                 uri={pickedAvatar?.uri ?? profile?.avatarUrl ?? null}
@@ -646,39 +756,72 @@ export function SettingsModal({
               </View>
             ) : null}
 
+            <Text style={[styles.sectionTitle, { color: theme.textSecondary, marginTop: 8 }]}>
+              STORAGE & CACHE
+            </Text>
+            <View
+              style={[
+                styles.storageCard,
+                { backgroundColor: theme.backgroundElement, borderColor: theme.border },
+              ]}>
+              <View style={styles.storageRow}>
+                <Text style={[styles.storageLabel, { color: theme.text }]}>Cache usage</Text>
+                <Text style={[styles.storageValue, { color: theme.textSecondary }]}>
+                  {cacheBytes === null
+                    ? '…'
+                    : `${formatCacheMb(cacheBytes)} / ${formatCacheMb(cacheCapacityBytes)}`}
+                </Text>
+              </View>
+              <View style={[styles.storageTrack, { backgroundColor: theme.border }]}>
+                <View
+                  style={[
+                    styles.storageFill,
+                    { width: `${cachePercent}%`, backgroundColor: Brand.colors.primary },
+                  ]}
+                />
+              </View>
+              <Pressable
+                disabled={clearingCache}
+                onPress={handleClearCache}
+                style={[
+                  styles.clearCacheBtn,
+                  { borderColor: theme.error, opacity: clearingCache ? 0.6 : 1 },
+                ]}>
+                <Text style={[styles.clearCacheText, { color: theme.error }]}>
+                  {clearingCache ? 'Clearing…' : 'Clear Cache'}
+                </Text>
+              </Pressable>
+            </View>
+
             <Pressable
               onPress={() => {
-                onClose();
-                void onSignOut();
+                goBack();
+                void signOut();
               }}
               style={[styles.signOutBtn, { borderColor: theme.error }]}>
               <Text style={[styles.signOutText, { color: theme.error }]}>Sign out</Text>
             </Pressable>
-          </ScrollView>
-        </View>
-      </View>
-    </Modal>
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
-  card: {
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    borderWidth: 1,
-    maxHeight: '88%',
-    padding: 16,
-  },
+  screen: { flex: 1, paddingHorizontal: 16 },
   header: {
     alignItems: 'center',
+    borderBottomWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 12,
+    gap: 12,
+    paddingVertical: 10,
+  },
+  backButton: {
+    alignItems: 'center',
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    height: 36,
+    justifyContent: 'center',
+    width: 36,
   },
   title: { fontSize: 18, fontWeight: '700' },
   body: { gap: 10, paddingBottom: 20 },
@@ -797,4 +940,30 @@ const styles = StyleSheet.create({
     letterSpacing: 0.8,
     lineHeight: 20,
   },
+  storageCard: {
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    gap: 10,
+    padding: 14,
+  },
+  storageRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  storageLabel: { fontSize: 14, fontWeight: '600' },
+  storageValue: { fontSize: 13, fontWeight: '600' },
+  storageTrack: {
+    borderRadius: 999,
+    height: 8,
+    overflow: 'hidden',
+  },
+  storageFill: { height: '100%' },
+  clearCacheBtn: {
+    alignItems: 'center',
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingVertical: 11,
+  },
+  clearCacheText: { fontSize: 14, fontWeight: '700' },
 });

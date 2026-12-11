@@ -466,6 +466,49 @@ export function getMemoryCachedProfile(userId: string): UserProfile | null {
   return getMemoryCachedJson<UserProfile>(memoryKey('profile', userId));
 }
 
+/**
+ * Per-user public-profile cache (other users' profiles), keyed strictly
+ * by user ID so a cached entry can never satisfy a different user.
+ * Mirrors the own-profile cache above (RAM + disk JSON).
+ */
+export async function saveCachedPublicProfile(
+  userId: string,
+  profile: PublicUser
+): Promise<void> {
+  if (!userId || !profile?.id || profile.id !== userId) return;
+  setMemoryCachedJson(memoryKey('profile-user', userId), profile);
+  await writeJson(`profile_user_${sanitizeKey(userId)}.json`, profile);
+}
+
+export async function loadCachedPublicProfile(
+  userId: string
+): Promise<PublicUser | null> {
+  if (!userId) return null;
+  const memory = getMemoryCachedJson<PublicUser>(
+    memoryKey('profile-user', userId)
+  );
+  if (memory?.id === userId) return memory;
+  const data = await readJson<PublicUser>(
+    `profile_user_${sanitizeKey(userId)}.json`
+  );
+  if (data?.id === userId) {
+    setMemoryCachedJson(memoryKey('profile-user', userId), data);
+    return data;
+  }
+  return null;
+}
+
+/** Synchronous RAM-only read for instant first render (null on RAM miss). */
+export function getMemoryCachedPublicProfile(
+  userId: string
+): PublicUser | null {
+  if (!userId) return null;
+  const cached = getMemoryCachedJson<PublicUser>(
+    memoryKey('profile-user', userId)
+  );
+  return cached?.id === userId ? cached : null;
+}
+
 export type CachedListPage<T> = {
   items: T[];
   page: number;
@@ -1132,6 +1175,66 @@ export async function getCacheDiagnostics(): Promise<CacheDiagnostics> {
     messageCount,
     statusCount,
   };
+}
+
+/**
+ * Clears ALL app cache data: every RAM JSON entry, all deduped-request
+ * bookkeeping, and every file under the offline-cache root (JSON caches
+ * for profile/conversations/messages/notifications/mutual/feed plus the
+ * shared-media directory and media index). Serialized through the media
+ * mutation queue so in-flight downloads cannot interleave. Account data,
+ * credentials, settings, E2EE keys, and server data live outside this
+ * cache root and are never touched. Best-effort per file: a partial
+ * failure leaves the remaining files in place (callers should re-read
+ * diagnostics afterwards to reflect the actual remaining usage).
+ */
+export async function clearAllAppCaches(): Promise<void> {
+  clearAllMemoryCaches();
+  inFlightRequests.clear();
+  await enqueueMediaMutation(async () => {
+    mediaIndex = null;
+    mediaIndexLoad = null;
+    mediaDownloadsInFlight.clear();
+    if (Platform.OS === 'web') {
+      try {
+        const storage = globalThis.localStorage;
+        if (storage) {
+          Object.keys(storage)
+            .filter((key) => key.startsWith('callink.cache.'))
+            .forEach((key) => storage.removeItem(key));
+        }
+      } catch {
+        // Best-effort cleanup only.
+      }
+      return;
+    }
+    try {
+      const dir = getCacheDir();
+      if (dir.exists) {
+        for (const item of dir.list()) {
+          try {
+            if (item instanceof File) {
+              item.delete();
+            } else if (item instanceof Directory) {
+              for (const child of item.list()) {
+                if (child instanceof File) {
+                  try {
+                    child.delete();
+                  } catch {
+                    // Best-effort cleanup only.
+                  }
+                }
+              }
+            }
+          } catch {
+            // Best-effort cleanup only.
+          }
+        }
+      }
+    } catch {
+      // Best-effort cleanup only.
+    }
+  });
 }
 
 // ---------------------------------------------------------------------------
