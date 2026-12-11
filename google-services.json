@@ -7,6 +7,25 @@
   "client": [
     {
       "client_info": {
+        "mobilesdk_app_id": "1:482452377657:android:a0e45e33b9dfbc93933de8",
+        "android_client_info": {
+          "package_name": "com.qmeet.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBxhPUpMdmjEkx_TLe2lOht3rfLvOYkcMM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
         "mobilesdk_app_id": "1:482452377657:android:974eb7fe8a08786a933de8",
         "android_client_info": {
           "package_name": "com.tfshorifulislam2.callinkmobile"

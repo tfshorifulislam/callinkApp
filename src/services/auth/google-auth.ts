@@ -74,7 +74,7 @@ function mapOAuthErrorMessage(code: string): string {
     case 'email_not_verified':
       return 'Your Google email address is not verified.';
     case 'account_inactive':
-      return 'Your Callink account is currently inactive.';
+      return 'Your QMeet account is currently inactive.';
     default:
       return 'Google sign-in failed. Please try again.';
   }
@@ -122,8 +122,8 @@ export async function fetchCurrentUser(
     throw new AuthError(
       'network',
       isTimeout
-        ? 'Callink server took too long to respond. Please try again.'
-        : `Could not reach Callink server (${API_BASE_URL}). Check your network connection.`
+        ? 'QMeet server took too long to respond. Please try again.'
+        : `Could not reach QMeet server (${API_BASE_URL}). Check your network connection.`
     );
   }
 
@@ -147,7 +147,7 @@ export async function fetchCurrentUser(
     }
     throw new AuthError(
       'unknown',
-      body?.message || `Failed to verify Callink account (${response.status}).`
+      body?.message || `Failed to verify QMeet account (${response.status}).`
     );
   }
 
@@ -212,7 +212,7 @@ export async function completeOAuthFromCallbackUrl(
   if (!token) {
     throw new AuthError(
       'invalid_session',
-      'No authentication token was returned by the Callink server.'
+      'No authentication token was returned by the QMeet server.'
     );
   }
 

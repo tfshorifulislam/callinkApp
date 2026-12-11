@@ -447,7 +447,7 @@ export function CallProvider({ children }: PropsWithChildren) {
         void dismissIncomingCallNotification();
         void startActiveCallForegroundNotification({
           callId,
-          peerName: peerRef.current?.name || 'Callink User',
+          peerName: peerRef.current?.name || 'QMeet User',
           callType: type,
         });
 
@@ -504,7 +504,7 @@ export function CallProvider({ children }: PropsWithChildren) {
         if (AppState.currentState !== 'active') {
           void displayFullScreenIncomingCall({
             callId: payload.call.id,
-            callerName: payload.caller?.name || 'Callink User',
+            callerName: payload.caller?.name || 'QMeet User',
             callType: payload.call.callType,
           });
         }
@@ -779,7 +779,7 @@ export function CallProvider({ children }: PropsWithChildren) {
       setPeer(
         active.caller ?? {
           id: active.callerId,
-          name: 'Callink User',
+          name: 'QMeet User',
           username: null,
           avatarUrl: null,
         }
@@ -854,7 +854,7 @@ export function CallProvider({ children }: PropsWithChildren) {
           setPeer(
             active.caller ?? {
               id: parsed.callerId ?? active.callerId,
-              name: parsed.callerName ?? 'Callink User',
+              name: parsed.callerName ?? 'QMeet User',
               username: parsed.callerUsername,
               avatarUrl: parsed.callerAvatarUrl,
             }

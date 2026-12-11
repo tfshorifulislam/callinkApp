@@ -1036,7 +1036,7 @@ export default function MutualScreen() {
         unreadTotal={navUnreadTotal}
         mutualUnreadCount={mutualUnreadCount}
         avatarUrl={session?.user.avatarUrl ?? null}
-        name={session?.user.name ?? 'Callink User'}
+        name={session?.user.name ?? 'QMeet User'}
         online={navOnline}
         onSelectTab={handleSelectTab}
         onPost={handleNavPost}

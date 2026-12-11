@@ -1,5 +1,5 @@
 export const Brand = {
-  name: 'Callink',
+  name: 'QMeet',
   tagline: 'Connect with people who matter.',
   splashTagline: 'Private. Fast. Connected.',
   colors: {

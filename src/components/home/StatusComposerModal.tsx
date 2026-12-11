@@ -28,9 +28,9 @@ const MAX_TEXT_STATUS_LENGTH = 500;
 const MAX_IMAGE_CAPTION_LENGTH = 700;
 
 const STATUS_BG_COLORS = [
-  { hex: '#273A48', label: 'Callink Slate' },
+  { hex: '#273A48', label: 'QMeet Slate' },
   { hex: '#17232C', label: 'Midnight' },
-  { hex: '#BFD535', label: 'Callink Lime' },
+  { hex: '#BFD535', label: 'QMeet Lime' },
   { hex: '#0F766E', label: 'Deep Teal' },
   { hex: '#4F46E5', label: 'Indigo' },
   { hex: '#BE185D', label: 'Berry Rose' },

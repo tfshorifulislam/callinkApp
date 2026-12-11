@@ -23,7 +23,7 @@ export default function LoginScreen() {
         <View style={[styles.content, { width: contentWidth }]}>
           <View style={styles.hero}>
             <CallinkLogo size={84} />
-            <Text style={[styles.title, { color: theme.text }]}>Welcome to Callink</Text>
+            <Text style={[styles.title, { color: theme.text }]}>Welcome to QMeet</Text>
             <Text style={[styles.subtitle, { color: theme.textSecondary }]}>{Brand.tagline}</Text>
           </View>
 

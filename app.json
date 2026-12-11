@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Callink",
+    "name": "QMeet",
     "slug": "callink-mobile",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -14,8 +14,8 @@
           "audio",
           "voip"
         ],
-        "NSMicrophoneUsageDescription": "Callink uses your microphone for voice and video calls.",
-        "NSCameraUsageDescription": "Callink uses your camera for video calls."
+        "NSMicrophoneUsageDescription": "QMeet uses your microphone for voice and video calls.",
+        "NSCameraUsageDescription": "QMeet uses your camera for video calls."
       },
       "bitcode": false
     },
@@ -25,7 +25,7 @@
   "foregroundImage": "./assets/images/qmeet icon2.png"
 },
       "predictiveBackGestureEnabled": false,
-      "package": "com.tfshorifulislam2.callinkmobile",
+      "package": "com.qmeet.app",
       "googleServicesFile": "./google-services.json",
       "permissions": [
         "android.permission.RECORD_AUDIO",

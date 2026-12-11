@@ -62,7 +62,7 @@ export function VideoCallOverlay() {
     dismissEnded,
   } = useCall();
 
-  const peerName = peer?.name || peer?.username || "Callink User";
+  const peerName = peer?.name || peer?.username || "QMeet User";
 
   const showRemoteVideo =
     callState === "connected" && Boolean(remoteVideoTrack);

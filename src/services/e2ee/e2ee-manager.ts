@@ -91,7 +91,7 @@ export function clearMobileE2eeManager(userId: string): void {
 
 function getDefaultMobileDeviceName(): string {
   const name = Device.deviceName?.trim() || Device.modelName?.trim();
-  return name ? `Callink (${name})`.slice(0, 120) : 'Callink Mobile';
+  return name ? `QMeet (${name})`.slice(0, 120) : 'QMeet Mobile';
 }
 
 export class MobileE2eeManager {
@@ -430,7 +430,7 @@ export class MobileE2eeManager {
       recipientDeviceCount === 0
     ) {
       throw new Error(
-        'Recipient has no active encryption devices. Ask them to open Callink to initialize encryption.'
+        'Recipient has no active encryption devices. Ask them to open QMeet to initialize encryption.'
       );
     }
 

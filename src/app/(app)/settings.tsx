@@ -422,7 +422,7 @@ export default function SettingsScreen() {
             <View style={styles.avatarSection}>
               <AvatarBadge
                 uri={pickedAvatar?.uri ?? profile?.avatarUrl ?? null}
-                name={profile?.name || name || 'Callink'}
+                name={profile?.name || name || 'QMeet'}
                 size={84}
               />
 

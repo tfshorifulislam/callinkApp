@@ -57,7 +57,7 @@ export async function displayFullScreenIncomingCall(input: {
     const notification: Notification = {
       id: INCOMING_NOTIFICATION_ID,
       title: `Incoming ${input.callType} call`,
-      body: `${input.callerName} is calling you on Callink`,
+      body: `${input.callerName} is calling you on QMeet`,
       data: {
         callId: input.callId,
         callType: input.callType,

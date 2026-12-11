@@ -1843,7 +1843,7 @@ function StatusPanelInner({
                   ? authorFilterKey.includes(",")
                     ? "None of these users have posted yet."
                     : "This user hasn't posted anything yet."
-                  : "Posts from Callink users will appear here. Tap Post below to create your first post."}
+                  : "Posts from QMeet users will appear here. Tap Post below to create your first post."}
               </Text>
             </View>
           }

@@ -17,7 +17,7 @@ export function CallinkMark({ size = 96, style }: CallinkMarkProps) {
 
   return (
     <View
-      accessibilityLabel="Callink logo"
+      accessibilityLabel="QMeet logo"
       accessibilityRole="image"
       style={[
         styles.mark,
@@ -85,7 +85,7 @@ export function CallinkLogo({
               fontSize: wordmarkSize ?? size * 0.38,
             },
           ]}>
-          Callink
+          QMeet
         </Text>
       ) : null}
     </View>

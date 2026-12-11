@@ -809,7 +809,7 @@ export default function HomeScreen() {
     router.push("/settings" as never);
   }, []);
 
-  const displayName = profile?.name || session?.user.name || "Callink User";
+  const displayName = profile?.name || session?.user.name || "QMeet User";
   const displayAvatar = profile?.avatarUrl ?? session?.user.avatarUrl ?? null;
   const viewedProfile =
     viewingUser && viewedProfileState.id === viewingUser.id
@@ -1107,7 +1107,7 @@ export default function HomeScreen() {
                     <Text
                       style={[styles.emptySub, { color: theme.textSecondary }]}
                     >
-                      Tap the compose icon to start messaging on Callink.
+                      Tap the compose icon to start messaging on QMeet.
                     </Text>
                   </View>
                 }

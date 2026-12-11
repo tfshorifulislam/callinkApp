@@ -28,7 +28,7 @@ export function AudioCallOverlay() {
     dismissEnded,
   } = useCall();
 
-  const peerName = peer?.name || peer?.username || "Callink User";
+  const peerName = peer?.name || peer?.username || "QMeet User";
 
   let statusLine = "";
 
