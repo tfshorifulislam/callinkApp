@@ -416,7 +416,9 @@ export default function SettingsScreen() {
         <Text style={[styles.title, { color: theme.text }]}>Profile & Settings</Text>
       </View>
 
-      <ScrollView contentContainerStyle={styles.body}>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.body}>
             <View style={styles.avatarSection}>
               <AvatarBadge
                 uri={pickedAvatar?.uri ?? profile?.avatarUrl ?? null}
@@ -798,8 +800,23 @@ export default function SettingsScreen() {
                 goBack();
                 void signOut();
               }}
-              style={[styles.signOutBtn, { borderColor: theme.error }]}>
-              <Text style={[styles.signOutText, { color: theme.error }]}>Sign out</Text>
+              style={({ pressed }) => [
+                styles.signOutBtn,
+                { backgroundColor: theme.error },
+                pressed && styles.pressed,
+              ]}>
+              <SymbolView
+                name={{
+                  ios: 'rectangle.portrait.and.arrow.right',
+                  android: 'logout',
+                  web: 'logout',
+                }}
+                size={16}
+                tintColor="#FFFFFF"
+              />
+              <Text style={[styles.signOutText, { color: '#FFFFFF' }]}>
+                Sign out
+              </Text>
             </Pressable>
       </ScrollView>
     </SafeAreaView>
@@ -892,11 +909,14 @@ const styles = StyleSheet.create({
   signOutBtn: {
     alignItems: 'center',
     borderRadius: 12,
-    borderWidth: 1,
+    flexDirection: 'row',
+    gap: 8,
+    justifyContent: 'center',
     marginTop: 12,
     paddingVertical: 12,
   },
   signOutText: { fontSize: 14, fontWeight: '700' },
+  pressed: { opacity: 0.85 },
   sectionHeaderRow: {
     alignItems: 'center',
     flexDirection: 'row',

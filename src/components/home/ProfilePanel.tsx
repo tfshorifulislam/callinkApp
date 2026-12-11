@@ -28,8 +28,14 @@ import {
 } from "@/services/api/friendships.api";
 import { ApiError } from "@/services/api/client";
 import { getPublicStatuses } from "@/services/api/statuses.api";
-import { runDeduped } from "@/services/cache/offline-cache";
-import type { Chat, PublicUser, StatusAuthor } from "@/types/chat";
+import { getMyProfile } from "@/services/api/users.api";
+import {
+  getMemoryCachedProfile,
+  loadCachedProfile,
+  runDeduped,
+  saveCachedProfile,
+} from "@/services/cache/offline-cache";
+import type { Chat, PublicUser, StatusAuthor, UserProfile } from "@/types/chat";
 import { AvatarBadge } from "./AvatarBadge";
 import { StatusPanel } from "./StatusPanel";
 import { StatusUserSearchModal } from "./StatusUserSearchModal";
@@ -90,6 +96,23 @@ export function ProfilePanel({
   const router = useRouter();
   const { unreadCount: unreadNotificationCount } = useNotifications();
   const [searchOpen, setSearchOpen] = useState(false);
+  // Owner-profile cache-first seed (RAM -> disk -> background refresh).
+  // Only fills gaps left by the index-provided props (which are
+  // themselves cache-seeded); a failed refresh never clears it and
+  // never surfaces a raw error. RAM seed is lazy-initialized so the
+  // cached profile is on screen at first paint, no effect setState.
+  const [ownCachedProfile, setOwnCachedProfile] = useState<UserProfile | null>(
+    () =>
+      isOwnProfile && currentUserId
+        ? getMemoryCachedProfile(currentUserId)
+        : null
+  );
+  const shownUsername =
+    username || (isOwnProfile ? ownCachedProfile?.username ?? "" : "");
+  const shownName =
+    isOwnProfile && !username ? ownCachedProfile?.name ?? name : name;
+  const shownAvatarUrl =
+    avatarUrl ?? (isOwnProfile ? ownCachedProfile?.avatarUrl ?? null : null);
   const fetchKey = `${viewedUserId}:${refreshKey ?? 0}`;
   const [postCountState, setPostCountState] = useState<{
     key: string;
@@ -147,6 +170,41 @@ export function ProfilePanel({
     // fetchKey is derived from viewedUserId + refreshKey.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewedUserId, currentUserId, isOwnProfile, refreshKey]);
+
+  // Owner profile cache-first loading: immediately seed from RAM, then
+  // disk (per-owner cache), then refresh from the backend in the
+  // background (deduped with the home shell's identical request) and
+  // save the fresh response back to the same cache. If the refresh
+  // fails (offline/backend error), the cached profile stays on screen
+  // silently — no technical error is ever shown. With no cache at all,
+  // the props/fallbacks render a clean empty profile.
+  useEffect(() => {
+    if (!isOwnProfile || !currentUserId) return;
+    let cancelled = false;
+
+    void loadCachedProfile(currentUserId).then((cached) => {
+      if (!cancelled && cached) {
+        // Disk fills in only if RAM had nothing (RAM is never older
+        // than disk, since every save/load populates it).
+        setOwnCachedProfile((prev) => prev ?? cached);
+      }
+    });
+
+    void runDeduped(`profile:me:${currentUserId}`, () => getMyProfile())
+      .then((fresh) => {
+        if (cancelled) return;
+        void saveCachedProfile(currentUserId, fresh);
+        setOwnCachedProfile(fresh);
+      })
+      .catch(() => {
+        // Keep displaying cached data; never overwrite it with a
+        // failed/incomplete response and never show the raw error.
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOwnProfile, currentUserId, refreshKey]);
 
   // Relationship with the viewed user (other profiles only), via the
   // existing friendship-status API. Keyed by viewer+viewed so switching
@@ -496,7 +554,7 @@ export function ProfilePanel({
   };
 
   const handleShareProfile = () => {
-    const cleanUsername = username.trim().replace(/^@/, "");
+    const cleanUsername = shownUsername.trim().replace(/^@/, "");
     if (!cleanUsername) {
       Alert.alert("Share Profile", "Profile link is not available yet.");
       return;
@@ -542,7 +600,7 @@ export function ProfilePanel({
           numberOfLines={1}
           style={[styles.headerUsername, { color: theme.text }]}
         >
-          {username ? `@${username.replace(/^@/, "")}` : "Profile"}
+          {shownUsername ? `@${shownUsername.replace(/^@/, "")}` : "Profile"}
         </Text>
         <View style={styles.headerSideRight}>
           <Pressable
@@ -595,13 +653,13 @@ export function ProfilePanel({
       {/* Avatar left; name + counts right */}
       <View style={styles.infoSection}>
         <View style={styles.infoRow}>
-          <AvatarBadge uri={avatarUrl} name={name} size={64} />
+          <AvatarBadge uri={shownAvatarUrl} name={shownName} size={64} />
           <View style={styles.infoRight}>
             <Text
               numberOfLines={1}
               style={[styles.displayName, { color: theme.text }]}
             >
-              {name}
+              {shownName}
             </Text>
             <View style={styles.statsRow}>
               <View style={styles.stat}>

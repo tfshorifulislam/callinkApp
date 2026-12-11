@@ -282,8 +282,10 @@ export default function MutualScreen() {
         refreshing: false,
         loadingMore: false,
         loaded: true,
-        error:
-          err instanceof Error ? err.message : 'Could not load mutuals. Please try again.',
+        // Never store raw/network errors for display: with cached items
+        // the list simply stays (offline banner indicates connectivity);
+        // without them the friendly empty state below is shown.
+        error: prev.items.length > 0 ? null : "Couldn't load mutuals",
       }));
     }
     // setters is rebuilt per render from stable state setters.
@@ -369,10 +371,7 @@ export default function MutualScreen() {
           refreshing: false,
           loadingMore: false,
           loaded: true,
-          error:
-            err instanceof Error
-              ? err.message
-              : 'Could not load mutuals. Please try again.',
+          error: prev.items.length > 0 ? null : "Couldn't load mutuals",
         }));
       }
     },
@@ -447,11 +446,16 @@ export default function MutualScreen() {
         await task();
         return true;
       } catch (err) {
-        if (isNetworkError(err)) setIsOffline(true);
-        Alert.alert(
-          'Mutual',
-          err instanceof Error ? err.message : 'Something went wrong. Please try again.'
-        );
+        // Never surface raw network/API errors to the user.
+        if (isNetworkError(err)) {
+          setIsOffline(true);
+          Alert.alert(
+            'Mutual',
+            "You're currently offline. Please try again when you're back online."
+          );
+        } else {
+          Alert.alert('Mutual', 'Something went wrong. Please try again.');
+        }
         return false;
       } finally {
         setActingIds((prev) => {
@@ -948,12 +952,6 @@ export default function MutualScreen() {
 
       <OfflineBanner visible={isOffline} />
 
-      {activeState.error && activeState.items.length > 0 ? (
-        <Text style={[styles.inlineError, { color: theme.error }]}>
-          {activeState.error}
-        </Text>
-      ) : null}
-
       <View style={styles.flex} {...contentSwipeHandlers}>
       {activeState.loading && activeState.items.length === 0 ? (
         renderSkeleton()
@@ -961,10 +959,6 @@ export default function MutualScreen() {
         <View style={styles.centered}>
           <Text style={[styles.emptyTitle, { color: theme.text }]}>
             Couldn&apos;t load mutuals
-          </Text>
-          <Text
-            style={[styles.emptySub, { color: theme.textSecondary }]}>
-            {activeState.error}
           </Text>
           <Pressable
             onPress={() => void loadActiveTab(activeTab, 1, 'refresh')}

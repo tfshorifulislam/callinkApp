@@ -769,7 +769,7 @@ export function StatusPanel({
           // Author-filtered results are not cached; keep any loaded posts
           // visible and surface the error/empty state as appropriate.
           if (isNetworkError(err)) setOwnOffline(true);
-          setError(err instanceof Error ? err.message : "Failed to load posts");
+          setError("Couldn't load posts");
           return;
         }
         if (isNetworkError(err)) {
@@ -784,7 +784,7 @@ export function StatusPanel({
             return;
           }
         }
-        setError(err instanceof Error ? err.message : "Failed to load posts");
+        setError("Couldn't load posts");
       } finally {
         if (seq === feedSeqRef.current) {
           setLoading(false);
@@ -831,7 +831,7 @@ export function StatusPanel({
       .catch((err) => {
         if (!active || seq !== feedSeqRef.current) return;
         if (isNetworkError(err)) setOwnOffline(true);
-        setError(err instanceof Error ? err.message : "Failed to load posts");
+        setError("Couldn't load posts");
       })
       .finally(() => {
         if (active && seq === feedSeqRef.current) setLoading(false);
@@ -901,7 +901,7 @@ export function StatusPanel({
             return;
           }
         }
-        setError(err instanceof Error ? err.message : "Failed to load posts");
+        setError("Couldn't load posts");
       })
       .finally(() => {
         if (active && seq === feedSeqRef.current) setLoading(false);
