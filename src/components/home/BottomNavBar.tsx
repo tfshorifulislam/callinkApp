@@ -1,4 +1,4 @@
-import { usePathname, useRouter } from "expo-router";
+import { usePathname } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { memo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
@@ -7,9 +7,14 @@ import { useTheme } from "@/hooks/use-theme";
 
 import { AvatarBadge } from "./AvatarBadge";
 
-/** Screens shown in the main pane. Status is the initial screen. */
+/** Screens shown in the main pane. Status is the initial screen.
+ *  Bottom bar renders five icons: Status, Reels, Post (action),
+ *  Message ("chat"), Profile. "mutual" remains in the union only as
+ *  the Mutual page's active-state marker (no tab highlights there);
+ *  Mutual is reached from the app header instead. */
 export type HomeBottomTab =
   | "status"
+  | "reels"
   | "chat"
   | "contacts"
   | "profile"
@@ -18,8 +23,6 @@ export type HomeBottomTab =
 type BottomNavBarProps = {
   activeTab: HomeBottomTab;
   unreadTotal: number;
-  /** Unread incoming Mutual requests; badge hidden at zero/undefined. */
-  mutualUnreadCount?: number;
   avatarUrl?: string | null;
   name: string;
   online: boolean;
@@ -30,7 +33,6 @@ type BottomNavBarProps = {
 export const BottomNavBar = memo(function BottomNavBar({
   activeTab,
   unreadTotal,
-  mutualUnreadCount,
   avatarUrl,
   name,
   online,
@@ -38,7 +40,6 @@ export const BottomNavBar = memo(function BottomNavBar({
   onPost,
 }: BottomNavBarProps) {
   const theme = useTheme();
-  const router = useRouter();
   const pathname = usePathname();
   // Route is the source of truth on the Mutual page: this bar is also
   // rendered there, where no home-shell tab is current. Deriving the
@@ -46,7 +47,6 @@ export const BottomNavBar = memo(function BottomNavBar({
   // activeTab prop from highlighting the wrong icon.
   const effectiveActiveTab: HomeBottomTab =
     pathname === "/mutual" ? "mutual" : activeTab;
-  const mutualActive = effectiveActiveTab === "mutual";
   const tabs: {
     id: HomeBottomTab;
     label: string;
@@ -60,10 +60,10 @@ export const BottomNavBar = memo(function BottomNavBar({
       android: "donut_large",
     },
     {
-      id: "chat",
-      label: "Chat",
-      ios: "bubble.left.and.bubble.right.fill",
-      android: "chat",
+      id: "reels",
+      label: "Reels",
+      ios: "play.rectangle.fill",
+      android: "smart_display",
     },
   ];
 
@@ -103,21 +103,6 @@ export const BottomNavBar = memo(function BottomNavBar({
                 size={20}
                 tintColor={active ? theme.text : theme.textSecondary}
               />
-              {item.id === "chat" && unreadTotal > 0 ? (
-                <View
-                  style={[
-                    styles.badge,
-                    {
-                      backgroundColor: theme.error,
-                      borderColor: theme.background,
-                    },
-                  ]}
-                >
-                  <Text style={styles.badgeText}>
-                    {unreadTotal > 99 ? "99+" : unreadTotal}
-                  </Text>
-                </View>
-              ) : null}
             </View>
           </Pressable>
         );
@@ -140,21 +125,18 @@ export const BottomNavBar = memo(function BottomNavBar({
         </View>
       </Pressable>
 
-      {/* Mutual (moved from the Status header into the Contacts slot;
-          Contacts itself is now reached from the Messages page). */}
+      {/* Message tab (internal id "chat" kept for routing compatibility). */}
       <Pressable
         accessibilityRole="tab"
-        accessibilityLabel="Mutual"
-        accessibilityState={{ selected: mutualActive }}
-        onPress={() => {
-          if (!mutualActive) router.push("/mutual");
-        }}
+        accessibilityLabel="Message"
+        accessibilityState={{ selected: effectiveActiveTab === "chat" }}
+        onPress={() => onSelectTab("chat")}
         style={({ pressed }) => [styles.item, pressed && styles.pressed]}
       >
         <View
           style={[
             styles.iconWrap,
-            mutualActive && {
+            effectiveActiveTab === "chat" && {
               backgroundColor: theme.backgroundSelected,
               borderRadius: 999,
             },
@@ -162,14 +144,16 @@ export const BottomNavBar = memo(function BottomNavBar({
         >
           <SymbolView
             name={{
-              ios: "person.2.fill",
-              android: "people",
-              web: "people",
+              ios: "bubble.left.and.bubble.right.fill",
+              android: "chat",
+              web: "chat",
             }}
             size={20}
-            tintColor={mutualActive ? theme.text : theme.textSecondary}
+            tintColor={
+              effectiveActiveTab === "chat" ? theme.text : theme.textSecondary
+            }
           />
-          {mutualUnreadCount !== undefined && mutualUnreadCount > 0 ? (
+          {unreadTotal > 0 ? (
             <View
               style={[
                 styles.badge,
@@ -180,7 +164,7 @@ export const BottomNavBar = memo(function BottomNavBar({
               ]}
             >
               <Text style={styles.badgeText}>
-                {mutualUnreadCount > 99 ? "99+" : mutualUnreadCount}
+                {unreadTotal > 99 ? "99+" : unreadTotal}
               </Text>
             </View>
           ) : null}

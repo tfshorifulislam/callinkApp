@@ -29,6 +29,7 @@ import { NewChatModal } from "@/components/home/NewChatModal";
 import { NewGroupModal } from "@/components/home/NewGroupModal";
 import { OfflineBanner } from "@/components/home/OfflineBanner";
 import { ProfilePanel } from "@/components/home/ProfilePanel";
+import { ReelsPanel } from "@/components/home/ReelsPanel";
 import { StatusComposerModal } from "@/components/home/StatusComposerModal";
 import { StatusPanel } from "@/components/home/StatusPanel";
 import { Brand } from "@/constants/brand";
@@ -38,7 +39,6 @@ import {
 } from "@/hooks/use-horizontal-swipe";
 import { useTheme } from "@/hooks/use-theme";
 import { useAuth } from "@/providers/auth-provider";
-import { useMutualUnread } from "@/providers/mutual-unread-provider";
 import {
   archiveConversation,
   createConversation,
@@ -83,7 +83,7 @@ type DmFilter = "all" | "unread" | "groups" | "favorites";
 /** Logical main-page order for horizontal swipe navigation. The center
  * Post button is an action, not a page, so Mutual sits between Chat and
  * Profile. */
-const MAIN_PAGE_ORDER = ["status", "chat", "mutual", "profile"] as const;
+const MAIN_PAGE_ORDER = ["status", "reels", "chat", "profile"] as const;
 type MainPageKey = (typeof MAIN_PAGE_ORDER)[number];
 
 /** Another user's profile being viewed in the home shell (post author tap). */
@@ -98,7 +98,6 @@ const chatListKeyExtractor = (item: Chat) => item.id;
 
 export default function HomeScreen() {
   const { session } = useAuth();
-  const { mutualUnreadCount } = useMutualUnread();
   const theme = useTheme();
   const currentUserId = session?.user.id ?? "";
 
@@ -184,6 +183,7 @@ export default function HomeScreen() {
       setActiveTab("profile");
     } else if (
       tabParam === "status" ||
+      tabParam === "reels" ||
       tabParam === "chat" ||
       tabParam === "contacts"
     ) {
@@ -332,7 +332,7 @@ export default function HomeScreen() {
     [disarmExitToast],
   );
 
-  // Horizontal page swipes: Status ⇄ Messages ⇄ Mutual ⇄ Profile.
+  // Horizontal page swipes: Status ⇄ Reels ⇄ Messages ⇄ Profile.
   // Passive touch tracking on the pane container only (the bottom bar,
   // including the Post action, sits outside it), so buttons, inputs,
   // list scrolling and media controls are unaffected. viewingUser counts
@@ -348,10 +348,6 @@ export default function HomeScreen() {
       const targetIdx = info.direction === "left" ? idx + 1 : idx - 1;
       if (targetIdx < 0 || targetIdx >= MAIN_PAGE_ORDER.length) return;
       const target = MAIN_PAGE_ORDER[targetIdx];
-      if (target === "mutual") {
-        router.push("/mutual" as never);
-        return;
-      }
       handleSelectTab(target);
     },
     [viewingUser, activeTab, handleSelectTab],
@@ -406,11 +402,12 @@ export default function HomeScreen() {
           return true;
         }
         if (
+          activeTabRef.current === "reels" ||
           activeTabRef.current === "chat" ||
           activeTabRef.current === "contacts" ||
           activeTabRef.current === "profile"
         ) {
-          // Messages/Contacts/Profile -> Status Home: switch tab and consume the
+          // Reels/Messages/Contacts/Profile -> Status Home: switch tab and consume the
           // press. No exit, no toast, and make sure no exit window is armed.
           if (exitToastTimerRef.current) {
             clearTimeout(exitToastTimerRef.current);
@@ -948,6 +945,23 @@ export default function HomeScreen() {
             />
           </View>
         ) : null}
+        {visitedTabs.has("reels") ? (
+          <View
+            style={[
+              styles.flex,
+              !viewingUser && activeTab === "reels"
+                ? styles.paneVisible
+                : styles.paneHidden,
+            ]}>
+            <ReelsPanel
+              currentUserId={currentUserId}
+              chats={chats}
+              isPaneActive={!viewingUser && activeTab === "reels"}
+              onOpenChatWithUser={openChatWithUserId}
+              onOpenAuthorProfile={openViewedProfile}
+            />
+          </View>
+        ) : null}
         {visitedTabs.has("chat") ? (
           <View
             style={[
@@ -1199,7 +1213,6 @@ export default function HomeScreen() {
       <BottomNavBar
         activeTab={viewingUser ? "profile" : activeTab}
         unreadTotal={unreadTotal}
-        mutualUnreadCount={mutualUnreadCount}
         avatarUrl={displayAvatar}
         name={displayName}
         online={socketOnline}

@@ -18,8 +18,10 @@ import {
   View,
 } from "react-native";
 
+import { CallinkLogo } from "@/components/brand/callink-logo";
 import { Brand } from "@/constants/brand";
 import { useTheme } from "@/hooks/use-theme";
+import { useMutualUnread } from "@/providers/mutual-unread-provider";
 import { useNotifications } from "@/providers/notifications-provider";
 import { ApiError } from "@/services/api/client";
 import {
@@ -809,6 +811,7 @@ function StatusPanelInner({
   const theme = useTheme();
   const router = useRouter();
   const { unreadCount: unreadNotificationCount } = useNotifications();
+  const { mutualUnreadCount } = useMutualUnread();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   // Search-results (author-filter) mode: posts come from the per-author
   // statuses API instead of the personalized feed, and the feed cache is
@@ -2234,7 +2237,13 @@ function StatusPanelInner({
     () =>
       hideFeedHeader ? undefined : (
         <View style={styles.feedHeader}>
-          <View style={styles.feedHeaderSide}>
+          <CallinkLogo
+            size={28}
+            showWordmark
+            wordmarkColor={theme.text}
+            wordmarkSize={19}
+          />
+          <View style={styles.feedHeaderSideRight}>
             {!isAuthorFilterMode ? (
               <Pressable
                 accessibilityLabel="Search users"
@@ -2253,9 +2262,48 @@ function StatusPanelInner({
                 />
               </Pressable>
             ) : null}
-          </View>
-          <Text style={[styles.feedTitle, { color: theme.text }]}>qmeet</Text>
-          <View style={styles.feedHeaderSideRight}>
+            <Pressable
+              accessibilityLabel={
+                mutualUnreadCount > 0
+                  ? `Mutual, ${mutualUnreadCount > 99 ? "99+" : mutualUnreadCount} unread requests`
+                  : "Mutual"
+              }
+              accessibilityRole="button"
+              hitSlop={8}
+              onPress={() => router.push("/mutual")}
+            >
+              <View style={styles.notificationBadgeWrap}>
+                <SymbolView
+                  name={{
+                    ios: "person.2.fill",
+                    android: "people",
+                    web: "people",
+                  }}
+                  size={22}
+                  tintColor={theme.text}
+                />
+                {mutualUnreadCount > 0 ? (
+                  <View
+                    style={[
+                      styles.notificationBadge,
+                      {
+                        backgroundColor: theme.error,
+                        borderColor: theme.background,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.notificationBadgeText,
+                        { color: "#FFFFFF" },
+                      ]}
+                    >
+                      {mutualUnreadCount > 99 ? "99+" : mutualUnreadCount}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+            </Pressable>
             <Pressable
               accessibilityLabel={
                 unreadNotificationCount > 0
@@ -2307,6 +2355,7 @@ function StatusPanelInner({
       hideFeedHeader,
       isAuthorFilterMode,
       unreadNotificationCount,
+      mutualUnreadCount,
       theme,
       router,
       setSearchOpen,
@@ -2522,8 +2571,11 @@ const styles = StyleSheet.create({
   },
 
   feedHeaderSideRight: {
-    alignItems: "flex-end",
+    alignItems: "center",
     flex: 1,
+    flexDirection: "row",
+    gap: 18,
+    justifyContent: "flex-end",
   },
 
   notificationBadgeWrap: {

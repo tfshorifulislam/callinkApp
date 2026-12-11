@@ -321,7 +321,7 @@ export default function MutualScreen() {
   const theme = useTheme();
   const router = useRouter();
   const { session } = useAuth();
-  const { mutualUnreadCount, refreshMutualUnreadCount, markMutualRequestRead } =
+  const { refreshMutualUnreadCount, markMutualRequestRead } =
     useMutualUnread();
   const userId = session?.user.id ?? '';
 
@@ -1197,7 +1197,6 @@ export default function MutualScreen() {
       <BottomNavBar
         activeTab="mutual"
         unreadTotal={navUnreadTotal}
-        mutualUnreadCount={mutualUnreadCount}
         avatarUrl={session?.user.avatarUrl ?? null}
         name={session?.user.name ?? 'QMeet User'}
         online={navOnline}

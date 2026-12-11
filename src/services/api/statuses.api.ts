@@ -29,6 +29,7 @@ export async function getPublicStatuses(params?: {
   page?: number;
   limit?: number;
   userId?: string;
+  type?: 'text' | 'image' | 'video';
   excludeMine?: boolean;
 }): Promise<PaginatedStatuses> {
   const response = await apiRequest<PaginatedStatusesResponse>('/statuses', {
@@ -37,6 +38,7 @@ export async function getPublicStatuses(params?: {
       page: params?.page ?? 1,
       limit: params?.limit ?? 10,
       userId: params?.userId,
+      type: params?.type,
       excludeMine: params?.excludeMine ? 'true' : undefined,
     },
   });
