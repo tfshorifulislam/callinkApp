@@ -103,6 +103,8 @@ type ReelItemProps = {
   onHidePost: (item: StatusItem) => void;
   onOpenMenu: (item: StatusItem) => void;
   registerMenuButton: (id: string, node: MenuAnchorNode | null) => void;
+  muted: boolean;
+  onToggleMute: () => void;
 };
 
 const ReelItem = memo(function ReelItem({
@@ -117,7 +119,9 @@ const ReelItem = memo(function ReelItem({
   onAuthorPress,
   onHidePost,
   onOpenMenu,
+  onToggleMute,
   registerMenuButton,
+  muted,
 }: ReelItemProps) {
   const theme = useTheme();
   const videoUri =
@@ -134,7 +138,7 @@ const ReelItem = memo(function ReelItem({
           style={styles.videoFill}
           contentFit="cover"
           loop
-          muted={false}
+          muted={muted}
           autoplay
           isActive={isActive}
           forwardBufferSeconds={10}
@@ -182,6 +186,26 @@ const ReelItem = memo(function ReelItem({
       </View>
 
       <View style={styles.actionColumn}>
+        <Pressable
+          accessibilityLabel={muted ? "Unmute video" : "Mute video"}
+          accessibilityRole="button"
+          hitSlop={8}
+          onPress={() => onToggleMute()}
+          style={({ pressed }) => [
+            styles.actionButton,
+            pressed && styles.actionButtonPressed,
+          ]}>
+          <SymbolView
+            name={{
+              ios: muted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+              android: muted ? "volume_off" : "volume_up",
+              web: muted ? "volume_off" : "volume_up",
+            }}
+            size={24}
+            tintColor="#FFFFFF"
+          />
+        </Pressable>
+
         <Pressable
           accessibilityLabel={reacted ? 'Remove love' : 'Love video'}
           accessibilityRole="button"
@@ -293,6 +317,7 @@ export function ReelsPanel({
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [videoMuted, setVideoMuted] = useState(true);
   const [shareTarget, setShareTarget] = useState<StatusItem | null>(null);
   const [isAppActive, setIsAppActive] = useState(
     () => AppState.currentState === 'active'
@@ -802,6 +827,10 @@ export function ReelsPanel({
     setShareTarget(item);
   }, []);
 
+  const handleToggleMute = useCallback(() => {
+    setVideoMuted((prev) => !prev);
+  }, []);
+
   const handleAuthorPress = useCallback(
     (author: StatusAuthor) => {
       onOpenAuthorProfile?.(author);
@@ -830,6 +859,8 @@ export function ReelsPanel({
         onAuthorPress={handleAuthorPress}
         onHidePost={handleHideFeedPost}
         onOpenMenu={openMenu}
+        onToggleMute={handleToggleMute}
+        muted={videoMuted}
         registerMenuButton={registerMenuButton}
       />
     ),
@@ -842,10 +873,12 @@ export function ReelsPanel({
       handleToggleLike,
       handleComment,
       handleShare,
+      handleToggleMute,
       handleAuthorPress,
       handleHideFeedPost,
       openMenu,
       registerMenuButton,
+      videoMuted,
     ]
   );
 

@@ -889,11 +889,9 @@ export default function HomeScreen() {
   }
   const visitedTabs = new Set(visitedState.visited);
   visitedTabs.add(activeTab);
-  const showChat =
-    !viewingUser &&
-    activeTab !== "status" &&
-    activeTab !== "contacts" &&
-    activeTab !== "profile";
+  // Explicit match like the other panes: an exclusion list here would
+  // also show the chat pane on the Reels tab, splitting the screen.
+  const showChat = !viewingUser && activeTab === "chat";
 
   return (
     <SafeAreaView
