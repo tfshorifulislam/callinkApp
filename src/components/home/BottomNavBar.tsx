@@ -62,8 +62,8 @@ export const BottomNavBar = memo(function BottomNavBar({
     {
       id: "reels",
       label: "Reels",
-      ios: "play.rectangle.fill",
-      android: "smart_display",
+      ios: "clapperboard.fill",
+      android: "movie",
     },
   ];
 

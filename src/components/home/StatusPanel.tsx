@@ -18,7 +18,6 @@ import {
   View,
 } from "react-native";
 
-import { CallinkLogo } from "@/components/brand/callink-logo";
 import { Brand } from "@/constants/brand";
 import { useTheme } from "@/hooks/use-theme";
 import { useMutualUnread } from "@/providers/mutual-unread-provider";
@@ -151,7 +150,7 @@ function formatRelativeTime(iso: string): string {
   return new Date(iso).toLocaleDateString();
 }
 
-function FilledHeartIcon({
+export function FilledHeartIcon({
   size = 24,
   color = "#BFD535",
 }: {
@@ -2237,12 +2236,7 @@ function StatusPanelInner({
     () =>
       hideFeedHeader ? undefined : (
         <View style={styles.feedHeader}>
-          <CallinkLogo
-            size={28}
-            showWordmark
-            wordmarkColor={theme.text}
-            wordmarkSize={19}
-          />
+          <Text style={[styles.feedTitle, { color: theme.text }]}>QMeet</Text>
           <View style={styles.feedHeaderSideRight}>
             {!isAuthorFilterMode ? (
               <Pressable

@@ -28,6 +28,12 @@ type StatusVideoPlayerProps = {
   /** How the video fills its container. Defaults to 'contain'. */
   contentFit?: "contain" | "cover" | "fill";
   /**
+   * Seconds of media to buffer ahead of the playhead. Defaults to 60
+   * (feed clips). Surfaces that mount several players at once (Reels
+   * prefetch) should pass a smaller value to bound total buffer memory.
+   */
+  forwardBufferSeconds?: number;
+  /**
    * Size this player by the video's actual aspect ratio (from sourceLoad)
    * at full container width instead of the caller's fixed box. Defaults
    * to false (previews keep their fixed box).
@@ -160,6 +166,7 @@ export function StatusVideoPlayer({
   autoplay = true,
   isActive = true,
   contentFit = "contain",
+  forwardBufferSeconds = 60,
   dynamicAspectRatio = false,
 }: StatusVideoPlayerProps) {
   const player = useVideoPlayer(uri, (instance) => {
@@ -171,7 +178,7 @@ export function StatusVideoPlayer({
     // ahead, and after any stall wait for a healthier cushion before
     // resuming (defaults resume after only ~2s, causing freeze cycles).
     instance.bufferOptions = {
-      preferredForwardBufferDuration: 60,
+      preferredForwardBufferDuration: forwardBufferSeconds,
       minBufferForPlayback: 5,
       waitsToMinimizeStalling: true,
     };
