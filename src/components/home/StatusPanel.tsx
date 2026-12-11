@@ -37,6 +37,7 @@ import {
 } from "@/services/api/friendships.api";
 import {
   deleteStatus,
+  getPublicStatuses,
   resolveStatusMediaUrl,
   toggleStatusReaction,
 } from "@/services/api/statuses.api";
@@ -65,11 +66,12 @@ import {
   type CachedFriendshipStatuses,
 } from "@/services/cache/offline-cache";
 import { SOCKET_EVENTS, getSocket } from "@/services/socket";
-import type { Chat, StatusItem } from "@/types/chat";
+import type { Chat, PublicUser, StatusAuthor, StatusItem } from "@/types/chat";
 import { ManagedRemoteImage } from "@/components/ManagedRemoteImage";
 import { AvatarBadge } from "./AvatarBadge";
 import { OfflineBanner } from "./OfflineBanner";
 import { ShareStatusModal } from "./ShareStatusModal";
+import { StatusUserSearchModal } from "./StatusUserSearchModal";
 import { StatusMusicBadge } from "./StatusMusicBadge";
 import { StatusVideoPlayer } from "./StatusVideoPlayer";
 
@@ -146,7 +148,7 @@ function formatRelativeTime(iso: string): string {
 
 function FilledHeartIcon({
   size = 24,
-  color = "#F43F5E",
+  color = "#BFD535",
 }: {
   size?: number;
   color?: string;
@@ -340,6 +342,21 @@ type StatusPanelProps = {
   refreshKey?: number;
   /** Connectivity signal from the home shell (socket/API failures). */
   isOffline?: boolean;
+  /**
+   * Search-results mode: show posts authored by these users only, fetched
+   * via the existing per-author statuses API. The personalized feed cache
+   * is neither read nor written in this mode.
+   */
+  authorFilterUserIds?: string[];
+  /** Hide the built-in feed header (used by the search-results page, which provides its own header). */
+  hideFeedHeader?: boolean;
+  /**
+   * Post-author tap (avatar/name/username). When provided (home shell),
+   * the parent opens that author's profile in place. When absent (e.g.
+   * the pushed search-results page), the default navigates to the home
+   * shell with viewUser* params so the profile opens there.
+   */
+  onOpenAuthorProfile?: (author: StatusAuthor) => void;
 };
 
 export function StatusPanel({
@@ -348,16 +365,36 @@ export function StatusPanel({
   onOpenChatWithUser,
   refreshKey,
   isOffline: isOfflineProp,
+  authorFilterUserIds,
+  hideFeedHeader,
+  onOpenAuthorProfile,
 }: StatusPanelProps) {
   const theme = useTheme();
   const router = useRouter();
   const { unreadCount: unreadNotificationCount } = useNotifications();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  // Search-results (author-filter) mode: posts come from the per-author
+  // statuses API instead of the personalized feed, and the feed cache is
+  // neither read nor written.
+  const authorFilterKey = (authorFilterUserIds ?? [])
+    .filter((id) => typeof id === "string" && id.length > 0)
+    .join(",");
+  const isAuthorFilterMode = authorFilterKey.length > 0;
+  const authorFilterModeRef = useRef(isAuthorFilterMode);
+  useEffect(() => {
+    authorFilterModeRef.current = isAuthorFilterMode;
+  }, [isAuthorFilterMode]);
+  const authorPagesRef = useRef<
+    Record<string, { page: number; totalPages: number }>
+  >({});
+  const [searchOpen, setSearchOpen] = useState(false);
   // Tier 1 (RAM) seed so a re-mounted feed renders instantly; the effect
   // below then applies tier 2 (disk) and revalidates from the personalized
   // feed API. The legacy chronological statuses cache is intentionally not
   // read here — it was not personalized.
-  const memoryFeedPreview = getMemoryCachedFeed(currentUserId);
+  const memoryFeedPreview = isAuthorFilterMode
+    ? null
+    : getMemoryCachedFeed(currentUserId);
   const [items, setItems] = useState<StatusItem[]>(
     memoryFeedPreview?.items ?? [],
   );
@@ -592,7 +629,8 @@ export function StatusPanel({
         .filter((v) => v.isViewable)
         .map((v) => v.item?.id)
         .filter((id): id is string => typeof id === "string" && id.length > 0);
-      if (viewableIds.length > 0) recordFeedImpressions(viewableIds);
+      if (viewableIds.length > 0 && !authorFilterModeRef.current)
+        recordFeedImpressions(viewableIds);
     },
     [recordFeedImpressions],
   );
@@ -616,6 +654,64 @@ export function StatusPanel({
     [],
   );
 
+  // --- Search-results (author-filter) fetching -----------------------------
+  // Reuses the existing per-author statuses API (`getPublicStatuses` with
+  // `userId`). Each author is fetched independently (deduped in flight);
+  // a partial failure still shows the authors that loaded.
+  const fetchAuthorPosts = useCallback(
+    async (
+      userIds: string[],
+      pageForUser: (userId: string) => number,
+    ): Promise<
+      {
+        userId: string;
+        page: number;
+        totalPages: number;
+        items: StatusItem[];
+      }[]
+    > => {
+      const settled = await Promise.allSettled(
+        userIds.map((userId) => {
+          const page = pageForUser(userId);
+          return runDeduped(
+            `statuses:author:${userId}:${page}:${FEED_PAGE_SIZE}`,
+            () =>
+              getPublicStatuses({ userId, page, limit: FEED_PAGE_SIZE }),
+          );
+        }),
+      );
+      const results: {
+        userId: string;
+        page: number;
+        totalPages: number;
+        items: StatusItem[];
+      }[] = [];
+      let firstError: unknown = null;
+      settled.forEach((result, index) => {
+        if (result.status === "fulfilled") {
+          results.push({
+            userId: userIds[index],
+            page: result.value.pagination.page,
+            totalPages: result.value.pagination.totalPages,
+            items: result.value.items,
+          });
+        } else if (!firstError) {
+          firstError = result.reason;
+        }
+      });
+      if (results.length === 0 && firstError) throw firstError;
+      return results;
+    },
+    [],
+  );
+
+  const sortByCreatedDesc = useCallback((list: StatusItem[]): StatusItem[] => {
+    return [...list].sort((a, b) => {
+      const diff = Date.parse(b.createdAt) - Date.parse(a.createdAt);
+      return Number.isFinite(diff) ? diff : 0;
+    });
+  }, []);
+
   const fetchStatuses = useCallback(
     async (isRefresh = false) => {
       const seq = ++feedSeqRef.current;
@@ -623,6 +719,26 @@ export function StatusPanel({
       else setLoading(true);
       setError(null);
       try {
+        if (isAuthorFilterMode) {
+          const userIds = authorFilterKey.split(",").filter(Boolean);
+          const results = await fetchAuthorPosts(userIds, () => 1);
+          if (seq !== feedSeqRef.current) return;
+          authorPagesRef.current = Object.fromEntries(
+            results.map((r) => [
+              r.userId,
+              { page: r.page, totalPages: r.totalPages },
+            ]),
+          );
+          setOwnOffline(false);
+          setItems(
+            dedupeStatuses(
+              withoutHiddenFeedPosts(
+                sortByCreatedDesc(results.flatMap((r) => r.items)),
+              ),
+            ),
+          );
+          return;
+        }
         const res = await runDeduped(
           `feed:${currentUserId}:first:${FEED_PAGE_SIZE}`,
           () => getPersonalizedFeed({ limit: FEED_PAGE_SIZE })
@@ -634,6 +750,13 @@ export function StatusPanel({
         setHasMore(res.hasMore);
       } catch (err) {
         if (seq !== feedSeqRef.current) return;
+        if (isAuthorFilterMode) {
+          // Author-filtered results are not cached; keep any loaded posts
+          // visible and surface the error/empty state as appropriate.
+          if (isNetworkError(err)) setOwnOffline(true);
+          setError(err instanceof Error ? err.message : "Failed to load posts");
+          return;
+        }
         if (isNetworkError(err)) {
           setOwnOffline(true);
           const cached = await loadCachedFeed(currentUserId);
@@ -654,12 +777,67 @@ export function StatusPanel({
         }
       }
     },
-    [currentUserId, dedupeStatuses, withoutHiddenFeedPosts],
+    [
+      authorFilterKey,
+      currentUserId,
+      dedupeStatuses,
+      fetchAuthorPosts,
+      isAuthorFilterMode,
+      sortByCreatedDesc,
+      withoutHiddenFeedPosts,
+    ],
   );
+
+  // Search-results initial load: per-author posts merged newest-first.
+  // State is only updated from async callbacks (loading starts true).
+  useEffect(() => {
+    if (!isAuthorFilterMode) return;
+    let active = true;
+    const seq = ++feedSeqRef.current;
+    const userIds = authorFilterKey.split(",").filter(Boolean);
+    void fetchAuthorPosts(userIds, () => 1)
+      .then((results) => {
+        if (!active || seq !== feedSeqRef.current) return;
+        authorPagesRef.current = Object.fromEntries(
+          results.map((r) => [
+            r.userId,
+            { page: r.page, totalPages: r.totalPages },
+          ]),
+        );
+        setOwnOffline(false);
+        setItems(
+          dedupeStatuses(
+            withoutHiddenFeedPosts(
+              sortByCreatedDesc(results.flatMap((r) => r.items)),
+            ),
+          ),
+        );
+      })
+      .catch((err) => {
+        if (!active || seq !== feedSeqRef.current) return;
+        if (isNetworkError(err)) setOwnOffline(true);
+        setError(err instanceof Error ? err.message : "Failed to load posts");
+      })
+      .finally(() => {
+        if (active && seq === feedSeqRef.current) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [
+    authorFilterKey,
+    dedupeStatuses,
+    fetchAuthorPosts,
+    isAuthorFilterMode,
+    refreshKey,
+    sortByCreatedDesc,
+    withoutHiddenFeedPosts,
+  ]);
 
   // Initial load, and refetch whenever a new post triggers refreshKey.
   // State is only updated from async callbacks here (loading starts true).
   useEffect(() => {
+    if (isAuthorFilterMode) return;
     let active = true;
     let fetched = false;
     const seq = ++feedSeqRef.current;
@@ -716,15 +894,22 @@ export function StatusPanel({
     return () => {
       active = false;
     };
-  }, [currentUserId, dedupeStatuses, withoutHiddenFeedPosts, refreshKey]);
+  }, [
+    currentUserId,
+    dedupeStatuses,
+    isAuthorFilterMode,
+    withoutHiddenFeedPosts,
+    refreshKey,
+  ]);
 
   // Persist the personalized feed (order, cursor, hasMore) whenever it
   // changes — this also keeps hides, deletions and reaction updates in
-  // sync for the next offline open.
+  // sync for the next offline open. Author-filtered results are not
+  // written to the feed cache.
   useEffect(() => {
-    if (items.length === 0) return;
+    if (items.length === 0 || isAuthorFilterMode) return;
     void saveCachedFeed(currentUserId, items, nextCursor, hasMore);
-  }, [currentUserId, items, nextCursor, hasMore]);
+  }, [currentUserId, isAuthorFilterMode, items, nextCursor, hasMore]);
 
   // Resolve which feed media files are already stored locally.
   useEffect(() => {
@@ -1153,6 +1338,46 @@ export function StatusPanel({
     ],
   );
 
+  // Opens the dedicated search-results page for the selected user(s).
+  const handleOpenUserPosts = (users: PublicUser[]) => {
+    const valid = users.filter((u) => u?.id);
+    if (valid.length === 0) return;
+    setSearchOpen(false);
+    const label =
+      valid.length === 1
+        ? `Posts by ${valid[0].name} (@${valid[0].username})`
+        : `Posts from ${valid.length} users`;
+    router.push({
+      pathname: "/status-search",
+      params: { userIds: valid.map((u) => u.id).join(","), label },
+    } as never);
+  };
+
+  // Post author tap: open the author's profile. Embedded in the home
+  // shell the parent handles it in place; on pushed screens navigate to
+  // the home shell with viewUser* params (consumed by the shell).
+  const handleAuthorPress = useCallback(
+    (author: StatusAuthor | undefined) => {
+      if (!author?.id) return;
+      if (onOpenAuthorProfile) {
+        onOpenAuthorProfile(author);
+        return;
+      }
+      router.navigate({
+        pathname: "/",
+        params: {
+          homeTab: "profile",
+          viewUserId: author.id,
+          viewUsername: author.username ?? "",
+          viewName: author.name ?? "",
+          viewAvatarUrl: author.avatarUrl ?? "",
+          viewUserAt: String(Date.now()),
+        },
+      } as never);
+    },
+    [onOpenAuthorProfile, router]
+  );
+
   // Dismisses a recommended post: optimistic removal (persisted via the
   // feed persist effect above), then POST /feed/:postId/hide, rolling
   // back to the original index if the request fails. Recommended only.
@@ -1180,7 +1405,48 @@ export function StatusPanel({
   };
 
   const handleLoadMore = useCallback(async () => {
-    if (loadingMore || !hasMore || !nextCursor) return;
+    if (loadingMore) return;
+    if (isAuthorFilterMode) {
+      // Next per-author page(s), appended below existing items so the
+      // list never reorders under the reader while scrolling.
+      const userIds = authorFilterKey.split(",").filter(Boolean);
+      const moreUserIds = userIds.filter((userId) => {
+        const state = authorPagesRef.current[userId];
+        return !state || state.page < state.totalPages;
+      });
+      if (moreUserIds.length === 0) return;
+      const seq = feedSeqRef.current;
+      setLoadingMore(true);
+      try {
+        const results = await fetchAuthorPosts(
+          moreUserIds,
+          (userId) => (authorPagesRef.current[userId]?.page ?? 0) + 1,
+        );
+        if (seq !== feedSeqRef.current) return;
+        for (const result of results) {
+          authorPagesRef.current[result.userId] = {
+            page: result.page,
+            totalPages: result.totalPages,
+          };
+        }
+        const batch = dedupeStatuses(
+          withoutHiddenFeedPosts(
+            sortByCreatedDesc(results.flatMap((r) => r.items)),
+          ),
+        );
+        setItems((prev) => {
+          const seen = new Set(prev.map((s) => s.id));
+          return [...prev, ...batch.filter((s) => !seen.has(s.id))];
+        });
+        setOwnOffline(false);
+      } catch (err) {
+        if (isNetworkError(err)) setOwnOffline(true);
+      } finally {
+        setLoadingMore(false);
+      }
+      return;
+    }
+    if (!hasMore || !nextCursor) return;
     const seq = feedSeqRef.current;
     const cursor = nextCursor;
     setLoadingMore(true);
@@ -1205,11 +1471,15 @@ export function StatusPanel({
       setLoadingMore(false);
     }
   }, [
+    authorFilterKey,
     currentUserId,
     dedupeStatuses,
+    fetchAuthorPosts,
     hasMore,
+    isAuthorFilterMode,
     loadingMore,
     nextCursor,
+    sortByCreatedDesc,
     withoutHiddenFeedPosts,
   ]);
 
@@ -1435,8 +1705,28 @@ export function StatusPanel({
             />
           }
           ListHeaderComponent={
+            hideFeedHeader ? undefined : (
             <View style={styles.feedHeader}>
-              <View style={styles.feedHeaderSide} />
+              <View style={styles.feedHeaderSide}>
+                {!isAuthorFilterMode ? (
+                  <Pressable
+                    accessibilityLabel="Search users"
+                    accessibilityRole="button"
+                    hitSlop={8}
+                    onPress={() => setSearchOpen(true)}
+                  >
+                    <SymbolView
+                      name={{
+                        ios: "magnifyingglass",
+                        android: "search",
+                        web: "search",
+                      }}
+                      size={22}
+                      tintColor={theme.text}
+                    />
+                  </Pressable>
+                ) : null}
+              </View>
               <Text style={styles.feedTitle}>qmeet</Text>
               <View style={styles.feedHeaderSideRight}>
                 <Pressable
@@ -1485,15 +1775,19 @@ export function StatusPanel({
                 </Pressable>
               </View>
             </View>
+            )
           }
           ListEmptyComponent={
             <View style={styles.centered}>
               <Text style={[styles.emptyTitle, { color: theme.text }]}>
-                No posts yet
+                {isAuthorFilterMode ? "No posts found" : "No posts yet"}
               </Text>
               <Text style={[styles.emptySub, { color: theme.textSecondary }]}>
-                Posts from Callink users will appear here. Tap Post below to
-                create your first post.
+                {isAuthorFilterMode
+                  ? authorFilterKey.includes(",")
+                    ? "None of these users have posted yet."
+                    : "This user hasn't posted anything yet."
+                  : "Posts from Callink users will appear here. Tap Post below to create your first post."}
               </Text>
             </View>
           }
@@ -1566,27 +1860,48 @@ export function StatusPanel({
               <View style={styles.postItem}>
                 {/* Profile Header: author info left, friendship button far right. */}
                 <View style={styles.postHeader}>
-                  <AvatarBadge
-                    uri={item.author?.avatarUrl}
-                    name={item.author?.name}
-                    size={42}
-                  />
+                  <Pressable
+                    accessibilityLabel={`View ${item.author?.name ?? "author"}'s profile`}
+                    accessibilityRole="button"
+                    hitSlop={4}
+                    onPress={() => handleAuthorPress(item.author)}
+                  >
+                    <AvatarBadge
+                      uri={item.author?.avatarUrl}
+                      name={item.author?.name}
+                      size={42}
+                    />
+                  </Pressable>
 
                   <View style={styles.authorMeta}>
-                    <Text
-                      numberOfLines={1}
-                      style={[styles.authorName, { color: theme.text }]}
+                    <Pressable
+                      accessibilityLabel={`View ${item.author?.name ?? "author"}'s profile`}
+                      accessibilityRole="button"
+                      hitSlop={4}
+                      onPress={() => handleAuthorPress(item.author)}
                     >
-                      {item.author?.name}
-                    </Text>
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.authorName, { color: theme.text }]}
+                      >
+                        {item.author?.name}
+                      </Text>
+                    </Pressable>
 
-                    <Text
-                      numberOfLines={1}
-                      style={[styles.authorSub, { color: theme.textSecondary }]}
+                    <Pressable
+                      accessibilityLabel={`View ${item.author?.name ?? "author"}'s profile`}
+                      accessibilityRole="button"
+                      hitSlop={4}
+                      onPress={() => handleAuthorPress(item.author)}
                     >
-                      @{item.author?.username} ·{" "}
-                      {formatRelativeTime(item.createdAt)}
-                    </Text>
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.authorSub, { color: theme.textSecondary }]}
+                      >
+                        @{item.author?.username} ·{" "}
+                        {formatRelativeTime(item.createdAt)}
+                      </Text>
+                    </Pressable>
 
                     {item.feedSource === "recommended" && !isMine ? (
                       <View style={styles.suggestedRow}>
@@ -1761,7 +2076,7 @@ export function StatusPanel({
                     hitSlop={8}
                   >
                     {reacted ? (
-                      <FilledHeartIcon size={25} color="#F43F5E" />
+                      <FilledHeartIcon size={25} color="#BFD535" />
                     ) : (
                       <SymbolView
                         name={{
@@ -1892,6 +2207,12 @@ export function StatusPanel({
         chats={chats}
         onClose={() => setShareTarget(null)}
       />
+
+      <StatusUserSearchModal
+        visible={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        onOpenPosts={handleOpenUserPosts}
+      />
     </View>
   );
 }
@@ -1948,7 +2269,9 @@ const styles = StyleSheet.create({
   },
 
   feedHeaderSide: {
+    alignItems: "flex-start",
     flex: 1,
+    justifyContent: "center",
   },
 
   feedHeaderSideRight: {

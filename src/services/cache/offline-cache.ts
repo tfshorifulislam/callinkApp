@@ -476,7 +476,7 @@ export type CachedListPage<T> = {
 
 export async function saveCachedMutualList<T>(
   userId: string,
-  tab: 'incoming' | 'outgoing',
+  tab: 'incoming' | 'outgoing' | 'all',
   value: Omit<CachedListPage<T>, 'savedAt'>
 ): Promise<void> {
   if (!userId || !Array.isArray(value?.items)) return;
@@ -490,7 +490,7 @@ export async function saveCachedMutualList<T>(
 
 export async function loadCachedMutualList<T>(
   userId: string,
-  tab: 'incoming' | 'outgoing'
+  tab: 'incoming' | 'outgoing' | 'all'
 ): Promise<CachedListPage<T> | null> {
   if (!userId) return null;
   const memory = getMemoryCachedJson<CachedListPage<T>>(
@@ -515,7 +515,7 @@ export async function loadCachedMutualList<T>(
 /** Synchronous RAM-only read for instant first render (null on RAM miss). */
 export function getMemoryCachedMutualList<T>(
   userId: string,
-  tab: 'incoming' | 'outgoing'
+  tab: 'incoming' | 'outgoing' | 'all'
 ): CachedListPage<T> | null {
   if (!userId) return null;
   return getMemoryCachedJson<CachedListPage<T>>(

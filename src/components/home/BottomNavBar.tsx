@@ -7,7 +7,7 @@ import { useTheme } from "@/hooks/use-theme";
 import { AvatarBadge } from "./AvatarBadge";
 
 /** Screens shown in the main pane. Status is the initial screen. */
-export type HomeBottomTab = "status" | "chat" | "contacts";
+export type HomeBottomTab = "status" | "chat" | "contacts" | "profile";
 
 type BottomNavBarProps = {
   activeTab: HomeBottomTab;
@@ -17,7 +17,6 @@ type BottomNavBarProps = {
   online: boolean;
   onSelectTab: (tab: HomeBottomTab) => void;
   onPost: () => void;
-  onProfile: () => void;
 };
 
 export function BottomNavBar({
@@ -28,7 +27,6 @@ export function BottomNavBar({
   online,
   onSelectTab,
   onPost,
-  onProfile,
 }: BottomNavBarProps) {
   const theme = useTheme();
   const router = useRouter();
@@ -147,12 +145,21 @@ export function BottomNavBar({
       </Pressable>
 
       <Pressable
-        accessibilityRole="button"
+        accessibilityRole="tab"
         accessibilityLabel="Profile"
-        onPress={onProfile}
+        accessibilityState={{ selected: activeTab === "profile" }}
+        onPress={() => onSelectTab("profile")}
         style={({ pressed }) => [styles.item, pressed && styles.pressed]}
       >
-        <View style={styles.iconWrap}>
+        <View
+          style={[
+            styles.iconWrap,
+            activeTab === "profile" && {
+              backgroundColor: theme.backgroundSelected,
+              borderRadius: 999,
+            },
+          ]}
+        >
           <AvatarBadge uri={avatarUrl} name={name} size={26} online={online} />
         </View>
       </Pressable>

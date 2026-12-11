@@ -27,6 +27,7 @@ import { FavoritesPanel } from "@/components/home/FavoritesPanel";
 import { NewChatModal } from "@/components/home/NewChatModal";
 import { NewGroupModal } from "@/components/home/NewGroupModal";
 import { OfflineBanner } from "@/components/home/OfflineBanner";
+import { ProfilePanel } from "@/components/home/ProfilePanel";
 import { SettingsModal } from "@/components/home/SettingsModal";
 import { StatusComposerModal } from "@/components/home/StatusComposerModal";
 import { StatusPanel } from "@/components/home/StatusPanel";
@@ -44,7 +45,7 @@ import {
   pinConversation,
 } from "@/services/api/conversations.api";
 import { markConversationRead } from "@/services/api/messages.api";
-import { getMyProfile } from "@/services/api/users.api";
+import { getMyProfile, getPublicUser } from "@/services/api/users.api";
 import {
   getMemoryCachedConversations,
   getMemoryCachedProfile,
@@ -61,9 +62,23 @@ import {
   syncAppBadgeCount,
 } from "@/services/notifications/push-notifications";
 import { connectMobileSocket, SOCKET_EVENTS } from "@/services/socket";
-import type { Chat, Message, PublicUser, UserProfile } from "@/types/chat";
+import type {
+  Chat,
+  Message,
+  PublicUser,
+  StatusAuthor,
+  UserProfile,
+} from "@/types/chat";
 
 type DmFilter = "all" | "unread" | "groups" | "favorites";
+
+/** Another user's profile being viewed in the home shell (post author tap). */
+type ViewingUser = {
+  id: string;
+  username: string;
+  name: string;
+  avatarUrl: string | null;
+};
 
 export default function HomeScreen() {
   const { session, signOut, updateSessionUser } = useAuth();
@@ -86,6 +101,15 @@ export default function HomeScreen() {
   const [profile, setProfile] = useState<UserProfile | null>(
     () => getMemoryCachedProfile(currentUserId),
   );
+  // Another user's profile shown in place of the active tab pane (bottom
+  // bar stays visible). Kept fully separate from `profile` above so
+  // viewing someone else never overwrites the viewer's own profile data.
+  const [viewingUser, setViewingUser] = useState<ViewingUser | null>(null);
+  const viewingUserRef = useRef<ViewingUser | null>(null);
+  const [viewedProfileState, setViewedProfileState] = useState<{
+    id: string;
+    profile: PublicUser | null;
+  }>({ id: "", profile: null });
   const [socketOnline, setSocketOnline] = useState(false);
   const [isOffline, setIsOffline] = useState(false);
 
@@ -102,9 +126,22 @@ export default function HomeScreen() {
   // Notifications/Mutual navigate here with `homeTab=status` (+ timestamp)
   // when their hardware back is pressed, so this screen always lands on
   // the Status tab rather than whichever tab was active before.
-  const { homeTab, homeTabAt } = useLocalSearchParams<{
+  const {
+    homeTab,
+    homeTabAt,
+    viewUserId,
+    viewUsername,
+    viewName,
+    viewAvatarUrl,
+    viewUserAt,
+  } = useLocalSearchParams<{
     homeTab?: string | string[];
     homeTabAt?: string | string[];
+    viewUserId?: string | string[];
+    viewUsername?: string | string[];
+    viewName?: string | string[];
+    viewAvatarUrl?: string | string[];
+    viewUserAt?: string | string[];
   }>();
   const handledHomeTabAtRef = useRef<string | null>(null);
 
@@ -117,10 +154,52 @@ export default function HomeScreen() {
     setActiveTab("status");
   }, [homeTab, homeTabAt]);
 
+  // Post author taps on pushed screens (e.g. search results) navigate
+  // here with viewUser* params: open that author's profile in the shell.
+  // Applied during render via the prev-value adjustment pattern so each
+  // navigation timestamp is consumed exactly once.
+  const [prevViewUserAt, setPrevViewUserAt] = useState<string | null>(null);
+  const firstParam = (v: string | string[] | undefined) =>
+    Array.isArray(v) ? v[0] : v;
+  const viewUserAtValue = firstParam(viewUserAt);
+  if (viewUserAtValue && viewUserAtValue !== prevViewUserAt) {
+    setPrevViewUserAt(viewUserAtValue);
+    const id = firstParam(viewUserId);
+    if (id === currentUserId) {
+      setViewingUser(null);
+      setActiveTab("profile");
+    } else if (id) {
+      setViewingUser({
+        id,
+        username: firstParam(viewUsername) ?? "",
+        name: firstParam(viewName) ?? "",
+        avatarUrl: firstParam(viewAvatarUrl) || null,
+      });
+    }
+  }
+
+  // Fetch the viewed user's actual profile (separate from own profile).
+  useEffect(() => {
+    if (!viewingUser?.username) return;
+    let cancelled = false;
+    const targetId = viewingUser.id;
+    void runDeduped(`profile:user:${viewingUser.username}`, () =>
+      getPublicUser(viewingUser.username)
+    )
+      .then((next) => {
+        if (!cancelled) setViewedProfileState({ id: targetId, profile: next });
+      })
+      .catch(() => {
+        if (!cancelled) setViewedProfileState({ id: targetId, profile: null });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [viewingUser]);
+
   // Hardware back per home tab:
-  // - Chat (Messages): go straight to the Status tab, consume the press,
-  //   no exit and no "Tap again to exit" toast.
-  // - Contacts: unchanged (not intercepted; default back behavior).
+  // - Chat (Messages) / Contacts: go straight to the Status tab, consume
+  //   the press, no exit and no "Tap again to exit" toast.
   // - Status: double-back-to-exit — first press shows a small toast and
   //   arms a 2-second window; a second press inside the window exits (by
   //   returning false and letting the default back behavior run); after the
@@ -134,6 +213,10 @@ export default function HomeScreen() {
   useEffect(() => {
     activeTabRef.current = activeTab;
   }, [activeTab]);
+
+  useEffect(() => {
+    viewingUserRef.current = viewingUser;
+  }, [viewingUser]);
 
   useEffect(() => {
     anyModalOpenRef.current =
@@ -150,10 +233,31 @@ export default function HomeScreen() {
 
   const handleSelectTab = useCallback(
     (tab: HomeBottomTab) => {
+      setViewingUser(null);
       if (tab !== "status") disarmExitToast();
       setActiveTab(tab);
     },
     [disarmExitToast],
+  );
+
+  // Post author tap inside the shell: own author -> own Profile tab,
+  // anyone else -> their profile pane replacing the active tab content.
+  const openViewedProfile = useCallback(
+    (author: StatusAuthor) => {
+      if (!author?.id) return;
+      if (author.id === currentUserId) {
+        setViewingUser(null);
+        setActiveTab("profile");
+        return;
+      }
+      setViewingUser({
+        id: author.id,
+        username: author.username ?? "",
+        name: author.name ?? "",
+        avatarUrl: author.avatarUrl ?? null,
+      });
+    },
+    [currentUserId],
   );
 
   // Focus-scoped: while Notifications/Mutual (or any pushed screen) covers
@@ -162,9 +266,18 @@ export default function HomeScreen() {
     useCallback(() => {
       const sub = BackHandler.addEventListener("hardwareBackPress", () => {
         if (anyModalOpenRef.current) return false;
-        if (activeTabRef.current === "chat") {
-          // Messages -> Status Home: switch tab and consume the press.
-          // No exit, no toast, and make sure no exit window is armed.
+        if (viewingUserRef.current) {
+          // Viewing another user's profile: back to the previous tab.
+          setViewingUser(null);
+          return true;
+        }
+        if (
+          activeTabRef.current === "chat" ||
+          activeTabRef.current === "contacts" ||
+          activeTabRef.current === "profile"
+        ) {
+          // Messages/Contacts/Profile -> Status Home: switch tab and consume the
+          // press. No exit, no toast, and make sure no exit window is armed.
           if (exitToastTimerRef.current) {
             clearTimeout(exitToastTimerRef.current);
             exitToastTimerRef.current = null;
@@ -554,6 +667,10 @@ export default function HomeScreen() {
 
   const displayName = profile?.name || session?.user.name || "Callink User";
   const displayAvatar = profile?.avatarUrl ?? session?.user.avatarUrl ?? null;
+  const viewedProfile =
+    viewingUser && viewedProfileState.id === viewingUser.id
+      ? viewedProfileState.profile
+      : null;
 
   return (
     <SafeAreaView
@@ -562,7 +679,23 @@ export default function HomeScreen() {
     >
       {/* Main content area */}
       <View style={[styles.mainPane, { backgroundColor: theme.background }]}>
-        {activeTab === "status" ? (
+        {viewingUser ? (
+          <ProfilePanel
+            currentUserId={currentUserId}
+            viewedUserId={viewingUser.id}
+            isOwnProfile={false}
+            name={viewedProfile?.name ?? viewingUser.name}
+            username={viewedProfile?.username ?? viewingUser.username}
+            avatarUrl={viewedProfile?.avatarUrl ?? viewingUser.avatarUrl}
+            chats={chats}
+            isOffline={isOffline}
+            refreshKey={statusRefreshKey}
+            onOpenChatWithUser={(userId) =>
+              void handleOpenUserChat({ id: userId })
+            }
+            onOpenAuthorProfile={openViewedProfile}
+          />
+        ) : activeTab === "status" ? (
           <StatusPanel
             currentUserId={currentUserId}
             chats={chats}
@@ -571,9 +704,27 @@ export default function HomeScreen() {
             onOpenChatWithUser={(userId) =>
               void handleOpenUserChat({ id: userId })
             }
+            onOpenAuthorProfile={openViewedProfile}
           />
         ) : activeTab === "contacts" ? (
           <ContactsPanel onSelectUser={(u) => void handleOpenUserChat(u)} />
+        ) : activeTab === "profile" ? (
+          <ProfilePanel
+            currentUserId={currentUserId}
+            viewedUserId={currentUserId}
+            isOwnProfile
+            name={displayName}
+            username={profile?.username ?? ""}
+            avatarUrl={displayAvatar}
+            chats={chats}
+            isOffline={isOffline}
+            refreshKey={statusRefreshKey}
+            onEditProfile={() => setSettingsOpen(true)}
+            onOpenChatWithUser={(userId) =>
+              void handleOpenUserChat({ id: userId })
+            }
+            onOpenAuthorProfile={openViewedProfile}
+          />
         ) : (
           <View style={styles.flex}>
             {/* Conversation Header with Search */}
@@ -584,29 +735,55 @@ export default function HomeScreen() {
                 <Text style={[styles.convTitle, { color: theme.text }]}>
                   Message
                 </Text>
-                <Pressable
-                  accessibilityLabel="New conversation"
-                  onPress={() =>
-                    dmFilter === "groups"
-                      ? setNewGroupOpen(true)
-                      : setNewChatOpen(true)
-                  }
-                  style={({ pressed }) => [
-                    styles.headerPlusBtn,
-                    { backgroundColor: Brand.colors.primary },
-                    pressed && { opacity: 0.85 },
-                  ]}
-                >
-                  <SymbolView
-                    name={{
-                      ios: "square.and.pencil",
-                      android: "edit",
-                      web: "edit",
-                    }}
-                    size={16}
-                    tintColor={Brand.colors.primaryForeground}
-                  />
-                </Pressable>
+                <View style={styles.convHeaderActions}>
+                  <Pressable
+                    accessibilityLabel="Contacts"
+                    accessibilityRole="button"
+                    hitSlop={4}
+                    onPress={() => setActiveTab("contacts")}
+                    style={({ pressed }) => [
+                      styles.headerIconBtn,
+                      {
+                        backgroundColor: theme.backgroundElement,
+                        borderColor: theme.border,
+                        opacity: pressed ? 0.85 : 1,
+                      },
+                    ]}
+                  >
+                    <SymbolView
+                      name={{
+                        ios: "person.2.fill",
+                        android: "people",
+                        web: "people",
+                      }}
+                      size={17}
+                      tintColor={theme.text}
+                    />
+                  </Pressable>
+                  <Pressable
+                    accessibilityLabel="New conversation"
+                    onPress={() =>
+                      dmFilter === "groups"
+                        ? setNewGroupOpen(true)
+                        : setNewChatOpen(true)
+                    }
+                    style={({ pressed }) => [
+                      styles.headerPlusBtn,
+                      { backgroundColor: Brand.colors.primary },
+                      pressed && { opacity: 0.85 },
+                    ]}
+                  >
+                    <SymbolView
+                      name={{
+                        ios: "square.and.pencil",
+                        android: "edit",
+                        web: "edit",
+                      }}
+                      size={16}
+                      tintColor={Brand.colors.primaryForeground}
+                    />
+                  </Pressable>
+                </View>
               </View>
 
               {dmFilter !== "favorites" ? (
@@ -708,35 +885,6 @@ export default function HomeScreen() {
                     </Pressable>
                   );
                 })}
-
-                <Pressable
-                  accessibilityLabel="Contacts"
-                  accessibilityRole="button"
-                  onPress={() => setActiveTab("contacts")}
-                  style={[
-                    styles.filterPill,
-                    styles.contactsPill,
-                    {
-                      backgroundColor: theme.backgroundElement,
-                      borderColor: theme.border,
-                    },
-                  ]}
-                >
-                  <SymbolView
-                    name={{
-                      ios: "person.2.fill",
-                      android: "people",
-                      web: "people",
-                    }}
-                    size={12}
-                    tintColor={theme.textSecondary}
-                  />
-                  <Text
-                    style={[styles.filterText, { color: theme.textSecondary }]}
-                  >
-                    Contacts
-                  </Text>
-                </Pressable>
               </View>
             </View>
 
@@ -811,14 +959,16 @@ export default function HomeScreen() {
       </View>
 
       <BottomNavBar
-        activeTab={activeTab}
+        activeTab={viewingUser ? "profile" : activeTab}
         unreadTotal={unreadTotal}
         avatarUrl={displayAvatar}
         name={displayName}
         online={socketOnline}
         onSelectTab={handleSelectTab}
-        onPost={() => setWritePostOpen(true)}
-        onProfile={() => setSettingsOpen(true)}
+        onPost={() => {
+          setViewingUser(null);
+          setWritePostOpen(true);
+        }}
       />
 
       {showExitToast ? (
@@ -1018,6 +1168,19 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
   },
   convTitle: { fontSize: 20, fontWeight: "700", letterSpacing: -0.3 },
+  convHeaderActions: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 8,
+  },
+  headerIconBtn: {
+    alignItems: "center",
+    borderRadius: 12,
+    borderWidth: 1,
+    height: 34,
+    justifyContent: "center",
+    width: 34,
+  },
   headerPlusBtn: {
     alignItems: "center",
     borderRadius: 12,
@@ -1047,11 +1210,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     paddingHorizontal: 12,
     paddingVertical: 5,
-  },
-  contactsPill: {
-    alignItems: "center",
-    flexDirection: "row",
-    gap: 5,
   },
   filterText: { fontSize: 12, fontWeight: "700" },
   listContent: { gap: 4, padding: 10 },
