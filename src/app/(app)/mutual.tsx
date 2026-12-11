@@ -1,6 +1,6 @@
 import { SymbolView } from 'expo-symbols';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -15,11 +15,11 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AvatarBadge } from '@/components/home/AvatarBadge';
+import { BottomNavBar, type HomeBottomTab } from '@/components/home/BottomNavBar';
 import { OfflineBanner } from '@/components/home/OfflineBanner';
 import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/providers/auth-provider';
-import { createConversation } from '@/services/api/conversations.api';
 import {
   acceptMutualRequest,
   cancelMutualRequest,
@@ -32,9 +32,13 @@ import {
   type MutualRequest,
   type MutualUser,
 } from '@/services/api/friendships.api';
+import { connectMobileSocket } from '@/services/socket';
+import type { Chat } from '@/types/chat';
 import {
+  getMemoryCachedConversations,
   getMemoryCachedMutualList,
   isNetworkError,
+  loadCachedConversations,
   loadCachedMutualList,
   runDeduped,
   saveCachedMutualList,
@@ -126,13 +130,57 @@ export default function MutualScreen() {
   const [isOffline, setIsOffline] = useState(false);
   const [actingIds, setActingIds] = useState<ReadonlySet<string>>(new Set());
 
+  // BottomNavBar state (shared component, same values as the home shell):
+  // unread total seeded from the RAM conversation cache and refreshed
+  // from disk; online mirrors the shared socket connection.
+  const [navOnline, setNavOnline] = useState(false);
+  const [navUnreadTotal, setNavUnreadTotal] = useState(() => {
+    const cached = userId ? getMemoryCachedConversations(userId) : null;
+    return (cached ?? [])
+      .filter((c) => !c.archived)
+      .reduce((sum, c) => sum + (c.unreadCount || 0), 0);
+  });
+
+  useEffect(() => {
+    if (!userId) return;
+    let mounted = true;
+    const sumUnread = (list: Chat[]) =>
+      list
+        .filter((c) => !c.archived)
+        .reduce((sum, c) => sum + (c.unreadCount || 0), 0);
+    void loadCachedConversations(userId).then((list) => {
+      if (mounted) setNavUnreadTotal(sumUnread(list));
+    });
+
+    let activeSocket: Awaited<ReturnType<typeof connectMobileSocket>> = null;
+    const onConnect = () => {
+      if (mounted) setNavOnline(true);
+    };
+    const onDisconnect = () => {
+      if (mounted) setNavOnline(false);
+    };
+    void connectMobileSocket().then((sock) => {
+      if (!sock || !mounted) return;
+      activeSocket = sock;
+      setNavOnline(sock.connected);
+      sock.on('connect', onConnect);
+      sock.on('disconnect', onDisconnect);
+    });
+    return () => {
+      mounted = false;
+      if (activeSocket) {
+        activeSocket.off('connect', onConnect);
+        activeSocket.off('disconnect', onDisconnect);
+      }
+    };
+  }, [userId]);
+
   const activeTabRef = useRef<TabKey>(initialTab);
   const loadSeqRefs = useRef<Record<TabKey, number>>({
     incoming: 0,
     all: 0,
     outgoing: 0,
   });
-  const openingChatRef = useRef(false);
 
   const setters: Record<TabKey, AnySetter> = {
     incoming: setIncoming as unknown as AnySetter,
@@ -517,25 +565,46 @@ export default function MutualScreen() {
     );
   };
 
-  const openUserChat = (user: MutualUser) => {
-    if (openingChatRef.current) return;
-    openingChatRef.current = true;
-    void (async () => {
-      try {
-        const { conversation } = await createConversation({
-          participantId: user.id,
-        });
-        router.push(`/(app)/chat/${conversation.id}` as never);
-      } catch (err) {
-        Alert.alert(
-          'Mutual',
-          err instanceof Error ? err.message : 'Could not open chat. Please try again.'
-        );
-      } finally {
-        openingChatRef.current = false;
-      }
-    })();
-  };
+  // BottomNavBar (shared with the home shell): tabs and Post unwind to
+  // the home shell with params; the shell consumes homeTab/openComposerAt.
+  const handleSelectTab = useCallback(
+    (tab: HomeBottomTab) => {
+      router.navigate({
+        pathname: '/',
+        params: { homeTab: tab, homeTabAt: String(Date.now()) },
+      } as never);
+    },
+    [router]
+  );
+
+  const handleNavPost = useCallback(() => {
+    const ts = String(Date.now());
+    router.navigate({
+      pathname: '/',
+      params: { homeTab: 'status', homeTabAt: ts, openComposerAt: ts },
+    } as never);
+  }, [router]);
+
+  // Row tap (avatar/name/username) opens that user's profile in the home
+  // shell (same viewUser* navigation the Status post headers use). Chat
+  // stays available via the separate chat icon button on each row.
+  const openUserProfile = useCallback(
+    (user: MutualUser) => {
+      if (!user?.id) return;
+      router.navigate({
+        pathname: '/',
+        params: {
+          homeTab: 'profile',
+          viewUserId: user.id,
+          viewUsername: user.username ?? '',
+          viewName: user.name ?? '',
+          viewAvatarUrl: user.avatarUrl ?? '',
+          viewUserAt: String(Date.now()),
+        },
+      } as never);
+    },
+    [router]
+  );
 
   const handleLoadMore = () => {
     const state = activeState;
@@ -566,8 +635,8 @@ export default function MutualScreen() {
           { backgroundColor: theme.card, borderColor: theme.border },
         ]}>
         <Pressable
-          accessibilityLabel={`Open chat with ${item.user.name}`}
-          onPress={() => openUserChat(item.user)}
+          accessibilityLabel={`View profile of ${item.user.name}`}
+          onPress={() => openUserProfile(item.user)}
           style={styles.rowMainPressable}>
           <AvatarBadge uri={item.user.avatarUrl} name={item.user.name} size={48} />
           {renderUserMeta(item.user)}
@@ -622,8 +691,8 @@ export default function MutualScreen() {
           { backgroundColor: theme.card, borderColor: theme.border },
         ]}>
         <Pressable
-          accessibilityLabel={`Open chat with ${item.user.name}`}
-          onPress={() => openUserChat(item.user)}
+          accessibilityLabel={`View profile of ${item.user.name}`}
+          onPress={() => openUserProfile(item.user)}
           style={styles.rowMainPressable}>
           <AvatarBadge uri={item.user.avatarUrl} name={item.user.name} size={48} />
           {renderUserMeta(item.user)}
@@ -676,8 +745,8 @@ export default function MutualScreen() {
           { backgroundColor: theme.card, borderColor: theme.border },
         ]}>
         <Pressable
-          accessibilityLabel={`Open chat with ${item.user.name}`}
-          onPress={() => openUserChat(item.user)}
+          accessibilityLabel={`View profile of ${item.user.name}`}
+          onPress={() => openUserProfile(item.user)}
           style={styles.rowMainPressable}>
           <AvatarBadge uri={item.user.avatarUrl} name={item.user.name} size={48} />
           {renderUserMeta(item.user)}
@@ -834,6 +903,7 @@ export default function MutualScreen() {
         </Text>
       ) : null}
 
+      <View style={styles.flex}>
       {activeState.loading && activeState.items.length === 0 ? (
         renderSkeleton()
       ) : activeState.error && activeState.items.length === 0 ? (
@@ -914,12 +984,26 @@ export default function MutualScreen() {
           }
         />
       )}
+      </View>
+
+      <BottomNavBar
+        activeTab="status"
+        unreadTotal={navUnreadTotal}
+        avatarUrl={session?.user.avatarUrl ?? null}
+        name={session?.user.name ?? 'Callink User'}
+        online={navOnline}
+        onSelectTab={handleSelectTab}
+        onPost={handleNavPost}
+      />
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   screen: {
+    flex: 1,
+  },
+  flex: {
     flex: 1,
   },
   header: {

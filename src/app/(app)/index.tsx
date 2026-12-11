@@ -129,6 +129,7 @@ export default function HomeScreen() {
   const {
     homeTab,
     homeTabAt,
+    openComposerAt,
     viewUserId,
     viewUsername,
     viewName,
@@ -137,22 +138,46 @@ export default function HomeScreen() {
   } = useLocalSearchParams<{
     homeTab?: string | string[];
     homeTabAt?: string | string[];
+    openComposerAt?: string | string[];
     viewUserId?: string | string[];
     viewUsername?: string | string[];
     viewName?: string | string[];
     viewAvatarUrl?: string | string[];
     viewUserAt?: string | string[];
   }>();
-  const handledHomeTabAtRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    const tabParam = Array.isArray(homeTab) ? homeTab[0] : homeTab;
-    const atParam = Array.isArray(homeTabAt) ? homeTabAt[0] : homeTabAt;
-    if (tabParam !== "status" || !atParam) return;
-    if (handledHomeTabAtRef.current === atParam) return;
-    handledHomeTabAtRef.current = atParam;
+  // Pushed screens (Mutual bottom bar / back) navigate here with
+  // homeTab+timestamp (and optionally openComposerAt for the Post
+  // button). Consumed via the prev-value adjustment pattern so each
+  // timestamp applies exactly once.
+  const [prevHomeNav, setPrevHomeNav] = useState<{
+    at: string | null;
+    composerAt: string | null;
+  }>({ at: null, composerAt: null });
+  const firstNavParam = (v: string | string[] | undefined) =>
+    Array.isArray(v) ? v[0] : v;
+  const homeTabAtValue = firstNavParam(homeTabAt);
+  if (homeTabAtValue && homeTabAtValue !== prevHomeNav.at) {
+    setPrevHomeNav((prev) => ({ ...prev, at: homeTabAtValue }));
+    const tabParam = firstNavParam(homeTab);
+    if (tabParam === "profile") {
+      setViewingUser(null);
+      setActiveTab("profile");
+    } else if (
+      tabParam === "status" ||
+      tabParam === "chat" ||
+      tabParam === "contacts"
+    ) {
+      setViewingUser(null);
+      setActiveTab(tabParam);
+    }
+  }
+  const openComposerAtValue = firstNavParam(openComposerAt);
+  if (openComposerAtValue && openComposerAtValue !== prevHomeNav.composerAt) {
+    setPrevHomeNav((prev) => ({ ...prev, composerAt: openComposerAtValue }));
+    setViewingUser(null);
     setActiveTab("status");
-  }, [homeTab, homeTabAt]);
+    setWritePostOpen(true);
+  }
 
   // Post author taps on pushed screens (e.g. search results) navigate
   // here with viewUser* params: open that author's profile in the shell.
