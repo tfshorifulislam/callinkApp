@@ -51,6 +51,7 @@ import {
   getConversationParticipants,
   listConversations,
   rejectMessageRequest,
+  setConversationDisappearing,
 } from '@/services/api/conversations.api';
 import {
   deleteMessage,
@@ -87,6 +88,8 @@ import {
   emitTyping,
   joinConversationRoom,
   SOCKET_EVENTS,
+  type ConversationDisappearingUpdatedPayload,
+  type MessageExpiredPayload,
 } from '@/services/socket';
 import {
   blockUser,
@@ -111,6 +114,28 @@ function isOptimisticMessageId(id: string): boolean {
   return id.startsWith(OPTIMISTIC_ID_PREFIX);
 }
 
+/** Client-generated UUID used as the server idempotency key for a send.
+ * Generated once per optimistic message and reused across retries, so a
+ * retry after a lost response returns the already-persisted message
+ * instead of creating a duplicate. */
+function createClientMessageId(): string {
+  const bytes = new Uint8Array(16);
+  const cryptoObject = globalThis.crypto as
+    | { getRandomValues?: (array: Uint8Array) => Uint8Array }
+    | undefined;
+  if (cryptoObject?.getRandomValues) {
+    cryptoObject.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0'));
+  return `${hex.slice(0, 4).join('')}-${hex.slice(4, 6).join('')}-${hex.slice(6, 8).join('')}-${hex.slice(8, 10).join('')}-${hex.slice(10, 16).join('')}`;
+}
+
 function isLocalAttachmentUri(url: string): boolean {
   return /^(file|content|ph|assets-library):\/\//i.test(url);
 }
@@ -124,6 +149,10 @@ type OptimisticRetryContext = {
   uploadedToken?: string;
   mediaDescriptor?: NonNullable<Message['e2eeMedia']>;
   distributionSent?: boolean;
+  /** Stable across retries of this optimistic message (server dedupe). */
+  clientMessageId: string;
+  /** Separate stable id for the group-key distribution message. */
+  distributionClientMessageId: string;
 };
 
 /** Small segmented circular ring showing real upload progress
@@ -176,6 +205,54 @@ const REPORT_REASONS = [
   'Scam or fraud',
   'Other',
 ] as const;
+
+// Mirrors the backend's authoritative bounds (conversations.validation):
+// whole seconds, 30s minimum, 365 days maximum; null means off. The
+// backend re-validates every submission — these constants only drive
+// client-side validation/UX.
+const DISAPPEARING_MIN_SECONDS = 30;
+const DISAPPEARING_MAX_SECONDS = 31_536_000;
+
+const DISAPPEARING_PRESETS: { label: string; ttlSeconds: number | null }[] = [
+  { label: 'Off', ttlSeconds: null },
+  { label: '30 Seconds', ttlSeconds: 30 },
+  { label: '1 Minute', ttlSeconds: 60 },
+  { label: '5 Minutes', ttlSeconds: 300 },
+  { label: '10 Minutes', ttlSeconds: 600 },
+  { label: '30 Minutes', ttlSeconds: 1800 },
+  { label: '1 Hour', ttlSeconds: 3600 },
+  { label: '6 Hours', ttlSeconds: 21600 },
+  { label: '12 Hours', ttlSeconds: 43200 },
+  { label: '24 Hours', ttlSeconds: 86400 },
+  { label: '7 Days', ttlSeconds: 604800 },
+  { label: '30 Days', ttlSeconds: 2592000 },
+];
+
+const DISAPPEARING_CUSTOM_UNITS = [
+  { label: 'Seconds', multiplier: 1 },
+  { label: 'Minutes', multiplier: 60 },
+  { label: 'Hours', multiplier: 3600 },
+  { label: 'Days', multiplier: 86400 },
+];
+
+function formatDisappearingDuration(
+  ttlSeconds: number | null | undefined
+): string {
+  if (!ttlSeconds) return 'Off';
+  if (ttlSeconds % 86400 === 0) {
+    const value = ttlSeconds / 86400;
+    return `${value} ${value === 1 ? 'Day' : 'Days'}`;
+  }
+  if (ttlSeconds % 3600 === 0) {
+    const value = ttlSeconds / 3600;
+    return `${value} ${value === 1 ? 'Hour' : 'Hours'}`;
+  }
+  if (ttlSeconds % 60 === 0) {
+    const value = ttlSeconds / 60;
+    return `${value} ${value === 1 ? 'Minute' : 'Minutes'}`;
+  }
+  return `${ttlSeconds} ${ttlSeconds === 1 ? 'Second' : 'Seconds'}`;
+}
 
 function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return '0 B';
@@ -466,6 +543,18 @@ const MessageBubble = memo(function MessageBubble({
                         Seen
                       </Text>
                     ) : null}
+                    {item.expiresAt && !isDeleted ? (
+                      <Text
+                        style={[styles.msgTime, { color: theme.textSecondary }]}>
+                        Disappears{' '}
+                        {new Date(item.expiresAt).toLocaleString('en-US', {
+                          month: 'short',
+                          day: 'numeric',
+                          hour: 'numeric',
+                          minute: '2-digit',
+                        })}
+                      </Text>
+                    ) : null}
                     <Text style={[styles.msgTime, { color: theme.textSecondary }]}>
                       {new Date(item.createdAt).toLocaleTimeString('en-US', {
                         hour: 'numeric',
@@ -561,6 +650,11 @@ export default function ChatRoomScreen() {
     ConversationParticipant[]
   >([]);
   const [blockBusy, setBlockBusy] = useState(false);
+  const [disappearingOpen, setDisappearingOpen] = useState(false);
+  const [disappearingBusy, setDisappearingBusy] = useState(false);
+  const [customTtlOpen, setCustomTtlOpen] = useState(false);
+  const [customTtlValue, setCustomTtlValue] = useState('');
+  const [customTtlUnit, setCustomTtlUnit] = useState(3600);
   const [editingMessage, setEditingMessage] = useState<Message | null>(null);
   const [forwardTarget, setForwardTarget] = useState<Message | null>(null);
   const [forwardChats, setForwardChats] = useState<Chat[]>([]);
@@ -605,6 +699,40 @@ export default function ChatRoomScreen() {
     });
   };
 
+  // Group member ids are only needed to address encryption envelopes.
+  // Fetching the participant list on every send added a sequential REST
+  // round trip before encryption; a short-lived cache bounds staleness
+  // (a member added within the window may miss envelopes for messages
+  // sent until it expires) while keeping bursts fetch-free.
+  const groupMembersCacheRef = useRef<{
+    conversationId: string;
+    memberIds: string[];
+    fetchedAt: number;
+  } | null>(null);
+  const getGroupMemberIds = useCallback(
+    async (chatId: string): Promise<string[]> => {
+      const cached = groupMembersCacheRef.current;
+      if (
+        cached &&
+        cached.conversationId === chatId &&
+        Date.now() - cached.fetchedAt < 30_000
+      ) {
+        return cached.memberIds;
+      }
+      const participants = await getConversationParticipants(chatId);
+      const memberIds = participants
+        .map((p) => p.id)
+        .filter((pid) => pid !== currentUserId);
+      groupMembersCacheRef.current = {
+        conversationId: chatId,
+        memberIds,
+        fetchedAt: Date.now(),
+      };
+      return memberIds;
+    },
+    [currentUserId]
+  );
+
   // Socket echo of my own just-sent message: swap out the matching
   // optimistic temp instead of showing both until the HTTP response
   // reconciles. Only one send is ever in flight, and failed temps
@@ -615,17 +743,29 @@ export default function ChatRoomScreen() {
       incoming.senderId === currentUserId &&
       !isOptimisticMessageId(incoming.id)
     ) {
-      const idx = prev.findIndex(
-        (m) =>
-          isOptimisticMessageId(m.id) &&
-          m.status === 'sending' &&
-          !failedOptimisticRef.current.has(m.id) &&
+      const idx = prev.findIndex((m) => {
+        if (
+          !isOptimisticMessageId(m.id) ||
+          m.status !== 'sending' ||
+          failedOptimisticRef.current.has(m.id)
+        ) {
+          return false;
+        }
+        if (
+          m.clientMessageId &&
+          incoming.clientMessageId &&
+          m.clientMessageId === incoming.clientMessageId
+        ) {
+          return true;
+        }
+        return (
           m.messageType === incoming.messageType &&
           (incoming.messageType !== 'text' ||
             m.content === incoming.content ||
             !incoming.content ||
             incoming.content === '[Encrypted message]')
-      );
+        );
+      });
       if (idx >= 0) {
         return mergeMessages(
           prev.filter((_, i) => i !== idx),
@@ -847,6 +987,34 @@ export default function ChatRoomScreen() {
       });
     };
 
+    const handleExpired = (payload: MessageExpiredPayload) => {
+      if (payload.conversationId !== conversationId) return;
+      const expiredIds = new Set(payload.messageIds ?? []);
+      if (expiredIds.size === 0) return;
+      setMessages((prev) => {
+        const next = prev.filter((m) => !expiredIds.has(m.id));
+        if (next.length !== prev.length) {
+          void saveCachedMessages(currentUserId, conversationId, next);
+        }
+        return next;
+      });
+    };
+
+    const handleDisappearingUpdated = (
+      payload: ConversationDisappearingUpdatedPayload
+    ) => {
+      if (payload.conversationId !== conversationId) return;
+      setChat((prev) => {
+        if (!prev) return prev;
+        const next = {
+          ...prev,
+          disappearingTtlSeconds: payload.disappearingTtlSeconds,
+        };
+        void saveCachedConversationDetail(currentUserId, next);
+        return next;
+      });
+    };
+
     const handleSocketReconnect = () => {
       setIsOffline(false);
       joinConversationRoom(conversationId);
@@ -876,6 +1044,11 @@ export default function ChatRoomScreen() {
       sock.on(SOCKET_EVENTS.MESSAGE_NEW, handleNew);
       sock.on(SOCKET_EVENTS.MESSAGE_UPDATED, handleUpdated);
       sock.on(SOCKET_EVENTS.MESSAGE_DELETED, handleDeleted);
+      sock.on(SOCKET_EVENTS.MESSAGE_EXPIRED, handleExpired);
+      sock.on(
+        SOCKET_EVENTS.CONVERSATION_DISAPPEARING_UPDATED,
+        handleDisappearingUpdated
+      );
       sock.on(SOCKET_EVENTS.TYPING_START, handleTypingStart);
       sock.on(SOCKET_EVENTS.TYPING_STOP, handleTypingStop);
     });
@@ -900,6 +1073,11 @@ export default function ChatRoomScreen() {
         activeSocket.off(SOCKET_EVENTS.MESSAGE_NEW, handleNew);
         activeSocket.off(SOCKET_EVENTS.MESSAGE_UPDATED, handleUpdated);
         activeSocket.off(SOCKET_EVENTS.MESSAGE_DELETED, handleDeleted);
+        activeSocket.off(SOCKET_EVENTS.MESSAGE_EXPIRED, handleExpired);
+        activeSocket.off(
+          SOCKET_EVENTS.CONVERSATION_DISAPPEARING_UPDATED,
+          handleDisappearingUpdated
+        );
         activeSocket.off(SOCKET_EVENTS.TYPING_START, handleTypingStart);
         activeSocket.off(SOCKET_EVENTS.TYPING_STOP, handleTypingStop);
       }
@@ -1148,6 +1326,7 @@ export default function ChatRoomScreen() {
           durationMs,
           mimeType: 'audio/mp4',
           replyToId: replyingTo?.id,
+          clientMessageId: createClientMessageId(),
         },
         setUploadProgress
       );
@@ -1235,12 +1414,10 @@ export default function ChatRoomScreen() {
             encryptionVersion: 1,
             senderDeviceId: encrypted.senderDeviceId,
             encryptedEnvelopes: encrypted.envelopes,
+            clientMessageId: ctx.clientMessageId,
           });
         } else if (chat?.type === 'group') {
-          const participants = await getConversationParticipants(conversationId);
-          const memberIds = participants
-            .map((p) => p.id)
-            .filter((pid) => pid !== currentUserId);
+          const memberIds = await getGroupMemberIds(conversationId);
           const encrypted = await encryptGroupMediaMessage(
             conversationId,
             memberIds,
@@ -1259,6 +1436,7 @@ export default function ChatRoomScreen() {
               encryptionVersion: 1,
               senderDeviceId: encrypted.senderDeviceId,
               encryptedEnvelopes: encrypted.distributionEnvelopes,
+              clientMessageId: ctx.distributionClientMessageId,
             });
             ctx.distributionSent = true;
           }
@@ -1271,6 +1449,7 @@ export default function ChatRoomScreen() {
             encryptionVersion: 1,
             senderDeviceId: encrypted.senderDeviceId,
             encryptedEnvelopes: encrypted.envelopes,
+            clientMessageId: ctx.clientMessageId,
           });
         } else {
           throw new Error('Conversation details unavailable for encryption.');
@@ -1315,6 +1494,7 @@ export default function ChatRoomScreen() {
           encryptionVersion: 1,
           senderDeviceId: encrypted.senderDeviceId,
           encryptedEnvelopes: encrypted.envelopes,
+          clientMessageId: ctx.clientMessageId,
         });
         await cacheSentMessagePlaintext(sent.id, trimmed, ctx.replyToId);
         sent = { ...sent, content: trimmed, decryptionError: null };
@@ -1340,6 +1520,7 @@ export default function ChatRoomScreen() {
             encryptionVersion: 1,
             senderDeviceId: encrypted.senderDeviceId,
             encryptedEnvelopes: encrypted.distributionEnvelopes,
+            clientMessageId: ctx.distributionClientMessageId,
           });
         }
         sent = await sendMessage(conversationId, {
@@ -1350,6 +1531,7 @@ export default function ChatRoomScreen() {
           encryptionVersion: 1,
           senderDeviceId: encrypted.senderDeviceId,
           encryptedEnvelopes: encrypted.envelopes,
+          clientMessageId: ctx.clientMessageId,
         });
         await cacheSentMessagePlaintext(sent.id, trimmed, ctx.replyToId);
         sent = { ...sent, content: trimmed, decryptionError: null };
@@ -1425,6 +1607,8 @@ export default function ChatRoomScreen() {
       text: trimmed,
       attachment: attachmentToSend,
       replyToId: replyingTo?.id,
+      clientMessageId: createClientMessageId(),
+      distributionClientMessageId: createClientMessageId(),
     };
     retryContextsRef.current.set(tempId, ctx);
 
@@ -1432,6 +1616,7 @@ export default function ChatRoomScreen() {
     const optimisticMessage: Message = {
       id: tempId,
       clientKey: tempId,
+      clientMessageId: ctx.clientMessageId,
       conversationId,
       senderId: currentUserId,
       replyToId: ctx.replyToId ?? null,
@@ -1636,6 +1821,60 @@ export default function ChatRoomScreen() {
       // Fall back to cached chat header info if offline
     } finally {
       setProfileLoading(false);
+    }
+  };
+
+  // Backend permissions: private chats — any participant; groups — only
+  // admins (backend enforces with 403 ADMIN_REQUIRED; mirrored here via
+  // the conversation's currentUserRole so non-admins cannot even submit).
+  const currentDisappearingTtl = chat?.disappearingTtlSeconds ?? null;
+  const canChangeDisappearing =
+    !chat || chat.type === 'private' || chat.currentUserRole === 'admin';
+  const isCustomDisappearingActive =
+    currentDisappearingTtl !== null &&
+    !DISAPPEARING_PRESETS.some(
+      (preset) => preset.ttlSeconds === currentDisappearingTtl
+    );
+  const parsedCustomTtl = Number(customTtlValue.trim());
+  const customTtlSeconds =
+    customTtlValue.trim() !== '' &&
+    Number.isFinite(parsedCustomTtl) &&
+    parsedCustomTtl > 0
+      ? Math.round(parsedCustomTtl * customTtlUnit)
+      : null;
+  const isCustomTtlValid =
+    customTtlSeconds !== null &&
+    customTtlSeconds >= DISAPPEARING_MIN_SECONDS &&
+    customTtlSeconds <= DISAPPEARING_MAX_SECONDS;
+
+  const handleSetDisappearing = async (ttlSeconds: number | null) => {
+    if (!chat || disappearingBusy || !canChangeDisappearing) return;
+    setDisappearingBusy(true);
+    try {
+      const data = await setConversationDisappearing(chat.id, ttlSeconds);
+      // UI updates only from the successful backend response. The
+      // conversation:disappearing_updated socket event applies the same
+      // authoritative value for other devices/participants.
+      setChat((prev) =>
+        prev
+          ? { ...prev, disappearingTtlSeconds: data.disappearingTtlSeconds }
+          : prev
+      );
+      void saveCachedConversationDetail(currentUserId, {
+        ...chat,
+        disappearingTtlSeconds: data.disappearingTtlSeconds,
+      });
+      setDisappearingOpen(false);
+      setCustomTtlOpen(false);
+    } catch (err) {
+      Alert.alert(
+        'Disappearing messages',
+        err instanceof Error
+          ? err.message
+          : 'Could not update disappearing messages.'
+      );
+    } finally {
+      setDisappearingBusy(false);
     }
   };
 
@@ -2472,6 +2711,234 @@ export default function ChatRoomScreen() {
                 )}
               </ScrollView>
             ) : null}
+
+            {chat ? (
+              <Pressable
+                disabled={!canChangeDisappearing}
+                onPress={() => {
+                  setCustomTtlValue('');
+                  setCustomTtlUnit(3600);
+                  setCustomTtlOpen(isCustomDisappearingActive);
+                  setDisappearingOpen(true);
+                }}
+                style={[
+                  styles.disappearingSettingsRow,
+                  { borderTopColor: theme.border },
+                ]}>
+                <View style={styles.fileInfo}>
+                  <Text style={[styles.fileName, { color: theme.text }]}>
+                    Disappearing Messages
+                  </Text>
+                  <Text
+                    style={[styles.fileSub, { color: theme.textSecondary }]}>
+                    {chat.type === 'group' && !canChangeDisappearing
+                      ? `${formatDisappearingDuration(currentDisappearingTtl)} · Only admins can change`
+                      : formatDisappearingDuration(currentDisappearingTtl)}
+                  </Text>
+                </View>
+                <SymbolView
+                  name={{
+                    ios: 'chevron.right',
+                    android: 'chevron_right',
+                    web: 'chevron_right',
+                  }}
+                  size={18}
+                  tintColor={theme.textSecondary}
+                />
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
+        visible={disappearingOpen}
+        animationType="slide"
+        transparent
+        onRequestClose={() => {
+          if (!disappearingBusy) setDisappearingOpen(false);
+        }}>
+        <View style={styles.profileBackdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            disabled={disappearingBusy}
+            onPress={() => setDisappearingOpen(false)}
+            accessibilityRole="button"
+            accessibilityLabel="Close"
+          />
+          <View
+            style={[
+              styles.profileCard,
+              { backgroundColor: theme.card, borderColor: theme.border },
+            ]}>
+            <View style={styles.profileTopBar}>
+              <Text style={[styles.profileTitle, { color: theme.text }]}>
+                Disappearing Messages
+              </Text>
+              <Pressable
+                disabled={disappearingBusy}
+                onPress={() => setDisappearingOpen(false)}
+                hitSlop={8}>
+                <SymbolView
+                  name={{ ios: 'xmark', android: 'close', web: 'close' }}
+                  size={20}
+                  tintColor={theme.textSecondary}
+                />
+              </Pressable>
+            </View>
+            <Text style={[styles.fileSub, { color: theme.textSecondary }]}>
+              New messages disappear after the selected time once everyone
+              has read them. Messages already sent keep their original
+              timer.
+            </Text>
+            <ScrollView style={{ maxHeight: 360 }}>
+              {DISAPPEARING_PRESETS.map((preset) => {
+                const selected =
+                  currentDisappearingTtl === preset.ttlSeconds;
+                return (
+                  <Pressable
+                    key={preset.label}
+                    disabled={disappearingBusy}
+                    onPress={() => void handleSetDisappearing(preset.ttlSeconds)}
+                    style={[styles.memberRow, { borderTopColor: theme.border }]}>
+                    <View style={styles.fileInfo}>
+                      <Text
+                        style={[styles.fileName, { color: theme.text }]}>
+                        {preset.label}
+                      </Text>
+                    </View>
+                    <SymbolView
+                      name={
+                        selected
+                          ? { ios: 'checkmark.circle.fill', android: 'check_circle', web: 'check_circle' }
+                          : { ios: 'circle', android: 'radio_button_unchecked', web: 'radio_button_unchecked' }
+                      }
+                      size={20}
+                      tintColor={
+                        selected
+                          ? Brand.colors.primary
+                          : theme.textSecondary
+                      }
+                    />
+                  </Pressable>
+                );
+              })}
+              <Pressable
+                disabled={disappearingBusy}
+                onPress={() => setCustomTtlOpen((prev) => !prev)}
+                style={[styles.memberRow, { borderTopColor: theme.border }]}>
+                <View style={styles.fileInfo}>
+                  <Text style={[styles.fileName, { color: theme.text }]}>
+                    Custom
+                  </Text>
+                  {isCustomDisappearingActive ? (
+                    <Text
+                      style={[styles.fileSub, { color: theme.textSecondary }]}>
+                      {formatDisappearingDuration(currentDisappearingTtl)}
+                    </Text>
+                  ) : null}
+                </View>
+                <SymbolView
+                  name={
+                    isCustomDisappearingActive
+                      ? { ios: 'checkmark.circle.fill', android: 'check_circle', web: 'check_circle' }
+                      : { ios: 'circle', android: 'radio_button_unchecked', web: 'radio_button_unchecked' }
+                  }
+                  size={20}
+                  tintColor={
+                    isCustomDisappearingActive
+                      ? Brand.colors.primary
+                      : theme.textSecondary
+                  }
+                />
+              </Pressable>
+            </ScrollView>
+            {customTtlOpen ? (
+              <View style={styles.customTtlSection}>
+                <View style={styles.customTtlRow}>
+                  <TextInput
+                    value={customTtlValue}
+                    onChangeText={setCustomTtlValue}
+                    keyboardType="decimal-pad"
+                    placeholder="Duration"
+                    placeholderTextColor={theme.textSecondary}
+                    editable={!disappearingBusy}
+                    style={[
+                      styles.customTtlInput,
+                      {
+                        backgroundColor: theme.backgroundElement,
+                        borderColor: theme.border,
+                        color: theme.text,
+                      },
+                    ]}
+                  />
+                  <View style={styles.customTtlUnits}>
+                    {DISAPPEARING_CUSTOM_UNITS.map((unit) => {
+                      const unitSelected = customTtlUnit === unit.multiplier;
+                      return (
+                        <Pressable
+                          key={unit.label}
+                          disabled={disappearingBusy}
+                          onPress={() => setCustomTtlUnit(unit.multiplier)}
+                          style={[
+                            styles.customTtlUnitChip,
+                            {
+                              backgroundColor: unitSelected
+                                ? Brand.colors.primary
+                                : theme.backgroundElement,
+                              borderColor: theme.border,
+                            },
+                          ]}>
+                          <Text
+                            style={{
+                              color: unitSelected
+                                ? Brand.colors.primaryForeground
+                                : theme.text,
+                              fontSize: 12,
+                              fontWeight: '700',
+                            }}>
+                            {unit.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+                <Text
+                  style={[
+                    styles.fileSub,
+                    {
+                      color: isCustomTtlValid
+                        ? theme.textSecondary
+                        : theme.error,
+                    },
+                  ]}>
+                  {isCustomTtlValid && customTtlSeconds !== null
+                    ? `= ${formatDisappearingDuration(customTtlSeconds)}`
+                    : 'Enter a duration between 30 seconds and 365 days.'}
+                </Text>
+                <Pressable
+                  disabled={!isCustomTtlValid || disappearingBusy}
+                  onPress={() => void handleSetDisappearing(customTtlSeconds)}
+                  style={[
+                    styles.profileActionBtn,
+                    {
+                      backgroundColor: Brand.colors.primary,
+                      alignItems: 'center',
+                      opacity: !isCustomTtlValid || disappearingBusy ? 0.5 : 1,
+                    },
+                  ]}>
+                  <Text style={styles.profileActionPrimaryText}>
+                    {disappearingBusy ? 'Updating…' : 'Set Custom Duration'}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : disappearingBusy ? (
+              <ActivityIndicator
+                color={Brand.colors.primary}
+                style={{ marginTop: 8 }}
+              />
+            ) : null}
           </View>
         </View>
       </Modal>
@@ -2955,6 +3422,40 @@ const styles = StyleSheet.create({
     gap: 12,
     maxHeight: '85%',
     padding: 18,
+  },
+  disappearingSettingsRow: {
+    alignItems: 'center',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row',
+    gap: 8,
+    paddingTop: 12,
+  },
+  customTtlSection: {
+    gap: 10,
+  },
+  customTtlRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 10,
+  },
+  customTtlInput: {
+    borderRadius: 10,
+    borderWidth: 1,
+    flex: 1,
+    fontSize: 15,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  customTtlUnits: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  customTtlUnitChip: {
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
   },
   profileTopBar: {
     alignItems: 'center',

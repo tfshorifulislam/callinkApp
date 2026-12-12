@@ -27,7 +27,9 @@ export const SOCKET_EVENTS = {
   MESSAGE_NEW: 'message:new',
   MESSAGE_UPDATED: 'message:updated',
   MESSAGE_DELETED: 'message:deleted',
+  MESSAGE_EXPIRED: 'message:expired',
   MESSAGE_STATUS: 'message:status',
+  CONVERSATION_DISAPPEARING_UPDATED: 'conversation:disappearing_updated',
   NOTIFICATION_NEW: 'notification:new',
   FRIENDSHIP_REQUEST_NEW: 'friendship:request_new',
   STATUS_REACTION_UPDATED: 'status:reaction:updated',
@@ -272,6 +274,18 @@ export type FriendshipRequestNewPayload = {
   senderId: string;
   recipientId: string;
   createdAt: string;
+};
+
+/** Backend `message:expired` payload (ids only, no content). */
+export type MessageExpiredPayload = {
+  conversationId: string;
+  messageIds: string[];
+};
+
+/** Backend `conversation:disappearing_updated` payload. */
+export type ConversationDisappearingUpdatedPayload = {
+  conversationId: string;
+  disappearingTtlSeconds: number | null;
 };
 
 function emitWithAck<T = unknown>(

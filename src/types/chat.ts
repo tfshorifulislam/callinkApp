@@ -112,6 +112,16 @@ export type EncryptedEnvelope = {
 export type Message = {
   id: string;
   clientKey?: string;
+  /** Backend idempotency key echoed on responses (when the sender provided one). */
+  clientMessageId?: string | null;
+  /** Conversation TTL snapshot taken at send time (null = never expires). */
+  disappearingTtlSeconds?: number | null;
+  /** Server timestamp of the first recipient read, when known. */
+  firstReadAt?: string | null;
+  /** Server timestamp when all eligible recipients had read, when known. */
+  readCompletedAt?: string | null;
+  /** Backend-set expiry instant (only after all required recipients read). */
+  expiresAt?: string | null;
   conversationId: string;
   senderId: string;
   replyToId: string | null;
@@ -172,6 +182,8 @@ export type SendMessageInput = {
   senderDeviceId?: number;
   encryptedEnvelopes?: EncryptedEnvelope[];
   attachmentToken?: string;
+  /** Client-generated UUID; retries with the same id are deduplicated server-side. */
+  clientMessageId?: string;
 };
 
 export type StatusType = 'text' | 'image' | 'video';

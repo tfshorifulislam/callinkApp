@@ -306,6 +306,7 @@ export async function sendVoiceMessage(
     durationMs: number;
     mimeType?: string;
     replyToId?: string;
+    clientMessageId?: string;
   },
   onProgress?: (percent: number) => void
 ): Promise<Message> {
@@ -325,6 +326,9 @@ export async function sendVoiceMessage(
     params.set('durationMs', String(Math.max(0, Math.round(input.durationMs))));
     if (input.replyToId) {
       params.set('replyToId', input.replyToId);
+    }
+    if (input.clientMessageId) {
+      params.set('clientMessageId', input.clientMessageId);
     }
 
     const url = `${API_BASE_URL}/conversations/${encodeURIComponent(

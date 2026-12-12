@@ -68,6 +68,16 @@ function deserializeKeyPair(kp: SerializedKeyPair): KeyPairType {
 class SecureKvStore implements KeyValueAdapter {
   private readonly prefix: string;
   private readonly indexKey: string;
+  // RAM read-through cache (fullKey -> serialized JSON). SecureStore
+  // reads/writes go through the OS keystore and dominate per-message
+  // encrypt/decrypt latency (identity, sessions and cached plaintexts
+  // are read on every operation). Values are cached only after a
+  // successful persistent write, and reads return a fresh JSON.parse so
+  // callers can never mutate cached state. The key index is likewise
+  // kept in RAM after first load and written through on change; it is
+  // only needed to enumerate keys for clearAll.
+  private readonly cache = new Map<string, string>();
+  private indexCache: Set<string> | null = null;
 
   constructor(userId: string) {
     const safeUser = sanitizeSegment(userId);
@@ -113,37 +123,53 @@ class SecureKvStore implements KeyValueAdapter {
   }
 
   private async readIndex(): Promise<string[]> {
+    if (this.indexCache) return [...this.indexCache];
     const raw = await this.readRaw(this.indexKey);
-    if (!raw) return [];
+    if (!raw) {
+      this.indexCache = new Set();
+      return [];
+    }
     try {
       const parsed = JSON.parse(raw) as unknown;
-      return Array.isArray(parsed)
+      const keys = Array.isArray(parsed)
         ? parsed.filter((item): item is string => typeof item === 'string')
         : [];
+      this.indexCache = new Set(keys);
+      return keys;
     } catch {
+      this.indexCache = new Set();
       return [];
     }
   }
 
   private async addToIndex(key: string): Promise<void> {
-    const index = await this.readIndex();
-    if (!index.includes(key)) {
-      index.push(key);
-      await this.writeRaw(this.indexKey, JSON.stringify(index));
+    await this.readIndex();
+    if (this.indexCache && !this.indexCache.has(key)) {
+      this.indexCache.add(key);
+      await this.writeRaw(this.indexKey, JSON.stringify([...this.indexCache]));
     }
   }
 
   private async removeFromIndex(key: string): Promise<void> {
-    const index = await this.readIndex();
-    if (index.includes(key)) {
-      const next = index.filter((item) => item !== key);
-      await this.writeRaw(this.indexKey, JSON.stringify(next));
+    await this.readIndex();
+    if (this.indexCache && this.indexCache.delete(key)) {
+      await this.writeRaw(this.indexKey, JSON.stringify([...this.indexCache]));
     }
   }
 
   async get<T>(key: string): Promise<T | undefined> {
-    const raw = await this.readRaw(this.fullKey(key));
+    const fullKey = this.fullKey(key);
+    const cached = this.cache.get(fullKey);
+    if (cached !== undefined) {
+      try {
+        return JSON.parse(cached) as T;
+      } catch {
+        this.cache.delete(fullKey);
+      }
+    }
+    const raw = await this.readRaw(fullKey);
     if (!raw) return undefined;
+    this.cache.set(fullKey, raw);
     try {
       return JSON.parse(raw) as T;
     } catch {
@@ -152,19 +178,25 @@ class SecureKvStore implements KeyValueAdapter {
   }
 
   async set<T>(key: string, value: T): Promise<void> {
-    await this.writeRaw(this.fullKey(key), JSON.stringify(value));
+    const fullKey = this.fullKey(key);
+    const raw = JSON.stringify(value);
+    await this.writeRaw(fullKey, raw);
+    this.cache.set(fullKey, raw);
     await this.addToIndex(key);
   }
 
   async remove(key: string): Promise<void> {
     await this.deleteRaw(this.fullKey(key));
+    this.cache.delete(this.fullKey(key));
     await this.removeFromIndex(key);
   }
 
   async clearAll(): Promise<void> {
-    const index = await this.readIndex();
-    await Promise.all(index.map((k) => this.deleteRaw(this.fullKey(k))));
+    const keys = await this.readIndex();
+    await Promise.all(keys.map((k) => this.deleteRaw(this.fullKey(k))));
     await this.deleteRaw(this.indexKey);
+    this.cache.clear();
+    this.indexCache = new Set();
   }
 }
 

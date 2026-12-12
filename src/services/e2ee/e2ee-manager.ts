@@ -100,6 +100,33 @@ export class MobileE2eeManager {
   private deviceId: number | null = null;
   private initialized = false;
   private initPromise: Promise<number> | null = null;
+  private selfAesKeyBase64: string | null = null;
+  // Device-bundle lists (consume=false reads) are cached briefly: while
+  // a Signal session exists the list is only used to enumerate recipient
+  // devices for envelope addressing, and session establishment always
+  // re-fetches a fresh consumable bundle. A device registered within
+  // the TTL window may be missed until expiry; the window is kept short
+  // and entries are dropped on device-revocation handling.
+  private static readonly BUNDLE_LIST_CACHE_TTL_MS = 60_000;
+  private readonly bundleListCache = new Map<
+    string,
+    { bundles: DevicePreKeyBundleDto[]; fetchedAt: number }
+  >();
+
+  private async fetchBundleList(
+    userId: string
+  ): Promise<DevicePreKeyBundleDto[]> {
+    const cached = this.bundleListCache.get(userId);
+    if (
+      cached &&
+      Date.now() - cached.fetchedAt < MobileE2eeManager.BUNDLE_LIST_CACHE_TTL_MS
+    ) {
+      return cached.bundles;
+    }
+    const bundles = await this.api.getUserPreKeyBundles(userId, undefined, false);
+    this.bundleListCache.set(userId, { bundles, fetchedAt: Date.now() });
+    return bundles;
+  }
 
   constructor(
     public readonly userId: string,
@@ -129,6 +156,8 @@ export class MobileE2eeManager {
 
       if (forceNewIdentity) {
         await this.store.clearAll();
+        this.selfAesKeyBase64 = null;
+        this.bundleListCache.clear();
       }
 
       let identityKeyPair = forceNewIdentity
@@ -296,21 +325,29 @@ export class MobileE2eeManager {
     if (userId === this.userId && deviceId === this.deviceId) {
       this.initialized = false;
       this.deviceId = null;
+      this.selfAesKeyBase64 = null;
+      this.bundleListCache.clear();
       await this.store.clearAll();
       return;
     }
 
+    this.bundleListCache.delete(userId);
     const address = new SignalProtocolAddress(userId, deviceId).toString();
     await this.store.removeSession(address);
   }
 
   private async getOrCreateSelfAesKey(): Promise<string> {
+    if (this.selfAesKeyBase64) return this.selfAesKeyBase64;
     const existing = await this.store.getSelfAesKeyBase64();
-    if (existing) return existing;
+    if (existing) {
+      this.selfAesKeyBase64 = existing;
+      return existing;
+    }
     ensureCryptoRandomValues();
     const raw = globalThis.crypto.getRandomValues(new Uint8Array(32));
     const keyBase64 = arrayBufferToBase64(raw.buffer);
     await this.store.setSelfAesKeyBase64(keyBase64);
+    this.selfAesKeyBase64 = keyBase64;
     return keyBase64;
   }
 
@@ -374,11 +411,7 @@ export class MobileE2eeManager {
     const bundlesByRecipient = await Promise.all(
       uniqueUsers.map(async (targetUserId) => ({
         targetUserId,
-        deviceBundles: await this.api.getUserPreKeyBundles(
-          targetUserId,
-          undefined,
-          false
-        ),
+        deviceBundles: await this.fetchBundleList(targetUserId),
       }))
     );
 
@@ -541,7 +574,7 @@ export class MobileE2eeManager {
     // encryptPairwisePayload) instead of one REST round trip per member.
     const bundlesByMember = await Promise.all(
       uniqueUsers.map(async (uid) => ({
-        bundles: await this.api.getUserPreKeyBundles(uid, undefined, false),
+        bundles: await this.fetchBundleList(uid),
       }))
     );
     for (const { bundles } of bundlesByMember) {
@@ -615,7 +648,15 @@ export class MobileE2eeManager {
       }
     }
 
-    const myDeviceId = await this.ensureInitialized();
+    // Fast path: decryption is fully local once this device has local
+    // state. Reuse the stored device id instead of ensureInitialized's
+    // network registration round trip (which also rotates the signed
+    // prekey) — registration still happens on the next encrypt/provider
+    // init. Only a device with no local identity registers here.
+    const myDeviceId =
+      this.deviceId ??
+      (await this.store.getDeviceId()) ??
+      (await this.ensureInitialized());
     const myEnv =
       envelopes.find(
         (e) =>

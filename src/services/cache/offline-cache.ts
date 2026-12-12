@@ -157,6 +157,9 @@ export function mergeMessages(
   const indexMessage = (msg: Message) => {
     idByClientKey.set(msg.id, msg.id);
     if (msg.clientKey) idByClientKey.set(msg.clientKey, msg.id);
+    if (msg.clientMessageId) {
+      idByClientKey.set(msg.clientMessageId, msg.id);
+    }
   };
 
   for (const msg of existing) {
@@ -165,8 +168,9 @@ export function mergeMessages(
   }
 
   for (const next of incoming) {
-    const matchedId = next.clientKey
-      ? idByClientKey.get(next.clientKey)
+    const clientKey = next.clientKey ?? next.clientMessageId ?? undefined;
+    const matchedId = clientKey
+      ? idByClientKey.get(clientKey)
       : undefined;
     const key = matchedId ?? next.id;
     const prev = byId.get(key);
@@ -276,11 +280,24 @@ export function getMemoryCachedConversationDetail(
 const OPTIMISTIC_MESSAGE_ID_PREFIX = 'temp-';
 
 function isPersistableMessage(msg: Message): boolean {
-  return (
-    Boolean(msg) &&
-    typeof msg.id === 'string' &&
-    !msg.id.startsWith(OPTIMISTIC_MESSAGE_ID_PREFIX)
-  );
+  if (
+    !msg ||
+    typeof msg.id !== 'string' ||
+    msg.id.startsWith(OPTIMISTIC_MESSAGE_ID_PREFIX)
+  ) {
+    return false;
+  }
+  // Never persist (or restore) a message whose backend expiry instant
+  // has passed — expired content must not reappear from cache after a
+  // restart. Live removal while viewing is handled by the
+  // `message:expired` socket event; this covers offline expiry.
+  if (msg.expiresAt) {
+    const expiresAtMs = Date.parse(msg.expiresAt);
+    if (Number.isFinite(expiresAtMs) && expiresAtMs <= Date.now()) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export async function saveCachedMessages(
@@ -307,7 +324,7 @@ export async function loadCachedMessages(
   const memory = getMemoryCachedJson<Message[]>(
     memoryKey('messages', userId, conversationId)
   );
-  if (memory) return memory;
+  if (memory) return memory.filter(isPersistableMessage);
   const data = await readJson<Message[]>(
     `messages_${sanitizeKey(userId)}_${sanitizeKey(conversationId)}.json`
   );
@@ -327,9 +344,12 @@ export function getMemoryCachedMessages(
   conversationId: string
 ): Message[] | null {
   if (!userId || !conversationId) return null;
-  return getMemoryCachedJson<Message[]>(
+  const memory = getMemoryCachedJson<Message[]>(
     memoryKey('messages', userId, conversationId)
   );
+  // Expiry-filtered like the disk path so an expired message never
+  // reseeds the screen (also drops any legacy persisted temps).
+  return memory ? memory.filter(isPersistableMessage) : null;
 }
 
 export async function saveCachedNotifications(

@@ -129,6 +129,22 @@ export async function archiveConversation(
   );
 }
 
+export async function setConversationDisappearing(
+  conversationId: string,
+  ttlSeconds: number | null
+): Promise<{ conversationId: string; disappearingTtlSeconds: number | null }> {
+  const response = await apiRequest<
+    DataResponse<{
+      conversationId: string;
+      disappearingTtlSeconds: number | null;
+    }>
+  >(`/conversations/${encodeURIComponent(conversationId)}/disappearing`, {
+    method: 'PATCH',
+    body: { ttlSeconds },
+  });
+  return response.data;
+}
+
 export async function deleteConversation(conversationId: string): Promise<void> {
   await apiRequest<MessageResponse>(
     `/conversations/${encodeURIComponent(conversationId)}/for-me`,
