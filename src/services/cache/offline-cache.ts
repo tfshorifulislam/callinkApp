@@ -148,15 +148,31 @@ export function mergeMessages(
   incoming: Message[]
 ): Message[] {
   const byId = new Map<string, Message>();
+  // clientKey -> id index. Optimistic temps carry clientKey = their temp
+  // id (see chat screen), so a server echo/re-fetch that carries that
+  // clientKey replaces the temp instead of duplicating it. Server ids
+  // are indexed too, covering temps whose id is the temp id itself.
+  const idByClientKey = new Map<string, string>();
+
+  const indexMessage = (msg: Message) => {
+    idByClientKey.set(msg.id, msg.id);
+    if (msg.clientKey) idByClientKey.set(msg.clientKey, msg.id);
+  };
 
   for (const msg of existing) {
     byId.set(msg.id, msg);
+    indexMessage(msg);
   }
 
   for (const next of incoming) {
-    const prev = byId.get(next.id);
+    const matchedId = next.clientKey
+      ? idByClientKey.get(next.clientKey)
+      : undefined;
+    const key = matchedId ?? next.id;
+    const prev = byId.get(key);
     if (!prev) {
       byId.set(next.id, next);
+      indexMessage(next);
       continue;
     }
 
@@ -167,12 +183,14 @@ export function mergeMessages(
       Boolean(next.isEncrypted) &&
       (!next.content || Boolean(next.decryptionError));
 
+    if (key !== next.id) byId.delete(key);
     byId.set(next.id, {
       ...prev,
       ...next,
       content: preserveDecryptedContent ? prev.content : next.content,
       decryptionError: preserveDecryptedContent ? null : next.decryptionError,
     });
+    indexMessage(next);
   }
 
   return Array.from(byId.values()).sort(
@@ -252,13 +270,28 @@ export function getMemoryCachedConversationDetail(
   return getMemoryCachedJson<Chat>(memoryKey('chat', userId, conversationId));
 }
 
+// Optimistic temp message ids (chat screen OPTIMISTIC_ID_PREFIX). Temps
+// are an in-memory sending affordance only: they must never be persisted
+// or restored from cache as ghost "sending" messages on reopen.
+const OPTIMISTIC_MESSAGE_ID_PREFIX = 'temp-';
+
+function isPersistableMessage(msg: Message): boolean {
+  return (
+    Boolean(msg) &&
+    typeof msg.id === 'string' &&
+    !msg.id.startsWith(OPTIMISTIC_MESSAGE_ID_PREFIX)
+  );
+}
+
 export async function saveCachedMessages(
   userId: string,
   conversationId: string,
   messages: Message[]
 ): Promise<void> {
   if (!userId || !conversationId) return;
-  const trimmed = messages.slice(-MAX_CACHED_MESSAGES);
+  const trimmed = messages
+    .filter(isPersistableMessage)
+    .slice(-MAX_CACHED_MESSAGES);
   setMemoryCachedJson(memoryKey('messages', userId, conversationId), trimmed);
   await writeJson(
     `messages_${sanitizeKey(userId)}_${sanitizeKey(conversationId)}.json`,
@@ -278,7 +311,7 @@ export async function loadCachedMessages(
   const data = await readJson<Message[]>(
     `messages_${sanitizeKey(userId)}_${sanitizeKey(conversationId)}.json`
   );
-  const result = Array.isArray(data) ? data : [];
+  const result = (Array.isArray(data) ? data : []).filter(isPersistableMessage);
   if (result.length > 0) {
     setMemoryCachedJson(
       memoryKey('messages', userId, conversationId),

@@ -368,13 +368,21 @@ export class MobileE2eeManager {
     const uniqueUsers = Array.from(new Set([...recipientUserIds, this.userId]));
     let recipientDeviceCount = 0;
 
-    for (const targetUserId of uniqueUsers) {
-      const deviceBundles = await this.api.getUserPreKeyBundles(
+    // Fetch every recipient's device bundles concurrently: these are
+    // independent reads, and serializing them added a full REST round
+    // trip per recipient to send latency.
+    const bundlesByRecipient = await Promise.all(
+      uniqueUsers.map(async (targetUserId) => ({
         targetUserId,
-        undefined,
-        false
-      );
+        deviceBundles: await this.api.getUserPreKeyBundles(
+          targetUserId,
+          undefined,
+          false
+        ),
+      }))
+    );
 
+    for (const { targetUserId, deviceBundles } of bundlesByRecipient) {
       if (targetUserId !== this.userId && deviceBundles.length === 0) {
         continue;
       }
@@ -529,8 +537,14 @@ export class MobileE2eeManager {
 
     const uniqueUsers = Array.from(new Set([...memberUserIds, this.userId]));
     const envelopes: EncryptedEnvelope[] = [];
-    for (const uid of uniqueUsers) {
-      const bundles = await this.api.getUserPreKeyBundles(uid, undefined, false);
+    // Independent per-member bundle reads run concurrently (see
+    // encryptPairwisePayload) instead of one REST round trip per member.
+    const bundlesByMember = await Promise.all(
+      uniqueUsers.map(async (uid) => ({
+        bundles: await this.api.getUserPreKeyBundles(uid, undefined, false),
+      }))
+    );
+    for (const { bundles } of bundlesByMember) {
       for (const bundle of bundles) {
         envelopes.push({
           recipientUserId: bundle.userId,

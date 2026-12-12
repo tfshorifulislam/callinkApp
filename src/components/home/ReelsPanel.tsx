@@ -1,5 +1,5 @@
-import { SymbolView } from 'expo-symbols';
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { SymbolView } from "expo-symbols";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -12,26 +12,23 @@ import {
   Text,
   useWindowDimensions,
   View,
-} from 'react-native';
+} from "react-native";
 
-import { Brand } from '@/constants/brand';
-import { useTheme } from '@/hooks/use-theme';
+import { Brand } from "@/constants/brand";
+import { useTheme } from "@/hooks/use-theme";
+import { recordAdClick, recordAdImpression } from "@/services/api/ads.api";
 import {
   getPersonalizedFeed,
   hideFeedPost,
   sendFeedImpressions,
   type PersonalizedFeedPage,
-} from '@/services/api/feed.api';
-import {
-  recordAdClick,
-  recordAdImpression,
-} from '@/services/api/ads.api';
+} from "@/services/api/feed.api";
 import {
   deleteStatus,
   resolveStatusMediaUrl,
   toggleStatusReaction,
-} from '@/services/api/statuses.api';
-import { blockUser, reportUser } from '@/services/api/users.api';
+} from "@/services/api/statuses.api";
+import { blockUser, reportUser } from "@/services/api/users.api";
 import {
   enqueuePendingFeedImpressions,
   getMemoryCachedJson,
@@ -39,15 +36,30 @@ import {
   removePendingFeedImpressions,
   runDeduped,
   setMemoryCachedJson,
-} from '@/services/cache/offline-cache';
-import type { Chat, StatusAuthor, StatusItem } from '@/types/chat';
-import { AvatarBadge } from './AvatarBadge';
-import { ShareStatusModal } from './ShareStatusModal';
-import { FilledHeartIcon } from './StatusPanel';
-import { StatusVideoPlayer } from './StatusVideoPlayer';
+} from "@/services/cache/offline-cache";
+import type { Chat, StatusAuthor, StatusItem } from "@/types/chat";
+import { AvatarBadge } from "./AvatarBadge";
+import { ShareStatusModal } from "./ShareStatusModal";
+import { FilledHeartIcon } from "./StatusPanel";
+import { StatusVideoPlayer } from "./StatusVideoPlayer";
 
 const PAGE_LIMIT = 10;
 const VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 60 };
+
+// Strict preload budget: at most two live players exist at any time —
+// the current reel plus the next one. Both are capped at
+// PRELOAD_BUFFER_SECONDS maximum forward buffer (the current video's
+// buffer is not raised after playback starts; streamed ranges only,
+// never a full-file download). The next reel additionally stays paused
+// until it becomes current. The third/distant reel never gets a player;
+// swiping to it mounts one on demand and shows the loading indicator
+// until it is ready. Repeated mid-playback stalls of the current reel
+// pause next-slot preloading for PRELOAD_PAUSE_MS (poor network), then
+// preloading resumes on its own.
+const PRELOAD_BUFFER_SECONDS = 10;
+const STALL_WINDOW_MS = 20000;
+const STALL_THRESHOLD = 2;
+const PRELOAD_PAUSE_MS = 30000;
 
 // Anchored options menu (mirrors StatusPanel's own-post menu geometry).
 const MENU_WIDTH = 190;
@@ -57,7 +69,7 @@ const MENU_GAP = 6;
 
 type MenuAnchorNode = {
   measureInWindow: (
-    callback: (x: number, y: number, width: number, height: number) => void
+    callback: (x: number, y: number, width: number, height: number) => void,
   ) => void;
 };
 
@@ -65,12 +77,12 @@ type MenuAnchorNode = {
 // post-level report endpoint; reporting reuses reportUser against the
 // reel's author, with the post recorded in `details`.
 const REPORT_REASONS = [
-  'Spam',
-  'Harassment',
-  'Impersonation',
-  'Inappropriate content',
-  'Scam or fraud',
-  'Other',
+  "Spam",
+  "Harassment",
+  "Impersonation",
+  "Inappropriate content",
+  "Scam or fraud",
+  "Other",
 ] as const;
 
 type ViewTokenLike = {
@@ -82,7 +94,7 @@ type ViewTokenLike = {
 const reelKeyExtractor = (item: StatusItem) => item.id;
 
 function formatCount(count: number): string {
-  if (count > 99) return '99+';
+  if (count > 99) return "99+";
   return String(count);
 }
 
@@ -110,6 +122,8 @@ type ReelItemProps = {
   registerMenuButton: (id: string, node: MenuAnchorNode | null) => void;
   muted: boolean;
   onToggleMute: () => void;
+  /** Mid-playback stall of this reel (poor-network signal for preloading). */
+  onPlaybackStall: (itemId: string) => void;
 };
 
 const ReelItem = memo(function ReelItem({
@@ -126,6 +140,7 @@ const ReelItem = memo(function ReelItem({
   onHidePost,
   onOpenMenu,
   onToggleMute,
+  onPlaybackStall,
   registerMenuButton,
   muted,
 }: ReelItemProps) {
@@ -136,7 +151,7 @@ const ReelItem = memo(function ReelItem({
   const caption = item.textContent?.trim();
 
   return (
-    <View style={[styles.item, { height, backgroundColor: '#000000' }]}>
+    <View style={[styles.item, { height, backgroundColor: "#000000" }]}>
       {videoUri && shouldMountPlayer ? (
         <StatusVideoPlayer
           uri={videoUri}
@@ -146,11 +161,20 @@ const ReelItem = memo(function ReelItem({
           muted={muted}
           autoplay
           isActive={isActive}
-          forwardBufferSeconds={10}
+          forwardBufferSeconds={PRELOAD_BUFFER_SECONDS}
+          onPlaybackStall={() => onPlaybackStall(item.id)}
         />
-      ) : videoUri ? null : (
+      ) : videoUri ? (
+        // Not an active preload slot (the third/distant reel, or the
+        // previous reel after swiping away): no player is mounted and
+        // nothing is buffered for it. Show the loading indicator until
+        // it becomes the current (or next) reel and its player mounts.
         <View style={styles.centeredFill}>
-          <Text style={[styles.fallbackText, { color: '#FFFFFF' }]}>
+          <ActivityIndicator color="#FFFFFF" />
+        </View>
+      ) : (
+        <View style={styles.centeredFill}>
+          <Text style={[styles.fallbackText, { color: "#FFFFFF" }]}>
             Video unavailable
           </Text>
         </View>
@@ -162,7 +186,8 @@ const ReelItem = memo(function ReelItem({
           accessibilityRole="button"
           hitSlop={4}
           onPress={() => onAuthorPress(item.author)}
-          style={styles.authorRow}>
+          style={styles.authorRow}
+        >
           <AvatarBadge
             uri={item.author.avatarUrl}
             name={item.author.name}
@@ -183,7 +208,8 @@ const ReelItem = memo(function ReelItem({
             <Pressable
               accessibilityLabel="Hide this suggested video"
               hitSlop={8}
-              onPress={() => onHidePost(item)}>
+              onPress={() => onHidePost(item)}
+            >
               <Text style={styles.suggestedHideText}>Hide</Text>
             </Pressable>
           </View>
@@ -204,7 +230,8 @@ const ReelItem = memo(function ReelItem({
           style={({ pressed }) => [
             styles.actionButton,
             pressed && styles.actionButtonPressed,
-          ]}>
+          ]}
+        >
           <SymbolView
             name={{
               ios: muted ? "speaker.slash.fill" : "speaker.wave.2.fill",
@@ -217,22 +244,23 @@ const ReelItem = memo(function ReelItem({
         </Pressable>
 
         <Pressable
-          accessibilityLabel={reacted ? 'Remove love' : 'Love video'}
+          accessibilityLabel={reacted ? "Remove love" : "Love video"}
           accessibilityRole="button"
           hitSlop={8}
           onPress={() => onToggleLike(item)}
           style={({ pressed }) => [
             styles.actionButton,
             pressed && styles.actionButtonPressed,
-          ]}>
+          ]}
+        >
           {reacted ? (
             <FilledHeartIcon size={25} color="#BFD535" />
           ) : (
             <SymbolView
               name={{
-                ios: 'heart',
-                android: 'favorite_border',
-                web: 'favorite_border',
+                ios: "heart",
+                android: "favorite_border",
+                web: "favorite_border",
               }}
               size={25}
               tintColor="#FFFFFF"
@@ -251,12 +279,13 @@ const ReelItem = memo(function ReelItem({
           style={({ pressed }) => [
             styles.actionButton,
             pressed && styles.actionButtonPressed,
-          ]}>
+          ]}
+        >
           <SymbolView
             name={{
-              ios: 'bubble.left.fill',
-              android: 'chat_bubble',
-              web: 'chat_bubble',
+              ios: "bubble.left.fill",
+              android: "chat_bubble",
+              web: "chat_bubble",
             }}
             size={26}
             tintColor="#FFFFFF"
@@ -271,12 +300,13 @@ const ReelItem = memo(function ReelItem({
           style={({ pressed }) => [
             styles.actionButton,
             pressed && styles.actionButtonPressed,
-          ]}>
+          ]}
+        >
           <SymbolView
             name={{
-              ios: 'square.and.arrow.up',
-              android: 'share',
-              web: 'share',
+              ios: "square.and.arrow.up",
+              android: "share",
+              web: "share",
             }}
             size={26}
             tintColor="#FFFFFF"
@@ -294,12 +324,13 @@ const ReelItem = memo(function ReelItem({
           style={({ pressed }) => [
             styles.actionButton,
             pressed && styles.actionButtonPressed,
-          ]}>
+          ]}
+        >
           <SymbolView
             name={{
-              ios: 'ellipsis',
-              android: 'more_vert',
-              web: 'more_vert',
+              ios: "ellipsis",
+              android: "more_vert",
+              web: "more_vert",
             }}
             size={24}
             tintColor="#FFFFFF"
@@ -328,9 +359,17 @@ export function ReelsPanel({
   const [error, setError] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const [videoMuted, setVideoMuted] = useState(true);
+  // Poor-network preload pause (see handlePlaybackStall): while true,
+  // only the current reel gets a player; next-slot preloading resumes
+  // automatically after PRELOAD_PAUSE_MS.
+  const [isPreloadPaused, setIsPreloadPaused] = useState(false);
+  const stallTimestampsRef = useRef<number[]>([]);
+  const preloadResumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
   const [shareTarget, setShareTarget] = useState<StatusItem | null>(null);
   const [isAppActive, setIsAppActive] = useState(
-    () => AppState.currentState === 'active'
+    () => AppState.currentState === "active",
   );
 
   // Same personalized feed as Status (cursor pagination, impressions,
@@ -355,7 +394,7 @@ export function ReelsPanel({
     Map<string, { reacted: boolean; count: number }>
   >(new Map());
   const likeBaseRef = useRef<Map<string, { reacted: boolean; count: number }>>(
-    new Map()
+    new Map(),
   );
 
   // Options menu (mirrors StatusPanel): anchored to the tapped 3-dot button.
@@ -385,7 +424,7 @@ export function ReelsPanel({
     if (adImpressionSeenRef.current.has(key)) return;
     adImpressionSeenRef.current.add(key);
     void recordAdImpression({ campaignId, postId: item.id }).catch(
-      () => undefined
+      () => undefined,
     );
   }, []);
 
@@ -395,9 +434,7 @@ export function ReelsPanel({
     const key = `${campaignId}:${item.id}`;
     if (adClickSeenRef.current.has(key)) return;
     adClickSeenRef.current.add(key);
-    void recordAdClick({ campaignId, postId: item.id }).catch(
-      () => undefined
-    );
+    void recordAdClick({ campaignId, postId: item.id }).catch(() => undefined);
   }, []);
 
   const flushFeedImpressions = useCallback(async () => {
@@ -427,7 +464,7 @@ export function ReelsPanel({
       impressionBatchRef.current.push(...fresh);
       setMemoryCachedJson(
         `feed_impressions_seen:${userId}`,
-        Array.from(seen).slice(-500)
+        Array.from(seen).slice(-500),
       );
       if (impressionBatchRef.current.length >= 20) {
         void flushFeedImpressions();
@@ -440,7 +477,7 @@ export function ReelsPanel({
         }, 3000);
       }
     },
-    [flushFeedImpressions]
+    [flushFeedImpressions],
   );
 
   // Restore session impression dedupe from RAM and retry queued offline
@@ -449,7 +486,7 @@ export function ReelsPanel({
     if (!currentUserId) return;
     impressionUserIdRef.current = currentUserId;
     const priorSeen = getMemoryCachedJson<string[]>(
-      `feed_impressions_seen:${currentUserId}`
+      `feed_impressions_seen:${currentUserId}`,
     );
     if (priorSeen && priorSeen.length > 0) {
       impressionSeenRef.current = new Set(priorSeen);
@@ -481,71 +518,73 @@ export function ReelsPanel({
   }, [items]);
 
   useEffect(() => {
-    const sub = AppState.addEventListener('change', (next) => {
-      setIsAppActive(next === 'active');
+    const sub = AppState.addEventListener("change", (next) => {
+      setIsAppActive(next === "active");
     });
     return () => sub.remove();
   }, []);
 
   const applyPage = useCallback(
-    (res: PersonalizedFeedPage, mode: 'initial' | 'more') => {
+    (res: PersonalizedFeedPage, mode: "initial" | "more") => {
       cursorRef.current = {
         nextCursor: res.nextCursor,
         hasMore: res.hasMore,
       };
-      if (mode === 'initial') seenIdsRef.current = new Set();
+      if (mode === "initial") seenIdsRef.current = new Set();
       const additions: StatusItem[] = [];
       for (const candidate of res.items) {
         // Backend filters to videos; keep a defensive check so a stale
         // deployment that ignores `type` can never render an image reel.
-        if (candidate.type !== 'video' || !candidate.videoUrl) continue;
+        if (candidate.type !== "video" || !candidate.videoUrl) continue;
         if (seenIdsRef.current.has(candidate.id)) continue;
         if (hiddenIdsRef.current.has(candidate.id)) continue;
         seenIdsRef.current.add(candidate.id);
         additions.push(candidate);
       }
-      setItems((prev) => (mode === 'initial' ? additions : [...prev, ...additions]));
-      if (mode === 'initial') setActiveIndex(0);
+      setItems((prev) =>
+        mode === "initial" ? additions : [...prev, ...additions],
+      );
+      if (mode === "initial") setActiveIndex(0);
       setError(null);
     },
-    []
+    [],
   );
 
   const fetchFeedPage = useCallback(
     (cursor: string | null) =>
-      runDeduped(`reels:feed:${cursor ?? 'first'}:${PAGE_LIMIT}`, () =>
+      runDeduped(`reels:feed:${cursor ?? "first"}:${PAGE_LIMIT}`, () =>
         getPersonalizedFeed({
           cursor: cursor ?? undefined,
           limit: PAGE_LIMIT,
-          type: 'video',
-        })
+          type: "video",
+        }),
       ),
-    []
+    [],
   );
 
   const loadPage = useCallback(
-    async (mode: 'initial' | 'more') => {
-      if (mode === 'more') {
+    async (mode: "initial" | "more") => {
+      if (mode === "more") {
         if (loadingMoreRef.current || !cursorRef.current.hasMore) return;
         loadingMoreRef.current = true;
         setLoadingMore(true);
       }
       try {
         const res = await fetchFeedPage(
-          mode === 'initial' ? null : cursorRef.current.nextCursor
+          mode === "initial" ? null : cursorRef.current.nextCursor,
         );
         applyPage(res, mode);
       } catch {
-        if (mode === 'initial') setError("Couldn't load reels");
+        if (mode === "initial") setError("Couldn't load reels");
       } finally {
-        if (mode === 'more') {
+        if (mode === "more") {
           loadingMoreRef.current = false;
           setLoadingMore(false);
         }
         setLoading(false);
       }
     },
-    [applyPage, fetchFeedPage]
+    [applyPage, fetchFeedPage],
   );
 
   useEffect(() => {
@@ -554,7 +593,7 @@ export function ReelsPanel({
       try {
         const res = await fetchFeedPage(null);
         if (cancelled) return;
-        applyPage(res, 'initial');
+        applyPage(res, "initial");
       } catch {
         if (!cancelled) setError("Couldn't load reels");
       } finally {
@@ -568,17 +607,22 @@ export function ReelsPanel({
 
   const handleEndReached = useCallback(() => {
     if (!cursorRef.current.hasMore) return;
-    void loadPage('more');
+    void loadPage("more");
   }, [loadPage]);
 
   const handleViewableItemsChanged = useCallback(
-    ({ changed }: { viewableItems: ViewTokenLike[]; changed: ViewTokenLike[] }) => {
+    ({
+      changed,
+    }: {
+      viewableItems: ViewTokenLike[];
+      changed: ViewTokenLike[];
+    }) => {
       const visible = changed.find((entry) => entry.isViewable);
-      if (visible && typeof visible.index === 'number') {
+      if (visible && typeof visible.index === "number") {
         setActiveIndex(visible.index);
         const item = itemsRef.current[visible.index];
         if (item) {
-          if (item.feedSource === 'sponsored') {
+          if (item.feedSource === "sponsored") {
             recordAdImpressionOnce(item);
           } else {
             recordFeedImpressions([item.id]);
@@ -586,14 +630,14 @@ export function ReelsPanel({
         }
       }
     },
-    [recordAdImpressionOnce, recordFeedImpressions]
+    [recordAdImpressionOnce, recordFeedImpressions],
   );
 
   // Dismisses a recommended reel: optimistic removal, then
   // POST /feed/:postId/hide, rolling back to the original index on
   // failure. Recommended only — mirrors StatusPanel.handleHideFeedPost.
   const handleHideFeedPost = useCallback((post: StatusItem) => {
-    if (post.feedSource !== 'recommended') return;
+    if (post.feedSource !== "recommended") return;
     const index = itemsRef.current.findIndex((s) => s.id === post.id);
     if (index < 0) return;
     const removed = itemsRef.current[index];
@@ -609,13 +653,13 @@ export function ReelsPanel({
       setItems((prev) =>
         prev.some((s) => s.id === removed.id)
           ? prev
-          : [...prev.slice(0, index), removed, ...prev.slice(index)]
+          : [...prev.slice(0, index), removed, ...prev.slice(index)],
       );
       Alert.alert(
-        'Feed',
+        "Feed",
         err instanceof Error
           ? err.message
-          : "Couldn't hide this video. Please try again."
+          : "Couldn't hide this video. Please try again.",
       );
     });
   }, []);
@@ -625,85 +669,92 @@ export function ReelsPanel({
   // chained per post with absolute desired state; a response applies
   // only if it belongs to the latest tap; failure of the latest tap
   // rolls back to the pre-burst base state.
-  const handleToggleLike = useCallback((item: StatusItem) => {
-    // A Love tap on a sponsored reel is its click signal (tracked
-    // separately from organic engagement, once per session).
-    if (item.feedSource === 'sponsored') recordAdClickOnce(item);
-    const id = item.id;
-    const current = likeOptimisticRef.current.get(id) ?? {
-      reacted: Boolean(item.reactedByMe),
-      count: item.reactionCount ?? 0,
-    };
-    const desired = !current.reacted;
-    const nextCount = Math.max(0, current.count + (desired ? 1 : -1));
+  const handleToggleLike = useCallback(
+    (item: StatusItem) => {
+      // A Love tap on a sponsored reel is its click signal (tracked
+      // separately from organic engagement, once per session).
+      if (item.feedSource === "sponsored") recordAdClickOnce(item);
+      const id = item.id;
+      const current = likeOptimisticRef.current.get(id) ?? {
+        reacted: Boolean(item.reactedByMe),
+        count: item.reactionCount ?? 0,
+      };
+      const desired = !current.reacted;
+      const nextCount = Math.max(0, current.count + (desired ? 1 : -1));
 
-    const pending = likePendingRef.current.get(id) ?? 0;
-    if (pending === 0) {
-      likeBaseRef.current.set(id, current);
-    }
-    const seq = (likeSeqRef.current.get(id) ?? 0) + 1;
-    likeSeqRef.current.set(id, seq);
-    likePendingRef.current.set(id, pending + 1);
-    likeOptimisticRef.current.set(id, { reacted: desired, count: nextCount });
-
-    setItems((prev) =>
-      prev.map((s) =>
-        s.id === id
-          ? { ...s, reactedByMe: desired, reactionCount: nextCount }
-          : s
-      )
-    );
-
-    const previous = likeChainRef.current.get(id) ?? Promise.resolve();
-    let run: Promise<void>;
-    run = previous.then(async () => {
-      try {
-        const res = await toggleStatusReaction(id, desired);
-        if (likeSeqRef.current.get(id) === seq) {
-          const authoritative = {
-            reacted: res.reactedByMe,
-            count: res.reactionCount,
-          };
-          likeOptimisticRef.current.set(id, authoritative);
-          setItems((prev) =>
-            prev.map((s) =>
-              s.id === id
-                ? {
-                    ...s,
-                    reactedByMe: authoritative.reacted,
-                    reactionCount: authoritative.count,
-                  }
-                : s
-            )
-          );
-        }
-      } catch {
-        if (likeSeqRef.current.get(id) === seq) {
-          const base = likeBaseRef.current.get(id) ?? current;
-          likeOptimisticRef.current.set(id, base);
-          setItems((prev) =>
-            prev.map((s) =>
-              s.id === id
-                ? { ...s, reactedByMe: base.reacted, reactionCount: base.count }
-                : s
-            )
-          );
-        }
-      } finally {
-        const remaining = (likePendingRef.current.get(id) ?? 1) - 1;
-        if (remaining <= 0) {
-          likePendingRef.current.delete(id);
-          likeBaseRef.current.delete(id);
-        } else {
-          likePendingRef.current.set(id, remaining);
-        }
-        if (likeChainRef.current.get(id) === run) {
-          likeChainRef.current.delete(id);
-        }
+      const pending = likePendingRef.current.get(id) ?? 0;
+      if (pending === 0) {
+        likeBaseRef.current.set(id, current);
       }
-    });
-    likeChainRef.current.set(id, run);
-  }, [recordAdClickOnce]);
+      const seq = (likeSeqRef.current.get(id) ?? 0) + 1;
+      likeSeqRef.current.set(id, seq);
+      likePendingRef.current.set(id, pending + 1);
+      likeOptimisticRef.current.set(id, { reacted: desired, count: nextCount });
+
+      setItems((prev) =>
+        prev.map((s) =>
+          s.id === id
+            ? { ...s, reactedByMe: desired, reactionCount: nextCount }
+            : s,
+        ),
+      );
+
+      const previous = likeChainRef.current.get(id) ?? Promise.resolve();
+      let run: Promise<void>;
+      run = previous.then(async () => {
+        try {
+          const res = await toggleStatusReaction(id, desired);
+          if (likeSeqRef.current.get(id) === seq) {
+            const authoritative = {
+              reacted: res.reactedByMe,
+              count: res.reactionCount,
+            };
+            likeOptimisticRef.current.set(id, authoritative);
+            setItems((prev) =>
+              prev.map((s) =>
+                s.id === id
+                  ? {
+                      ...s,
+                      reactedByMe: authoritative.reacted,
+                      reactionCount: authoritative.count,
+                    }
+                  : s,
+              ),
+            );
+          }
+        } catch {
+          if (likeSeqRef.current.get(id) === seq) {
+            const base = likeBaseRef.current.get(id) ?? current;
+            likeOptimisticRef.current.set(id, base);
+            setItems((prev) =>
+              prev.map((s) =>
+                s.id === id
+                  ? {
+                      ...s,
+                      reactedByMe: base.reacted,
+                      reactionCount: base.count,
+                    }
+                  : s,
+              ),
+            );
+          }
+        } finally {
+          const remaining = (likePendingRef.current.get(id) ?? 1) - 1;
+          if (remaining <= 0) {
+            likePendingRef.current.delete(id);
+            likeBaseRef.current.delete(id);
+          } else {
+            likePendingRef.current.set(id, remaining);
+          }
+          if (likeChainRef.current.get(id) === run) {
+            likeChainRef.current.delete(id);
+          }
+        }
+      });
+      likeChainRef.current.set(id, run);
+    },
+    [recordAdClickOnce],
+  );
 
   // --- 3-dot options menu (mirrors StatusPanel's own-post menu) ----------
   const closeMenu = useCallback(() => {
@@ -732,7 +783,7 @@ export function ReelsPanel({
         menuButtonRefs.current.delete(id);
       }
     },
-    []
+    [],
   );
 
   // Removes matching reels and keeps the active index pointing at a live
@@ -747,11 +798,11 @@ export function ReelsPanel({
         const nextLength = Math.max(0, current.length - removedTotal);
         return Math.min(
           Math.max(0, prev - removedBefore),
-          Math.max(0, nextLength - 1)
+          Math.max(0, nextLength - 1),
         );
       });
     },
-    []
+    [],
   );
 
   // Same confirmation + copy as StatusPanel.confirmDelete.
@@ -759,13 +810,13 @@ export function ReelsPanel({
     (item: StatusItem) => {
       closeMenu();
       Alert.alert(
-        'Delete status?',
-        'This status will be removed for everyone.',
+        "Delete status?",
+        "This status will be removed for everyone.",
         [
-          { text: 'Cancel', style: 'cancel' },
+          { text: "Cancel", style: "cancel" },
           {
-            text: 'Delete',
-            style: 'destructive',
+            text: "Delete",
+            style: "destructive",
             onPress: () => {
               void (async () => {
                 try {
@@ -773,17 +824,17 @@ export function ReelsPanel({
                   removeReelsWhere((s) => s.id === item.id);
                 } catch (err) {
                   Alert.alert(
-                    'Could not delete',
-                    err instanceof Error ? err.message : 'Please try again.'
+                    "Could not delete",
+                    err instanceof Error ? err.message : "Please try again.",
                   );
                 }
               })();
             },
           },
-        ]
+        ],
       );
     },
-    [closeMenu, removeReelsWhere]
+    [closeMenu, removeReelsWhere],
   );
 
   // No post-level report endpoint exists; reuse the existing user report
@@ -791,7 +842,7 @@ export function ReelsPanel({
   const handleReportReel = useCallback(
     (item: StatusItem) => {
       closeMenu();
-      Alert.alert('Report', 'Choose a reason', [
+      Alert.alert("Report", "Choose a reason", [
         ...REPORT_REASONS.map((reason) => ({
           text: reason,
           onPress: () => {
@@ -801,22 +852,24 @@ export function ReelsPanel({
             })
               .then(() => {
                 Alert.alert(
-                  'Report submitted',
-                  'Thank you. Our team will review your report.'
+                  "Report submitted",
+                  "Thank you. Our team will review your report.",
                 );
               })
               .catch((err) => {
                 Alert.alert(
-                  'Report failed',
-                  err instanceof Error ? err.message : 'Could not submit report.'
+                  "Report failed",
+                  err instanceof Error
+                    ? err.message
+                    : "Could not submit report.",
                 );
               });
           },
         })),
-        { text: 'Cancel', style: 'cancel' as const },
+        { text: "Cancel", style: "cancel" as const },
       ]);
     },
-    [closeMenu]
+    [closeMenu],
   );
 
   // "Hide User" reuses the existing block API: the personalized feed
@@ -826,35 +879,35 @@ export function ReelsPanel({
     (item: StatusItem) => {
       closeMenu();
       Alert.alert(
-        'Hide user?',
+        "Hide user?",
         `Videos from @${item.author.username} will no longer appear in your feed.`,
         [
-          { text: 'Cancel', style: 'cancel' },
+          { text: "Cancel", style: "cancel" },
           {
-            text: 'Hide User',
-            style: 'destructive',
+            text: "Hide User",
+            style: "destructive",
             onPress: () => {
               void (async () => {
                 try {
                   await blockUser(item.userId);
                   removeReelsWhere((s) => s.userId === item.userId);
                   Alert.alert(
-                    'User hidden',
-                    "You won't see this user's videos anymore."
+                    "User hidden",
+                    "You won't see this user's videos anymore.",
                   );
                 } catch (err) {
                   Alert.alert(
-                    'Could not hide user',
-                    err instanceof Error ? err.message : 'Please try again.'
+                    "Could not hide user",
+                    err instanceof Error ? err.message : "Please try again.",
                   );
                 }
               })();
             },
           },
-        ]
+        ],
       );
     },
-    [closeMenu, removeReelsWhere]
+    [closeMenu, removeReelsWhere],
   );
 
   // No comments API exists in the app/backend, so Comment reuses the
@@ -865,7 +918,7 @@ export function ReelsPanel({
         onOpenChatWithUser(item.userId);
       }
     },
-    [currentUserId, onOpenChatWithUser]
+    [currentUserId, onOpenChatWithUser],
   );
 
   const handleShare = useCallback((item: StatusItem) => {
@@ -876,11 +929,49 @@ export function ReelsPanel({
     setVideoMuted((prev) => !prev);
   }, []);
 
+  // Poor-network adaptation without a connectivity dependency: if the
+  // currently playing reel stalls repeatedly (mid-playback buffering),
+  // pause next-video preloading so background buffering cannot compete
+  // with playback; resume automatically after PRELOAD_PAUSE_MS. Stalls
+  // from non-active reels (e.g. a player unmounting mid-swipe) are
+  // ignored, as is initial-load buffering (never reported as a stall).
+  const handlePlaybackStall = useCallback(
+    (itemId: string) => {
+      if (itemsRef.current[activeIndex]?.id !== itemId) return;
+      const now = Date.now();
+      stallTimestampsRef.current = [
+        ...stallTimestampsRef.current.filter((t) => now - t < STALL_WINDOW_MS),
+        now,
+      ];
+      if (stallTimestampsRef.current.length < STALL_THRESHOLD) return;
+      stallTimestampsRef.current = [];
+      setIsPreloadPaused(true);
+      if (preloadResumeTimerRef.current) {
+        clearTimeout(preloadResumeTimerRef.current);
+      }
+      preloadResumeTimerRef.current = setTimeout(() => {
+        preloadResumeTimerRef.current = null;
+        setIsPreloadPaused(false);
+      }, PRELOAD_PAUSE_MS);
+    },
+    [activeIndex],
+  );
+
+  useEffect(
+    () => () => {
+      if (preloadResumeTimerRef.current) {
+        clearTimeout(preloadResumeTimerRef.current);
+        preloadResumeTimerRef.current = null;
+      }
+    },
+    [],
+  );
+
   const handleAuthorPress = useCallback(
     (author: StatusAuthor) => {
       onOpenAuthorProfile?.(author);
     },
-    [onOpenAuthorProfile]
+    [onOpenAuthorProfile],
   );
 
   const renderReelItem = useCallback(
@@ -889,16 +980,22 @@ export function ReelsPanel({
         item={item}
         height={itemHeight}
         isActive={isPaneActive && isAppActive && index === activeIndex}
-        // Mount players only for the current ±1 items (and none while
-        // the pane is hidden): unmounted players release their native
-        // buffers, bounding Reels to at most two live players.
+        // Strict slot budget: at most two live players — the current
+        // reel and the next one (paused, ≤10s forward buffer). The
+        // previous reel's player unmounts here once the swipe settles
+        // (releasing its native buffers), and the third/distant reel
+        // never preloads: it shows the loading placeholder until it
+        // becomes current/next. No slots at all while the pane is
+        // hidden, and next-slot preloading pauses on poor networks.
         shouldMountPlayer={
-          isPaneActive && Math.abs(index - activeIndex) <= 1
+          isPaneActive &&
+          (index === activeIndex ||
+            (index === activeIndex + 1 && !isPreloadPaused))
         }
         showSuggested={
-          item.feedSource === 'recommended' && item.userId !== currentUserId
+          item.feedSource === "recommended" && item.userId !== currentUserId
         }
-        showSponsored={item.feedSource === 'sponsored'}
+        showSponsored={item.feedSource === "sponsored"}
         onToggleLike={handleToggleLike}
         onComment={handleComment}
         onShare={handleShare}
@@ -907,6 +1004,7 @@ export function ReelsPanel({
         onOpenMenu={openMenu}
         onToggleMute={handleToggleMute}
         muted={videoMuted}
+        onPlaybackStall={handlePlaybackStall}
         registerMenuButton={registerMenuButton}
       />
     ),
@@ -915,17 +1013,19 @@ export function ReelsPanel({
       isPaneActive,
       isAppActive,
       activeIndex,
+      isPreloadPaused,
       currentUserId,
       handleToggleLike,
       handleComment,
       handleShare,
       handleToggleMute,
+      handlePlaybackStall,
       handleAuthorPress,
       handleHideFeedPost,
       openMenu,
       registerMenuButton,
       videoMuted,
-    ]
+    ],
   );
 
   const getItemLayout = useCallback(
@@ -934,7 +1034,7 @@ export function ReelsPanel({
       offset: itemHeight * index,
       index,
     }),
-    [itemHeight]
+    [itemHeight],
   );
 
   const listFooter = loadingMore ? (
@@ -954,8 +1054,11 @@ export function ReelsPanel({
     height: 0,
   };
   const menuLeft = Math.min(
-    Math.max(effectiveAnchor.x + effectiveAnchor.width - MENU_WIDTH, MENU_MARGIN),
-    Math.max(MENU_MARGIN, windowWidth - MENU_WIDTH - MENU_MARGIN)
+    Math.max(
+      effectiveAnchor.x + effectiveAnchor.width - MENU_WIDTH,
+      MENU_MARGIN,
+    ),
+    Math.max(MENU_MARGIN, windowWidth - MENU_WIDTH - MENU_MARGIN),
   );
   const belowMenuTop = effectiveAnchor.y + effectiveAnchor.height + MENU_GAP;
   const rawMenuTop =
@@ -964,24 +1067,26 @@ export function ReelsPanel({
       : effectiveAnchor.y - menuHeight - MENU_GAP;
   const menuTop = Math.min(
     Math.max(rawMenuTop, MENU_MARGIN),
-    Math.max(MENU_MARGIN, windowHeight - menuHeight - MENU_MARGIN)
+    Math.max(MENU_MARGIN, windowHeight - menuHeight - MENU_MARGIN),
   );
 
   return (
     <View
-      style={[styles.container, { backgroundColor: '#000000' }]}
-      onLayout={(event) => setPaneHeight(event.nativeEvent.layout.height)}>
+      style={[styles.container, { backgroundColor: "#000000" }]}
+      onLayout={(event) => setPaneHeight(event.nativeEvent.layout.height)}
+    >
       {loading && items.length === 0 ? (
         <View style={styles.centered}>
           <ActivityIndicator color={Brand.colors.primary} />
         </View>
       ) : error && items.length === 0 ? (
         <View style={styles.centered}>
-          <Text style={[styles.emptyTitle, { color: '#FFFFFF' }]}>{error}</Text>
+          <Text style={[styles.emptyTitle, { color: "#FFFFFF" }]}>{error}</Text>
           <Pressable
-            onPress={() => void loadPage('initial')}
-            style={[styles.retryButton, { borderColor: theme.border }]}>
-            <Text style={[styles.retryText, { color: '#FFFFFF' }]}>Retry</Text>
+            onPress={() => void loadPage("initial")}
+            style={[styles.retryButton, { borderColor: theme.border }]}
+          >
+            <Text style={[styles.retryText, { color: "#FFFFFF" }]}>Retry</Text>
           </Pressable>
         </View>
       ) : (
@@ -996,9 +1101,9 @@ export function ReelsPanel({
           decelerationRate="fast"
           showsVerticalScrollIndicator={false}
           initialNumToRender={2}
-          windowSize={3}
+          windowSize={2}
           maxToRenderPerBatch={2}
-          removeClippedSubviews={Platform.OS === 'android'}
+          removeClippedSubviews={Platform.OS === "android"}
           onViewableItemsChanged={handleViewableItemsChanged}
           viewabilityConfig={VIEWABILITY_CONFIG}
           onEndReached={handleEndReached}
@@ -1006,10 +1111,10 @@ export function ReelsPanel({
           ListFooterComponent={listFooter}
           ListEmptyComponent={
             <View style={styles.centeredFill}>
-              <Text style={[styles.emptyTitle, { color: '#FFFFFF' }]}>
+              <Text style={[styles.emptyTitle, { color: "#FFFFFF" }]}>
                 No videos yet
               </Text>
-              <Text style={[styles.emptySub, { color: '#CBD5E1' }]}>
+              <Text style={[styles.emptySub, { color: "#CBD5E1" }]}>
                 Videos posted on QMeet will appear here.
               </Text>
             </View>
@@ -1022,7 +1127,8 @@ export function ReelsPanel({
         visible={Boolean(menuTarget)}
         animationType="fade"
         transparent
-        onRequestClose={closeMenu}>
+        onRequestClose={closeMenu}
+      >
         <View style={styles.menuBackdrop}>
           <Pressable
             style={StyleSheet.absoluteFill}
@@ -1040,12 +1146,14 @@ export function ReelsPanel({
                 top: menuTop,
                 width: MENU_WIDTH,
               },
-            ]}>
+            ]}
+          >
             {menuTarget ? (
               menuIsOwn ? (
                 <Pressable
                   onPress={() => confirmDelete(menuTarget)}
-                  style={styles.menuItem}>
+                  style={styles.menuItem}
+                >
                   <Text style={[styles.menuItemDanger, { color: theme.error }]}>
                     Delete
                   </Text>
@@ -1054,15 +1162,19 @@ export function ReelsPanel({
                 <>
                   <Pressable
                     onPress={() => handleReportReel(menuTarget)}
-                    style={styles.menuItem}>
+                    style={styles.menuItem}
+                  >
                     <Text style={[styles.menuItemText, { color: theme.text }]}>
                       Report
                     </Text>
                   </Pressable>
                   <Pressable
                     onPress={() => confirmHideUser(menuTarget)}
-                    style={styles.menuItem}>
-                    <Text style={[styles.menuItemDanger, { color: theme.error }]}>
+                    style={styles.menuItem}
+                  >
+                    <Text
+                      style={[styles.menuItemDanger, { color: theme.error }]}
+                    >
                       Hide User
                     </Text>
                   </Pressable>
@@ -1084,65 +1196,65 @@ export function ReelsPanel({
 }
 
 const textShadow = {
-  textShadowColor: 'rgba(0,0,0,0.55)',
+  textShadowColor: "rgba(0,0,0,0.55)",
   textShadowOffset: { width: 0, height: 1 },
   textShadowRadius: 3,
 } as const;
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  item: { width: '100%', overflow: 'hidden' },
+  item: { width: "100%", overflow: "hidden" },
   videoFill: { flex: 1 },
   centered: {
-    alignItems: 'center',
+    alignItems: "center",
     flex: 1,
     gap: 10,
-    justifyContent: 'center',
+    justifyContent: "center",
     padding: 24,
   },
   centeredFill: {
-    alignItems: 'center',
+    alignItems: "center",
     flex: 1,
     gap: 6,
-    justifyContent: 'center',
+    justifyContent: "center",
     padding: 24,
   },
   fallbackText: { fontSize: 13 },
   bottomInfo: {
     bottom: 20,
     left: 14,
-    position: 'absolute',
+    position: "absolute",
     right: 86,
   },
   authorRow: {
-    alignItems: 'center',
-    flexDirection: 'row',
+    alignItems: "center",
+    flexDirection: "row",
     gap: 10,
   },
   authorName: {
     ...textShadow,
-    color: '#FFFFFF',
+    color: "#FFFFFF",
     flexShrink: 1,
     fontSize: 15,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   caption: {
     ...textShadow,
-    color: '#FFFFFF',
+    color: "#FFFFFF",
     fontSize: 13,
     lineHeight: 17,
     marginTop: 8,
   },
   actionColumn: {
-    alignItems: 'center',
+    alignItems: "center",
     bottom: 20,
     gap: 18,
-    position: 'absolute',
+    position: "absolute",
     right: 10,
   },
   actionButton: {
-    alignItems: 'center',
-    backgroundColor: 'rgba(0,0,0,0.35)',
+    alignItems: "center",
+    backgroundColor: "rgba(0,0,0,0.35)",
     borderRadius: 999,
     minHeight: 48,
     minWidth: 48,
@@ -1151,33 +1263,33 @@ const styles = StyleSheet.create({
   actionButtonPressed: { transform: [{ scale: 0.88 }] },
   actionCount: {
     ...textShadow,
-    color: '#FFFFFF',
+    color: "#FFFFFF",
     fontSize: 11,
-    fontWeight: '600',
+    fontWeight: "600",
     marginTop: 2,
   },
   footerLoading: { paddingVertical: 16 },
   suggestedRow: {
-    alignItems: 'center',
-    flexDirection: 'row',
+    alignItems: "center",
+    flexDirection: "row",
     gap: 10,
     marginTop: 6,
   },
   suggestedLabel: {
     ...textShadow,
-    color: '#FFFFFF',
+    color: "#FFFFFF",
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   suggestedHideText: {
     ...textShadow,
-    color: '#FFFFFF',
+    color: "#FFFFFF",
     fontSize: 12,
-    fontWeight: '600',
-    textDecorationLine: 'underline',
+    fontWeight: "600",
+    textDecorationLine: "underline",
   },
-  emptyTitle: { fontSize: 15, fontWeight: '700', textAlign: 'center' },
-  emptySub: { fontSize: 13, textAlign: 'center' },
+  emptyTitle: { fontSize: 15, fontWeight: "700", textAlign: "center" },
+  emptySub: { fontSize: 13, textAlign: "center" },
   retryButton: {
     borderRadius: 999,
     borderWidth: 1,
@@ -1185,18 +1297,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 8,
   },
-  retryText: { fontSize: 13, fontWeight: '600' },
+  retryText: { fontSize: 13, fontWeight: "600" },
   menuBackdrop: {
-    backgroundColor: 'rgba(0,0,0,0.35)',
+    backgroundColor: "rgba(0,0,0,0.35)",
     flex: 1,
   },
   menuCard: {
     borderRadius: 16,
     borderWidth: StyleSheet.hairlineWidth,
     elevation: 12,
-    overflow: 'hidden',
-    position: 'absolute',
-    shadowColor: '#000000',
+    overflow: "hidden",
+    position: "absolute",
+    shadowColor: "#000000",
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.25,
     shadowRadius: 10,
@@ -1208,10 +1320,10 @@ const styles = StyleSheet.create({
   },
   menuItemText: {
     fontSize: 15,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   menuItemDanger: {
     fontSize: 15,
-    fontWeight: '600',
+    fontWeight: "600",
   },
 });

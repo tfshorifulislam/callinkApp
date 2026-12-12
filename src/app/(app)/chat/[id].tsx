@@ -27,6 +27,8 @@ import {
   Text,
   TextInput,
   View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -513,12 +515,23 @@ export default function ChatRoomScreen() {
     conversationId
   );
   const [chat, setChat] = useState<Chat | null>(memoryChatPreview);
-  const [messages, setMessages] = useState<Message[]>(
-    memoryMessagesPreview ?? []
+  // Instant cache-first seed: RAM tier synchronously, disk tier in the
+  // effect below, API revalidation in the background. Optimistic temps
+  // are never seeded from cache (they only live in-memory while sending).
+  const memoryMessagesSeed = (memoryMessagesPreview ?? []).filter(
+    (m) => !isOptimisticMessageId(m.id)
   );
-  const [loading, setLoading] = useState(
-    !(memoryMessagesPreview && memoryMessagesPreview.length > 0)
-  );
+  const [messages, setMessages] = useState<Message[]>(memoryMessagesSeed);
+  const [loading, setLoading] = useState(!(memoryMessagesSeed.length > 0));
+  // Older-message pagination (scroll-up only). The initial load fetches
+  // the latest page; older pages load on demand via loadOlderMessages.
+  // `loading` above only drives the empty-state indicator — the message
+  // list (header/composer included) is never replaced by a spinner.
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const olderPageRef = useRef(1);
+  const hasOlderRef = useRef(false);
+  const loadingOlderRef = useRef(false);
+  const loadGenerationRef = useRef(0);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
@@ -627,6 +640,9 @@ export default function ChatRoomScreen() {
 
   const loadChatAndMessages = useCallback(async () => {
     if (!conversationId) return;
+    loadGenerationRef.current += 1;
+    olderPageRef.current = 1;
+    hasOlderRef.current = false;
     setLoading(true);
     setError(null);
     const [cachedChat, cachedMessages] = await Promise.all([
@@ -635,7 +651,9 @@ export default function ChatRoomScreen() {
     ]);
     if (cachedChat) setChat(cachedChat);
     if (cachedMessages.length > 0) {
-      setMessages(cachedMessages);
+      // Union with what is already on screen (memory seed, socket
+      // arrivals, optimistic sends) instead of replacing it.
+      setMessages((prev) => mergeMessages(prev, cachedMessages));
       setLoading(false);
     }
 
@@ -651,12 +669,26 @@ export default function ChatRoomScreen() {
       const decryptedItems = (await decryptMessages(msgRes.items)).filter(
         (m) => !m.isKeyDistribution
       );
-      const merged = mergeMessages(cachedMessages, decryptedItems);
+      olderPageRef.current = 1;
+      hasOlderRef.current = msgRes.pagination?.totalPages
+        ? msgRes.pagination.totalPages > 1
+        : msgRes.items.length >= 50;
       setChat(conv);
-      setMessages(merged);
+      // Merge against current state, not just the cache snapshot, so
+      // messages that arrived (socket) or were sent (optimistic) while
+      // the request was in flight are preserved and deduped by
+      // id/clientKey. The union also means an incomplete response can
+      // never overwrite cached messages with a shorter list.
+      setMessages((prev) => {
+        const merged = mergeMessages(
+          mergeMessages(prev, cachedMessages),
+          decryptedItems
+        );
+        void saveCachedMessages(currentUserId, conversationId, merged);
+        return merged;
+      });
       setIsOffline(false);
       void saveCachedConversationDetail(currentUserId, conv);
-      void saveCachedMessages(currentUserId, conversationId, merged);
       if (conv.unreadCount > 0) {
         void markConversationRead(conversationId).catch(() => {});
       }
@@ -672,12 +704,17 @@ export default function ChatRoomScreen() {
     } finally {
       setLoading(false);
     }
-  }, [conversationId, currentUserId, decryptMessages]);
+  }, [conversationId, currentUserId, decryptMessages, setChat]);
 
   useEffect(() => {
     if (!conversationId) return;
+    loadGenerationRef.current += 1;
+    olderPageRef.current = 1;
+    hasOlderRef.current = false;
+    loadingOlderRef.current = false;
     setActivePushConversationId(conversationId);
     return () => {
+      loadGenerationRef.current += 1;
       setActivePushConversationId(null);
     };
   }, [conversationId]);
@@ -697,7 +734,9 @@ export default function ChatRoomScreen() {
       hasCachedChat = Boolean(cachedChat);
       if (cachedChat) setChat(cachedChat);
       if (cachedMsgs.length > 0) {
-        setMessages(cachedMsgs);
+        // Disk tier applying over the RAM seed / early socket arrivals:
+        // union-merge (deduped by id/clientKey) rather than replace.
+        setMessages((prev) => mergeMessages(prev, cachedMsgs));
         setLoading(false);
       }
     });
@@ -715,13 +754,27 @@ export default function ChatRoomScreen() {
           (m) => !m.isKeyDistribution
         );
         if (!active) return;
-        const merged = mergeMessages(cachedMessagesSnapshot, decryptedItems);
+        olderPageRef.current = 1;
+        hasOlderRef.current = msgRes.pagination?.totalPages
+          ? msgRes.pagination.totalPages > 1
+          : msgRes.items.length >= 50;
         setChat(conv);
-        setMessages(merged);
+        // Background revalidation merge: union fresh page with the disk
+        // snapshot AND whatever is currently displayed (RAM seed,
+        // socket arrivals, optimistic sends) — deduped by id/clientKey,
+        // sorted, cached. Never replaces the list wholesale, so scroll
+        // position and in-flight optimistic messages are preserved.
+        setMessages((prev) => {
+          const merged = mergeMessages(
+            mergeMessages(prev, cachedMessagesSnapshot),
+            decryptedItems
+          );
+          void saveCachedMessages(currentUserId, conversationId, merged);
+          return merged;
+        });
         setIsOffline(false);
         setError(null);
         void saveCachedConversationDetail(currentUserId, conv);
-        void saveCachedMessages(currentUserId, conversationId, merged);
         if (conv.unreadCount > 0) {
           void markConversationRead(conversationId).catch(() => {});
         }
@@ -1649,8 +1702,74 @@ export default function ChatRoomScreen() {
     (msg: Message) => handleMessageLongPressRef.current(msg),
     []
   );
+  // True while the user is at/near the bottom. Background syncs (cache
+  // merges, socket arrivals, older-page prepends) must not yank a user
+  // who scrolled up to read history down to the newest message; only a
+  // user already at the bottom (or the initial open) auto-scrolls.
+  const isNearBottomRef = useRef(true);
+
+  const loadOlderMessages = useCallback(async () => {
+    if (
+      !conversationId ||
+      loadingOlderRef.current ||
+      !hasOlderRef.current
+    ) {
+      return;
+    }
+    const generation = loadGenerationRef.current;
+    const nextPage = olderPageRef.current + 1;
+    loadingOlderRef.current = true;
+    setLoadingOlder(true);
+    try {
+      const res = await runDeduped(
+        `messages:${conversationId}:${nextPage}:50`,
+        () => getMessages(conversationId, { page: nextPage, limit: 50 })
+      );
+      const decrypted = (await decryptMessages(res.items)).filter(
+        (m) => !m.isKeyDistribution
+      );
+      // Conversation switched (or a fresh initial load restarted)
+      // while this page was in flight: discard the stale response.
+      if (generation !== loadGenerationRef.current) return;
+      olderPageRef.current = nextPage;
+      hasOlderRef.current =
+        decrypted.length > 0 &&
+        (res.pagination?.totalPages
+          ? res.pagination.totalPages > nextPage
+          : res.items.length >= 50);
+      if (decrypted.length > 0) {
+        // Prepend-only union merge; maintainVisibleContentPosition on
+        // the list keeps the reading position stable. Not written to
+        // the disk cache (it stores the latest window only).
+        setMessages((prev) => mergeMessages(prev, decrypted));
+      }
+    } catch {
+      // Keep hasOlderRef set so a later scroll-up can retry this page.
+    } finally {
+      loadingOlderRef.current = false;
+      setLoadingOlder(false);
+    }
+  }, [conversationId, decryptMessages]);
+
+  const handleScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const { contentOffset, contentSize, layoutMeasurement } =
+        event.nativeEvent;
+      isNearBottomRef.current =
+        contentSize.height -
+          (contentOffset.y + layoutMeasurement.height) <
+        120;
+      if (contentOffset.y < 80) {
+        void loadOlderMessages();
+      }
+    },
+    [loadOlderMessages]
+  );
+
   const handleContentSizeChange = useCallback(() => {
-    listRef.current?.scrollToEnd({ animated: false });
+    if (isNearBottomRef.current) {
+      listRef.current?.scrollToEnd({ animated: false });
+    }
   }, []);
 
   const renderMessageItem = useCallback(
@@ -1848,11 +1967,7 @@ export default function ChatRoomScreen() {
         style={styles.flex}
         behavior="padding"
         keyboardVerticalOffset={Platform.OS === 'ios' ? 8 : 0}>
-        {loading ? (
-          <View style={styles.centered}>
-            <ActivityIndicator color={Brand.colors.primary} />
-          </View>
-        ) : error ? (
+        {error && messages.length === 0 ? (
           <View style={styles.centered}>
             <Text style={[styles.errorText, { color: theme.error }]}>{error}</Text>
             <Pressable
@@ -1871,12 +1986,28 @@ export default function ChatRoomScreen() {
             maxToRenderPerBatch={6}
             removeClippedSubviews={Platform.OS === 'android'}
             onContentSizeChange={handleContentSizeChange}
+            onScroll={handleScroll}
+            scrollEventThrottle={16}
+            maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+            ListHeaderComponent={
+              loadingOlder ? (
+                <View style={styles.olderLoading}>
+                  <ActivityIndicator size="small" color={Brand.colors.primary} />
+                </View>
+              ) : undefined
+            }
             ListEmptyComponent={
-              <View style={styles.centered}>
-                <Text style={{ color: theme.textSecondary, fontSize: 13 }}>
-                  No messages yet. Say hello!
-                </Text>
-              </View>
+              loading ? (
+                <View style={styles.centered}>
+                  <ActivityIndicator color={Brand.colors.primary} />
+                </View>
+              ) : (
+                <View style={styles.centered}>
+                  <Text style={{ color: theme.textSecondary, fontSize: 13 }}>
+                    No messages yet. Say hello!
+                  </Text>
+                </View>
+              )
             }
             renderItem={renderMessageItem}
           />
@@ -2651,7 +2782,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 8,
   },
-  msgList: { gap: 8, padding: 12 },
+  msgList: { flexGrow: 1, gap: 8, padding: 12 },
+  olderLoading: {
+    alignItems: 'center',
+    paddingVertical: 8,
+  },
   bubble: {
     borderRadius: 16,
     borderWidth: StyleSheet.hairlineWidth,

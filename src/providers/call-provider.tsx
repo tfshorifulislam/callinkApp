@@ -31,7 +31,9 @@ import { useAuth } from '@/providers/auth-provider';
 import { getActiveCall, getActiveGroupCalls } from '@/services/api/calls.api';
 import {
   startIncomingCallRingtone,
+  startOutgoingCallTone,
   stopIncomingCallRingtone,
+  stopOutgoingCallTone,
 } from '@/services/calls/call-ringtone';
 import {
   AndroidAudioTypePresets,
@@ -243,6 +245,10 @@ export function CallProvider({ children }: PropsWithChildren) {
   const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const frontCameraRef = useRef(true);
   const handledCallNotifIdsRef = useRef<Set<string>>(new Set());
+  // Distinguishes the group-call initiator (plays the outgoing tone while
+  // waiting for participants) from a joiner (no outgoing tone). Set only
+  // by startGroupCall/joinGroupCall.
+  const groupCallInitiatedByMeRef = useRef(false);
 
   useEffect(() => {
     peerRef.current = peer;
@@ -262,9 +268,28 @@ export function CallProvider({ children }: PropsWithChildren) {
     }
   }, [callState, groupCallUiState]);
 
+  // Outgoing ringback tone: 1-to-1 while 'calling' (recipient has not
+  // answered yet), group only for the initiator while 'connecting'
+  // (joining an ongoing group call plays no outgoing tone). Every exit
+  // from those states — answered ('connecting'/'connected'), rejected,
+  // cancelled, busy, ended/disconnected — stops the tone via this
+  // effect, and start/stop are single-instance in the tone service.
+  useEffect(() => {
+    const shouldRingOutgoing =
+      callState === 'calling' ||
+      (groupCallUiState === 'connecting' &&
+        groupCallInitiatedByMeRef.current);
+    if (shouldRingOutgoing) {
+      void startOutgoingCallTone();
+    } else {
+      void stopOutgoingCallTone();
+    }
+  }, [callState, groupCallUiState]);
+
   useEffect(() => {
     return () => {
       void stopIncomingCallRingtone();
+      void stopOutgoingCallTone();
     };
   }, []);
 
@@ -309,6 +334,7 @@ export function CallProvider({ children }: PropsWithChildren) {
     setRemoteVideoTrack(null);
     setGroupRemoteVideoTracks({});
     void stopIncomingCallRingtone();
+    void stopOutgoingCallTone();
     void stopActiveCallForegroundNotification();
     void dismissIncomingCallNotification();
   }, []);
@@ -522,6 +548,9 @@ export function CallProvider({ children }: PropsWithChildren) {
 
       const onAccepted = (payload: CallAcceptedEventPayload) => {
         if (activeCallRef.current?.id !== payload.callId) return;
+        // Answered: stop the outgoing tone immediately, before LiveKit
+        // starts its own audio session in connectToLiveKit.
+        void stopOutgoingCallTone();
         setActiveCall(payload.call);
         setCallState('connecting');
         void connectToLiveKit(
@@ -1102,6 +1131,7 @@ export function CallProvider({ children }: PropsWithChildren) {
 
       setError(null);
       setCallType(nextType);
+      groupCallInitiatedByMeRef.current = true;
       setGroupCallUiState('connecting');
       await connectMobileSocket();
       const ack = await emitGroupCallStart(conversationId, nextType);
@@ -1136,6 +1166,7 @@ export function CallProvider({ children }: PropsWithChildren) {
       }
 
       setError(null);
+      groupCallInitiatedByMeRef.current = false;
       setGroupCallUiState('connecting');
       await connectMobileSocket();
       const ack = await emitGroupCallJoin(payload);
@@ -1156,12 +1187,14 @@ export function CallProvider({ children }: PropsWithChildren) {
   );
 
   const declineIncomingGroupCall = useCallback(() => {
+    groupCallInitiatedByMeRef.current = false;
     setGroupCallUiState('idle');
     setGroupCallSummary(null);
     setGroupIncomingCaller(null);
   }, []);
 
   const leaveGroupCall = useCallback(async () => {
+    groupCallInitiatedByMeRef.current = false;
     const summary = groupCallSummaryRef.current;
     if (summary?.id) {
       void emitGroupCallLeave(summary.id);
@@ -1174,6 +1207,7 @@ export function CallProvider({ children }: PropsWithChildren) {
   }, [cleanupMedia]);
 
   const endGroupCall = useCallback(async () => {
+    groupCallInitiatedByMeRef.current = false;
     const summary = groupCallSummaryRef.current;
     if (summary?.id) {
       void emitGroupCallEnd(summary.id);

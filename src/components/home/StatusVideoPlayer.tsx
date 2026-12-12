@@ -28,11 +28,20 @@ type StatusVideoPlayerProps = {
   /** How the video fills its container. Defaults to 'contain'. */
   contentFit?: "contain" | "cover" | "fill";
   /**
-   * Seconds of media to buffer ahead of the playhead. Defaults to 60
-   * (feed clips). Surfaces that mount several players at once (Reels
-   * prefetch) should pass a smaller value to bound total buffer memory.
+   * Maximum seconds of media to buffer ahead of the playhead, applied in
+   * every state (active playback and inactive preload alike). Defaults to
+   * 60 (feed clips). Reels passes 10 so both the current and next video
+   * stay within a 10-second forward buffer; the active video's buffer is
+   * NOT raised after playback starts.
    */
   forwardBufferSeconds?: number;
+  /**
+   * Called when an already-playing video stalls (enters buffering after
+   * playback has started at least once). Initial-load buffering is not
+   * reported. Used by Reels to pause next-video preloading on poor
+   * networks.
+   */
+  onPlaybackStall?: () => void;
   /**
    * Size this player by the video's actual aspect ratio (from sourceLoad)
    * at full container width instead of the caller's fixed box. Defaults
@@ -168,6 +177,7 @@ export function StatusVideoPlayer({
   contentFit = "contain",
   forwardBufferSeconds = 60,
   dynamicAspectRatio = false,
+  onPlaybackStall,
 }: StatusVideoPlayerProps) {
   const player = useVideoPlayer(uri, (instance) => {
     instance.loop = loop;
@@ -337,6 +347,22 @@ export function StatusVideoPlayer({
     // eslint-disable-next-line react-hooks/immutability
     player.muted = muted;
   }, [player, muted]);
+
+  // Report mid-playback stalls only (buffering entered after playback
+  // started at least once); initial-load buffering is normal startup,
+  // not a poor-network signal.
+  const hasPlayedRef = useRef(false);
+  useEffect(() => {
+    if (isPlaying) hasPlayedRef.current = true;
+  }, [isPlaying]);
+
+  const wasBufferingRef = useRef(false);
+  useEffect(() => {
+    if (isBuffering && !wasBufferingRef.current && hasPlayedRef.current) {
+      onPlaybackStall?.();
+    }
+    wasBufferingRef.current = isBuffering;
+  }, [isBuffering, onPlaybackStall]);
 
   // Play only while active; pause when scrolled away or app backgrounds
   // (the feed drives `isActive` from viewability + AppState).
