@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 
 import { Brand } from '@/constants/brand';
+import { useTheme } from '@/hooks/use-theme';
 import { getApiAccessToken } from '@/services/api/client';
 import {
   registerCachedMediaFile,
@@ -31,6 +32,7 @@ export function EncryptedAttachmentImage({
   media,
   style,
 }: EncryptedAttachmentImageProps) {
+  const theme = useTheme();
   const [localUri, setLocalUri] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -93,8 +95,15 @@ export function EncryptedAttachmentImage({
 
   if (failed) {
     return (
-      <View style={[styles.placeholder, style]}>
-        <Text style={styles.errorLabel}>Unable to decrypt image</Text>
+      <View
+        style={[
+          styles.placeholder,
+          { backgroundColor: theme.backgroundElement },
+          style,
+        ]}>
+        <Text style={[styles.errorLabel, { color: theme.textSecondary }]}>
+          Unable to decrypt image
+        </Text>
       </View>
     );
   }

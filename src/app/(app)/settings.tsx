@@ -1,7 +1,7 @@
 import * as ImagePicker from 'expo-image-picker';
 import { SymbolView } from 'expo-symbols';
 import { useRouter } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ComponentProps, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -52,6 +52,39 @@ function formatCacheMb(bytes: number): string {
   const mb = bytes / (1024 * 1024);
   const rounded = mb >= 100 ? String(Math.round(mb)) : String(Math.round(mb * 10) / 10);
   return `${rounded} MB`;
+}
+
+function SectionHeader({
+  title,
+  name,
+  right,
+}: {
+  title: string;
+  name: ComponentProps<typeof SymbolView>['name'];
+  right?: ReactNode;
+}) {
+  const theme = useTheme();
+  return (
+    <View style={styles.sectionHeaderRow}>
+      <View style={styles.sectionTitleRow}>
+        <View
+          style={[
+            styles.sectionIconWrap,
+            { backgroundColor: Brand.colors.primary },
+          ]}>
+          <SymbolView
+            name={name}
+            size={14}
+            tintColor={Brand.colors.primaryForeground}
+          />
+        </View>
+        <Text style={[styles.sectionTitleText, { color: theme.text }]}>
+          {title}
+        </Text>
+      </View>
+      {right ?? null}
+    </View>
+  );
 }
 
 export default function SettingsScreen() {
@@ -399,7 +432,7 @@ export default function SettingsScreen() {
       style={[styles.screen, { backgroundColor: theme.background }]}>
       <View style={[styles.header, { borderBottomColor: theme.border }]}>
         <Pressable
-          accessibilityLabel="Back"
+          accessibilityLabel="Go back"
           accessibilityRole="button"
           hitSlop={8}
           onPress={goBack}
@@ -409,7 +442,7 @@ export default function SettingsScreen() {
           ]}>
           <SymbolView
             name={{ ios: 'chevron.left', android: 'arrow_back', web: 'arrow_back' }}
-            size={20}
+            size={18}
             tintColor={theme.text}
           />
         </Pressable>
@@ -419,6 +452,15 @@ export default function SettingsScreen() {
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.body}>
+          <View style={styles.section}>
+            <SectionHeader
+              title="Profile"
+              name={{
+                ios: 'person.crop.circle.fill',
+                android: 'person',
+                web: 'person',
+              }}
+            />
             <View style={styles.avatarSection}>
               <AvatarBadge
                 uri={pickedAvatar?.uri ?? profile?.avatarUrl ?? null}
@@ -494,9 +536,6 @@ export default function SettingsScreen() {
               </View>
             </View>
 
-            <Text style={[styles.sectionTitle, { color: theme.textSecondary }]}>
-              PROFILE
-            </Text>
             <TextInput
               value={name}
               onChangeText={setName}
@@ -550,9 +589,17 @@ export default function SettingsScreen() {
               <Text style={styles.saveText}>{saving ? 'Saving…' : 'Save Profile'}</Text>
             </Pressable>
 
-            <Text style={[styles.sectionTitle, { color: theme.textSecondary, marginTop: 8 }]}>
-              APPEARANCE
-            </Text>
+          </View>
+
+          <View style={styles.section}>
+            <SectionHeader
+              title="Appearance"
+              name={{
+                ios: 'paintpalette.fill',
+                android: 'palette',
+                web: 'palette',
+              }}
+            />
             <View style={styles.themeRow}>
               {(['system', 'light', 'dark'] as const).map((mode) => {
                 const active = themePref?.preference === mode;
@@ -582,9 +629,13 @@ export default function SettingsScreen() {
               })}
             </View>
 
-            <Text style={[styles.sectionTitle, { color: theme.textSecondary, marginTop: 8 }]}>
-              PRIVACY & NOTIFICATIONS
-            </Text>
+          </View>
+
+          <View style={styles.section}>
+            <SectionHeader
+              title="Privacy & Notifications"
+              name={{ ios: 'lock.fill', android: 'lock', web: 'lock' }}
+            />
             {(
               [
                 ['showOnlineStatus', 'Show online status'],
@@ -592,8 +643,14 @@ export default function SettingsScreen() {
                 ['showReadReceipts', 'Read receipts'],
                 ['soundsEnabled', 'Notification sounds'],
               ] as const
-            ).map(([key, label]) => (
-              <View key={key} style={styles.switchRow}>
+            ).map(([key, label], index, arr) => (
+              <View
+                key={key}
+                style={[
+                  styles.switchRow,
+                  { borderColor: theme.border },
+                  index === arr.length - 1 && styles.switchRowLast,
+                ]}>
                 <Text style={[styles.switchLabel, { color: theme.text }]}>{label}</Text>
                 <Switch
                   value={settings[key]}
@@ -603,24 +660,30 @@ export default function SettingsScreen() {
               </View>
             ))}
 
-            <View style={styles.sectionHeaderRow}>
-              <Text style={[styles.sectionTitle, { color: theme.textSecondary }]}>
-                ENCRYPTION & LINKED DEVICES
-              </Text>
-              <Pressable
-                disabled={devicesLoading}
-                onPress={() => void handleRefreshDevices()}
-                hitSlop={8}>
-                <Text
-                  style={{
-                    color: Brand.colors.primaryRing,
-                    fontSize: 12,
-                    fontWeight: '700',
-                  }}>
-                  {devicesLoading ? 'Refreshing…' : 'Refresh'}
-                </Text>
-              </Pressable>
-            </View>
+          </View>
+
+          <View style={styles.section}>
+            <SectionHeader
+              title="Encryption & Linked Devices"
+              name={{ ios: 'key.fill', android: 'key', web: 'key' }}
+              right={
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Refresh linked devices"
+                  disabled={devicesLoading}
+                  onPress={() => void handleRefreshDevices()}
+                  hitSlop={8}>
+                  <Text
+                    style={{
+                      color: Brand.colors.primaryRing,
+                      fontSize: 12,
+                      fontWeight: '700',
+                    }}>
+                    {devicesLoading ? 'Refreshing…' : 'Refresh'}
+                  </Text>
+                </Pressable>
+              }
+            />
 
             {devices.length === 0 ? (
               <Text style={{ color: theme.textSecondary, fontSize: 12 }}>
@@ -683,8 +746,8 @@ export default function SettingsScreen() {
               </View>
             )}
 
-            <Text style={[styles.sectionTitle, { color: theme.textSecondary, marginTop: 6 }]}>
-              VERIFY SAFETY NUMBER
+            <Text style={[styles.sectionSubTitle, { color: theme.text }]}>
+              Verify Safety Number
             </Text>
             {safetyContacts.length === 0 ? (
               <Text style={{ color: theme.textSecondary, fontSize: 12 }}>
@@ -758,9 +821,17 @@ export default function SettingsScreen() {
               </View>
             ) : null}
 
-            <Text style={[styles.sectionTitle, { color: theme.textSecondary, marginTop: 8 }]}>
-              STORAGE & CACHE
-            </Text>
+          </View>
+
+          <View style={styles.section}>
+            <SectionHeader
+              title="Storage & Cache"
+              name={{
+                ios: 'internaldrive.fill',
+                android: 'storage',
+                web: 'storage',
+              }}
+            />
             <View
               style={[
                 styles.storageCard,
@@ -794,6 +865,11 @@ export default function SettingsScreen() {
                 </Text>
               </Pressable>
             </View>
+          </View>
+
+          <View
+            style={[styles.separator, { backgroundColor: theme.border }]}
+          />
 
             <Pressable
               onPress={() => {
@@ -830,18 +906,18 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
     gap: 12,
-    paddingVertical: 10,
+    paddingVertical: 12,
   },
   backButton: {
     alignItems: 'center',
     borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: 1,
     height: 36,
     justifyContent: 'center',
     width: 36,
   },
-  title: { fontSize: 18, fontWeight: '700' },
-  body: { gap: 10, paddingBottom: 20 },
+  title: { fontSize: 20, fontWeight: '700' },
+  body: { gap: 24, paddingBottom: 28 },
   avatarSection: {
     alignItems: 'center',
     gap: 10,
@@ -875,7 +951,18 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
   },
-  sectionTitle: { fontSize: 11, fontWeight: '700', letterSpacing: 0.6 },
+  section: { gap: 12 },
+  sectionTitleRow: { alignItems: 'center', flexDirection: 'row', gap: 10 },
+  sectionIconWrap: {
+    alignItems: 'center',
+    borderRadius: 999,
+    height: 26,
+    justifyContent: 'center',
+    width: 26,
+  },
+  sectionTitleText: { fontSize: 16, fontWeight: '700', letterSpacing: -0.2 },
+  sectionSubTitle: { fontSize: 13, fontWeight: '700', marginTop: 4 },
+  separator: { height: 1 },
   input: {
     borderRadius: 12,
     borderWidth: 1,
@@ -895,16 +982,21 @@ const styles = StyleSheet.create({
   },
   themeRow: { flexDirection: 'row', gap: 8 },
   themePill: {
+    alignItems: 'center',
     borderRadius: 999,
+    justifyContent: 'center',
+    minHeight: 40,
     paddingHorizontal: 14,
     paddingVertical: 7,
   },
   switchRow: {
     alignItems: 'center',
+    borderBottomWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
     justifyContent: 'space-between',
-    paddingVertical: 4,
+    paddingVertical: 10,
   },
+  switchRowLast: { borderBottomWidth: 0 },
   switchLabel: { fontSize: 14, fontWeight: '500' },
   signOutBtn: {
     alignItems: 'center',
@@ -921,7 +1013,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginTop: 8,
   },
   deviceList: { gap: 8 },
   deviceRow: {

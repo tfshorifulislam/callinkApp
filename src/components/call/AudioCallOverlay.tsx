@@ -87,7 +87,7 @@ export function AudioCallOverlay() {
   return (
     <View style={styles.container}>
       <View style={styles.top}>
-        <Text style={styles.badge}>CALLINK</Text>
+        <Text style={styles.badge}>{Brand.name.toUpperCase()}</Text>
         <Text style={styles.callType}>Audio call</Text>
       </View>
 
@@ -223,7 +223,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
     paddingTop: 24,
     paddingBottom: 32,
-    backgroundColor: "#101B22",
+    backgroundColor: Brand.colors.splashBackground,
   },
   top: {
     alignItems: "center",

@@ -178,7 +178,11 @@ export function ContactsPanel({ onSelectUser }: ContactsPanelProps) {
     const timer = setTimeout(() => {
       void searchUsers(trimmed, 25)
         .then((users) => setResults(users))
-        .catch(() => {});
+        .catch(() => {
+          // Clear stale results so the previous query's users are not
+          // shown under the new query when the search fails.
+          setResults([]);
+        });
     }, 250);
     return () => clearTimeout(timer);
   }, [query]);

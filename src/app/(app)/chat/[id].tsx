@@ -432,7 +432,8 @@ const MessageBubble = memo(function MessageBubble({
                       </Text>
                     ) : null}
                     {item.reactions && item.reactions.length > 0 ? (
-                      <Text style={styles.reactionTag}>
+                      <Text
+                        style={[styles.reactionTag, { color: theme.textSecondary }]}>
                         {item.reactions.map((r) => `${r.emoji} ${r.count}`).join(' ')}
                       </Text>
                     ) : null}
@@ -1688,7 +1689,12 @@ export default function ChatRoomScreen() {
           styles.header,
           { backgroundColor: theme.card, borderBottomColor: theme.border },
         ]}>
-        <Pressable onPress={() => router.back()} hitSlop={8} style={styles.backBtn}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Back"
+          onPress={() => router.back()}
+          hitSlop={8}
+          style={styles.backBtn}>
           <SymbolView
             name={{ ios: 'chevron.left', android: 'arrow_back', web: 'arrow_back' }}
             size={22}
@@ -1795,7 +1801,7 @@ export default function ChatRoomScreen() {
             { backgroundColor: theme.brandSoft, borderBottomColor: theme.border },
           ]}>
           <View style={styles.groupCallBannerRow}>
-            <Text style={[styles.requestText, { color: Brand.colors.primaryForeground, flex: 1 }]}>
+            <Text style={[styles.requestText, { color: theme.text, flex: 1 }]}>
               Group {activeGroupCall.callType} call active ({activeGroupCall.participantCount}{' '}
               {activeGroupCall.participantCount === 1 ? 'participant' : 'participants'})
             </Text>
@@ -1816,7 +1822,7 @@ export default function ChatRoomScreen() {
             styles.requestBanner,
             { backgroundColor: theme.brandSoft, borderBottomColor: theme.border },
           ]}>
-          <Text style={[styles.requestText, { color: Brand.colors.primaryForeground }]}>
+          <Text style={[styles.requestText, { color: theme.text }]}>
             {chat.name} wants to send you a message.
           </Text>
           <View style={styles.requestActions}>
@@ -1985,6 +1991,7 @@ export default function ChatRoomScreen() {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Cancel voice recording"
+              hitSlop={6}
               disabled={voiceUploading}
               onPress={() => void handleCancelRecording()}
               style={[
@@ -2010,6 +2017,7 @@ export default function ChatRoomScreen() {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Send voice message"
+              hitSlop={6}
               disabled={voiceUploading}
               onPress={() => void handleSendRecording()}
               style={({ pressed }) => [
@@ -2039,6 +2047,7 @@ export default function ChatRoomScreen() {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Add attachment"
+              hitSlop={6}
               disabled={sending}
               onPress={handleAttachPress}
               style={({ pressed }) => [
@@ -2080,6 +2089,9 @@ export default function ChatRoomScreen() {
             />
             {draft.trim() || pendingAttachment || editingMessage ? (
               <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Send message"
+                hitSlop={6}
                 disabled={(!draft.trim() && !pendingAttachment) || sending}
                 onPress={() => void handleSend()}
                 style={({ pressed }) => [
@@ -2104,6 +2116,7 @@ export default function ChatRoomScreen() {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Record voice message"
+                hitSlop={6}
                 disabled={sending}
                 onPress={() => void handleStartRecording()}
                 style={({ pressed }) => [
@@ -2155,6 +2168,7 @@ export default function ChatRoomScreen() {
             </View>
 
             {chat?.type === 'private' ? (
+              <ScrollView style={{ maxHeight: 340 }}>
               <View style={styles.profileBody}>
                 <AvatarBadge
                   uri={
@@ -2274,6 +2288,7 @@ export default function ChatRoomScreen() {
                   </Pressable>
                 </View>
               </View>
+              </ScrollView>
             ) : chat?.type === 'group' ? (
               <ScrollView style={{ maxHeight: 340 }}>
                 <View style={styles.profileBody}>
@@ -2456,6 +2471,7 @@ export default function ChatRoomScreen() {
         onRequestClose={() => {
           if (!reportSubmitting) setReportModalOpen(false);
         }}>
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
         <View style={styles.profileBackdrop}>
           <Pressable
             style={StyleSheet.absoluteFill}
@@ -2577,6 +2593,7 @@ export default function ChatRoomScreen() {
             </Pressable>
           </View>
         </View>
+        </KeyboardAvoidingView>
       </Modal>
     </SafeAreaView>
   );
@@ -2801,6 +2818,7 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 22,
     borderWidth: 1,
     gap: 12,
+    maxHeight: '85%',
     padding: 18,
   },
   profileTopBar: {

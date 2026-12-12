@@ -82,6 +82,7 @@ export function FavoritesPanel({
   const [starred, setStarred] = useState<Message[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState(false);
 
   const loadStarred = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
@@ -89,8 +90,9 @@ export function FavoritesPanel({
     try {
       const items = await getStarredMessages();
       setStarred(items);
+      setLoadError(false);
     } catch {
-      // Non-fatal if user has no starred messages
+      setLoadError(true);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -101,9 +103,14 @@ export function FavoritesPanel({
     let active = true;
     void getStarredMessages()
       .then((items) => {
-        if (active) setStarred(items);
+        if (active) {
+          setStarred(items);
+          setLoadError(false);
+        }
       })
-      .catch(() => {})
+      .catch(() => {
+        if (active) setLoadError(true);
+      })
       .finally(() => {
         if (active) setLoading(false);
       });
@@ -181,6 +188,22 @@ export function FavoritesPanel({
         <View style={styles.centered}>
           <ActivityIndicator color={Brand.colors.primary} />
         </View>
+      ) : loadError ? (
+        <View style={styles.centered}>
+          <Text style={[styles.emptyTitle, { color: theme.text }]}>
+            Couldn’t load starred messages
+          </Text>
+          <Text style={[styles.emptySub, { color: theme.textSecondary }]}>
+            Check your connection and try again.
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Retry loading starred messages"
+            onPress={() => void loadStarred(true)}
+            style={[styles.retryBtn, { borderColor: theme.border }]}>
+            <Text style={[styles.retryText, { color: theme.text }]}>Retry</Text>
+          </Pressable>
+        </View>
       ) : (
         <View style={styles.centered}>
           <Text style={[styles.emptyTitle, { color: theme.text }]}>
@@ -191,7 +214,7 @@ export function FavoritesPanel({
           </Text>
         </View>
       ),
-    [loading, theme]
+    [loading, loadError, loadStarred, theme]
   );
 
   return (
@@ -244,6 +267,14 @@ const styles = StyleSheet.create({
   },
   emptyTitle: { fontSize: 15, fontWeight: '700', textAlign: 'center' },
   emptySub: { fontSize: 13, textAlign: 'center' },
+  retryBtn: {
+    borderRadius: 999,
+    borderWidth: 1,
+    marginTop: 8,
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+  },
+  retryText: { fontSize: 14, fontWeight: '600' },
   msgCard: {
     alignItems: 'center',
     borderRadius: 14,

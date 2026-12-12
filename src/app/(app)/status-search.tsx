@@ -78,7 +78,7 @@ export default function StatusSearchScreen() {
 
   return (
     <SafeAreaView
-      edges={['top']}
+      edges={['top', 'bottom']}
       style={[styles.screen, { backgroundColor: theme.background }]}
     >
       <View style={[styles.header, { borderBottomColor: theme.border }]}>
@@ -89,6 +89,10 @@ export default function StatusSearchScreen() {
           onPress={() => router.back()}
           style={({ pressed }) => [
             styles.backButton,
+            {
+              backgroundColor: theme.backgroundElement,
+              borderColor: theme.border,
+            },
             pressed && { opacity: 0.7 },
           ]}
         >
@@ -98,7 +102,7 @@ export default function StatusSearchScreen() {
               android: 'arrow_back',
               web: 'arrow_back',
             }}
-            size={22}
+            size={18}
             tintColor={theme.text}
           />
         </Pressable>
@@ -155,6 +159,8 @@ const styles = StyleSheet.create({
   },
   backButton: {
     alignItems: 'center',
+    borderRadius: 999,
+    borderWidth: 1,
     height: 36,
     justifyContent: 'center',
     width: 36,

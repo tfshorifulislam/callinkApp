@@ -238,7 +238,7 @@ export async function apiRequest<T>(
       throw new ApiError('Request timed out. Please check your connection.', 408, 'TIMEOUT');
     }
     throw new ApiError(
-      err instanceof Error ? err.message : 'Network error',
+      'Network request failed. Please check your connection and try again.',
       0,
       'NETWORK_ERROR'
     );

@@ -175,6 +175,25 @@ export function CallHistoryModal({
                   <View style={{ paddingVertical: 12 }}>
                     <ActivityIndicator color={Brand.colors.primary} />
                   </View>
+                ) : error && items.length > 0 ? (
+                  <View style={styles.footerError}>
+                    <Text
+                      style={[
+                        styles.footerErrorText,
+                        { color: theme.error },
+                      ]}>
+                      {error}
+                    </Text>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Retry loading more call history"
+                      onPress={() => void fetchHistory(page + 1, true)}
+                      style={[styles.retryBtn, { borderColor: theme.border }]}>
+                      <Text style={{ color: theme.text, fontWeight: '600' }}>
+                        Retry
+                      </Text>
+                    </Pressable>
+                  </View>
                 ) : undefined
               }
               renderItem={({ item }) => {
@@ -296,6 +315,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 8,
   },
+  footerError: { alignItems: 'center', gap: 8, paddingVertical: 12 },
+  footerErrorText: { fontSize: 12, textAlign: 'center' },
   list: { gap: 8, paddingBottom: 16 },
   row: {
     alignItems: 'center',

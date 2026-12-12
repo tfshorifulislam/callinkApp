@@ -2,7 +2,6 @@ import { Image } from 'expo-image';
 import { memo, useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
 import {
   cacheMediaFile,
@@ -97,7 +96,7 @@ export const AvatarBadge = memo(function AvatarBadge({
             style={[
               styles.initials,
               {
-                color: isGroup ? Brand.colors.primaryForeground : theme.text,
+                color: theme.text,
                 fontSize: Math.round(size * 0.36),
               },
             ]}>

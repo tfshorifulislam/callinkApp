@@ -83,7 +83,7 @@ export function GroupCallOverlay() {
                     : 'GROUP AUDIO CALL'}
                 </Text>
               </View>
-              <Text style={styles.timerText}>
+              <Text numberOfLines={1} style={styles.timerText}>
                 {groupCallUiState === 'ringing'
                   ? `Incoming from ${groupIncomingCaller?.name || 'Group'}`
                   : groupCallUiState === 'connecting'
@@ -222,6 +222,8 @@ export function GroupCallOverlay() {
               <View style={styles.ringActions}>
                 <View style={styles.controlItem}>
                   <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Decline group call"
                     onPress={declineIncomingGroupCall}
                     style={[styles.roundBtn, styles.endBtn]}>
                     <SymbolView
@@ -239,6 +241,8 @@ export function GroupCallOverlay() {
 
                 <View style={styles.controlItem}>
                   <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Join group call"
                     onPress={() =>
                       void joinGroupCall({ callId: groupCallSummary.id })
                     }
@@ -261,6 +265,9 @@ export function GroupCallOverlay() {
                 <View style={styles.secondaryRow}>
                   <View style={styles.controlItem}>
                     <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={isMuted ? 'Unmute microphone' : 'Mute microphone'}
+                      accessibilityState={{ selected: isMuted }}
                       onPress={() => void toggleMute()}
                       style={[
                         styles.controlBtn,
@@ -283,6 +290,9 @@ export function GroupCallOverlay() {
 
                   <View style={styles.controlItem}>
                     <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={isSpeakerOn ? 'Turn speaker off' : 'Turn speaker on'}
+                      accessibilityState={{ selected: isSpeakerOn }}
                       onPress={() => void toggleSpeaker()}
                       style={[
                         styles.controlBtn,
@@ -303,6 +313,14 @@ export function GroupCallOverlay() {
 
                   <View style={styles.controlItem}>
                     <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={
+                        isVideoEnabled ? 'Turn camera off' : 'Turn camera on'
+                      }
+                      accessibilityState={{
+                        selected: isVideoEnabled,
+                        disabled: groupCallUiState !== 'connected',
+                      }}
                       disabled={groupCallUiState !== 'connected'}
                       onPress={() => void toggleVideo()}
                       style={[
@@ -325,6 +343,11 @@ export function GroupCallOverlay() {
                   {isVideoEnabled ? (
                     <View style={styles.controlItem}>
                       <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Flip camera"
+                        accessibilityState={{
+                          disabled: groupCallUiState !== 'connected',
+                        }}
                         disabled={groupCallUiState !== 'connected'}
                         onPress={() => void switchCamera()}
                         style={styles.controlBtn}>
@@ -345,12 +368,16 @@ export function GroupCallOverlay() {
 
                 <View style={styles.exitRow}>
                   <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Leave call"
                     onPress={() => void leaveGroupCall()}
                     style={styles.leavePill}>
                     <Text style={styles.exitText}>Leave Call</Text>
                   </Pressable>
                   {isHost ? (
                     <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="End call for everyone"
                       onPress={() => void endGroupCall()}
                       style={styles.endAllPill}>
                       <Text style={styles.exitText}>End for All</Text>
@@ -379,7 +406,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  topLeft: { gap: 4 },
+  topLeft: { flex: 1, gap: 4, marginRight: 12, minWidth: 0 },
   badge: {
     alignSelf: 'flex-start',
     paddingHorizontal: 10,
@@ -402,6 +429,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    justifyContent: 'center',
+    minHeight: 44,
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: 999,

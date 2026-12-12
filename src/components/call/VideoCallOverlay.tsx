@@ -274,10 +274,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingTop: 16,
     paddingBottom: 28,
-    backgroundColor: "#101B22",
+    backgroundColor: Brand.colors.splashBackground,
   },
   solidScrim: {
-    backgroundColor: "#101B22",
+    backgroundColor: Brand.colors.splashBackground,
   },
   videoScrim: {
     backgroundColor: "rgba(0,0,0,0.28)",

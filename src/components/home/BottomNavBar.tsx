@@ -207,6 +207,8 @@ const styles = StyleSheet.create({
   item: {
     alignItems: "center",
     flex: 1,
+    height: 44,
+    justifyContent: "center",
   },
   iconWrap: {
     alignItems: "center",
@@ -229,9 +231,9 @@ const styles = StyleSheet.create({
     alignItems: "center",
     borderRadius: 999,
     borderWidth: 2,
-    height: 18,
+    height: 20,
     justifyContent: "center",
-    minWidth: 18,
+    minWidth: 20,
     paddingHorizontal: 4,
     position: "absolute",
     right: 2,
@@ -239,7 +241,7 @@ const styles = StyleSheet.create({
   },
   badgeText: {
     color: "#FFFFFF",
-    fontSize: 9,
+    fontSize: 10,
     fontWeight: "700",
   },
   pressed: {

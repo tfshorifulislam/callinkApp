@@ -722,6 +722,7 @@ function ProfilePanelInner({
                 />
               )}
               <Text
+                numberOfLines={1}
                 style={[styles.actionButtonText, { color: relForeground }]}
               >
                 {relLabel}
@@ -912,7 +913,8 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: "row",
     gap: 8,
-    height: 42,
+    minHeight: 42,
+    paddingVertical: 10,
     justifyContent: "center",
   },
   actionButtonText: {

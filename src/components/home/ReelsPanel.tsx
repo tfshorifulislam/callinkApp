@@ -129,7 +129,6 @@ const ReelItem = memo(function ReelItem({
   registerMenuButton,
   muted,
 }: ReelItemProps) {
-  const theme = useTheme();
   const videoUri =
     resolveStatusMediaUrl(item.videoUrl) ?? item.videoUrl ?? undefined;
   const reacted = Boolean(item.reactedByMe);
@@ -151,7 +150,7 @@ const ReelItem = memo(function ReelItem({
         />
       ) : videoUri ? null : (
         <View style={styles.centeredFill}>
-          <Text style={[styles.fallbackText, { color: theme.textSecondary }]}>
+          <Text style={[styles.fallbackText, { color: '#FFFFFF' }]}>
             Video unavailable
           </Text>
         </View>
@@ -978,11 +977,11 @@ export function ReelsPanel({
         </View>
       ) : error && items.length === 0 ? (
         <View style={styles.centered}>
-          <Text style={[styles.emptyTitle, { color: theme.text }]}>{error}</Text>
+          <Text style={[styles.emptyTitle, { color: '#FFFFFF' }]}>{error}</Text>
           <Pressable
             onPress={() => void loadPage('initial')}
             style={[styles.retryButton, { borderColor: theme.border }]}>
-            <Text style={[styles.retryText, { color: theme.text }]}>Retry</Text>
+            <Text style={[styles.retryText, { color: '#FFFFFF' }]}>Retry</Text>
           </Pressable>
         </View>
       ) : (
@@ -1007,10 +1006,10 @@ export function ReelsPanel({
           ListFooterComponent={listFooter}
           ListEmptyComponent={
             <View style={styles.centeredFill}>
-              <Text style={[styles.emptyTitle, { color: theme.text }]}>
+              <Text style={[styles.emptyTitle, { color: '#FFFFFF' }]}>
                 No videos yet
               </Text>
-              <Text style={[styles.emptySub, { color: theme.textSecondary }]}>
+              <Text style={[styles.emptySub, { color: '#CBD5E1' }]}>
                 Videos posted on QMeet will appear here.
               </Text>
             </View>

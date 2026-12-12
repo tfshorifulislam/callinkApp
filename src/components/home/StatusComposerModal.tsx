@@ -1,3 +1,4 @@
+import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { SymbolView } from 'expo-symbols';
 import { useRef, useState } from 'react';
@@ -82,6 +83,26 @@ export function StatusComposerModal({
   const [error, setError] = useState<string | null>(null);
 
   const maxChars = pickedMedia ? MAX_IMAGE_CAPTION_LENGTH : MAX_TEXT_STATUS_LENGTH;
+
+  // Text/placeholder colors must contrast with the chosen background:
+  // light backgrounds (e.g. QMeet Lime #BFD535) need dark text instead of
+  // the white used on dark backgrounds.
+  const bgHex = bgColor.replace('#', '');
+  const bgLuminance =
+    (0.2126 * parseInt(bgHex.slice(0, 2), 16) +
+      0.7152 * parseInt(bgHex.slice(2, 4), 16) +
+      0.0722 * parseInt(bgHex.slice(4, 6), 16)) /
+    255;
+  const composerPlaceholderColor = pickedMedia
+    ? theme.textSecondary
+    : bgLuminance > 0.6
+      ? 'rgba(23, 35, 44, 0.55)'
+      : 'rgba(255,255,255,0.65)';
+  const composerTextColor = pickedMedia
+    ? theme.text
+    : bgLuminance > 0.6
+      ? '#17232C'
+      : '#FFFFFF';
 
   const handlePickImage = async () => {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -315,17 +336,11 @@ export function StatusComposerModal({
                     loop
                   />
                 ) : (
-                  <View style={[styles.pickedPreview, { backgroundColor: '#000000' }]}>
-                    <SymbolView
-                      name={{
-                        ios: 'photo.fill',
-                        android: 'image',
-                        web: 'image',
-                      }}
-                      size={44}
-                      tintColor={theme.textSecondary}
-                    />
-                  </View>
+                  <Image
+                    source={{ uri: pickedMedia.uri }}
+                    style={styles.pickedPreview}
+                    contentFit="cover"
+                  />
                 )}
                 <Pressable onPress={handleRemoveMedia} style={styles.removeImgBtn}>
                   <SymbolView
@@ -403,9 +418,7 @@ export function StatusComposerModal({
                     ? 'Add a caption (optional)...'
                     : "Share what's on your mind..."
                 }
-                placeholderTextColor={
-                  pickedMedia ? theme.textSecondary : 'rgba(255,255,255,0.65)'
-                }
+                placeholderTextColor={composerPlaceholderColor}
                 value={content}
                 onChangeText={setContent}
                 onFocus={() => {
@@ -417,7 +430,7 @@ export function StatusComposerModal({
                 style={[
                   styles.composerInput,
                   {
-                    color: pickedMedia ? theme.text : '#FFFFFF',
+                    color: composerTextColor,
                     minHeight: pickedMedia ? 54 : 140,
                   },
                 ]}

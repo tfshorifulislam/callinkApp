@@ -4,6 +4,7 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
+  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -34,6 +35,8 @@ export function NewGroupModal({ visible, onClose, onCreated }: NewGroupModalProp
   const [users, setUsers] = useState<PublicUser[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [retryNonce, setRetryNonce] = useState(0);
   const [creating, setCreating] = useState(false);
 
   useEffect(() => {
@@ -41,14 +44,18 @@ export function NewGroupModal({ visible, onClose, onCreated }: NewGroupModalProp
     const trimmed = query.trim();
     const timer = setTimeout(() => {
       setLoading(true);
+      setLoadError(false);
       const req = trimmed ? searchUsers(trimmed, 25) : getContacts();
       void req
         .then((res) => setUsers(res))
-        .catch(() => setUsers([]))
+        .catch(() => {
+          setUsers([]);
+          setLoadError(true);
+        })
         .finally(() => setLoading(false));
     }, 220);
     return () => clearTimeout(timer);
-  }, [query, visible]);
+  }, [query, visible, retryNonce]);
 
   const toggleUser = (userId: string) => {
     setSelectedIds((prev) => {
@@ -85,6 +92,7 @@ export function NewGroupModal({ visible, onClose, onCreated }: NewGroupModalProp
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
       <View style={styles.backdrop}>
         <Pressable
           style={StyleSheet.absoluteFill}
@@ -155,6 +163,25 @@ export function NewGroupModal({ visible, onClose, onCreated }: NewGroupModalProp
 
           {loading ? (
             <ActivityIndicator color={Brand.colors.primary} style={{ marginVertical: 16 }} />
+          ) : loadError ? (
+            <View style={styles.stateWrap}>
+              <Text style={[styles.empty, { color: theme.error }]}>
+                Could not load users.
+              </Text>
+              <Text style={[styles.stateSub, { color: theme.textSecondary }]}>
+                Check your connection and try again.
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Retry loading users"
+                onPress={() => setRetryNonce((n) => n + 1)}
+                hitSlop={8}
+                style={styles.retryBtn}>
+                <Text style={[styles.retryText, { color: theme.primary }]}>
+                  Retry
+                </Text>
+              </Pressable>
+            </View>
           ) : (
             <FlatList
               data={users}
@@ -214,6 +241,7 @@ export function NewGroupModal({ visible, onClose, onCreated }: NewGroupModalProp
           </Pressable>
         </View>
       </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -246,6 +274,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
   },
   list: { maxHeight: 240 },
+  empty: { padding: 20, textAlign: 'center' },
+  stateWrap: { alignItems: 'center', paddingVertical: 8 },
+  stateSub: { fontSize: 13, textAlign: 'center' },
+  retryBtn: { paddingHorizontal: 16, paddingVertical: 10 },
+  retryText: { fontSize: 14, fontWeight: '700' },
   row: {
     alignItems: 'center',
     borderRadius: 12,

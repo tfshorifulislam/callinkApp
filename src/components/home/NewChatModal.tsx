@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -35,20 +36,26 @@ export function NewChatModal({
   const [query, setQuery] = useState('');
   const [users, setUsers] = useState<PublicUser[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [retryNonce, setRetryNonce] = useState(0);
 
   useEffect(() => {
     if (!visible) return;
     const trimmed = query.trim();
     const timer = setTimeout(() => {
       setLoading(true);
+      setLoadError(false);
       const req = trimmed ? searchUsers(trimmed, 25) : getContacts();
       void req
         .then((res) => setUsers(res))
-        .catch(() => setUsers([]))
+        .catch(() => {
+          setUsers([]);
+          setLoadError(true);
+        })
         .finally(() => setLoading(false));
     }, 220);
     return () => clearTimeout(timer);
-  }, [query, visible]);
+  }, [query, visible, retryNonce]);
 
   // The contacts/search endpoints can return the same user more than once
   // (and occasionally entries without a usable id). Deduplicate by unique
@@ -64,6 +71,7 @@ export function NewChatModal({
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
       <View style={styles.backdrop}>
         <Pressable
           style={StyleSheet.absoluteFill}
@@ -125,6 +133,25 @@ export function NewChatModal({
 
           {loading ? (
             <ActivityIndicator color={Brand.colors.primary} style={{ marginVertical: 20 }} />
+          ) : loadError ? (
+            <View style={styles.stateWrap}>
+              <Text style={[styles.empty, { color: theme.error }]}>
+                Could not load users.
+              </Text>
+              <Text style={[styles.stateSub, { color: theme.textSecondary }]}>
+                Check your connection and try again.
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Retry loading users"
+                onPress={() => setRetryNonce((n) => n + 1)}
+                hitSlop={8}
+                style={styles.retryBtn}>
+                <Text style={[styles.retryText, { color: theme.primary }]}>
+                  Retry
+                </Text>
+              </Pressable>
+            </View>
           ) : (
             <FlatList
               data={dedupedUsers}
@@ -160,6 +187,7 @@ export function NewChatModal({
           )}
         </View>
       </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -207,6 +235,10 @@ const styles = StyleSheet.create({
   },
   list: { maxHeight: 320 },
   empty: { padding: 20, textAlign: 'center' },
+  stateWrap: { alignItems: 'center', paddingVertical: 8 },
+  stateSub: { fontSize: 13, textAlign: 'center' },
+  retryBtn: { paddingHorizontal: 16, paddingVertical: 10 },
+  retryText: { fontSize: 14, fontWeight: '700' },
   row: {
     alignItems: 'center',
     borderRadius: 12,

@@ -20,7 +20,7 @@ import {
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useRef, useState } from "react";
-import { AppState, Platform, StyleSheet, View } from "react-native";
+import { ActivityIndicator, AppState, Platform, StyleSheet, View } from "react-native";
 
 configurePushNotificationHandler();
 
@@ -114,6 +114,12 @@ function RootNavigator() {
       // Wait until navigation is ready.
       if (!navigationState?.key) return;
 
+      // Bound the dedupe set: drop the oldest handled id once it grows
+      // past 1,000 entries so long-lived sessions cannot leak memory.
+      if (handledNotifIdsRef.current.size >= 1000) {
+        const oldest = handledNotifIdsRef.current.values().next().value;
+        if (oldest) handledNotifIdsRef.current.delete(oldest);
+      }
       handledNotifIdsRef.current.add(notifId);
 
       try {
@@ -162,7 +168,9 @@ function RootNavigator() {
       />
 
       {isLoading ? (
-        <View style={styles.loading} />
+        <View style={styles.loading}>
+          <ActivityIndicator color={theme.primary} />
+        </View>
       ) : (
         <Stack
           screenOptions={{
@@ -191,7 +199,9 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.dark.background,
   },
   loading: {
-    flex: 1,
+    alignItems: "center",
     backgroundColor: Colors.dark.background,
+    flex: 1,
+    justifyContent: "center",
   },
 });

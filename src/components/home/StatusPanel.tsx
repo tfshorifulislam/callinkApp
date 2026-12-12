@@ -273,6 +273,7 @@ const PostFriendshipButton = memo(function PostFriendshipButton({
       <Pressable
         accessibilityLabel={`Unmutual ${authorName ?? "author"}`}
         accessibilityRole="button"
+        hitSlop={6}
         accessibilityState={{ disabled: acting }}
         disabled={acting}
         onPress={() => onPress(authorId)}
@@ -303,6 +304,7 @@ const PostFriendshipButton = memo(function PostFriendshipButton({
       <Pressable
         accessibilityLabel={`Cancel mutual request to ${authorName ?? "author"}`}
         accessibilityRole="button"
+        hitSlop={6}
         accessibilityState={{ disabled: acting }}
         disabled={acting}
         onPress={() => onPress(authorId)}
@@ -330,8 +332,9 @@ const PostFriendshipButton = memo(function PostFriendshipButton({
 
   return (
     <Pressable
-      accessibilityLabel={`Mutual ${authorName ?? "author"}`}
-      accessibilityRole="button"
+        accessibilityLabel={`Mutual ${authorName ?? "author"}`}
+        accessibilityRole="button"
+        hitSlop={6}
       accessibilityState={{ disabled: acting }}
       disabled={acting}
       onPress={() => onPress(authorId)}
