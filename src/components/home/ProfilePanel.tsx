@@ -4,7 +4,6 @@ import { memo, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
-  Clipboard,
   Pressable,
   StyleSheet,
   Text,
@@ -12,7 +11,6 @@ import {
 } from "react-native";
 
 import { Brand } from "@/constants/brand";
-import { API_BASE_URL } from "@/constants/api";
 import { useTheme } from "@/hooks/use-theme";
 import { useNotifications } from "@/providers/notifications-provider";
 import { createConversation } from "@/services/api/conversations.api";
@@ -535,25 +533,6 @@ function ProfilePanelInner({
     })();
   };
 
-  const handleShareProfile = () => {
-    const cleanUsername = shownUsername.trim().replace(/^@/, "");
-    if (!cleanUsername) {
-      Alert.alert("Share Profile", "Profile link is not available yet.");
-      return;
-    }
-    // Existing website origin (API base without the /api suffix) plus the
-    // webapp's existing @username link format (/?chat=@username, as used by
-    // the web Status feed). There is no dedicated web profile route.
-    const origin = API_BASE_URL.replace(/\/api\/?$/, "").replace(/\/+$/, "");
-    const link = `${origin}/?chat=${encodeURIComponent(`@${cleanUsername}`)}`;
-    try {
-      Clipboard.setString(link);
-      Alert.alert("Profile link copied", "Link copied to clipboard.");
-    } catch {
-      Alert.alert("Share Profile", "Could not copy the profile link.");
-    }
-  };
-
   return (
     <View style={[styles.screen, { backgroundColor: theme.background }]}>
       {/* Status-page header layout: search left, centered @username,
@@ -752,8 +731,8 @@ function ProfilePanelInner({
           {isOwnProfile ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Share Profile"
-              onPress={handleShareProfile}
+              accessibilityLabel="Dashboard"
+              onPress={() => router.push("/dashboard")}
               style={({ pressed }) => [
                 styles.actionButton,
                 { backgroundColor: theme.backgroundElement },
@@ -762,15 +741,15 @@ function ProfilePanelInner({
             >
               <SymbolView
                 name={{
-                  ios: "square.and.arrow.up",
-                  android: "share",
-                  web: "share",
+                  ios: "chart.bar.fill",
+                  android: "bar_chart",
+                  web: "bar_chart",
                 }}
                 size={16}
                 tintColor={theme.text}
               />
               <Text style={[styles.actionButtonText, { color: theme.text }]}>
-                Share Profile
+                Dashboard
               </Text>
             </Pressable>
           ) : (

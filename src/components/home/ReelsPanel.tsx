@@ -23,6 +23,10 @@ import {
   type PersonalizedFeedPage,
 } from '@/services/api/feed.api';
 import {
+  recordAdClick,
+  recordAdImpression,
+} from '@/services/api/ads.api';
+import {
   deleteStatus,
   resolveStatusMediaUrl,
   toggleStatusReaction,
@@ -96,6 +100,7 @@ type ReelItemProps = {
   isActive: boolean;
   shouldMountPlayer: boolean;
   showSuggested: boolean;
+  showSponsored: boolean;
   onToggleLike: (item: StatusItem) => void;
   onComment: (item: StatusItem) => void;
   onShare: (item: StatusItem) => void;
@@ -113,6 +118,7 @@ const ReelItem = memo(function ReelItem({
   isActive,
   shouldMountPlayer,
   showSuggested,
+  showSponsored,
   onToggleLike,
   onComment,
   onShare,
@@ -167,6 +173,11 @@ const ReelItem = memo(function ReelItem({
             {item.author.name}
           </Text>
         </Pressable>
+        {showSponsored ? (
+          <View style={styles.suggestedRow}>
+            <Text style={styles.suggestedLabel}>Sponsored</Text>
+          </View>
+        ) : null}
         {showSuggested ? (
           <View style={styles.suggestedRow}>
             <Text style={styles.suggestedLabel}>Suggested for you</Text>
@@ -363,6 +374,32 @@ export function ReelsPanel({
   const impressionBatchRef = useRef<string[]>([]);
   const impressionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const impressionUserIdRef = useRef(currentUserId);
+  // Sponsored events tracked separately from organic impressions,
+  // deduped per session (mirrors StatusPanel).
+  const adImpressionSeenRef = useRef<Set<string>>(new Set());
+  const adClickSeenRef = useRef<Set<string>>(new Set());
+
+  const recordAdImpressionOnce = useCallback((item: StatusItem) => {
+    const campaignId = item.sponsoredCampaignId;
+    if (!campaignId) return;
+    const key = `${campaignId}:${item.id}`;
+    if (adImpressionSeenRef.current.has(key)) return;
+    adImpressionSeenRef.current.add(key);
+    void recordAdImpression({ campaignId, postId: item.id }).catch(
+      () => undefined
+    );
+  }, []);
+
+  const recordAdClickOnce = useCallback((item: StatusItem) => {
+    const campaignId = item.sponsoredCampaignId;
+    if (!campaignId) return;
+    const key = `${campaignId}:${item.id}`;
+    if (adClickSeenRef.current.has(key)) return;
+    adClickSeenRef.current.add(key);
+    void recordAdClick({ campaignId, postId: item.id }).catch(
+      () => undefined
+    );
+  }, []);
 
   const flushFeedImpressions = useCallback(async () => {
     if (impressionTimerRef.current) {
@@ -541,10 +578,16 @@ export function ReelsPanel({
       if (visible && typeof visible.index === 'number') {
         setActiveIndex(visible.index);
         const item = itemsRef.current[visible.index];
-        if (item) recordFeedImpressions([item.id]);
+        if (item) {
+          if (item.feedSource === 'sponsored') {
+            recordAdImpressionOnce(item);
+          } else {
+            recordFeedImpressions([item.id]);
+          }
+        }
       }
     },
-    [recordFeedImpressions]
+    [recordAdImpressionOnce, recordFeedImpressions]
   );
 
   // Dismisses a recommended reel: optimistic removal, then
@@ -584,6 +627,9 @@ export function ReelsPanel({
   // only if it belongs to the latest tap; failure of the latest tap
   // rolls back to the pre-burst base state.
   const handleToggleLike = useCallback((item: StatusItem) => {
+    // A Love tap on a sponsored reel is its click signal (tracked
+    // separately from organic engagement, once per session).
+    if (item.feedSource === 'sponsored') recordAdClickOnce(item);
     const id = item.id;
     const current = likeOptimisticRef.current.get(id) ?? {
       reacted: Boolean(item.reactedByMe),
@@ -658,7 +704,7 @@ export function ReelsPanel({
       }
     });
     likeChainRef.current.set(id, run);
-  }, []);
+  }, [recordAdClickOnce]);
 
   // --- 3-dot options menu (mirrors StatusPanel's own-post menu) ----------
   const closeMenu = useCallback(() => {
@@ -853,6 +899,7 @@ export function ReelsPanel({
         showSuggested={
           item.feedSource === 'recommended' && item.userId !== currentUserId
         }
+        showSponsored={item.feedSource === 'sponsored'}
         onToggleLike={handleToggleLike}
         onComment={handleComment}
         onShare={handleShare}

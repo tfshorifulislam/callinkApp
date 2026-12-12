@@ -51,6 +51,10 @@ import {
   sendFeedImpressions,
 } from "@/services/api/feed.api";
 import {
+  recordAdClick,
+  recordAdImpression,
+} from "@/services/api/ads.api";
+import {
   cacheMediaFile,
   enqueuePendingFeedImpressions,
   getCachedMediaUri,
@@ -516,7 +520,18 @@ const StatusPostCard = memo(function StatusPostCard({
                       </Text>
                     </Pressable>
 
-                    {item.feedSource === "recommended" && !isMine ? (
+                    {item.feedSource === "sponsored" ? (
+                      <View style={styles.suggestedRow}>
+                        <Text
+                          style={[
+                            styles.suggestedLabel,
+                            { color: theme.textSecondary },
+                          ]}
+                        >
+                          Sponsored
+                        </Text>
+                      </View>
+                    ) : item.feedSource === "recommended" && !isMine ? (
                       <View style={styles.suggestedRow}>
                         <Text
                           style={[
@@ -911,6 +926,32 @@ function StatusPanelInner({
   const impressionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const impressionUserIdRef = useRef(currentUserId);
   const hiddenFeedIdsRef = useRef<Set<string>>(new Set()); // posts hidden this session; in-flight responses must not resurrect them
+  // Sponsored events are tracked separately from organic impressions
+  // (never counted as organic recommendations), deduped per session.
+  const adImpressionSeenRef = useRef<Set<string>>(new Set());
+  const adClickSeenRef = useRef<Set<string>>(new Set());
+
+  const recordAdImpressionOnce = useCallback((item: StatusItem) => {
+    const campaignId = item.sponsoredCampaignId;
+    if (!campaignId) return;
+    const key = `${campaignId}:${item.id}`;
+    if (adImpressionSeenRef.current.has(key)) return;
+    adImpressionSeenRef.current.add(key);
+    void recordAdImpression({ campaignId, postId: item.id }).catch(
+      () => undefined
+    );
+  }, []);
+
+  const recordAdClickOnce = useCallback((item: StatusItem) => {
+    const campaignId = item.sponsoredCampaignId;
+    if (!campaignId) return;
+    const key = `${campaignId}:${item.id}`;
+    if (adClickSeenRef.current.has(key)) return;
+    adClickSeenRef.current.add(key);
+    void recordAdClick({ campaignId, postId: item.id }).catch(
+      () => undefined
+    );
+  }, []);
 
   const flushFeedImpressions = useCallback(async () => {
     if (impressionTimerRef.current) {
@@ -1064,15 +1105,24 @@ function StatusPanelInner({
       }
 
       // Track impressions only for posts actually on screen (batched,
-      // deduped, non-blocking; see recordFeedImpressions).
-      const viewableIds = viewableItems
-        .filter((v) => v.isViewable)
-        .map((v) => v.item?.id)
-        .filter((id): id is string => typeof id === "string" && id.length > 0);
-      if (viewableIds.length > 0 && !authorFilterModeRef.current)
-        recordFeedImpressions(viewableIds);
+      // deduped, non-blocking; see recordFeedImpressions). Sponsored
+      // posts are excluded from organic impressions and routed to the
+      // ads impression endpoint instead.
+      const viewableOrganicIds: string[] = [];
+      for (const entry of viewableItems) {
+        if (!entry.isViewable) continue;
+        const viewedItem = entry.item as StatusItem | undefined;
+        if (!viewedItem?.id) continue;
+        if (viewedItem.feedSource === "sponsored") {
+          recordAdImpressionOnce(viewedItem);
+        } else {
+          viewableOrganicIds.push(viewedItem.id);
+        }
+      }
+      if (viewableOrganicIds.length > 0 && !authorFilterModeRef.current)
+        recordFeedImpressions(viewableOrganicIds);
     },
-    [recordFeedImpressions],
+    [recordAdImpressionOnce, recordFeedImpressions],
   );
 
   const dedupeStatuses = useCallback((list: StatusItem[]): StatusItem[] => {
@@ -1989,6 +2039,9 @@ function StatusPanelInner({
 
   const handleToggleLike = useCallback((item: StatusItem) => {
     const id = item.id;
+    // A Love tap on a sponsored post is its click signal (tracked
+    // separately from organic engagement, once per session).
+    if (item.feedSource === "sponsored") recordAdClickOnce(item);
     // Read the latest optimistic state synchronously (never the stale
     // render-time `item`), so rapid taps each flip from the previous tap.
     const current = likeOptimisticRef.current.get(id) ?? {
@@ -2071,7 +2124,7 @@ function StatusPanelInner({
       }
     });
     likeChainRef.current.set(id, run);
-  }, []);
+  }, [recordAdClickOnce]);
 
   const closeMenu = useCallback(() => {
     setMenuTarget(null);

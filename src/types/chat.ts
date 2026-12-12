@@ -206,7 +206,7 @@ export type StatusMusicSelection = {
   track: MusicTrack;
 };
 
-export type FeedSource = 'mutual' | 'public' | 'recommended';
+export type FeedSource = 'mutual' | 'public' | 'recommended' | 'sponsored';
 
 export type StatusItem = {
   id: string;
@@ -227,6 +227,8 @@ export type StatusItem = {
   feedSource?: FeedSource;
   /** Optional backend-provided explanation for recommended posts. */
   recommendationReason?: string | null;
+  /** Delivering campaign id; present only on sponsored feed items. */
+  sponsoredCampaignId?: string | null;
 };
 
 export type PaginatedStatuses = {

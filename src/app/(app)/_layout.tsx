@@ -30,6 +30,16 @@ export default function AppLayout() {
               <Stack.Screen name="notifications" options={{ animation: 'fade' }} />
               <Stack.Screen name="settings" options={{ animation: 'fade' }} />
               <Stack.Screen name="status-search" options={{ animation: 'fade' }} />
+              <Stack.Screen name="dashboard" options={{ animation: 'fade' }} />
+              <Stack.Screen name="run-ad" options={{ animation: 'fade' }} />
+              <Stack.Screen name="monetization" options={{ animation: 'fade' }} />
+              <Stack.Screen name="verified-profile" options={{ animation: 'fade' }} />
+              <Stack.Screen name="wallet" options={{ animation: 'fade' }} />
+              <Stack.Screen name="withdrawal" options={{ animation: 'fade' }} />
+              <Stack.Screen
+                name="wallet-transactions"
+                options={{ animation: 'fade' }}
+              />
             </Stack>
             <CallOverlay />
             <GroupCallOverlay />
