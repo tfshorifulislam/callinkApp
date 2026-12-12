@@ -533,84 +533,14 @@ function ProfilePanelInner({
     })();
   };
 
-  return (
-    <View style={[styles.screen, { backgroundColor: theme.background }]}>
-      {/* Status-page header layout: search left, centered @username,
-          notification bell right. Equal flex side spacers keep the
-          username perfectly centered at any screen width. */}
-      <View style={[styles.header, { borderBottomColor: theme.border }]}>
-        <View style={styles.headerSide}>
-          <Pressable
-            accessibilityLabel="Search users"
-            accessibilityRole="button"
-            hitSlop={8}
-            onPress={() => setSearchOpen(true)}
-          >
-            <SymbolView
-              name={{
-                ios: "magnifyingglass",
-                android: "search",
-                web: "search",
-              }}
-              size={22}
-              tintColor={theme.text}
-            />
-          </Pressable>
-        </View>
-        <Text
-          numberOfLines={1}
-          style={[styles.headerUsername, { color: theme.text }]}
-        >
-          {shownUsername ? `@${shownUsername.replace(/^@/, "")}` : "Profile"}
-        </Text>
-        <View style={styles.headerSideRight}>
-          <Pressable
-            accessibilityLabel={
-              unreadNotificationCount > 0
-                ? `Notifications, ${unreadNotificationCount > 99 ? "99+" : unreadNotificationCount} unread`
-                : "Notifications"
-            }
-            accessibilityRole="button"
-            hitSlop={8}
-            onPress={() => router.push("/notifications")}
-          >
-            <View style={styles.notificationBadgeWrap}>
-              <SymbolView
-                name={{
-                  ios: "bell.fill",
-                  android: "notifications",
-                  web: "notifications",
-                }}
-                size={22}
-                tintColor={theme.text}
-              />
-              {unreadNotificationCount > 0 ? (
-                <View
-                  style={[
-                    styles.notificationBadge,
-                    {
-                      backgroundColor: Brand.colors.primary,
-                      borderColor: theme.background,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.notificationBadgeText,
-                      { color: Brand.colors.primaryForeground },
-                    ]}
-                  >
-                    {unreadNotificationCount > 99
-                      ? "99+"
-                      : unreadNotificationCount}
-                  </Text>
-                </View>
-              ) : null}
-            </View>
-          </Pressable>
-        </View>
-      </View>
-
+  // Profile info (avatar left; name + counts right, Edit Profile/Dashboard
+  // or relationship/Message actions below). Rendered as the posts list's
+  // header so it is part of the normal scrollable content: it scrolls up
+  // together with the posts and disappears underneath the fixed page
+  // header instead of staying pinned above the independently scrolling
+  // list. No absolute/sticky positioning involved.
+  const profileInfoHeader = (
+    <>
       {/* Avatar left; name + counts right */}
       <View style={styles.infoSection}>
         <View style={styles.infoRow}>
@@ -789,11 +719,97 @@ function ProfilePanelInner({
       <View
         style={[styles.divider, { borderBottomColor: theme.border }]}
       />
+      {/* Same 8px gap the posts list previously rendered below the
+          divider (its contentContainer paddingTop, now disabled when
+          this header is used). */}
+      <View style={styles.listHeaderBottomGap} />
+    </>
+  );
+
+  return (
+    <View style={[styles.screen, { backgroundColor: theme.background }]}>
+      {/* Status-page header layout: search left, centered @username,
+          notification bell right. Equal flex side spacers keep the
+          username perfectly centered at any screen width. */}
+      <View style={[styles.header, { borderBottomColor: theme.border }]}>
+        <View style={styles.headerSide}>
+          <Pressable
+            accessibilityLabel="Search users"
+            accessibilityRole="button"
+            hitSlop={8}
+            onPress={() => setSearchOpen(true)}
+          >
+            <SymbolView
+              name={{
+                ios: "magnifyingglass",
+                android: "search",
+                web: "search",
+              }}
+              size={22}
+              tintColor={theme.text}
+            />
+          </Pressable>
+        </View>
+        <Text
+          numberOfLines={1}
+          style={[styles.headerUsername, { color: theme.text }]}
+        >
+          {shownUsername ? `@${shownUsername.replace(/^@/, "")}` : "Profile"}
+        </Text>
+        <View style={styles.headerSideRight}>
+          <Pressable
+            accessibilityLabel={
+              unreadNotificationCount > 0
+                ? `Notifications, ${unreadNotificationCount > 99 ? "99+" : unreadNotificationCount} unread`
+                : "Notifications"
+            }
+            accessibilityRole="button"
+            hitSlop={8}
+            onPress={() => router.push("/notifications")}
+          >
+            <View style={styles.notificationBadgeWrap}>
+              <SymbolView
+                name={{
+                  ios: "bell.fill",
+                  android: "notifications",
+                  web: "notifications",
+                }}
+                size={22}
+                tintColor={theme.text}
+              />
+              {unreadNotificationCount > 0 ? (
+                <View
+                  style={[
+                    styles.notificationBadge,
+                    {
+                      backgroundColor: Brand.colors.primary,
+                      borderColor: theme.background,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.notificationBadgeText,
+                      { color: Brand.colors.primaryForeground },
+                    ]}
+                  >
+                    {unreadNotificationCount > 99
+                      ? "99+"
+                      : unreadNotificationCount}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+          </Pressable>
+        </View>
+      </View>
 
       {/* Only the viewed user's posts, via the existing Status UI in
           author-filter mode (per-author API query, not local filtering).
           Delete actions appear only on the viewer's own posts (existing
-          StatusPanel behavior). */}
+          StatusPanel behavior). The profile info (avatar, stats, actions)
+          is passed as the list header so it scrolls together with the
+          posts and collapses under the fixed page header above. */}
       {viewedUserId ? (
         <StatusPanel
           currentUserId={currentUserId}
@@ -804,13 +820,17 @@ function ProfilePanelInner({
           onOpenAuthorProfile={onOpenAuthorProfile}
           authorFilterUserIds={[viewedUserId]}
           hideFeedHeader
+          listHeaderComponent={profileInfoHeader}
         />
       ) : (
-        <View style={styles.centered}>
-          <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
-            Not signed in.
-          </Text>
-        </View>
+        <>
+          {profileInfoHeader}
+          <View style={styles.centered}>
+            <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
+              Not signed in.
+            </Text>
+          </View>
+        </>
       )}
 
       <StatusUserSearchModal
@@ -926,6 +946,9 @@ const styles = StyleSheet.create({
   },
   divider: {
     borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  listHeaderBottomGap: {
+    height: 8,
   },
   centered: {
     alignItems: "center",

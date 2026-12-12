@@ -1,7 +1,15 @@
 import { Image } from "expo-image";
 import { useRouter } from "expo-router";
 import { SymbolView } from "expo-symbols";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+} from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -375,6 +383,13 @@ type StatusPanelProps = {
   authorFilterUserIds?: string[];
   /** Hide the built-in feed header (used by the search-results page, which provides its own header). */
   hideFeedHeader?: boolean;
+  /**
+   * External header rendered as the feed list's first item so it scrolls
+   * together with the posts (Profile page: avatar + Edit Profile/Dashboard
+   * actions collapse under the fixed page header). Takes precedence over
+   * the built-in feed header; also shown above the loading/error states.
+   */
+  listHeaderComponent?: ReactElement;
   /**
    * Post-author tap (avatar/name/username). When provided (home shell),
    * the parent opens that author's profile in place. When absent (e.g.
@@ -822,6 +837,7 @@ function StatusPanelInner({
   isOffline: isOfflineProp,
   authorFilterUserIds,
   hideFeedHeader,
+  listHeaderComponent,
   onOpenAuthorProfile,
   focusStatus,
 }: StatusPanelProps) {
@@ -2466,27 +2482,39 @@ function StatusPanelInner({
     <View style={styles.container}>
       <OfflineBanner visible={effectiveOffline} />
       {loading && items.length === 0 ? (
-        <View style={styles.centered}>
-          <ActivityIndicator color={Brand.colors.primary} />
-        </View>
+        <>
+          {listHeaderComponent}
+          <View style={styles.centered}>
+            <ActivityIndicator color={Brand.colors.primary} />
+          </View>
+        </>
       ) : error && items.length === 0 ? (
-        <View style={styles.centered}>
-          <Text style={[styles.emptyTitle, { color: theme.error }]}>
-            {error}
-          </Text>
-          <Pressable
-            onPress={() => void fetchStatuses()}
-            style={[styles.retryBtn, { borderColor: theme.border }]}
-          >
-            <Text style={[styles.retryText, { color: theme.text }]}>Retry</Text>
-          </Pressable>
-        </View>
+        <>
+          {listHeaderComponent}
+          <View style={styles.centered}>
+            <Text style={[styles.emptyTitle, { color: theme.error }]}>
+              {error}
+            </Text>
+            <Pressable
+              onPress={() => void fetchStatuses()}
+              style={[styles.retryBtn, { borderColor: theme.border }]}
+            >
+              <Text style={[styles.retryText, { color: theme.text }]}>
+                Retry
+              </Text>
+            </Pressable>
+          </View>
+        </>
       ) : (
         <FlatList
           ref={feedListRef}
           data={items}
           keyExtractor={statusKeyExtractor}
-          contentContainerStyle={styles.feedContent}
+          contentContainerStyle={
+            listHeaderComponent
+              ? [styles.feedContent, styles.feedContentNoTopPadding]
+              : styles.feedContent
+          }
           initialNumToRender={4}
           windowSize={7}
           maxToRenderPerBatch={6}
@@ -2496,7 +2524,7 @@ function StatusPanelInner({
           onEndReached={handleEndReached}
           onEndReachedThreshold={0.4}
           refreshControl={feedRefreshControl}
-          ListHeaderComponent={feedHeader}
+          ListHeaderComponent={listHeaderComponent ?? feedHeader}
           ListEmptyComponent={feedEmpty}
           ListFooterComponent={feedFooter}
           renderItem={renderPostItem}
@@ -2605,6 +2633,12 @@ const styles = StyleSheet.create({
   feedContent: {
     paddingTop: 8,
     paddingBottom: 24,
+  },
+
+  // External list header (Profile info) carries its own top padding;
+  // dropping the feed's 8px here keeps the spacing above it unchanged.
+  feedContentNoTopPadding: {
+    paddingTop: 0,
   },
 
   feedHeader: {
