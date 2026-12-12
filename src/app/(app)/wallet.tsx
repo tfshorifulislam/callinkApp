@@ -71,8 +71,9 @@ export default function WalletScreen() {
 
   const handleAddMoney = useCallback(() => {
     Alert.alert(
-      'Add money',
-      'Adding money is not available yet. This option will be enabled once a payment method is connected.'
+      'Coming Soon',
+      "Wallet top-up is coming soon. We're working to make it available for you.",
+      [{ text: 'OK' }]
     );
   }, []);
 
