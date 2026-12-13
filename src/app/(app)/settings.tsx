@@ -36,6 +36,11 @@ import {
   loadCachedProfile,
   saveCachedProfile,
 } from '@/services/cache/offline-cache';
+import {
+  getRingtoneMode,
+  setRingtoneMode as persistRingtoneMode,
+  type RingtoneMode,
+} from '@/services/calls/call-ringtone';
 import type {
   PublicUser,
   UserPrivacySettings,
@@ -133,6 +138,22 @@ export default function SettingsScreen() {
     }
   );
   const [saving, setSaving] = useState(false);
+  // Incoming-call ringtone loudness (device-local, persisted by the
+  // ringtone service; Normal respects silent mode, Loud plays at
+  // full volume through it and vibrates).
+  const [ringtoneMode, setRingtoneModeState] = useState<RingtoneMode>('normal');
+
+  useEffect(() => {
+    let cancelled = false;
+    void getRingtoneMode()
+      .then((mode) => {
+        if (!cancelled) setRingtoneModeState(mode);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [pickedAvatar, setPickedAvatar] = useState<{
     uri: string;
     fileName?: string;
@@ -659,6 +680,55 @@ export default function SettingsScreen() {
                 />
               </View>
             ))}
+            <View
+              style={[
+                styles.switchRow,
+                styles.switchRowLast,
+                { borderColor: theme.border },
+              ]}>
+              <Text style={[styles.switchLabel, { color: theme.text }]}>
+                Call ringtone
+              </Text>
+              <View style={styles.themeRow}>
+                {(
+                  [
+                    ['normal', 'Normal'],
+                    ['loud', 'Loud'],
+                  ] as [RingtoneMode, string][]
+                ).map(([mode, label]) => {
+                  const active = ringtoneMode === mode;
+                  return (
+                    <Pressable
+                      key={mode}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${label} call ringtone`}
+                      onPress={() => {
+                        setRingtoneModeState(mode);
+                        persistRingtoneMode(mode);
+                      }}
+                      style={[
+                        styles.themePill,
+                        {
+                          backgroundColor: active
+                            ? Brand.colors.primary
+                            : theme.backgroundElement,
+                        },
+                      ]}>
+                      <Text
+                        style={{
+                          color: active
+                            ? Brand.colors.primaryForeground
+                            : theme.text,
+                          fontSize: 12,
+                          fontWeight: '700',
+                        }}>
+                        {label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
 
           </View>
 

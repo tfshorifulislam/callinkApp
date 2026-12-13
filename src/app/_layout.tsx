@@ -23,6 +23,12 @@ import { StatusBar } from "expo-status-bar";
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, AppState, Platform, StyleSheet, View } from "react-native";
 
+// Side-effect import: registers Notifee's module-level background event
+// handler (incoming-call Reject/End from the notification shade) as
+// early as possible in the bundle evaluation, so it exists even on a
+// headless cold start before the authenticated (app) tree mounts.
+import "@/services/calls/native-call-service";
+
 configurePushNotificationHandler();
 
 if (Platform.OS !== "web") {

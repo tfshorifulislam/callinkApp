@@ -390,10 +390,55 @@ export function E2eeProvider({ children }: PropsWithChildren) {
 
   const decryptMessages = useCallback(
     async (items: Message[]): Promise<Message[]> => {
-      const results: Message[] = [];
-      for (const item of items) {
-        results.push(await decryptMessage(item));
+      const results: Message[] = new Array(items.length) as Message[];
+
+      // Decrypt sequentially per sender (ratchet order must be preserved
+      // within a sender) but concurrently across senders, instead of one
+      // awaited decrypt at a time for the whole page.
+      const indexesBySender = new Map<string, number[]>();
+      items.forEach((item, index) => {
+        const key = `${item.senderId}:${item.senderDeviceId ?? 'unknown'}`;
+        const bucket = indexesBySender.get(key);
+        if (bucket) bucket.push(index);
+        else indexesBySender.set(key, [index]);
+      });
+
+      const decryptIndexes = async (indexes: number[]): Promise<void> => {
+        for (const index of indexes) {
+          results[index] = await decryptMessage(items[index]);
+        }
+      };
+
+      await Promise.all(
+        Array.from(indexesBySender.values()).map((indexes) =>
+          decryptIndexes(indexes)
+        )
+      );
+
+      // Second pass for failures: a group sender-key distribution (or a
+      // session-establishing message) later in the page can make an
+      // earlier item decryptable. Retry failures once so they do not
+      // stay permanently broken; failures are never cached as plaintext
+      // by the manager, so a retry is always safe.
+      const failedIndexes = results
+        .map((r, i) => (r?.decryptionError ? i : -1))
+        .filter((i) => i >= 0);
+      if (failedIndexes.length > 0) {
+        const retryBySender = new Map<string, number[]>();
+        for (const index of failedIndexes) {
+          const item = items[index];
+          const key = `${item.senderId}:${item.senderDeviceId ?? 'unknown'}`;
+          const bucket = retryBySender.get(key);
+          if (bucket) bucket.push(index);
+          else retryBySender.set(key, [index]);
+        }
+        await Promise.all(
+          Array.from(retryBySender.values()).map((indexes) =>
+            decryptIndexes(indexes)
+          )
+        );
       }
+
       return results;
     },
     [decryptMessage]

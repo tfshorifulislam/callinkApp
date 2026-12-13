@@ -12,6 +12,7 @@ import {
 
 import { registerApiTokenGetter } from '@/services/api/client';
 import { clearAllMemoryCaches } from '@/services/cache/offline-cache';
+import { stopAllCallTones } from '@/services/calls/call-ringtone';
 import {
   completeOAuthFromCallbackUrl,
   fetchCurrentUser,
@@ -212,6 +213,10 @@ export function AuthProvider({ children }: PropsWithChildren) {
     const currentToken = session?.accessToken;
 
     try {
+      // Stop any ringing/ringback tone immediately on logout (the
+      // call provider also stops tones on unmount; this covers the
+      // case where in-app audio outlives the provider tree).
+      void stopAllCallTones();
       await unregisterDevicePushToken();
       disconnectMobileSocket();
       await logoutFromServer(currentToken);

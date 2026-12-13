@@ -26,6 +26,14 @@ let tokenListenerBound = false;
 let registrationInFlight: Promise<string | null> | null = null;
 // Cooldown: timestamp (ms) until which registration is suppressed after a failure.
 let registrationCooldownUntil = 0;
+// Token most recently upserted to the backend *in this process*. Local
+// storage alone is never trusted as proof of registration: after an
+// install-over, signing change or FCM rotation the stored value can be
+// stale while the server row is gone/dead. Every fresh process therefore
+// re-fetches the current token and re-upserts it (the backend upsert is
+// idempotent); within a process, repeat calls for the same token are
+// skipped via this in-memory marker only.
+let lastUpsertedToken: string | null = null;
 
 const REGISTRATION_COOLDOWN_MS = 30_000;
 
@@ -55,26 +63,16 @@ export async function syncAppBadgeCount(count: number): Promise<void> {
   }
 }
 
-// Called on app foreground: if permission was granted (e.g. in system
-// settings) but no token is registered yet, register it now.
+// Called on app foreground: (re)register the *current* device token with
+// the backend. Safe to call often — a token already upserted in this
+// process is skipped, but a fresh process always re-upserts so stale
+// local storage can never mask a missing/dead server-side token.
 export async function ensurePushRegistration(): Promise<void> {
   if (Platform.OS === 'web' || !Device.isDevice) return;
   try {
     const existing = await Notifications.getPermissionsAsync();
     if (existing.status !== 'granted') {
       console.log('[CallinkPush] Registration skipped: notification permission not granted');
-      return;
-    }
-    const stored = await getStoredValue(PUSH_TOKEN_KEY);
-    if (stored) {
-      console.log('[CallinkPush] Registration skipped: push token already stored');
-      return;
-    }
-    if (!isRegistrationCooledDown()) {
-      const remainingMs = registrationCooldownUntil - Date.now();
-      console.log(
-        `[CallinkPush] Registration skipped: cooldown active (~${Math.ceil(remainingMs / 1000)}s remaining)`
-      );
       return;
     }
     await registerDevicePushToken();
@@ -95,8 +93,23 @@ export function configurePushNotificationHandler(): void {
       const targetConvId =
         typeof data?.conversationId === 'string' ? data.conversationId : null;
 
-      // Incoming calls are rendered by CallOverlay via Socket.IO when app is active
-      if (data?.type === 'incoming_call' && AppState.currentState === 'active') {
+      // App in foreground: never present OS notifications. Messages are
+      // surfaced by the in-app toast (ForegroundMessageToast), calls by
+      // the call overlay, and everything else updates in-app badges.
+      // Presenting here too would duplicate the in-app UI.
+      if (AppState.currentState === 'active') {
+        return {
+          shouldShowBanner: false,
+          shouldShowList: false,
+          shouldPlaySound: false,
+          shouldSetBadge: false,
+        };
+      }
+
+      // Incoming calls are rendered by CallOverlay via Socket.IO when
+      // the app is active (handled above); backgrounded calls fall
+      // through to the OS presentation below.
+      if (data?.type === 'incoming_call') {
         return {
           shouldShowBanner: false,
           shouldShowList: false,
@@ -123,6 +136,20 @@ export function configurePushNotificationHandler(): void {
       };
     },
   });
+
+  // Token rotation listener — bound here, independently of any
+  // registration attempt, so a rotated FCM token is re-upserted even if
+  // registration previously succeeded in this process.
+  if (!tokenListenerBound) {
+    tokenListenerBound = true;
+    Notifications.addPushTokenListener((event) => {
+      const rotated = event.data?.trim();
+      if (!rotated || rotated === lastUpsertedToken) return;
+      const platform: 'android' | 'ios' =
+        event.type === 'ios' || Platform.OS === 'ios' ? 'ios' : 'android';
+      void upsertPushToken(rotated, platform);
+    });
+  }
 }
 
 export async function setupAndroidNotificationChannel(): Promise<void> {
@@ -165,18 +192,58 @@ export async function setupAndroidNotificationChannel(): Promise<void> {
   } catch {
     // Ignore category registration errors
   }
+
+  try {
+    // Message pushes carry categoryId 'message' (see backend
+    // sendMessagePushNotification). The Reply action opens the app at
+    // the conversation (handled by the response listener routing on
+    // conversationId). Inline text reply inside the notification is
+    // not supported for OS-displayed Expo notifications on Android.
+    await Notifications.setNotificationCategoryAsync('message', [
+      {
+        identifier: 'reply',
+        buttonTitle: 'Reply',
+        options: { opensAppToForeground: true },
+      },
+    ]);
+  } catch {
+    // Ignore category registration errors
+  }
+}
+
+// Upsert one token with the backend (idempotent server-side). Used by
+// registration and by the rotation listener. Token values are never
+// logged. Returns true only when the backend accepted the token.
+async function upsertPushToken(
+  token: string,
+  platform: 'android' | 'ios'
+): Promise<boolean> {
+  try {
+    await registerPushToken(token, platform);
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 429) {
+      const cooldownMs = err.retryAfterSeconds
+        ? err.retryAfterSeconds * 1000
+        : REGISTRATION_COOLDOWN_MS;
+      console.log(
+        `[CallinkPush] Registration rate limited (429), retry cooldown: ${cooldownMs / 1000}s`
+      );
+      setRegistrationCooldown(cooldownMs);
+    } else {
+      console.warn('[CallinkPush] Token registration failed');
+      setRegistrationCooldown(REGISTRATION_COOLDOWN_MS);
+    }
+    return false;
+  }
+  lastUpsertedToken = token;
+  await setStoredValue(PUSH_TOKEN_KEY, token).catch(() => {});
+  console.log('[CallinkPush] Push token registered successfully');
+  return true;
 }
 
 export async function registerDevicePushToken(): Promise<string | null> {
   if (Platform.OS === 'web' || !Device.isDevice) {
     return null;
-  }
-
-  // If we already have a stored token, no server re-registration is needed.
-  const stored = await getStoredValue(PUSH_TOKEN_KEY);
-  if (stored) {
-    console.log('[CallinkPush] Registration skipped: push token already stored');
-    return stored;
   }
 
   // Single-flight: coalesce concurrent registration calls onto one in-flight promise.
@@ -199,14 +266,6 @@ export async function registerDevicePushToken(): Promise<string | null> {
       configurePushNotificationHandler();
       await setupAndroidNotificationChannel();
 
-      // Bind the push-token listener once (FCM/APNs token rotation triggers re-registration).
-      if (!tokenListenerBound) {
-        tokenListenerBound = true;
-        Notifications.addPushTokenListener(() => {
-          void registerDevicePushToken();
-        });
-      }
-
       const existing = await Notifications.getPermissionsAsync();
       let finalStatus = existing.status;
       if (finalStatus !== 'granted') {
@@ -218,6 +277,8 @@ export async function registerDevicePushToken(): Promise<string | null> {
         return null;
       }
 
+      // Always fetch the *current* token — never trust local storage,
+      // which can hold a token the server has since discarded.
       const projectId =
         Constants.expoConfig?.extra?.eas?.projectId ?? Constants.easConfig?.projectId;
       const tokenRes = await Notifications.getExpoPushTokenAsync(
@@ -229,25 +290,17 @@ export async function registerDevicePushToken(): Promise<string | null> {
         return null;
       }
 
-      const platform: 'android' | 'ios' = Platform.OS === 'ios' ? 'ios' : 'android';
-      await registerPushToken(token, platform);
-      await setStoredValue(PUSH_TOKEN_KEY, token);
-      console.log('[CallinkPush] Push token registered successfully');
-      return token;
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 429) {
-        // Respect the server's Retry-After directive when present.
-        const cooldownMs = err.retryAfterSeconds
-          ? err.retryAfterSeconds * 1000
-          : REGISTRATION_COOLDOWN_MS;
-        console.log(
-          `[CallinkPush] Registration rate limited (429), retry cooldown: ${cooldownMs / 1000}s`
-        );
-        setRegistrationCooldown(cooldownMs);
-      } else {
-        console.warn('[CallinkPush] Token registration failed', err);
-        setRegistrationCooldown(REGISTRATION_COOLDOWN_MS);
+      // Already upserted this exact token in this process: nothing to do.
+      if (token === lastUpsertedToken) {
+        return token;
       }
+
+      const platform: 'android' | 'ios' = Platform.OS === 'ios' ? 'ios' : 'android';
+      const ok = await upsertPushToken(token, platform);
+      return ok ? token : null;
+    } catch {
+      console.warn('[CallinkPush] Token registration failed');
+      setRegistrationCooldown(REGISTRATION_COOLDOWN_MS);
       return null;
     } finally {
       registrationInFlight = null;
@@ -260,6 +313,7 @@ export async function registerDevicePushToken(): Promise<string | null> {
 
 export async function unregisterDevicePushToken(): Promise<void> {
   if (Platform.OS === 'web') return;
+  lastUpsertedToken = null;
   try {
     const token = await getStoredValue(PUSH_TOKEN_KEY);
     if (token) {
@@ -328,6 +382,65 @@ export function extractConversationIdFromResponse(
     return data.conversationId;
   }
   return null;
+}
+
+/**
+ * Dismiss OS-presented notifications for one conversation (message and
+ * missed-call pushes). Called when the conversation is opened so the
+ * shade stays in sync with what the user has already read in-app.
+ */
+export async function dismissPresentedNotificationsForConversation(
+  conversationId: string
+): Promise<void> {
+  if (Platform.OS === 'web' || !conversationId) return;
+  try {
+    const presented = await Notifications.getPresentedNotificationsAsync();
+    await Promise.all(
+      presented
+        .filter((n) => {
+          const data = n.request.content.data as
+            | { type?: unknown; conversationId?: unknown }
+            | undefined;
+          return (
+            (data?.type === 'message' || data?.type === 'missed_call') &&
+            data.conversationId === conversationId
+          );
+        })
+        .map((n) => Notifications.dismissNotificationAsync(n.request.identifier))
+    );
+  } catch {
+    // Presented-notification listing is unsupported in some runtimes
+  }
+}
+
+/**
+ * Dismiss OS-presented Expo incoming-call notifications. Used to avoid
+ * duplicate call alerts (the Expo push and the Notifee full-screen
+ * notification can both appear while the app is backgrounded but
+ * alive) and to clear stale call alerts when a call ends.
+ */
+export async function dismissPresentedCallNotifications(
+  callId?: string | null
+): Promise<void> {
+  if (Platform.OS === 'web') return;
+  try {
+    const presented = await Notifications.getPresentedNotificationsAsync();
+    await Promise.all(
+      presented
+        .filter((n) => {
+          const data = n.request.content.data as
+            | { type?: unknown; callId?: unknown }
+            | undefined;
+          return (
+            data?.type === 'incoming_call' &&
+            (!callId || data.callId === callId)
+          );
+        })
+        .map((n) => Notifications.dismissNotificationAsync(n.request.identifier))
+    );
+  } catch {
+    // Presented-notification listing is unsupported in some runtimes
+  }
 }
 
 const COMMENT_NOTIFICATION_TYPES = new Set([

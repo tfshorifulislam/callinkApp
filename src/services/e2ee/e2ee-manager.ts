@@ -635,7 +635,42 @@ export class MobileE2eeManager {
     await this.store.clearOutgoingGroupSenderKey(conversationId, this.userId);
   }
 
+  // Per-sender decryption chains: Signal ratchet state mutates on every
+  // decrypt, so concurrent decrypts for the same sender (batch load +
+  // socket arrival racing each other) can corrupt/advance the session
+  // and make valid messages fail. Serializing per sender keeps ratchet
+  // order intact while different senders still decrypt concurrently.
+  private readonly decryptQueues = new Map<string, Promise<unknown>>();
+
   async decryptEnvelopes(
+    senderUserId: string,
+    senderDeviceId: number | null | undefined,
+    envelopes: EncryptedEnvelope[],
+    messageId?: string
+  ): Promise<E2eePlaintextPayload> {
+    const queueKey = `${senderUserId}:${senderDeviceId ?? 'unknown'}`;
+    const previous = this.decryptQueues.get(queueKey) ?? Promise.resolve();
+    const run = previous
+      .catch(() => undefined)
+      .then(() =>
+        this.decryptEnvelopesUnlocked(
+          senderUserId,
+          senderDeviceId,
+          envelopes,
+          messageId
+        )
+      );
+    this.decryptQueues.set(queueKey, run);
+    try {
+      return await run;
+    } finally {
+      if (this.decryptQueues.get(queueKey) === run) {
+        this.decryptQueues.delete(queueKey);
+      }
+    }
+  }
+
+  private async decryptEnvelopesUnlocked(
     senderUserId: string,
     senderDeviceId: number | null | undefined,
     envelopes: EncryptedEnvelope[],

@@ -48,7 +48,10 @@ import {
   stopActiveCallForegroundNotification,
   subscribeNativeCallEvents,
 } from '@/services/calls/native-call-service';
-import { extractCallNotificationFromResponse } from '@/services/notifications/push-notifications';
+import {
+  dismissPresentedCallNotifications,
+  extractCallNotificationFromResponse,
+} from '@/services/notifications/push-notifications';
 import {
   connectMobileSocket,
   emitCallAccept,
@@ -337,6 +340,9 @@ export function CallProvider({ children }: PropsWithChildren) {
     void stopOutgoingCallTone();
     void stopActiveCallForegroundNotification();
     void dismissIncomingCallNotification();
+    void dismissPresentedCallNotifications(
+      activeCallRef.current?.id ?? groupCallSummaryRef.current?.id ?? null
+    );
   }, []);
 
   const resetToIdle = useCallback(() => {
@@ -531,6 +537,7 @@ export function CallProvider({ children }: PropsWithChildren) {
           void displayFullScreenIncomingCall({
             callId: payload.call.id,
             callerName: payload.caller?.name || 'QMeet User',
+            callerAvatarUrl: payload.caller?.avatarUrl,
             callType: payload.call.callType,
           });
         }
@@ -621,6 +628,7 @@ export function CallProvider({ children }: PropsWithChildren) {
             void displayFullScreenIncomingCall({
               callId: payload.summary.id,
               callerName: payload.caller?.name || 'Group Call',
+              callerAvatarUrl: payload.caller?.avatarUrl,
               callType: payload.summary.callType,
             });
           }
@@ -793,13 +801,33 @@ export function CallProvider({ children }: PropsWithChildren) {
       }
       setActiveGroupCallsByConversation(groupMap);
 
-      if (callStateRef.current !== 'idle') return;
-      const active = await getActiveCall();
       if (
-        !active ||
-        active.receiverId !== currentUserId ||
-        active.status !== 'ringing' ||
-        callStateRef.current !== 'idle'
+        callStateRef.current !== 'idle' &&
+        callStateRef.current !== 'ringing'
+      ) {
+        return;
+      }
+      const active = await getActiveCall();
+      const isStillRinging =
+        active &&
+        active.receiverId === currentUserId &&
+        active.status === 'ringing';
+      if (!isStillRinging) {
+        if (callStateRef.current === 'ringing') {
+          // Ringing when we left, but the call has since ended,
+          // been cancelled or declined: clear the stale ringing UI
+          // and any presented call notifications.
+          await cleanupMedia();
+          resetToIdle();
+          setGroupCallUiState('idle');
+          setGroupCallSummary(null);
+          setGroupIncomingCaller(null);
+        }
+        return;
+      }
+      if (
+        callStateRef.current === 'ringing' &&
+        activeCallRef.current?.id === active.id
       ) {
         return;
       }
@@ -825,7 +853,7 @@ export function CallProvider({ children }: PropsWithChildren) {
     } catch {
       // Non-fatal: active call sync can fail while offline
     }
-  }, [clearTimers, currentUserId, isAuthenticated]);
+  }, [cleanupMedia, clearTimers, currentUserId, isAuthenticated, resetToIdle]);
 
   useEffect(() => {
     if (!isAuthenticated || !currentUserId) return;

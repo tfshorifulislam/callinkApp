@@ -5,6 +5,7 @@ export function registerAndroidForegroundCallService(): void {}
 export async function displayFullScreenIncomingCall(_input: {
   callId: string;
   callerName: string;
+  callerAvatarUrl?: string | null;
   callType: CallType;
 }): Promise<void> {}
 

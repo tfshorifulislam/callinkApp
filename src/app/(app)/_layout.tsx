@@ -2,6 +2,7 @@ import { Stack } from 'expo-router';
 
 import { CallOverlay } from '@/components/message/calls/CallOverlay';
 import { GroupCallOverlay } from '@/components/message/calls/GroupCallOverlay';
+import { ForegroundMessageToast } from '@/components/shared/notifications/ForegroundMessageToast';
 import { CallProvider } from '@/providers/call-provider';
 import { E2eeProvider } from '@/providers/e2ee-provider';
 import { MutualUnreadProvider } from '@/providers/mutual-unread-provider';
@@ -43,6 +44,7 @@ export default function AppLayout() {
             </Stack>
             <CallOverlay />
             <GroupCallOverlay />
+            <ForegroundMessageToast />
           </CallProvider>
         </E2eeProvider>
       </MutualUnreadProvider>

@@ -104,7 +104,10 @@ import {
   reportUser,
   unblockUser,
 } from '@/services/api/users.api';
-import { setActivePushConversationId } from '@/services/notifications/push-notifications';
+import {
+  dismissPresentedNotificationsForConversation,
+  setActivePushConversationId,
+} from '@/services/notifications/push-notifications';
 import type { Chat, ConversationParticipant, Message, PublicUser } from '@/types/chat';
 
 type PendingAttachment = {
@@ -279,6 +282,44 @@ export default function ChatRoomScreen() {
   const recorderState = useAudioRecorderState(audioRecorder, 250);
 
   const listRef = useRef<FlatList<Message> | null>(null);
+  // True while the user is at/near the bottom. Background syncs (cache
+  // merges, socket arrivals, older-page prepends) must not yank a user
+  // who scrolled up to read history down to the newest message; only a
+  // user already at the bottom (or the initial open, or after sending)
+  // auto-scrolls.
+  const isNearBottomRef = useRef(true);
+  // Timestamp until which scroll events are programmatic (our own
+  // scroll-to-latest animation). Intermediate onScroll events during
+  // that animation report distance > threshold and would otherwise
+  // flip isNearBottomRef to false mid-flight.
+  const programmaticScrollUntilRef = useRef(0);
+  const scrollToLatestTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const scrollToLatestMessage = useCallback((animated: boolean) => {
+    isNearBottomRef.current = true;
+    programmaticScrollUntilRef.current = Date.now() + 600;
+    // The appended item may not be rendered/measured yet (virtualized
+    // list batches), so a single-frame scrollToEnd can land short.
+    // Retry on the next frame and once more shortly after; retries are
+    // no-ops once the end is reached and stop if the user scrolls away.
+    for (const t of scrollToLatestTimersRef.current) clearTimeout(t);
+    scrollToLatestTimersRef.current = [];
+    requestAnimationFrame(() => {
+      listRef.current?.scrollToEnd({ animated });
+    });
+    const retry = setTimeout(() => {
+      if (isNearBottomRef.current) {
+        programmaticScrollUntilRef.current = Date.now() + 400;
+        listRef.current?.scrollToEnd({ animated: false });
+      }
+    }, 180);
+    scrollToLatestTimersRef.current.push(retry);
+  }, []);
+  useEffect(() => {
+    const timers = scrollToLatestTimersRef.current;
+    return () => {
+      for (const t of timers) clearTimeout(t);
+    };
+  }, []);
   const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const markOptimisticFailed = (tempId: string) => {
@@ -469,6 +510,23 @@ export default function ChatRoomScreen() {
       // arrivals, optimistic sends) instead of replacing it.
       setMessages((prev) => mergeMessages(prev, cachedMessages));
       setLoading(false);
+      // Cached messages that previously failed decryption (e.g. group
+      // sender key not yet distributed) must not stay broken forever:
+      // retry them now that keys may be available, then merge + persist
+      // any that succeed. Plaintext cache hits make this cheap.
+      const failedCached = cachedMessages.filter((m) => m.decryptionError);
+      if (failedCached.length > 0) {
+        void decryptMessages(failedCached)
+          .then((retried) => {
+            const usable = retried.filter((m) => !m.isKeyDistribution);
+            setMessages((prev) => {
+              const next = mergeMessages(prev, usable);
+              void saveCachedMessages(currentUserId, conversationId, next);
+              return next;
+            });
+          })
+          .catch(() => {});
+      }
     }
 
     try {
@@ -529,7 +587,13 @@ export default function ChatRoomScreen() {
     olderPageRef.current = 1;
     hasOlderRef.current = false;
     loadingOlderRef.current = false;
+    // A newly opened conversation always starts at the latest message,
+    // even when this screen instance is reused across conversations.
+    isNearBottomRef.current = true;
     setActivePushConversationId(conversationId);
+    // Opening the conversation reads it: clear its pushed
+    // notifications from the shade.
+    void dismissPresentedNotificationsForConversation(conversationId);
     return () => {
       loadGenerationRef.current += 1;
       setActivePushConversationId(null);
@@ -1055,6 +1119,7 @@ export default function ChatRoomScreen() {
         void saveCachedMessages(currentUserId, conversationId, next);
         return next;
       });
+      scrollToLatestMessage(true);
     } catch (err) {
       Alert.alert(
         'Voice message failed',
@@ -1372,6 +1437,9 @@ export default function ChatRoomScreen() {
       deletedAt: null,
     };
     setMessages((prev) => mergeMessages(prev, [optimisticMessage]));
+    // Sending always reveals the new message at the bottom, even if
+    // the user had scrolled up to read history.
+    scrollToLatestMessage(true);
     setDraft('');
     setPendingAttachment(null);
     setReplyingTo(null);
@@ -1660,11 +1728,6 @@ export default function ChatRoomScreen() {
     (msg: Message) => handleMessageLongPressRef.current(msg),
     []
   );
-  // True while the user is at/near the bottom. Background syncs (cache
-  // merges, socket arrivals, older-page prepends) must not yank a user
-  // who scrolled up to read history down to the newest message; only a
-  // user already at the bottom (or the initial open) auto-scrolls.
-  const isNearBottomRef = useRef(true);
 
   const loadOlderMessages = useCallback(async () => {
     if (
@@ -1713,10 +1776,15 @@ export default function ChatRoomScreen() {
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
       const { contentOffset, contentSize, layoutMeasurement } =
         event.nativeEvent;
-      isNearBottomRef.current =
-        contentSize.height -
-          (contentOffset.y + layoutMeasurement.height) <
-        120;
+      // Ignore near-bottom updates from our own programmatic scroll (see
+      // programmaticScrollUntilRef); user drags still update it, and the
+      // older-page trigger below remains active regardless.
+      if (Date.now() >= programmaticScrollUntilRef.current) {
+        isNearBottomRef.current =
+          contentSize.height -
+            (contentOffset.y + layoutMeasurement.height) <
+          120;
+      }
       if (contentOffset.y < 80) {
         void loadOlderMessages();
       }
@@ -1726,6 +1794,9 @@ export default function ChatRoomScreen() {
 
   const handleContentSizeChange = useCallback(() => {
     if (isNearBottomRef.current) {
+      // Content (re)measured — this is also the retry point for a
+      // scroll-to-latest issued before the new item was laid out.
+      programmaticScrollUntilRef.current = Date.now() + 300;
       listRef.current?.scrollToEnd({ animated: false });
     }
   }, []);
@@ -2159,7 +2230,11 @@ export default function ChatRoomScreen() {
               onFocus={() => {
                 // Keyboard opening shrinks the list viewport (KAV
                 // padding); keep the latest messages visible above
-                // the keyboard once the adjustment settles.
+                // the keyboard once the adjustment settles — but only
+                // when the user is already at the bottom. If they had
+                // scrolled up to read history, preserve that position
+                // instead of yanking them down on focus.
+                if (!isNearBottomRef.current) return;
                 setTimeout(() => {
                   listRef.current?.scrollToEnd({ animated: false });
                 }, 250);

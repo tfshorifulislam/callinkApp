@@ -3,7 +3,7 @@ import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
 import { AppState } from 'react-native';
 
-import { API_BASE_URL } from '@/constants/api';
+import { API_BASE_URL, OAUTH_BASE_URL } from '@/constants/api';
 import type { AuthSession, AuthUser } from '@/types/auth';
 import { AuthError } from '@/types/auth';
 
@@ -249,10 +249,15 @@ export function notifyOAuthCallbackUrl(url: string): boolean {
 
 export async function signInWithGoogle(): Promise<AuthSession> {
   const redirectUri = Linking.createURL('auth/callback');
-  const authUrl = `${API_BASE_URL}/auth/google?redirectUri=${encodeURIComponent(redirectUri)}`;
+  // Initiate on OAUTH_BASE_URL (the host Google redirects back to),
+  // not API_BASE_URL: the backend's host-only OAuth state cookie must
+  // be set on the callback host or validation fails with
+  // INVALID_OAUTH_STATE. See OAUTH_BASE_URL in constants/api.
+  const authUrl = `${OAUTH_BASE_URL}/auth/google?redirectUri=${encodeURIComponent(redirectUri)}`;
 
   console.info('[CallinkAuth] 1. Starting Google OAuth', {
     apiBaseUrl: API_BASE_URL,
+    oauthBaseUrl: OAUTH_BASE_URL,
     redirectUri,
     authUrl,
     executionEnvironment: Constants.executionEnvironment,
