@@ -83,13 +83,14 @@ import {
 } from "@/services/cache/offline-cache";
 import { SOCKET_EVENTS, getSocket } from "@/services/socket";
 import type { Chat, PublicUser, StatusAuthor, StatusItem } from "@/types/chat";
-import { ManagedRemoteImage } from "@/components/ManagedRemoteImage";
-import { AvatarBadge } from "./AvatarBadge";
-import { OfflineBanner } from "./OfflineBanner";
+import { ManagedRemoteImage } from "@/components/shared/ManagedRemoteImage";
+import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
+import { OfflineBanner } from "@/components/shared/OfflineBanner";
 import { ShareStatusModal } from "./ShareStatusModal";
+import { PostCommentsModal } from "./PostCommentsModal";
 import { StatusUserSearchModal } from "./StatusUserSearchModal";
 import { StatusMusicBadge } from "./StatusMusicBadge";
-import { StatusVideoPlayer } from "./StatusVideoPlayer";
+import { StatusVideoPlayer } from "@/components/shared/video/StatusVideoPlayer";
 
 const FEED_PAGE_SIZE = 20;
 
@@ -370,7 +371,6 @@ const PostFriendshipButton = memo(function PostFriendshipButton({
 type StatusPanelProps = {
   currentUserId: string;
   chats: Chat[];
-  onOpenChatWithUser: (userId: string) => void;
   /** Bump after a new post is created (PostsButton composer) to refresh the feed. */
   refreshKey?: number;
   /** Connectivity signal from the home shell (socket/API failures). */
@@ -402,7 +402,7 @@ type StatusPanelProps = {
    * by id, pin it to the top of the feed and scroll to it. Keyed by
    * nonce so repeat taps re-apply. Feed mode only.
    */
-  focusStatus?: { id: string; nonce: string } | null;
+  focusStatus?: { id: string; nonce: string; commentId?: string } | null;
 };
 
 type StatusPostCardProps = {
@@ -425,7 +425,7 @@ type StatusPostCardProps = {
   registerMenuButton: (id: string, node: MenuAnchorNode | null) => void;
   onToggleLike: (item: StatusItem) => void;
   onShare: (item: StatusItem) => void;
-  onOpenChatWithUser: (userId: string) => void;
+  onOpenComments: (item: StatusItem) => void;
   onToggleMute: () => void;
 };
 
@@ -454,11 +454,12 @@ const StatusPostCard = memo(function StatusPostCard({
   registerMenuButton,
   onToggleLike,
   onShare,
-  onOpenChatWithUser,
+  onOpenComments,
   onToggleMute,
 }: StatusPostCardProps) {
             const reacted = Boolean(item.reactedByMe);
             const reactionCount = item.reactionCount ?? 0;
+            const commentCount = item.commentCount ?? 0;
             const textBg = item.backgroundColor || "#17232C";
             const textFg = getContrastTextColor(textBg);
 
@@ -753,13 +754,47 @@ const StatusPostCard = memo(function StatusPostCard({
                     )}
                   </Pressable>
 
-                  {/* CENTER: SHARE */}
+                  {/* CENTER: COMMENT */}
+                  <Pressable
+                    accessibilityLabel="View comments"
+                    accessibilityRole="button"
+                    onPress={() => onOpenComments(item)}
+                    hitSlop={8}
+                    style={styles.actionBtn}
+                  >
+                    <SymbolView
+                      name={{
+                        ios: "bubble.left",
+                        android: "chat_bubble_outline",
+                        web: "chat_bubble_outline",
+                      }}
+                      size={24}
+                      tintColor={theme.text}
+                    />
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.actionLabel, { color: theme.text }]}>
+                      Comment
+                    </Text>
+                    {commentCount > 0 && (
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.actionCount,
+                          { color: theme.textSecondary },
+                        ]}>
+                        {commentCount}
+                      </Text>
+                    )}
+                  </Pressable>
+
+                  {/* RIGHT: SHARE */}
                   <Pressable
                     accessibilityLabel="Share post"
                     accessibilityRole="button"
                     onPress={() => onShare(item)}
                     hitSlop={8}
-                    style={styles.actionBtn}
+                    style={[styles.actionBtn, styles.actionBtnEnd]}
                   >
                     <SymbolView
                       name={{
@@ -776,34 +811,6 @@ const StatusPostCard = memo(function StatusPostCard({
                       Share
                     </Text>
                   </Pressable>
-
-                  {/* RIGHT: MESSAGE */}
-                  {!isMine ? (
-                    <Pressable
-                      accessibilityLabel={`Message ${item.author?.name ?? "author"}`}
-                      accessibilityRole="button"
-                      onPress={() => onOpenChatWithUser(item.userId)}
-                      style={[styles.actionBtn, styles.actionBtnEnd]}
-                      hitSlop={8}
-                    >
-                      <SymbolView
-                        name={{
-                          ios: "bubble.left.and.bubble.right",
-                          android: "chat",
-                          web: "chat",
-                        }}
-                        size={24}
-                        tintColor={theme.text}
-                      />
-                      <Text
-                        numberOfLines={1}
-                        style={[styles.actionLabel, { color: theme.text }]}>
-                        Message
-                      </Text>
-                    </Pressable>
-                  ) : (
-                    <View style={[styles.actionBtn, styles.actionBtnEnd]} />
-                  )}
                 </View>
 
                 {/* Caption */}
@@ -832,7 +839,6 @@ const statusKeyExtractor = (item: StatusItem) => item.id;
 function StatusPanelInner({
   currentUserId,
   chats,
-  onOpenChatWithUser,
   refreshKey,
   isOffline: isOfflineProp,
   authorFilterUserIds,
@@ -888,6 +894,11 @@ function StatusPanelInner({
     height: number;
   } | null>(null);
   const [shareTarget, setShareTarget] = useState<StatusItem | null>(null);
+  const [commentsTarget, setCommentsTarget] = useState<{
+    postId: string;
+    postAuthorId?: string;
+    focusCommentId?: string | null;
+  } | null>(null);
   // Feed video playback: only the topmost visible video plays, muted by
   // default; the mute preference is shared across all videos.
   const [activeVideoId, setActiveVideoId] = useState<string | null>(null);
@@ -1428,6 +1439,13 @@ function StatusPanelInner({
         setItems((prev) =>
           dedupeStatuses([post, ...withoutHiddenFeedPosts(prev)])
         );
+        if (focus.commentId) {
+          setCommentsTarget({
+            postId: post.id,
+            postAuthorId: post.userId,
+            focusCommentId: focus.commentId,
+          });
+        }
         requestAnimationFrame(() => {
           feedListRef.current?.scrollToOffset({ offset: 0, animated: false });
         });
@@ -2198,14 +2216,14 @@ function StatusPanelInner({
     (post: StatusItem) => handleHideFeedPostRef.current(post),
     []
   );
-  const onOpenChatWithUserRef = useRef(onOpenChatWithUser);
-  useEffect(() => {
-    onOpenChatWithUserRef.current = onOpenChatWithUser;
-  });
-  const onOpenChatWithUserStable = useCallback(
-    (userId: string) => onOpenChatWithUserRef.current(userId),
-    []
-  );
+  const handleOpenComments = useCallback((item: StatusItem) => {
+    setCommentsTarget({ postId: item.id, postAuthorId: item.userId });
+  }, []);
+  const handleCommentCountChange = useCallback((postId: string, commentCount: number) => {
+    setItems((prev) =>
+      prev.map((s) => (s.id === postId ? { ...s, commentCount } : s))
+    );
+  }, []);
   const toggleVideoMute = useCallback(() => {
     setVideoMuted((m) => !m);
   }, []);
@@ -2259,7 +2277,7 @@ function StatusPanelInner({
           registerMenuButton={registerMenuButton}
           onToggleLike={handleToggleLike}
           onShare={setShareTarget}
-          onOpenChatWithUser={onOpenChatWithUserStable}
+          onOpenComments={handleOpenComments}
           onToggleMute={toggleVideoMute}
         />
       );
@@ -2281,7 +2299,7 @@ function StatusPanelInner({
       openMenu,
       registerMenuButton,
       handleToggleLike,
-      onOpenChatWithUserStable,
+      handleOpenComments,
       toggleVideoMute,
     ]
   );
@@ -2576,6 +2594,16 @@ function StatusPanelInner({
         status={shareTarget}
         chats={chats}
         onClose={() => setShareTarget(null)}
+      />
+
+      <PostCommentsModal
+        visible={Boolean(commentsTarget)}
+        postId={commentsTarget?.postId ?? null}
+        postAuthorId={commentsTarget?.postAuthorId ?? null}
+        focusCommentId={commentsTarget?.focusCommentId ?? null}
+        onClose={() => setCommentsTarget(null)}
+        onCommentCountChange={handleCommentCountChange}
+        onAuthorPress={handleAuthorPress}
       />
 
       <StatusUserSearchModal

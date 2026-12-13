@@ -264,6 +264,10 @@ export type NotificationNewPayload = {
   actorId: string;
   recipientId: string;
   statusId: string;
+  /** Post id for comment notifications (mirrors statusId). */
+  postId?: string;
+  /** Comment id for comment notifications. */
+  commentId?: string;
   readAt: string | null;
   createdAt: string;
 };

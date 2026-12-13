@@ -21,13 +21,13 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 import {
   BottomNavBar,
   type HomeBottomTab,
-} from "@/components/home/BottomNavBar";
+} from "@/components/shared/navigation/BottomNavBar";
 import { ContactsPanel } from "@/components/home/ContactsPanel";
 import { ConversationRow } from "@/components/home/ConversationRow";
 import { FavoritesPanel } from "@/components/home/FavoritesPanel";
 import { NewChatModal } from "@/components/home/NewChatModal";
 import { NewGroupModal } from "@/components/home/NewGroupModal";
-import { OfflineBanner } from "@/components/home/OfflineBanner";
+import { OfflineBanner } from "@/components/shared/OfflineBanner";
 import { ProfilePanel } from "@/components/home/ProfilePanel";
 import { ReelsPanel } from "@/components/home/ReelsPanel";
 import { StatusComposerModal } from "@/components/home/StatusComposerModal";
@@ -152,6 +152,7 @@ export default function HomeScreen() {
     viewUserAt,
     focusStatusId,
     focusStatusAt,
+    focusCommentId,
   } = useLocalSearchParams<{
     homeTab?: string | string[];
     homeTabAt?: string | string[];
@@ -163,6 +164,7 @@ export default function HomeScreen() {
     viewUserAt?: string | string[];
     focusStatusId?: string | string[];
     focusStatusAt?: string | string[];
+    focusCommentId?: string | string[];
   }>();
   // Pushed screens (Mutual bottom bar / back) navigate here with
   // homeTab+timestamp (and optionally openComposerAt for the Post
@@ -238,12 +240,19 @@ export default function HomeScreen() {
   const [focusStatus, setFocusStatus] = useState<{
     id: string;
     nonce: string;
+    commentId?: string;
   } | null>(null);
   const focusStatusAtValue = firstParam(focusStatusAt);
   if (focusStatusAtValue && focusStatusAtValue !== prevFocusStatusAt) {
     setPrevFocusStatusAt(focusStatusAtValue);
     const fid = firstParam(focusStatusId);
-    if (fid) setFocusStatus({ id: fid, nonce: focusStatusAtValue });
+    if (fid) {
+      setFocusStatus({
+        id: fid,
+        nonce: focusStatusAtValue,
+        commentId: firstParam(focusCommentId) ?? undefined,
+      });
+    }
   }
 
   // Cache-first viewed profile (separate from own profile): RAM was
@@ -920,7 +929,6 @@ export default function HomeScreen() {
             chats={chats}
             isOffline={isOffline}
             refreshKey={statusRefreshKey}
-            onOpenChatWithUser={openChatWithUserId}
             onOpenAuthorProfile={openViewedProfile}
           />
         ) : null}
@@ -938,7 +946,6 @@ export default function HomeScreen() {
               refreshKey={statusRefreshKey}
               isOffline={isOffline}
               focusStatus={focusStatus}
-              onOpenChatWithUser={openChatWithUserId}
               onOpenAuthorProfile={openViewedProfile}
             />
           </View>
@@ -1201,7 +1208,6 @@ export default function HomeScreen() {
               isOffline={isOffline}
               refreshKey={statusRefreshKey}
               onEditProfile={openSettings}
-              onOpenChatWithUser={openChatWithUserId}
               onOpenAuthorProfile={openViewedProfile}
             />
           </View>

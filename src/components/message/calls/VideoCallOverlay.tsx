@@ -1,4 +1,4 @@
-import { AvatarBadge } from "@/components/home/AvatarBadge";
+import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
 import { Brand } from "@/constants/brand";
 import { useCall } from "@/providers/call-provider";
 import { SymbolView } from "expo-symbols";

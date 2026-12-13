@@ -33,7 +33,7 @@ import {
   saveCachedProfile,
 } from "@/services/cache/offline-cache";
 import type { Chat, PublicUser, StatusAuthor, UserProfile } from "@/types/chat";
-import { AvatarBadge } from "./AvatarBadge";
+import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
 import { StatusPanel } from "./StatusPanel";
 import { StatusUserSearchModal } from "./StatusUserSearchModal";
 
@@ -54,7 +54,6 @@ type ProfilePanelProps = {
   refreshKey?: number;
   /** Own profile only: opens the dedicated Settings page. */
   onEditProfile?: () => void;
-  onOpenChatWithUser: (userId: string) => void;
   onOpenAuthorProfile?: (author: StatusAuthor) => void;
 };
 
@@ -74,7 +73,6 @@ function ProfilePanelInner({
   isOffline,
   refreshKey,
   onEditProfile,
-  onOpenChatWithUser,
   onOpenAuthorProfile,
 }: ProfilePanelProps) {
   const theme = useTheme();
@@ -816,7 +814,6 @@ function ProfilePanelInner({
           chats={chats}
           isOffline={isOffline}
           refreshKey={refreshKey}
-          onOpenChatWithUser={onOpenChatWithUser}
           onOpenAuthorProfile={onOpenAuthorProfile}
           authorFilterUserIds={[viewedUserId]}
           hideFeedHeader

@@ -24,7 +24,7 @@ import {
   MAX_STATUS_VIDEO_BYTES,
   MAX_STATUS_VIDEO_DURATION_SECONDS,
 } from '@/services/api/statuses.api';
-import { StatusVideoPlayer } from './StatusVideoPlayer';
+import { StatusVideoPlayer } from '@/components/shared/video/StatusVideoPlayer';
 
 const MAX_TEXT_STATUS_LENGTH = 500;
 const MAX_IMAGE_CAPTION_LENGTH = 700;

@@ -16,9 +16,9 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { AvatarBadge } from '@/components/home/AvatarBadge';
-import { BottomNavBar, type HomeBottomTab } from '@/components/home/BottomNavBar';
-import { OfflineBanner } from '@/components/home/OfflineBanner';
+import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
+import { BottomNavBar, type HomeBottomTab } from '@/components/shared/navigation/BottomNavBar';
+import { OfflineBanner } from '@/components/shared/OfflineBanner';
 import { Brand } from '@/constants/brand';
 import {
   useHorizontalSwipe,

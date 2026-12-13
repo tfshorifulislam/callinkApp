@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { ManagedRemoteImage } from '@/components/ManagedRemoteImage';
+import { ManagedRemoteImage } from '@/components/shared/ManagedRemoteImage';
 import { useTheme } from '@/hooks/use-theme';
 import {
   cancelAdCampaign,

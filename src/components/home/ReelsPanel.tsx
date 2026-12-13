@@ -38,10 +38,10 @@ import {
   setMemoryCachedJson,
 } from "@/services/cache/offline-cache";
 import type { Chat, StatusAuthor, StatusItem } from "@/types/chat";
-import { AvatarBadge } from "./AvatarBadge";
+import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
 import { ShareStatusModal } from "./ShareStatusModal";
 import { FilledHeartIcon } from "./StatusPanel";
-import { StatusVideoPlayer } from "./StatusVideoPlayer";
+import { StatusVideoPlayer } from "@/components/shared/video/StatusVideoPlayer";
 
 const PAGE_LIMIT = 10;
 const VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 60 };

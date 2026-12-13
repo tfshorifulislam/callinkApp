@@ -17,7 +17,7 @@ import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
 import { getContacts, searchUsers } from '@/services/api/users.api';
 import type { PublicUser } from '@/types/chat';
-import { AvatarBadge } from './AvatarBadge';
+import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
 
 type NewChatModalProps = {
   visible: boolean;

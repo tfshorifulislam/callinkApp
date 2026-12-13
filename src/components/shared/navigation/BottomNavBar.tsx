@@ -5,7 +5,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { useTheme } from "@/hooks/use-theme";
 
-import { AvatarBadge } from "./AvatarBadge";
+import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
 
 /** Screens shown in the main pane. Status is the initial screen.
  *  Bottom bar renders five icons: Status, Reels, Post (action),

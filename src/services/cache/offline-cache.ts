@@ -193,6 +193,10 @@ export function mergeMessages(
       ...next,
       content: preserveDecryptedContent ? prev.content : next.content,
       decryptionError: preserveDecryptedContent ? null : next.decryptionError,
+      // A re-fetch predating read-completion carries expiresAt=null; never
+      // let it erase an expiry instant already learned from a read
+      // response or socket event.
+      expiresAt: next.expiresAt ?? prev.expiresAt ?? null,
     });
     indexMessage(next);
   }

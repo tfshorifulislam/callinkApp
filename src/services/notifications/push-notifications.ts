@@ -329,3 +329,37 @@ export function extractConversationIdFromResponse(
   }
   return null;
 }
+
+const COMMENT_NOTIFICATION_TYPES = new Set([
+  'post_comment',
+  'comment_reply',
+  'comment_mention',
+]);
+
+/**
+ * Deep-link payload for comment pushes: the backend sends
+ * { type, postId, commentId, actorId } so a tap can open the exact
+ * post's comments and highlight the comment.
+ */
+export function extractPostDeepLinkFromResponse(
+  response: Notifications.NotificationResponse | null | undefined
+): { postId: string; commentId: string | null } | null {
+  if (!response) return null;
+  const data = response.notification.request.content.data as
+    | { type?: unknown; postId?: unknown; statusId?: unknown; commentId?: unknown }
+    | undefined;
+  if (typeof data?.type !== 'string' || !COMMENT_NOTIFICATION_TYPES.has(data.type)) {
+    return null;
+  }
+  const postId =
+    typeof data.postId === 'string'
+      ? data.postId
+      : typeof data.statusId === 'string'
+        ? data.statusId
+        : null;
+  if (!postId) return null;
+  return {
+    postId,
+    commentId: typeof data.commentId === 'string' && data.commentId ? data.commentId : null,
+  };
+}

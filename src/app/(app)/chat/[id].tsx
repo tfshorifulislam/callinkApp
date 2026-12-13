@@ -12,7 +12,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { router, useLocalSearchParams } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 import { SymbolView } from 'expo-symbols';
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -32,13 +32,20 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { CallHistoryModal } from '@/components/chat/CallHistoryModal';
-import { EncryptedAttachmentImage } from '@/components/chat/EncryptedAttachmentImage';
-import { VoiceMessageBubble } from '@/components/chat/VoiceMessageBubble';
-import { ManagedRemoteImage } from '@/components/ManagedRemoteImage';
-import { AvatarBadge } from '@/components/home/AvatarBadge';
-import { OfflineBanner } from '@/components/home/OfflineBanner';
-import { StatusVideoPlayer } from '@/components/home/StatusVideoPlayer';
+import { CallHistoryModal } from '@/components/message/chat/CallHistoryModal';
+import {
+  DISAPPEARING_MAX_SECONDS,
+  DISAPPEARING_MIN_SECONDS,
+  DISAPPEARING_PRESETS,
+  DisappearingMessagesModal,
+  formatDisappearingDuration,
+} from '@/components/message/disappearing/DisappearingMessagesModal';
+import {
+  MessageBubble,
+  formatBytes,
+} from '@/components/message/message-item/MessageBubble';
+import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
+import { OfflineBanner } from '@/components/shared/OfflineBanner';
 import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/providers/auth-provider';
@@ -136,10 +143,6 @@ function createClientMessageId(): string {
   return `${hex.slice(0, 4).join('')}-${hex.slice(4, 6).join('')}-${hex.slice(6, 8).join('')}-${hex.slice(8, 10).join('')}-${hex.slice(10, 16).join('')}`;
 }
 
-function isLocalAttachmentUri(url: string): boolean {
-  return /^(file|content|ph|assets-library):\/\//i.test(url);
-}
-
 /** Everything needed to (re)attempt an optimistic send without
  * re-uploading media that already reached the server. */
 type OptimisticRetryContext = {
@@ -155,48 +158,6 @@ type OptimisticRetryContext = {
   distributionClientMessageId: string;
 };
 
-/** Small segmented circular ring showing real upload progress
- * (0–100% of bytes). Pointer-transparent so the preview underneath
- * stays tappable/visible. */
-function UploadProgressRing({ percent }: { percent: number }) {
-  const size = 28;
-  const dotSize = 3;
-  const radius = 10;
-  const segments = 28;
-  const clamped = Math.min(100, Math.max(0, percent));
-  const filledCount = Math.round((clamped / 100) * segments);
-  return (
-    <View
-      pointerEvents="none"
-      accessibilityLabel={`Uploading ${Math.round(clamped)}%`}
-      style={{
-        width: size,
-        height: size,
-        borderRadius: size / 2,
-        backgroundColor: 'rgba(0,0,0,0.35)',
-      }}>
-      {Array.from({ length: segments }, (_, i) => {
-        const angle = (i / segments) * Math.PI * 2 - Math.PI / 2;
-        return (
-          <View
-            key={i}
-            style={{
-              position: 'absolute',
-              width: dotSize,
-              height: dotSize,
-              borderRadius: dotSize / 2,
-              left: size / 2 + radius * Math.cos(angle) - dotSize / 2,
-              top: size / 2 + radius * Math.sin(angle) - dotSize / 2,
-              backgroundColor:
-                i < filledCount ? Brand.colors.primary : 'rgba(255,255,255,0.45)',
-            }}
-          />
-        );
-      })}
-    </View>
-  );
-}
-
 const REPORT_REASONS = [
   'Spam',
   'Harassment',
@@ -206,365 +167,12 @@ const REPORT_REASONS = [
   'Other',
 ] as const;
 
-// Mirrors the backend's authoritative bounds (conversations.validation):
-// whole seconds, 30s minimum, 365 days maximum; null means off. The
-// backend re-validates every submission — these constants only drive
-// client-side validation/UX.
-const DISAPPEARING_MIN_SECONDS = 30;
-const DISAPPEARING_MAX_SECONDS = 31_536_000;
-
-const DISAPPEARING_PRESETS: { label: string; ttlSeconds: number | null }[] = [
-  { label: 'Off', ttlSeconds: null },
-  { label: '30 Seconds', ttlSeconds: 30 },
-  { label: '1 Minute', ttlSeconds: 60 },
-  { label: '5 Minutes', ttlSeconds: 300 },
-  { label: '10 Minutes', ttlSeconds: 600 },
-  { label: '30 Minutes', ttlSeconds: 1800 },
-  { label: '1 Hour', ttlSeconds: 3600 },
-  { label: '6 Hours', ttlSeconds: 21600 },
-  { label: '12 Hours', ttlSeconds: 43200 },
-  { label: '24 Hours', ttlSeconds: 86400 },
-  { label: '7 Days', ttlSeconds: 604800 },
-  { label: '30 Days', ttlSeconds: 2592000 },
-];
-
-const DISAPPEARING_CUSTOM_UNITS = [
-  { label: 'Seconds', multiplier: 1 },
-  { label: 'Minutes', multiplier: 60 },
-  { label: 'Hours', multiplier: 3600 },
-  { label: 'Days', multiplier: 86400 },
-];
-
-function formatDisappearingDuration(
-  ttlSeconds: number | null | undefined
-): string {
-  if (!ttlSeconds) return 'Off';
-  if (ttlSeconds % 86400 === 0) {
-    const value = ttlSeconds / 86400;
-    return `${value} ${value === 1 ? 'Day' : 'Days'}`;
-  }
-  if (ttlSeconds % 3600 === 0) {
-    const value = ttlSeconds / 3600;
-    return `${value} ${value === 1 ? 'Hour' : 'Hours'}`;
-  }
-  if (ttlSeconds % 60 === 0) {
-    const value = ttlSeconds / 60;
-    return `${value} ${value === 1 ? 'Minute' : 'Minutes'}`;
-  }
-  return `${ttlSeconds} ${ttlSeconds === 1 ? 'Second' : 'Seconds'}`;
-}
-
-function formatBytes(bytes: number): string {
-  if (!bytes || bytes <= 0) return '0 B';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 function formatDurationMs(ms: number): string {
   const totalSec = Math.max(0, Math.floor(ms / 1000));
   const mins = Math.floor(totalSec / 60);
   const secs = totalSec % 60;
   return `${mins}:${String(secs).padStart(2, '0')}`;
 }
-
-type ChatThemeColors = ReturnType<typeof useTheme>;
-
-type MessageBubbleProps = {
-  item: Message;
-  theme: ChatThemeColors;
-  isMine: boolean;
-  optimisticPercent?: number;
-  isOptimisticFailed: boolean;
-  isDownloading: boolean;
-  authToken: string | null;
-  onLongPress: (msg: Message) => void;
-  onOpenAttachment: (
-    attachment: NonNullable<Message['attachment']>,
-    e2eeMedia?: Message['e2eeMedia']
-  ) => void;
-  onRetryOptimistic: (tempId: string) => void;
-};
-
-/**
- * One chat message bubble. Memoized with primitive/derived props so
- * upload-progress ticks and unrelated screen state changes only
- * re-render the affected message instead of the whole list.
- */
-const MessageBubble = memo(function MessageBubble({
-  item,
-  theme,
-  isMine,
-  optimisticPercent,
-  isOptimisticFailed,
-  isDownloading,
-  authToken,
-  onLongPress,
-  onOpenAttachment,
-  onRetryOptimistic,
-}: MessageBubbleProps) {
-              const isDeleted = Boolean(item.deletedAt);
-              const attachment = !isDeleted ? item.attachment : null;
-              const attachmentUrl = attachment
-                ? resolveAttachmentUrl(attachment.url)
-                : null;
-              const isImageAttachment = Boolean(
-                attachment?.mimeType?.startsWith('image/') && attachmentUrl
-              );
-              const isLocalAttachment = Boolean(
-                attachment && isLocalAttachmentUri(attachment.url)
-              );
-              const isLocalVideo = Boolean(
-                attachment?.mimeType?.startsWith('video/') && isLocalAttachment
-              );
-              const voice = !isDeleted ? item.voice : null;
-              const showTextLine =
-                isDeleted ||
-                Boolean(item.decryptionError) ||
-                Boolean(item.content) ||
-                (!attachment && !voice);
-
-              return (
-                <Pressable
-                  onLongPress={() => onLongPress(item)}
-                  style={[
-                    styles.bubble,
-                    {
-                      alignSelf: isMine ? 'flex-end' : 'flex-start',
-                      backgroundColor: isMine ? theme.bubbleOut : theme.bubbleIn,
-                      borderColor: theme.border,
-                    },
-                  ]}>
-                  {attachment ? (
-                    <View style={styles.optimisticMediaWrap}>
-                    {isLocalAttachment && attachment.mimeType.startsWith('image/') ? (
-                      <Pressable
-                        onPress={() =>
-                          void onOpenAttachment(attachment, item.e2eeMedia)
-                        }
-                        style={styles.attachmentImageWrap}>
-                        <Image
-                          source={{ uri: attachment.url }}
-                          style={styles.attachmentImage}
-                          contentFit="cover"
-                        />
-                        <View style={styles.attachmentImageFooter}>
-                          <Text
-                            numberOfLines={1}
-                            style={[styles.attachmentMetaSmall, { color: theme.textSecondary }]}>
-                            {attachment.fileName} · {formatBytes(attachment.byteSize)}
-                          </Text>
-                        </View>
-                      </Pressable>
-                    ) : isLocalVideo ? (
-                      <Pressable
-                        onPress={() =>
-                          void onOpenAttachment(attachment, item.e2eeMedia)
-                        }
-                        style={styles.attachmentImageWrap}>
-                        <StatusVideoPlayer
-                          uri={attachment.url}
-                          style={styles.attachmentImage}
-                          contentFit="cover"
-                          autoplay={false}
-                          muted
-                        />
-                        <View style={styles.attachmentImageFooter}>
-                          <Text
-                            numberOfLines={1}
-                            style={[styles.attachmentMetaSmall, { color: theme.textSecondary }]}>
-                            {attachment.fileName} · {formatBytes(attachment.byteSize)}
-                          </Text>
-                        </View>
-                      </Pressable>
-                    ) : isImageAttachment && attachmentUrl ? (
-                      <Pressable
-                        onPress={() =>
-                          void onOpenAttachment(attachment, item.e2eeMedia)
-                        }
-                        style={styles.attachmentImageWrap}>
-                        {item.e2eeMedia ? (
-                          <EncryptedAttachmentImage
-                            attachmentId={attachment.id}
-                            url={attachmentUrl}
-                            media={item.e2eeMedia}
-                            style={styles.attachmentImage}
-                          />
-                        ) : (
-                          <ManagedRemoteImage
-                            cacheKey={`chat-attachment:${attachment.id}`}
-                            url={attachmentUrl}
-                            scope="chat"
-                            headers={
-                              authToken
-                                ? { Authorization: `Bearer ${authToken}` }
-                                : undefined
-                            }
-                            style={styles.attachmentImage}
-                            contentFit="cover"
-                          />
-                        )}
-                        <View style={styles.attachmentImageFooter}>
-                          <Text
-                            numberOfLines={1}
-                            style={[styles.attachmentMetaSmall, { color: theme.textSecondary }]}>
-                            {attachment.fileName} · {formatBytes(attachment.byteSize)}
-                          </Text>
-                        </View>
-                      </Pressable>
-                    ) : (
-                      <Pressable
-                        onPress={() =>
-                          void onOpenAttachment(attachment, item.e2eeMedia)
-                        }
-                        style={[
-                          styles.fileCard,
-                          {
-                            backgroundColor: theme.backgroundElement,
-                            borderColor: theme.border,
-                          },
-                        ]}>
-                        <View style={styles.fileIconWrap}>
-                          {isDownloading ? (
-                            <ActivityIndicator size="small" color={Brand.colors.primary} />
-                          ) : (
-                            <SymbolView
-                              name={{ ios: 'doc.fill', android: 'description', web: 'description' }}
-                              size={20}
-                              tintColor={Brand.colors.primary}
-                            />
-                          )}
-                        </View>
-                        <View style={styles.fileInfo}>
-                          <Text
-                            numberOfLines={1}
-                            style={[styles.fileName, { color: theme.text }]}>
-                            {attachment.fileName}
-                          </Text>
-                          <Text
-                            numberOfLines={1}
-                            style={[styles.fileSub, { color: theme.textSecondary }]}>
-                            {attachment.mimeType} · {formatBytes(attachment.byteSize)}
-                          </Text>
-                        </View>
-                        <SymbolView
-                          name={{
-                            ios: 'arrow.down.circle',
-                            android: 'download',
-                            web: 'download',
-                          }}
-                          size={18}
-                          tintColor={theme.textSecondary}
-                        />
-                      </Pressable>
-                    )}
-                    {typeof optimisticPercent === 'number' && !isOptimisticFailed ? (
-                      <View style={styles.uploadRingWrap}>
-                        <UploadProgressRing percent={optimisticPercent} />
-                      </View>
-                    ) : null}
-                    {isOptimisticFailed ? (
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel="Retry sending"
-                        hitSlop={6}
-                        onPress={() => void onRetryOptimistic(item.id)}
-                        style={styles.uploadRetryBtn}>
-                        <SymbolView
-                          name={{
-                            ios: 'arrow.clockwise',
-                            android: 'refresh',
-                            web: 'refresh',
-                          }}
-                          size={16}
-                          tintColor="#FFFFFF"
-                        />
-                      </Pressable>
-                    ) : null}
-                    </View>
-                  ) : null}
-                  {voice ? <VoiceMessageBubble voice={voice} /> : null}
-                  {showTextLine ? (
-                    <Text
-                      style={[
-                        styles.msgContent,
-                        {
-                          color: item.decryptionError ? theme.textSecondary : theme.text,
-                          fontStyle:
-                            isDeleted || Boolean(item.decryptionError) ? 'italic' : 'normal',
-                          opacity: isDeleted || Boolean(item.decryptionError) ? 0.65 : 1,
-                        },
-                      ]}>
-                      {isDeleted
-                        ? 'This message was deleted'
-                        : item.isEncrypted && item.decryptionError
-                          ? 'Unable to decrypt message on this device'
-                          : item.isEncrypted && !item.content
-                            ? 'Encrypted message'
-                            : item.content || `[${item.messageType}]`}
-                    </Text>
-                  ) : null}
-                  <View style={styles.bubbleMeta}>
-                    {item.isPinned ? (
-                      <Text style={[styles.msgTime, { color: Brand.colors.primaryRing }]}>
-                        Pinned
-                      </Text>
-                    ) : null}
-                    {item.reactions && item.reactions.length > 0 ? (
-                      <Text
-                        style={[styles.reactionTag, { color: theme.textSecondary }]}>
-                        {item.reactions.map((r) => `${r.emoji} ${r.count}`).join(' ')}
-                      </Text>
-                    ) : null}
-                    {isMine && isOptimisticFailed ? (
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel="Retry sending"
-                        hitSlop={6}
-                        onPress={() => void onRetryOptimistic(item.id)}>
-                        <Text style={[styles.msgTime, { color: theme.error }]}>
-                          Failed · Retry
-                        </Text>
-                      </Pressable>
-                    ) : isMine && item.status === 'sending' ? (
-                      <Text style={[styles.msgTime, { color: theme.textSecondary }]}>
-                        Sending...
-                      </Text>
-                    ) : isMine && item.status === 'sent' ? (
-                      <Text style={[styles.msgTime, { color: theme.textSecondary }]}>
-                        Sent
-                      </Text>
-                    ) : isMine && item.status === 'delivered' ? (
-                      <Text style={[styles.msgTime, { color: theme.textSecondary }]}>
-                        Delivered
-                      </Text>
-                    ) : isMine && item.status === 'read' ? (
-                      <Text style={[styles.msgTime, { color: Brand.colors.primaryRing }]}>
-                        Seen
-                      </Text>
-                    ) : null}
-                    {item.expiresAt && !isDeleted ? (
-                      <Text
-                        style={[styles.msgTime, { color: theme.textSecondary }]}>
-                        Disappears{' '}
-                        {new Date(item.expiresAt).toLocaleString('en-US', {
-                          month: 'short',
-                          day: 'numeric',
-                          hour: 'numeric',
-                          minute: '2-digit',
-                        })}
-                      </Text>
-                    ) : null}
-                    <Text style={[styles.msgTime, { color: theme.textSecondary }]}>
-                      {new Date(item.createdAt).toLocaleTimeString('en-US', {
-                        hour: 'numeric',
-                        minute: '2-digit',
-                      })}
-                    </Text>
-                  </View>
-                </Pressable>
-              );
-});
 
 const messageKeyExtractor = (item: Message) => item.id;
 
@@ -778,6 +386,72 @@ export default function ChatRoomScreen() {
     [currentUserId]
   );
 
+  // Server-assigned disappearing expiries (read-triggered): apply them to
+  // local copies and persist, so the offline-cache prune can drop expired
+  // messages even when the live `message:expired` event is missed (chat
+  // screen unmounted / app backgrounded). Without this, cached copies keep
+  // expiresAt=null and resurrect after backend hard-deletion.
+  const applyExpirationsToState = useCallback(
+    (
+      expirations:
+        | ReadonlyArray<{ messageId: string; expiresAt: string | null }>
+        | undefined
+    ) => {
+      if (!expirations?.length || !conversationId) return;
+      const byId = new Map<string, string>();
+      for (const e of expirations) {
+        if (e.messageId && e.expiresAt) byId.set(e.messageId, e.expiresAt);
+      }
+      if (byId.size === 0) return;
+      setMessages((prev) => {
+        const next = prev.map((m) =>
+          byId.has(m.id) ? { ...m, expiresAt: byId.get(m.id) as string } : m
+        );
+        void saveCachedMessages(currentUserId, conversationId, next);
+        return next;
+      });
+    },
+    [conversationId, currentUserId]
+  );
+
+  const markReadAndApplyExpirations = useCallback(() => {
+    if (!conversationId) return;
+    void markConversationRead(conversationId)
+      .then((res) => applyExpirationsToState(res.expirations))
+      .catch(() => {});
+  }, [conversationId, applyExpirationsToState]);
+
+  // Drops locally-known messages that fall strictly inside the freshly
+  // fetched server page window but are absent from it: the server has
+  // hard-deleted them (disappearing expiry or deletion) while this
+  // device was away. Interior-only (oldest, newest) so messages arriving
+  // via socket during the fetch — newer than the page — are never pruned,
+  // and optimistic temps are always kept.
+  const pruneServerDeletedMessages = useCallback(
+    (list: Message[], serverItems: Message[]): Message[] => {
+      if (serverItems.length === 0) return list;
+      const serverIds = new Set(serverItems.map((m) => m.id));
+      let oldest = Number.POSITIVE_INFINITY;
+      let newest = Number.NEGATIVE_INFINITY;
+      for (const m of serverItems) {
+        const t = Date.parse(m.createdAt);
+        if (Number.isFinite(t)) {
+          if (t < oldest) oldest = t;
+          if (t > newest) newest = t;
+        }
+      }
+      if (!Number.isFinite(oldest) || !Number.isFinite(newest) || oldest === newest) {
+        return list;
+      }
+      return list.filter((m) => {
+        if (isOptimisticMessageId(m.id) || serverIds.has(m.id)) return true;
+        const t = Date.parse(m.createdAt);
+        return !(t > oldest && t < newest);
+      });
+    },
+    []
+  );
+
   const loadChatAndMessages = useCallback(async () => {
     if (!conversationId) return;
     loadGenerationRef.current += 1;
@@ -821,7 +495,10 @@ export default function ChatRoomScreen() {
       // never overwrite cached messages with a shorter list.
       setMessages((prev) => {
         const merged = mergeMessages(
-          mergeMessages(prev, cachedMessages),
+          mergeMessages(
+            pruneServerDeletedMessages(prev, decryptedItems),
+            pruneServerDeletedMessages(cachedMessages, decryptedItems)
+          ),
           decryptedItems
         );
         void saveCachedMessages(currentUserId, conversationId, merged);
@@ -830,7 +507,7 @@ export default function ChatRoomScreen() {
       setIsOffline(false);
       void saveCachedConversationDetail(currentUserId, conv);
       if (conv.unreadCount > 0) {
-        void markConversationRead(conversationId).catch(() => {});
+        markReadAndApplyExpirations();
       }
     } catch (err) {
       if (cachedMessages.length > 0 || cachedChat || isNetworkError(err)) {
@@ -844,7 +521,7 @@ export default function ChatRoomScreen() {
     } finally {
       setLoading(false);
     }
-  }, [conversationId, currentUserId, decryptMessages, setChat]);
+  }, [conversationId, currentUserId, decryptMessages, setChat, markReadAndApplyExpirations, pruneServerDeletedMessages]);
 
   useEffect(() => {
     if (!conversationId) return;
@@ -906,7 +583,10 @@ export default function ChatRoomScreen() {
         // position and in-flight optimistic messages are preserved.
         setMessages((prev) => {
           const merged = mergeMessages(
-            mergeMessages(prev, cachedMessagesSnapshot),
+            mergeMessages(
+              pruneServerDeletedMessages(prev, decryptedItems),
+              pruneServerDeletedMessages(cachedMessagesSnapshot, decryptedItems)
+            ),
             decryptedItems
           );
           void saveCachedMessages(currentUserId, conversationId, merged);
@@ -916,7 +596,7 @@ export default function ChatRoomScreen() {
         setError(null);
         void saveCachedConversationDetail(currentUserId, conv);
         if (conv.unreadCount > 0) {
-          void markConversationRead(conversationId).catch(() => {});
+          markReadAndApplyExpirations();
         }
       })
       .catch((err) => {
@@ -936,7 +616,7 @@ export default function ChatRoomScreen() {
     return () => {
       active = false;
     };
-  }, [conversationId, currentUserId, decryptMessages]);
+  }, [conversationId, currentUserId, decryptMessages, markReadAndApplyExpirations, pruneServerDeletedMessages]);
 
   useEffect(() => {
     if (!conversationId) return;
@@ -956,7 +636,7 @@ export default function ChatRoomScreen() {
           });
         });
       if (msg.senderId !== currentUserId) {
-        void markConversationRead(conversationId).catch(() => {});
+        markReadAndApplyExpirations();
       }
     };
 
@@ -998,6 +678,41 @@ export default function ChatRoomScreen() {
         }
         return next;
       });
+    };
+
+    // Sender-side expiry learning: when the reader's bulk/single read
+    // completes disappearing expiry, the backend includes the assigned
+    // expiresAt in conversation:read / message:status payloads. Apply it
+    // locally (and persist) so the cached copy is pruned after the
+    // hard-delete even if `message:expired` is missed.
+    const handleConversationRead = (payload: {
+      conversationId: string;
+      messageIds?: string[];
+      expirations?: Array<{ messageId: string; expiresAt: string | null }>;
+    }) => {
+      if (payload.conversationId !== conversationId) return;
+      applyExpirationsToState(payload.expirations);
+      const readIds = new Set(payload.messageIds ?? []);
+      if (readIds.size > 0) {
+        setMessages((prev) =>
+          prev.map((m) =>
+            readIds.has(m.id) && m.status !== 'read' ? { ...m, status: 'read' as const } : m
+          )
+        );
+      }
+    };
+
+    const handleMessageStatus = (payload: {
+      conversationId: string;
+      messageId: string;
+      expiresAt?: string | null;
+    }) => {
+      if (payload.conversationId !== conversationId || !payload.messageId) return;
+      if (payload.expiresAt) {
+        applyExpirationsToState([
+          { messageId: payload.messageId, expiresAt: payload.expiresAt },
+        ]);
+      }
     };
 
     const handleDisappearingUpdated = (
@@ -1045,6 +760,8 @@ export default function ChatRoomScreen() {
       sock.on(SOCKET_EVENTS.MESSAGE_UPDATED, handleUpdated);
       sock.on(SOCKET_EVENTS.MESSAGE_DELETED, handleDeleted);
       sock.on(SOCKET_EVENTS.MESSAGE_EXPIRED, handleExpired);
+      sock.on(SOCKET_EVENTS.CONVERSATION_READ, handleConversationRead);
+      sock.on(SOCKET_EVENTS.MESSAGE_STATUS, handleMessageStatus);
       sock.on(
         SOCKET_EVENTS.CONVERSATION_DISAPPEARING_UPDATED,
         handleDisappearingUpdated
@@ -1074,6 +791,8 @@ export default function ChatRoomScreen() {
         activeSocket.off(SOCKET_EVENTS.MESSAGE_UPDATED, handleUpdated);
         activeSocket.off(SOCKET_EVENTS.MESSAGE_DELETED, handleDeleted);
         activeSocket.off(SOCKET_EVENTS.MESSAGE_EXPIRED, handleExpired);
+        activeSocket.off(SOCKET_EVENTS.CONVERSATION_READ, handleConversationRead);
+        activeSocket.off(SOCKET_EVENTS.MESSAGE_STATUS, handleMessageStatus);
         activeSocket.off(
           SOCKET_EVENTS.CONVERSATION_DISAPPEARING_UPDATED,
           handleDisappearingUpdated
@@ -1083,7 +802,7 @@ export default function ChatRoomScreen() {
       }
       if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
     };
-  }, [conversationId, currentUserId, decryptMessage, loadChatAndMessages, mergeIncomingMessage]);
+  }, [conversationId, currentUserId, decryptMessage, loadChatAndMessages, mergeIncomingMessage, applyExpirationsToState, markReadAndApplyExpirations]);
 
   const handleDraftChange = (val: string) => {
     setDraft(val);
@@ -2751,197 +2470,22 @@ export default function ChatRoomScreen() {
         </View>
       </Modal>
 
-      <Modal
+      <DisappearingMessagesModal
         visible={disappearingOpen}
-        animationType="slide"
-        transparent
-        onRequestClose={() => {
-          if (!disappearingBusy) setDisappearingOpen(false);
-        }}>
-        <View style={styles.profileBackdrop}>
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            disabled={disappearingBusy}
-            onPress={() => setDisappearingOpen(false)}
-            accessibilityRole="button"
-            accessibilityLabel="Close"
-          />
-          <View
-            style={[
-              styles.profileCard,
-              { backgroundColor: theme.card, borderColor: theme.border },
-            ]}>
-            <View style={styles.profileTopBar}>
-              <Text style={[styles.profileTitle, { color: theme.text }]}>
-                Disappearing Messages
-              </Text>
-              <Pressable
-                disabled={disappearingBusy}
-                onPress={() => setDisappearingOpen(false)}
-                hitSlop={8}>
-                <SymbolView
-                  name={{ ios: 'xmark', android: 'close', web: 'close' }}
-                  size={20}
-                  tintColor={theme.textSecondary}
-                />
-              </Pressable>
-            </View>
-            <Text style={[styles.fileSub, { color: theme.textSecondary }]}>
-              New messages disappear after the selected time once everyone
-              has read them. Messages already sent keep their original
-              timer.
-            </Text>
-            <ScrollView style={{ maxHeight: 360 }}>
-              {DISAPPEARING_PRESETS.map((preset) => {
-                const selected =
-                  currentDisappearingTtl === preset.ttlSeconds;
-                return (
-                  <Pressable
-                    key={preset.label}
-                    disabled={disappearingBusy}
-                    onPress={() => void handleSetDisappearing(preset.ttlSeconds)}
-                    style={[styles.memberRow, { borderTopColor: theme.border }]}>
-                    <View style={styles.fileInfo}>
-                      <Text
-                        style={[styles.fileName, { color: theme.text }]}>
-                        {preset.label}
-                      </Text>
-                    </View>
-                    <SymbolView
-                      name={
-                        selected
-                          ? { ios: 'checkmark.circle.fill', android: 'check_circle', web: 'check_circle' }
-                          : { ios: 'circle', android: 'radio_button_unchecked', web: 'radio_button_unchecked' }
-                      }
-                      size={20}
-                      tintColor={
-                        selected
-                          ? Brand.colors.primary
-                          : theme.textSecondary
-                      }
-                    />
-                  </Pressable>
-                );
-              })}
-              <Pressable
-                disabled={disappearingBusy}
-                onPress={() => setCustomTtlOpen((prev) => !prev)}
-                style={[styles.memberRow, { borderTopColor: theme.border }]}>
-                <View style={styles.fileInfo}>
-                  <Text style={[styles.fileName, { color: theme.text }]}>
-                    Custom
-                  </Text>
-                  {isCustomDisappearingActive ? (
-                    <Text
-                      style={[styles.fileSub, { color: theme.textSecondary }]}>
-                      {formatDisappearingDuration(currentDisappearingTtl)}
-                    </Text>
-                  ) : null}
-                </View>
-                <SymbolView
-                  name={
-                    isCustomDisappearingActive
-                      ? { ios: 'checkmark.circle.fill', android: 'check_circle', web: 'check_circle' }
-                      : { ios: 'circle', android: 'radio_button_unchecked', web: 'radio_button_unchecked' }
-                  }
-                  size={20}
-                  tintColor={
-                    isCustomDisappearingActive
-                      ? Brand.colors.primary
-                      : theme.textSecondary
-                  }
-                />
-              </Pressable>
-            </ScrollView>
-            {customTtlOpen ? (
-              <View style={styles.customTtlSection}>
-                <View style={styles.customTtlRow}>
-                  <TextInput
-                    value={customTtlValue}
-                    onChangeText={setCustomTtlValue}
-                    keyboardType="decimal-pad"
-                    placeholder="Duration"
-                    placeholderTextColor={theme.textSecondary}
-                    editable={!disappearingBusy}
-                    style={[
-                      styles.customTtlInput,
-                      {
-                        backgroundColor: theme.backgroundElement,
-                        borderColor: theme.border,
-                        color: theme.text,
-                      },
-                    ]}
-                  />
-                  <View style={styles.customTtlUnits}>
-                    {DISAPPEARING_CUSTOM_UNITS.map((unit) => {
-                      const unitSelected = customTtlUnit === unit.multiplier;
-                      return (
-                        <Pressable
-                          key={unit.label}
-                          disabled={disappearingBusy}
-                          onPress={() => setCustomTtlUnit(unit.multiplier)}
-                          style={[
-                            styles.customTtlUnitChip,
-                            {
-                              backgroundColor: unitSelected
-                                ? Brand.colors.primary
-                                : theme.backgroundElement,
-                              borderColor: theme.border,
-                            },
-                          ]}>
-                          <Text
-                            style={{
-                              color: unitSelected
-                                ? Brand.colors.primaryForeground
-                                : theme.text,
-                              fontSize: 12,
-                              fontWeight: '700',
-                            }}>
-                            {unit.label}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                </View>
-                <Text
-                  style={[
-                    styles.fileSub,
-                    {
-                      color: isCustomTtlValid
-                        ? theme.textSecondary
-                        : theme.error,
-                    },
-                  ]}>
-                  {isCustomTtlValid && customTtlSeconds !== null
-                    ? `= ${formatDisappearingDuration(customTtlSeconds)}`
-                    : 'Enter a duration between 30 seconds and 365 days.'}
-                </Text>
-                <Pressable
-                  disabled={!isCustomTtlValid || disappearingBusy}
-                  onPress={() => void handleSetDisappearing(customTtlSeconds)}
-                  style={[
-                    styles.profileActionBtn,
-                    {
-                      backgroundColor: Brand.colors.primary,
-                      alignItems: 'center',
-                      opacity: !isCustomTtlValid || disappearingBusy ? 0.5 : 1,
-                    },
-                  ]}>
-                  <Text style={styles.profileActionPrimaryText}>
-                    {disappearingBusy ? 'Updating…' : 'Set Custom Duration'}
-                  </Text>
-                </Pressable>
-              </View>
-            ) : disappearingBusy ? (
-              <ActivityIndicator
-                color={Brand.colors.primary}
-                style={{ marginTop: 8 }}
-              />
-            ) : null}
-          </View>
-        </View>
-      </Modal>
+        busy={disappearingBusy}
+        currentTtlSeconds={currentDisappearingTtl}
+        isCustomActive={isCustomDisappearingActive}
+        customOpen={customTtlOpen}
+        customValue={customTtlValue}
+        customUnit={customTtlUnit}
+        customSeconds={customTtlSeconds}
+        isCustomValid={isCustomTtlValid}
+        onClose={() => setDisappearingOpen(false)}
+        onSelectTtl={(ttlSeconds) => void handleSetDisappearing(ttlSeconds)}
+        onToggleCustomOpen={() => setCustomTtlOpen((prev) => !prev)}
+        onCustomValueChange={setCustomTtlValue}
+        onCustomUnitChange={setCustomTtlUnit}
+      />
 
       <Modal
         visible={Boolean(forwardTarget)}
@@ -3254,23 +2798,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 8,
   },
-  bubble: {
-    borderRadius: 16,
-    borderWidth: StyleSheet.hairlineWidth,
-    gap: 4,
-    maxWidth: '80%',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
-  msgContent: { fontSize: 14, lineHeight: 20 },
-  bubbleMeta: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: 6,
-    justifyContent: 'flex-end',
-  },
-  reactionTag: { fontSize: 11 },
-  msgTime: { fontSize: 10 },
   replyBar: {
     alignItems: 'center',
     borderTopWidth: StyleSheet.hairlineWidth,
@@ -3347,53 +2874,6 @@ const styles = StyleSheet.create({
     width: '100%',
   },
   progressFill: { height: '100%' },
-  attachmentImageWrap: {
-    gap: 4,
-  },
-  optimisticMediaWrap: {
-    position: 'relative',
-  },
-  uploadRingWrap: {
-    position: 'absolute',
-    right: 6,
-    bottom: 6,
-  },
-  uploadRetryBtn: {
-    alignItems: 'center',
-    backgroundColor: 'rgba(0,0,0,0.55)',
-    borderRadius: 999,
-    height: 28,
-    justifyContent: 'center',
-    position: 'absolute',
-    right: 6,
-    bottom: 6,
-    width: 28,
-  },
-  attachmentImage: {
-    borderRadius: 10,
-    height: 180,
-    width: 220,
-  },
-  attachmentImageFooter: {
-    paddingHorizontal: 2,
-  },
-  attachmentMetaSmall: { fontSize: 11 },
-  fileCard: {
-    alignItems: 'center',
-    borderRadius: 10,
-    borderWidth: StyleSheet.hairlineWidth,
-    flexDirection: 'row',
-    gap: 10,
-    minWidth: 200,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-  },
-  fileIconWrap: {
-    alignItems: 'center',
-    height: 28,
-    justifyContent: 'center',
-    width: 28,
-  },
   fileInfo: {
     flex: 1,
     gap: 2,
@@ -3429,33 +2909,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 8,
     paddingTop: 12,
-  },
-  customTtlSection: {
-    gap: 10,
-  },
-  customTtlRow: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: 10,
-  },
-  customTtlInput: {
-    borderRadius: 10,
-    borderWidth: 1,
-    flex: 1,
-    fontSize: 15,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-  },
-  customTtlUnits: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  customTtlUnitChip: {
-    borderRadius: 999,
-    borderWidth: 1,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
   },
   profileTopBar: {
     alignItems: 'center',

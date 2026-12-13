@@ -18,7 +18,7 @@ import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
 import { shareStatus } from '@/services/api/statuses.api';
 import type { Chat, StatusItem } from '@/types/chat';
-import { AvatarBadge } from './AvatarBadge';
+import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
 
 type ShareStatusModalProps = {
   visible: boolean;

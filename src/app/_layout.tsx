@@ -7,6 +7,7 @@ import {
   configurePushNotificationHandler,
   ensurePushRegistration,
   extractConversationIdFromResponse,
+  extractPostDeepLinkFromResponse,
 } from "@/services/notifications/push-notifications";
 import * as Notifications from "expo-notifications";
 import {
@@ -108,8 +109,9 @@ function RootNavigator() {
       if (handledNotifIdsRef.current.has(notifId)) return;
 
       const conversationId = extractConversationIdFromResponse(response);
+      const postDeepLink = extractPostDeepLinkFromResponse(response);
 
-      if (!conversationId) return;
+      if (!conversationId && !postDeepLink) return;
 
       // Wait until navigation is ready.
       if (!navigationState?.key) return;
@@ -126,6 +128,21 @@ function RootNavigator() {
         Notifications.clearLastNotificationResponse();
       } catch {
         // Non-fatal
+      }
+
+      if (postDeepLink) {
+        const now = String(Date.now());
+        router.navigate({
+          pathname: "/",
+          params: {
+            homeTab: "status",
+            homeTabAt: now,
+            focusStatusId: postDeepLink.postId,
+            focusStatusAt: now,
+            focusCommentId: postDeepLink.commentId ?? "",
+          },
+        } as never);
+        return;
       }
 
       router.push(`/(app)/chat/${conversationId}` as never);

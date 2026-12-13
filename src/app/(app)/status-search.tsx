@@ -1,8 +1,7 @@
 import { SymbolView } from 'expo-symbols';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useMemo, useRef } from 'react';
+import { useMemo } from 'react';
 import {
-  Alert,
   Pressable,
   StyleSheet,
   Text,
@@ -13,7 +12,6 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusPanel } from '@/components/home/StatusPanel';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/providers/auth-provider';
-import { createConversation } from '@/services/api/conversations.api';
 
 /**
  * Dedicated search-results page opened from the Status user-search modal.
@@ -31,7 +29,6 @@ export default function StatusSearchScreen() {
     userIds?: string | string[];
     label?: string | string[];
   }>();
-  const openingChatRef = useRef(false);
 
   const userIds = useMemo(() => {
     const raw = Array.isArray(params.userIds)
@@ -53,28 +50,6 @@ export default function StatusSearchScreen() {
       : userIds.length === 1
         ? 'User posts'
         : `Posts from ${userIds.length} users`;
-
-  const openChatWithUser = (userId: string) => {
-    if (openingChatRef.current || !userId) return;
-    openingChatRef.current = true;
-    void (async () => {
-      try {
-        const { conversation } = await createConversation({
-          participantId: userId,
-        });
-        router.push(`/(app)/chat/${conversation.id}` as never);
-      } catch (err) {
-        Alert.alert(
-          'Status',
-          err instanceof Error
-            ? err.message
-            : 'Could not open chat. Please try again.'
-        );
-      } finally {
-        openingChatRef.current = false;
-      }
-    })();
-  };
 
   return (
     <SafeAreaView
@@ -128,7 +103,6 @@ export default function StatusSearchScreen() {
         <StatusPanel
           currentUserId={currentUserId}
           chats={[]}
-          onOpenChatWithUser={openChatWithUser}
           authorFilterUserIds={userIds}
           hideFeedHeader
         />

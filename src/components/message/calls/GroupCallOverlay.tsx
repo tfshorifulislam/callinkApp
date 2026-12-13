@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { AvatarBadge } from '@/components/home/AvatarBadge';
+import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
 import { Brand } from '@/constants/brand';
 import { useAuth } from '@/providers/auth-provider';
 import { useCall } from '@/providers/call-provider';

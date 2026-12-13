@@ -14,9 +14,10 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { AvatarBadge } from '@/components/home/AvatarBadge';
-import { OfflineBanner } from '@/components/home/OfflineBanner';
-import { ManagedRemoteImage } from '@/components/ManagedRemoteImage';
+import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
+import { OfflineBanner } from '@/components/shared/OfflineBanner';
+import { ManagedRemoteImage } from '@/components/shared/ManagedRemoteImage';
+import { PostCommentsModal } from '@/components/home/PostCommentsModal';
 import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/providers/auth-provider';
@@ -28,6 +29,7 @@ import {
   type AppNotification,
 } from '@/services/api/notifications.api';
 import { resolveStatusMediaUrl } from '@/services/api/statuses.api';
+import type { PostCommentAuthor } from '@/services/api/comments.api';
 import {
   getMemoryCachedNotifications,
   isNetworkError,
@@ -173,7 +175,13 @@ const NotificationRow = memo(function NotificationRow({
     const actionText =
       item.type === 'status_like'
         ? 'liked your status'
-        : 'reacted to your status';
+        : item.type === 'post_comment'
+          ? 'commented on your status'
+          : item.type === 'comment_reply'
+            ? 'replied to your comment'
+            : item.type === 'comment_mention'
+              ? 'mentioned you in a comment'
+              : 'reacted to your status';
     const subText = item.actor?.username
       ? `@${item.actor.username} ${actionText}`
       : actionText;
@@ -526,6 +534,64 @@ export default function NotificationsScreen() {
     [handleItemPress, router]
   );
 
+  // Comment notifications (post_comment / comment_reply / comment_mention)
+  // deep-link straight into the post's comments, highlighting the exact
+  // comment when the payload carries one.
+  const [commentsRequest, setCommentsRequest] = useState<{
+    postId: string;
+    commentId: string | null;
+  } | null>(null);
+
+  const openNotificationComments = useCallback(
+    (item: AppNotification) => {
+      handleItemPress(item);
+      const postId = item.postId ?? item.status?.id;
+      if (!postId) return;
+      setCommentsRequest({ postId, commentId: item.commentId ?? null });
+    },
+    [handleItemPress]
+  );
+
+  const handleRowItemPress = useCallback(
+    (item: AppNotification) => {
+      if (item.commentId) {
+        openNotificationComments(item);
+      } else {
+        handleItemPress(item);
+      }
+    },
+    [handleItemPress, openNotificationComments]
+  );
+
+  const handleRowOpenPost = useCallback(
+    (item: AppNotification) => {
+      if (item.commentId) {
+        openNotificationComments(item);
+      } else {
+        openNotificationPost(item);
+      }
+    },
+    [openNotificationComments, openNotificationPost]
+  );
+
+  const openCommentAuthorProfile = useCallback(
+    (author: PostCommentAuthor) => {
+      if (!author?.id || author.id === userId) return;
+      router.navigate({
+        pathname: '/',
+        params: {
+          homeTab: 'profile',
+          viewUserId: author.id,
+          viewUsername: author.username ?? '',
+          viewName: author.name ?? '',
+          viewAvatarUrl: author.avatarUrl ?? '',
+          viewUserAt: String(Date.now()),
+        },
+      } as never);
+    },
+    [router, userId]
+  );
+
 
 
   const renderSkeleton = () => (
@@ -573,12 +639,12 @@ export default function NotificationsScreen() {
       <NotificationRow
         item={item}
         theme={theme}
-        onItemPress={handleItemPress}
+        onItemPress={handleRowItemPress}
         onOpenActorProfile={openActorProfile}
-        onOpenPost={openNotificationPost}
+        onOpenPost={handleRowOpenPost}
       />
     ),
-    [theme, handleItemPress, openActorProfile, openNotificationPost]
+    [theme, handleRowItemPress, openActorProfile, handleRowOpenPost]
   );
 
   const handleEndReached = useCallback(() => {
@@ -712,6 +778,13 @@ export default function NotificationsScreen() {
           ListFooterComponent={notificationsFooter}
         />
       )}
+      <PostCommentsModal
+        visible={Boolean(commentsRequest)}
+        postId={commentsRequest?.postId ?? null}
+        focusCommentId={commentsRequest?.commentId ?? null}
+        onClose={() => setCommentsRequest(null)}
+        onAuthorPress={openCommentAuthorProfile}
+      />
     </SafeAreaView>
   );
 }

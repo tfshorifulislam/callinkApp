@@ -24,8 +24,8 @@ import {
   saveCachedContacts,
 } from '@/services/cache/offline-cache';
 import type { PublicUser } from '@/types/chat';
-import { AvatarBadge } from './AvatarBadge';
-import { OfflineBanner } from './OfflineBanner';
+import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
+import { OfflineBanner } from '@/components/shared/OfflineBanner';
 
 type ContactsPanelProps = {
   onSelectUser: (user: PublicUser) => void;

@@ -232,6 +232,8 @@ export type StatusItem = {
   expiresAt: string;
   createdAt: string;
   reactionCount?: number;
+  /** Active comment count (top-level + replies) from the durable post counter. */
+  commentCount?: number;
   reactedByMe?: boolean;
   music?: StatusMusicSelection | null;
   author: StatusAuthor;

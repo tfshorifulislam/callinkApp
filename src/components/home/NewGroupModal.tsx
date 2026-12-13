@@ -19,7 +19,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { createGroup } from '@/services/api/conversations.api';
 import { getContacts, searchUsers } from '@/services/api/users.api';
 import type { Chat, PublicUser } from '@/types/chat';
-import { AvatarBadge } from './AvatarBadge';
+import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
 
 type NewGroupModalProps = {
   visible: boolean;

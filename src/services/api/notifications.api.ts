@@ -22,6 +22,10 @@ export type AppNotification = {
   createdAt: string;
   actor: NotificationActor | null;
   status: NotificationStatusSummary | null;
+  /** Post (status) id for deep-linking comment notifications. */
+  postId?: string | null;
+  /** Comment id for comment notifications; absent for status_like. */
+  commentId?: string | null;
 };
 
 export type PaginatedNotifications = {

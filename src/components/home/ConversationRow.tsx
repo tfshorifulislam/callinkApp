@@ -5,7 +5,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
 import type { Chat } from '@/types/chat';
-import { AvatarBadge } from './AvatarBadge';
+import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
 
 function formatListTime(isoString: string | null): string {
   if (!isoString) return '';

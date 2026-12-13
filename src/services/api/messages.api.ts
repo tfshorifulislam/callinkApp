@@ -56,9 +56,17 @@ export async function sendMessage(
 
 export async function markConversationRead(
   conversationId: string
-): Promise<{ conversationId: string; updatedMessageIds: string[] }> {
+): Promise<{
+  conversationId: string;
+  updatedMessageIds: string[];
+  expirations: { messageId: string; expiresAt: string | null }[];
+}> {
   const response = await apiRequest<
-    DataResponse<{ conversationId: string; updatedMessageIds: string[] }>
+    DataResponse<{
+      conversationId: string;
+      updatedMessageIds: string[];
+      expirations: { messageId: string; expiresAt: string | null }[];
+    }>
   >(`/conversations/${encodeURIComponent(conversationId)}/read`, {
     method: 'PATCH',
   });
