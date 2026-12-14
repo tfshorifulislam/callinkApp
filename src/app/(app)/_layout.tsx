@@ -41,6 +41,7 @@ export default function AppLayout() {
                 name="wallet-transactions"
                 options={{ animation: 'fade' }}
               />
+              <Stack.Screen name="subscription" options={{ animation: 'fade' }} />
             </Stack>
             <CallOverlay />
             <GroupCallOverlay />

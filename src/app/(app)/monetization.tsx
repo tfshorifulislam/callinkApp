@@ -21,9 +21,25 @@ import {
   type MonetizationEligibility,
   type MonetizationRequest,
 } from '@/services/api/monetization.api';
+import {
+  getSubscriptionPlan,
+  getSubscriptionStatus,
+  type SubscriptionStatusResult,
+} from '@/services/api/subscription.api';
 
 function formatNumber(value: number): string {
   return value.toLocaleString('en-US');
+}
+
+function formatExpiryDate(iso: string | null): string {
+  if (!iso) return '—';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleDateString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  });
 }
 
 export default function MonetizationScreen() {
@@ -32,18 +48,34 @@ export default function MonetizationScreen() {
   const [eligibility, setEligibility] =
     useState<MonetizationEligibility | null>(null);
   const [request, setRequest] = useState<MonetizationRequest | null>(null);
+  const [subscription, setSubscription] =
+    useState<SubscriptionStatusResult | null>(null);
+  const [plan, setPlan] = useState<{
+    plan: string;
+    amount: number;
+    days: number;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const [nextEligibility, nextRequest] = await Promise.all([
-        getMonetizationEligibility(),
-        getMyMonetizationRequest(),
-      ]);
+      const [nextEligibility, nextRequest, nextSubscription, nextPlan] =
+        await Promise.all([
+          getMonetizationEligibility(),
+          getMyMonetizationRequest(),
+          getSubscriptionStatus(),
+          getSubscriptionPlan(),
+        ]);
       setEligibility(nextEligibility);
       setRequest(nextRequest);
+      setSubscription(nextSubscription);
+      setPlan({
+        plan: nextPlan.plan,
+        amount: nextPlan.amount,
+        days: nextPlan.days,
+      });
       setError(null);
     } catch {
       setError("Couldn't load monetization status");
@@ -78,6 +110,10 @@ export default function MonetizationScreen() {
       setSubmitting(false);
     }
   }, []);
+
+  const handleBecomeVerifiedCreator = useCallback(() => {
+    void router.push('/subscription');
+  }, [router]);
 
   const requestStatus = request?.status ?? null;
   const canRequest =
@@ -158,6 +194,111 @@ export default function MonetizationScreen() {
     );
   };
 
+  const renderSubscriptionStatus = () => {
+    if (loading && !subscription) return null;
+
+    const isActive = subscription?.isActive ?? false;
+    const statusLabel = isActive
+      ? 'Active'
+      : subscription?.status === 'expired' && subscription?.expiresAt
+        ? 'Expired'
+        : 'Not Subscribed';
+
+    const statusColor = isActive
+      ? theme.primary
+      : subscription?.status === 'expired'
+        ? theme.textSecondary
+        : theme.textSecondary;
+
+    const expiresAt = subscription?.expiresAt ?? null;
+    const daysRemaining = subscription?.daysRemaining ?? 0;
+
+    return (
+      <View
+        style={[
+          styles.subscriptionCard,
+          {
+            backgroundColor: theme.backgroundElement,
+            borderColor: theme.border,
+          },
+        ]}>
+        <View style={styles.subscriptionHeader}>
+          <View style={styles.statusIconWrap}>
+            <SymbolView
+              name={{
+                ios: isActive ? 'checkmark.seal.fill' : 'lock.fill',
+                android: isActive ? 'check_circle' : 'lock',
+                web: isActive ? 'check_circle' : 'lock',
+              }}
+              size={24}
+              tintColor={isActive ? theme.primary : theme.textSecondary}
+            />
+          </View>
+          <View style={styles.subscriptionInfo}>
+            <Text
+              style={[styles.subscriptionTitle, { color: theme.text }]}>
+              Verified Creator Subscription
+            </Text>
+            <Text
+              style={[
+                styles.subscriptionStatus,
+                { color: statusColor, fontWeight: '700' },
+              ]}>
+              {statusLabel}
+            </Text>
+          </View>
+        </View>
+
+        <View style={[styles.subscriptionDivider, { borderColor: theme.border }]} />
+
+        <View style={styles.subscriptionDetailRow}>
+          <Text style={[styles.detailLabel, { color: theme.textSecondary }]}>
+            Plan
+          </Text>
+          <Text style={[styles.detailValue, { color: theme.text }]}>
+            {plan ? `৳${plan.amount} / ${plan.days} days` : 'Verified Creator'}
+          </Text>
+        </View>
+
+        {expiresAt ? (
+          <View style={styles.subscriptionDetailRow}>
+            <Text style={[styles.detailLabel, { color: theme.textSecondary }]}>
+              {isActive ? 'Active until' : 'Expired on'}
+            </Text>
+            <Text style={[styles.detailValue, { color: theme.text }]}>
+              {formatExpiryDate(expiresAt)}
+              {isActive && daysRemaining > 0
+                ? ` · ${daysRemaining} day${daysRemaining !== 1 ? 's' : ''} left`
+                : ''}
+            </Text>
+          </View>
+        ) : null}
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={
+            isActive ? 'Renew subscription' : 'Become a Verified Creator'
+          }
+          onPress={() => void handleBecomeVerifiedCreator()}
+          style={({ pressed }) => [
+            styles.subscribeButton,
+            {
+              backgroundColor: theme.primary,
+              opacity: pressed ? 0.85 : 1,
+            },
+          ]}>
+          <Text
+            style={[
+              styles.subscribeButtonText,
+              { color: theme.primaryForeground },
+            ]}>
+            {isActive ? 'Renew Subscription' : 'Become a Verified Creator'}
+          </Text>
+        </Pressable>
+      </View>
+    );
+  };
+
   return (
     <SafeAreaView
       edges={['top', 'bottom']}
@@ -214,6 +355,8 @@ export default function MonetizationScreen() {
         </View>
       ) : (
         <ScrollView contentContainerStyle={styles.content}>
+          {renderSubscriptionStatus()}
+
           <Text style={[styles.sectionHeading, { color: theme.text }]}>
             Eligibility Criteria
           </Text>
@@ -355,4 +498,51 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
   },
   requestButtonText: { fontSize: 16, fontWeight: '700' },
+  subscriptionCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    gap: 12,
+    padding: 16,
+  },
+  subscriptionHeader: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 12,
+  },
+  statusIconWrap: {
+    alignItems: 'center',
+    borderRadius: 999,
+    height: 40,
+    justifyContent: 'center',
+    width: 40,
+  },
+  subscriptionInfo: { flex: 1 },
+  subscriptionTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  subscriptionStatus: {
+    fontSize: 13,
+    marginTop: 2,
+  },
+  subscriptionDivider: {
+    borderBottomWidth: 1,
+    marginVertical: 2,
+  },
+  subscriptionDetailRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginVertical: 2,
+  },
+  detailLabel: { fontSize: 13 },
+  detailValue: { fontSize: 13, fontWeight: '600' },
+  subscribeButton: {
+    alignItems: 'center',
+    borderRadius: 999,
+    justifyContent: 'center',
+    minHeight: 50,
+    paddingHorizontal: 20,
+    paddingVertical: 14,
+  },
+  subscribeButtonText: { fontSize: 16, fontWeight: '700' },
 });
