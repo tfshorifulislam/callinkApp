@@ -42,6 +42,8 @@ export default function AppLayout() {
                 options={{ animation: 'fade' }}
               />
               <Stack.Screen name="subscription" options={{ animation: 'fade' }} />
+              <Stack.Screen name="deposit" options={{ animation: 'fade' }} />
+              <Stack.Screen name="deposit-history" options={{ animation: 'fade' }} />
             </Stack>
             <CallOverlay />
             <GroupCallOverlay />

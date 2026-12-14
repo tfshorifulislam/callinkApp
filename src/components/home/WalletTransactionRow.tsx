@@ -25,6 +25,7 @@ function titleCase(value: string): string {
 function getTransactionMeta(transaction: WalletTransaction) {
   if (transaction.category === 'refund') return 'Refund';
   if (transaction.category === 'admin_credit') return 'Credit';
+  if (transaction.category === 'deposit') return 'Deposit';
   return titleCase(transaction.kind);
 }
 

@@ -3,7 +3,6 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useState, type ComponentProps } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -70,12 +69,8 @@ export default function WalletScreen() {
   );
 
   const handleAddMoney = useCallback(() => {
-    Alert.alert(
-      'Coming Soon',
-      "Wallet top-up is coming soon. We're working to make it available for you.",
-      [{ text: 'OK' }]
-    );
-  }, []);
+    router.push('/deposit');
+  }, [router]);
 
   if (loading && !wallet) {
     return (
