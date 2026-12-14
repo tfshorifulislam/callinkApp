@@ -261,6 +261,7 @@ const ReelItem = memo(function ReelItem({
           ) : (
             <Heart size={26} color="#FFFFFF" />
           )}
+          <Text style={styles.actionLabel}>Love</Text>
           {reactionCount > 0 ? (
             <Text style={styles.actionCount}>{formatCount(reactionCount)}</Text>
           ) : null}
@@ -277,6 +278,7 @@ const ReelItem = memo(function ReelItem({
           ]}
         >
           <MessageSquareMore size={26} color="#FFFFFF" />
+          <Text style={styles.actionLabel}>Comment</Text>
           {commentCount > 0 ? (
             <Text style={styles.actionCount}>{formatCount(commentCount)}</Text>
           ) : null}
@@ -293,6 +295,7 @@ const ReelItem = memo(function ReelItem({
           ]}
         >
           <ExternalLink size={25} color="#FFFFFF" />
+          <Text style={styles.actionLabel}>Share</Text>
         </Pressable>
 
         <Pressable
@@ -1229,6 +1232,13 @@ const styles = StyleSheet.create({
     padding: 10,
   },
   actionButtonPressed: { transform: [{ scale: 0.88 }] },
+  actionLabel: {
+    ...textShadow,
+    color: "#FFFFFF",
+    fontSize: 11,
+    fontWeight: "600",
+    marginTop: 2,
+  },
   actionCount: {
     ...textShadow,
     color: "#FFFFFF",

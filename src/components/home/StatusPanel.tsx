@@ -710,7 +710,7 @@ const StatusPostCard = memo(function StatusPostCard({
         </View>
       )}
 
-      {/* Actions: icons only (numeric counts kept, no word labels). */}
+      {/* Actions: icon + text label (numeric counts kept when > 0). */}
       <View style={styles.actionBar}>
         {/* LEFT: LOVE */}
         <Pressable
@@ -729,6 +729,12 @@ const StatusPostCard = memo(function StatusPostCard({
           ) : (
             <Heart size={25} color={theme.text} />
           )}
+          <Text
+            numberOfLines={1}
+            style={[styles.actionLabel, { color: theme.text }]}
+          >
+            Love
+          </Text>
           {reactionCount > 0 && (
             <Text
               numberOfLines={1}
@@ -748,6 +754,12 @@ const StatusPostCard = memo(function StatusPostCard({
           style={styles.actionBtn}
         >
           <MessageSquareMore size={24} color={theme.text} />
+          <Text
+            numberOfLines={1}
+            style={[styles.actionLabel, { color: theme.text }]}
+          >
+            Comment
+          </Text>
           {commentCount > 0 && (
             <Text
               numberOfLines={1}
@@ -767,6 +779,12 @@ const StatusPostCard = memo(function StatusPostCard({
           style={[styles.actionBtn, styles.actionBtnEnd]}
         >
           <ExternalLink size={22} color={theme.text} />
+          <Text
+            numberOfLines={1}
+            style={[styles.actionLabel, { color: theme.text }]}
+          >
+            Share
+          </Text>
         </Pressable>
       </View>
 
@@ -2990,7 +3008,7 @@ const styles = StyleSheet.create({
     paddingTop: 10,
   },
 
-  // Love, Comment, Share — three equal icon-only cells spanning the
+  // Love, Comment, Share — three equal cells spanning the
   // same content box as the post header (paddingHorizontal 14, like
   // postHeader), so Love's content starts at the avatar's left edge
   // and Share's content ends at the Mutual button's right edge.
@@ -3021,6 +3039,12 @@ const styles = StyleSheet.create({
 
   actionBtnEnd: {
     justifyContent: "flex-end",
+  },
+
+  actionLabel: {
+    fontSize: 13,
+    fontWeight: "600",
+    includeFontPadding: false,
   },
 
   actionCount: {
