@@ -132,8 +132,11 @@ export default function MonetizationScreen() {
           </Text>
           <Text
             style={[styles.criterionCount, { color: theme.textSecondary }]}>
-            {formatNumber(criterion.current)} /{' '}
-            {formatNumber(criterion.required)}
+            {criterion.key === 'verified'
+              ? criterion.met
+                ? 'Verified'
+                : 'Not verified'
+              : `${formatNumber(criterion.current)} / ${formatNumber(criterion.required)}`}
           </Text>
         </View>
         <View
