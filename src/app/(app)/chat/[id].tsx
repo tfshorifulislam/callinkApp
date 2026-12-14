@@ -232,6 +232,9 @@ export default function ChatRoomScreen() {
   const hasOlderRef = useRef(false);
   const loadingOlderRef = useRef(false);
   const loadGenerationRef = useRef(0);
+  // Last full-load start (ms) — socket reconnect flapping must not
+  // retrigger full network+decrypt reloads in a tight loop.
+  const lastFullLoadAtRef = useRef(0);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
@@ -493,9 +496,17 @@ export default function ChatRoomScreen() {
     []
   );
 
-  const loadChatAndMessages = useCallback(async () => {
-    if (!conversationId) return;
-    loadGenerationRef.current += 1;
+  const loadChatAndMessages = useCallback(
+    async (opts?: { force?: boolean }) => {
+      if (!conversationId) return;
+      // Reconnect guard: repeated socket 'connect' events (flapping)
+      // must not retrigger full reloads. Manual retry passes force.
+      const now = Date.now();
+      if (!opts?.force && now - lastFullLoadAtRef.current < 10_000) {
+        return;
+      }
+      lastFullLoadAtRef.current = now;
+      loadGenerationRef.current += 1;
     olderPageRef.current = 1;
     hasOlderRef.current = false;
     setLoading(true);
@@ -538,9 +549,16 @@ export default function ChatRoomScreen() {
           getMessages(conversationId, { page: 1, limit: 50 })
         ),
       ]);
-      const decryptedItems = (await decryptMessages(msgRes.items)).filter(
-        (m) => !m.isKeyDistribution
-      );
+      // Progressive rendering: merge each message as its decryption
+      // completes instead of blanking the page until the slowest item
+      // finishes. The final awaited merge below remains authoritative.
+      const decryptedItems = (
+        await decryptMessages(msgRes.items, (m) => {
+          if (m.isKeyDistribution) return;
+          setMessages((prev) => mergeMessages(prev, [m]));
+          setLoading(false);
+        })
+      ).filter((m) => !m.isKeyDistribution);
       olderPageRef.current = 1;
       hasOlderRef.current = msgRes.pagination?.totalPages
         ? msgRes.pagination.totalPages > 1
@@ -631,9 +649,15 @@ export default function ChatRoomScreen() {
       ),
     ])
       .then(async ([conv, msgRes]) => {
-        const decryptedItems = (await decryptMessages(msgRes.items)).filter(
-          (m) => !m.isKeyDistribution
-        );
+        // Progressive: show each message as decryption completes;
+        // first item also resolves the loading indicator.
+        const decryptedItems = (
+          await decryptMessages(msgRes.items, (m) => {
+            if (!active || m.isKeyDistribution) return;
+            setMessages((prev) => mergeMessages(prev, [m]));
+            setLoading(false);
+          })
+        ).filter((m) => !m.isKeyDistribution);
         if (!active) return;
         olderPageRef.current = 1;
         hasOlderRef.current = msgRes.pagination?.totalPages
@@ -1746,9 +1770,14 @@ export default function ChatRoomScreen() {
         `messages:${conversationId}:${nextPage}:50`,
         () => getMessages(conversationId, { page: nextPage, limit: 50 })
       );
-      const decrypted = (await decryptMessages(res.items)).filter(
-        (m) => !m.isKeyDistribution
-      );
+      // Progressive prepend: merge older items as they decrypt.
+      const decrypted = (
+        await decryptMessages(res.items, (m) => {
+          if (generation !== loadGenerationRef.current || m.isKeyDistribution)
+            return;
+          setMessages((prev) => mergeMessages(prev, [m]));
+        })
+      ).filter((m) => !m.isKeyDistribution);
       // Conversation switched (or a fresh initial load restarted)
       // while this page was in flight: discard the stale response.
       if (generation !== loadGenerationRef.current) return;
@@ -2000,7 +2029,7 @@ export default function ChatRoomScreen() {
           <View style={styles.centered}>
             <Text style={[styles.errorText, { color: theme.error }]}>{error}</Text>
             <Pressable
-              onPress={() => void loadChatAndMessages()}
+              onPress={() => void loadChatAndMessages({ force: true })}
               style={[styles.retryBtn, { borderColor: theme.border }]}>
               <Text style={{ color: theme.text, fontWeight: '600' }}>Retry</Text>
             </Pressable>

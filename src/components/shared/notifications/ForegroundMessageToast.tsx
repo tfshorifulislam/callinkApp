@@ -9,12 +9,17 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
+import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
 
 import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/providers/auth-provider';
+import { useCall } from '@/providers/call-provider';
 import { useE2ee } from '@/providers/e2ee-provider';
-import { loadCachedConversations } from '@/services/cache/offline-cache';
+import {
+  loadCachedConversations,
+  loadCachedProfile,
+} from '@/services/cache/offline-cache';
 import { getActivePushConversationId } from '@/services/notifications/push-notifications';
 import {
   connectMobileSocket,
@@ -32,6 +37,36 @@ type ToastState = {
 
 const AUTO_DISMISS_MS = 4500;
 const MAX_TRACKED_IDS = 100;
+
+// Foreground message tone: one short-lived player per toast, using the
+// existing bundled message-tone asset. Played only when no call is
+// active/ringing (call audio owns the session then) and the user's
+// notification-sound preference is on. Never touches the global audio
+// mode, so LiveKit/call audio configuration is unaffected.
+let messageTonePlayer: AudioPlayer | null = null;
+
+function playMessageTone(): void {
+  try {
+    messageTonePlayer?.remove();
+    const player = createAudioPlayer(
+      require('@/assets/sounds/message tone.mp3')
+    );
+    messageTonePlayer = player;
+    player.volume = 0.6;
+    player.play();
+  } catch {
+    // Non-fatal: the toast itself is the primary foreground signal.
+  }
+}
+
+function stopMessageTone(): void {
+  try {
+    messageTonePlayer?.remove();
+  } catch {
+    // ignore
+  }
+  messageTonePlayer = null;
+}
 
 function mediaLabel(message: Message): string {
   switch (message.messageType) {
@@ -59,6 +94,17 @@ export function ForegroundMessageToast() {
   const { session } = useAuth();
   const currentUserId = session?.user?.id ?? null;
   const { decryptMessage } = useE2ee();
+  const { callState, groupCallUiState } = useCall();
+  const callStateRef = useRef(callState);
+  const groupCallUiStateRef = useRef(groupCallUiState);
+
+  useEffect(() => {
+    callStateRef.current = callState;
+  }, [callState]);
+  useEffect(() => {
+    groupCallUiStateRef.current = groupCallUiState;
+  }, [groupCallUiState]);
+  useEffect(() => stopMessageTone, []);
 
   const [toast, setToast] = useState<ToastState | null>(null);
   // Stable Animated.Value via state initializer (not a ref read during render).
@@ -92,9 +138,10 @@ export function ForegroundMessageToast() {
 
     const showToast = async (msg: Message) => {
       // Resolve identity + preview off the render path.
-      const [decrypted, chats] = await Promise.all([
+      const [decrypted, chats, profile] = await Promise.all([
         decryptMessage(msg).catch(() => msg),
         loadCachedConversations(currentUserId).catch(() => []),
+        loadCachedProfile(currentUserId).catch(() => null),
       ]);
       if (cancelled) return;
       if (decrypted.isKeyDistribution || decrypted.deletedAt) return;
@@ -138,6 +185,18 @@ export function ForegroundMessageToast() {
       }).start();
       if (dismissTimer.current) clearTimeout(dismissTimer.current);
       dismissTimer.current = setTimeout(hide, AUTO_DISMISS_MS);
+
+      // Foreground notification sound (existing tone asset only).
+      // Suppressed while any call is active/ringing so call audio and
+      // the ringtone are never interrupted or doubled.
+      const soundsEnabled = profile?.settings?.soundsEnabled !== false;
+      if (
+        soundsEnabled &&
+        callStateRef.current === 'idle' &&
+        groupCallUiStateRef.current === 'idle'
+      ) {
+        playMessageTone();
+      }
     };
 
     const handleMessageNew = (msg: Message) => {

@@ -78,7 +78,10 @@ type E2eeContextValue = {
   }>;
   rotateGroupSenderKey: (conversationId: string) => Promise<void>;
   decryptMessage: (message: Message) => Promise<Message>;
-  decryptMessages: (messages: Message[]) => Promise<Message[]>;
+  decryptMessages: (
+    messages: Message[],
+    onDecrypted?: (message: Message) => void
+  ) => Promise<Message[]>;
   cacheSentMessagePlaintext: (
     messageId: string,
     text: string,
@@ -93,6 +96,35 @@ type E2eeContextValue = {
 };
 
 const E2eeContext = createContext<E2eeContextValue | null>(null);
+
+// Bounded decryption: a single hung SecureStore/keystore operation must
+// never block a conversation page indefinitely. The timeout only stops
+// *awaiting* the operation — the underlying decrypt continues inside
+// the manager's per-sender queue (ratchet state stays consistent), and
+// the failure surfaces as a retryable decryptionError placeholder.
+// Failures are never written to the plaintext cache.
+const DECRYPT_ITEM_TIMEOUT_MS = 4000;
+const DECRYPT_PAGE_DEADLINE_MS = 8000;
+const DECRYPT_TIMEOUT_MESSAGE =
+  'Decryption timed out. It will retry automatically.';
+
+function withDecryptTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(DECRYPT_TIMEOUT_MESSAGE));
+    }, timeoutMs);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
+}
 
 export function E2eeProvider({ children }: PropsWithChildren) {
   const { isAuthenticated, session } = useAuth();
@@ -339,11 +371,14 @@ export function E2eeProvider({ children }: PropsWithChildren) {
       }
       try {
         const manager = getMobileE2eeManager(userId);
-        const payload = await manager.decryptEnvelopes(
-          message.senderId,
-          message.senderDeviceId,
-          envelopes,
-          message.id
+        const payload = await withDecryptTimeout(
+          manager.decryptEnvelopes(
+            message.senderId,
+            message.senderDeviceId,
+            envelopes,
+            message.id
+          ),
+          DECRYPT_ITEM_TIMEOUT_MS
         );
         if (payload.kind === 'sender_key_distribution') {
           return {
@@ -389,8 +424,15 @@ export function E2eeProvider({ children }: PropsWithChildren) {
   );
 
   const decryptMessages = useCallback(
-    async (items: Message[]): Promise<Message[]> => {
+    async (
+      items: Message[],
+      onDecrypted?: (message: Message) => void
+    ): Promise<Message[]> => {
       const results: Message[] = new Array(items.length) as Message[];
+      // Whole-page deadline: no matter how many items are queued behind
+      // a slow sender, the page settles within DECRYPT_PAGE_DEADLINE_MS
+      // and leftovers become retryable timeout placeholders.
+      const deadline = Date.now() + DECRYPT_PAGE_DEADLINE_MS;
 
       // Decrypt sequentially per sender (ratchet order must be preserved
       // within a sender) but concurrently across senders, instead of one
@@ -403,9 +445,28 @@ export function E2eeProvider({ children }: PropsWithChildren) {
         else indexesBySender.set(key, [index]);
       });
 
+      const decryptOne = async (index: number): Promise<void> => {
+        const item = items[index];
+        const needsDecrypt =
+          item.isEncrypted && !item.deletedAt && (item.encryptedEnvelopes?.length ?? 0) > 0;
+        if (needsDecrypt && Date.now() >= deadline) {
+          const placeholder: Message = {
+            ...item,
+            content: '',
+            decryptionError: DECRYPT_TIMEOUT_MESSAGE,
+          };
+          results[index] = placeholder;
+          onDecrypted?.(placeholder);
+          return;
+        }
+        const result = await decryptMessage(item);
+        results[index] = result;
+        onDecrypted?.(result);
+      };
+
       const decryptIndexes = async (indexes: number[]): Promise<void> => {
         for (const index of indexes) {
-          results[index] = await decryptMessage(items[index]);
+          await decryptOne(index);
         }
       };
 
@@ -419,10 +480,14 @@ export function E2eeProvider({ children }: PropsWithChildren) {
       // session-establishing message) later in the page can make an
       // earlier item decryptable. Retry failures once so they do not
       // stay permanently broken; failures are never cached as plaintext
-      // by the manager, so a retry is always safe.
-      const failedIndexes = results
-        .map((r, i) => (r?.decryptionError ? i : -1))
-        .filter((i) => i >= 0);
+      // by the manager, so a retry is always safe. Skipped entirely
+      // once the page deadline has passed (no unbounded retry loops).
+      const failedIndexes =
+        Date.now() < deadline
+          ? results
+              .map((r, i) => (r?.decryptionError ? i : -1))
+              .filter((i) => i >= 0)
+          : [];
       if (failedIndexes.length > 0) {
         const retryBySender = new Map<string, number[]>();
         for (const index of failedIndexes) {

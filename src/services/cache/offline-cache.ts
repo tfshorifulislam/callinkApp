@@ -1542,3 +1542,40 @@ export async function removePendingFeedImpressions(
   setMemoryCachedJson(memoryKey('feed_impressions', userId), remaining);
   await writeJson(pendingImpressionsFileName(userId), remaining);
 }
+
+// Viewed Day (story) status IDs for the Home Day strip. The backend has no
+// per-status viewed endpoint (only reactions), so viewed state is kept
+// locally per user: RAM tier for instant reads, disk JSON to survive
+// restarts. Capped so the file stays trivially small; expired IDs are
+// harmless because strip groups only contain active statuses.
+const MAX_VIEWED_DAY_IDS = 500;
+
+function viewedDayFileName(userId: string): string {
+  return `day_viewed_${sanitizeKey(userId || 'anon')}.json`;
+}
+
+export async function loadViewedDayIds(userId: string): Promise<string[]> {
+  if (!userId) return [];
+  const memory = getMemoryCachedJson<string[]>(memoryKey('day_viewed', userId));
+  if (memory) return memory;
+  const data = await readJson<string[]>(viewedDayFileName(userId));
+  const result = Array.isArray(data)
+    ? data.filter((id) => typeof id === 'string' && id.length > 0)
+    : [];
+  if (result.length > 0) {
+    setMemoryCachedJson(memoryKey('day_viewed', userId), result);
+  }
+  return result;
+}
+
+export async function saveViewedDayIds(
+  userId: string,
+  ids: string[]
+): Promise<void> {
+  if (!userId) return;
+  const deduped = Array.from(new Set(ids.filter(Boolean))).slice(
+    -MAX_VIEWED_DAY_IDS
+  );
+  setMemoryCachedJson(memoryKey('day_viewed', userId), deduped);
+  await writeJson(viewedDayFileName(userId), deduped);
+}

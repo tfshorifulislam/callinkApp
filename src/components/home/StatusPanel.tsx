@@ -26,11 +26,21 @@ import {
   View,
 } from "react-native";
 
+import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
+import { ManagedRemoteImage } from "@/components/shared/ManagedRemoteImage";
+import { OfflineBanner } from "@/components/shared/OfflineBanner";
+import { StatusVideoPlayer } from "@/components/shared/video/StatusVideoPlayer";
 import { Brand } from "@/constants/brand";
 import { useTheme } from "@/hooks/use-theme";
 import { useMutualUnread } from "@/providers/mutual-unread-provider";
 import { useNotifications } from "@/providers/notifications-provider";
+import { recordAdClick, recordAdImpression } from "@/services/api/ads.api";
 import { ApiError } from "@/services/api/client";
+import {
+  getPersonalizedFeed,
+  hideFeedPost,
+  sendFeedImpressions,
+} from "@/services/api/feed.api";
 import {
   acceptMutualRequest,
   cancelMutualRequest,
@@ -48,20 +58,13 @@ import {
 } from "@/services/api/friendships.api";
 import {
   deleteStatus,
+  getActiveDaySummary,
   getPublicStatuses,
   getStatusById,
+  markStatusViewed,
   resolveStatusMediaUrl,
   toggleStatusReaction,
 } from "@/services/api/statuses.api";
-import {
-  getPersonalizedFeed,
-  hideFeedPost,
-  sendFeedImpressions,
-} from "@/services/api/feed.api";
-import {
-  recordAdClick,
-  recordAdImpression,
-} from "@/services/api/ads.api";
 import {
   cacheMediaFile,
   enqueuePendingFeedImpressions,
@@ -69,28 +72,31 @@ import {
   getMemoryCachedFeed,
   getMemoryCachedFriendshipStatuses,
   getMemoryCachedJson,
+  getMemoryCachedProfile,
   isNetworkError,
   loadCachedFeed,
   loadCachedFriendshipStatuses,
+  loadCachedProfile,
   loadPendingFeedImpressions,
+  loadViewedDayIds,
   removePendingFeedImpressions,
   runDeduped,
   saveCachedFeed,
   saveCachedFriendshipStatuses,
+  saveViewedDayIds,
   setCachedMediaInUse,
   setMemoryCachedJson,
   type CachedFriendshipStatuses,
 } from "@/services/cache/offline-cache";
-import { SOCKET_EVENTS, getSocket } from "@/services/socket";
+import { getSocket, SOCKET_EVENTS } from "@/services/socket";
 import type { Chat, PublicUser, StatusAuthor, StatusItem } from "@/types/chat";
-import { ManagedRemoteImage } from "@/components/shared/ManagedRemoteImage";
-import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
-import { OfflineBanner } from "@/components/shared/OfflineBanner";
-import { ShareStatusModal } from "./ShareStatusModal";
+import { DayComposerModal } from "./DayComposerModal";
+import { buildDayGroups, DayStoryStrip, type DayGroup } from "./DayStoryStrip";
+import { DayStoryViewer } from "./DayStoryViewer";
 import { PostCommentsModal } from "./PostCommentsModal";
-import { StatusUserSearchModal } from "./StatusUserSearchModal";
+import { ShareStatusModal } from "./ShareStatusModal";
 import { StatusMusicBadge } from "./StatusMusicBadge";
-import { StatusVideoPlayer } from "@/components/shared/video/StatusVideoPlayer";
+import { StatusUserSearchModal } from "./StatusUserSearchModal";
 
 const FEED_PAGE_SIZE = 20;
 
@@ -106,7 +112,7 @@ const FEED_VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 60 };
 
 type MenuAnchorNode = {
   measureInWindow: (
-    callback: (x: number, y: number, width: number, height: number) => void
+    callback: (x: number, y: number, width: number, height: number) => void,
   ) => void;
 };
 
@@ -341,9 +347,9 @@ const PostFriendshipButton = memo(function PostFriendshipButton({
 
   return (
     <Pressable
-        accessibilityLabel={`Mutual ${authorName ?? "author"}`}
-        accessibilityRole="button"
-        hitSlop={6}
+      accessibilityLabel={`Mutual ${authorName ?? "author"}`}
+      accessibilityRole="button"
+      hitSlop={6}
       accessibilityState={{ disabled: acting }}
       disabled={acting}
       onPress={() => onPress(authorId)}
@@ -390,6 +396,13 @@ type StatusPanelProps = {
    * the built-in feed header; also shown above the loading/error states.
    */
   listHeaderComponent?: ReactElement;
+  /**
+   * Home feed only: render the Instagram-style Day story strip above the
+   * feed header, backed by the active-Day summary endpoint (with the
+   * loaded feed items as fallback). Off by default so the profile and
+   * search-results usages are unchanged.
+   */
+  showDayStrip?: boolean;
   /**
    * Post-author tap (avatar/name/username). When provided (home shell),
    * the parent opens that author's profile in place. When absent (e.g.
@@ -457,381 +470,360 @@ const StatusPostCard = memo(function StatusPostCard({
   onOpenComments,
   onToggleMute,
 }: StatusPostCardProps) {
-            const reacted = Boolean(item.reactedByMe);
-            const reactionCount = item.reactionCount ?? 0;
-            const commentCount = item.commentCount ?? 0;
-            const textBg = item.backgroundColor || "#17232C";
-            const textFg = getContrastTextColor(textBg);
+  const reacted = Boolean(item.reactedByMe);
+  const reactionCount = item.reactionCount ?? 0;
+  const commentCount = item.commentCount ?? 0;
+  const textBg = item.backgroundColor || "#17232C";
+  const textFg = getContrastTextColor(textBg);
 
-            const fontSize =
-              (item.textContent?.length ?? 0) <= 90
-                ? 28
-                : (item.textContent?.length ?? 0) <= 300
-                  ? 22
-                  : 17;
+  const fontSize =
+    (item.textContent?.length ?? 0) <= 90
+      ? 28
+      : (item.textContent?.length ?? 0) <= 300
+        ? 22
+        : 17;
 
-            const unavailableMediaPlaceholder = (
-              <View style={styles.mediaBox}>
-                <View style={styles.videoPlaceholder}>
-                  <SymbolView
-                    name={{
-                      ios: "exclamationmark.triangle",
-                      android: "warning",
-                      web: "warning",
-                    }}
-                    size={28}
-                    tintColor="#FFFFFF"
-                  />
-                </View>
-              </View>
-            );
-            const imageExpiresAt = Date.parse(item.expiresAt);
-            const authorId = item.userId;
-            const imageKey =
-              item.type === "image" && item.imageUrl
-                ? statusImageKey(item.id)
-                : null;
+  const unavailableMediaPlaceholder = (
+    <View style={styles.mediaBox}>
+      <View style={styles.videoPlaceholder}>
+        <SymbolView
+          name={{
+            ios: "exclamationmark.triangle",
+            android: "warning",
+            web: "warning",
+          }}
+          size={28}
+          tintColor="#FFFFFF"
+        />
+      </View>
+    </View>
+  );
+  const imageExpiresAt = Date.parse(item.expiresAt);
+  const authorId = item.userId;
+  const imageKey =
+    item.type === "image" && item.imageUrl ? statusImageKey(item.id) : null;
 
-            return (
-              <View style={styles.postItem}>
-                {/* Profile Header: author info left, friendship button far right. */}
-                <View style={styles.postHeader}>
-                  <Pressable
-                    accessibilityLabel={`View ${item.author?.name ?? "author"}'s profile`}
-                    accessibilityRole="button"
-                    hitSlop={4}
-                    onPress={() => onAuthorPress(item.author)}
-                  >
-                    <AvatarBadge
-                      uri={item.author?.avatarUrl}
-                      name={item.author?.name}
-                      size={42}
-                    />
-                  </Pressable>
+  return (
+    <View style={styles.postItem}>
+      {/* Profile Header: author info left, friendship button far right. */}
+      <View style={styles.postHeader}>
+        <Pressable
+          accessibilityLabel={`View ${item.author?.name ?? "author"}'s profile`}
+          accessibilityRole="button"
+          hitSlop={4}
+          onPress={() => onAuthorPress(item.author)}
+        >
+          <AvatarBadge
+            uri={item.author?.avatarUrl}
+            name={item.author?.name}
+            size={42}
+          />
+        </Pressable>
 
-                  <View style={styles.authorMeta}>
-                    <Pressable
-                      accessibilityLabel={`View ${item.author?.name ?? "author"}'s profile`}
-                      accessibilityRole="button"
-                      hitSlop={4}
-                      onPress={() => onAuthorPress(item.author)}
-                    >
-                      <Text
-                        numberOfLines={1}
-                        style={[styles.authorName, { color: theme.text }]}
-                      >
-                        {item.author?.name}
-                      </Text>
-                    </Pressable>
+        <View style={styles.authorMeta}>
+          <Pressable
+            accessibilityLabel={`View ${item.author?.name ?? "author"}'s profile`}
+            accessibilityRole="button"
+            hitSlop={4}
+            onPress={() => onAuthorPress(item.author)}
+          >
+            <Text
+              numberOfLines={1}
+              style={[styles.authorName, { color: theme.text }]}
+            >
+              {item.author?.name}
+            </Text>
+          </Pressable>
 
-                    <Pressable
-                      accessibilityLabel={`View ${item.author?.name ?? "author"}'s profile`}
-                      accessibilityRole="button"
-                      hitSlop={4}
-                      onPress={() => onAuthorPress(item.author)}
-                    >
-                      <Text
-                        numberOfLines={1}
-                        style={[styles.authorSub, { color: theme.textSecondary }]}
-                      >
-                        @{item.author?.username} ·{" "}
-                        {formatRelativeTime(item.createdAt)}
-                      </Text>
-                    </Pressable>
+          <Pressable
+            accessibilityLabel={`View ${item.author?.name ?? "author"}'s profile`}
+            accessibilityRole="button"
+            hitSlop={4}
+            onPress={() => onAuthorPress(item.author)}
+          >
+            <Text
+              numberOfLines={1}
+              style={[styles.authorSub, { color: theme.textSecondary }]}
+            >
+              @{item.author?.username} · {formatRelativeTime(item.createdAt)}
+            </Text>
+          </Pressable>
 
-                    {item.feedSource === "sponsored" ? (
-                      <View style={styles.suggestedRow}>
-                        <Text
-                          style={[
-                            styles.suggestedLabel,
-                            { color: theme.textSecondary },
-                          ]}
-                        >
-                          Sponsored
-                        </Text>
-                      </View>
-                    ) : item.feedSource === "recommended" && !isMine ? (
-                      <View style={styles.suggestedRow}>
-                        <Text
-                          style={[
-                            styles.suggestedLabel,
-                            { color: theme.textSecondary },
-                          ]}
-                        >
-                          Suggested for you
-                        </Text>
-                        <Pressable
-                          accessibilityLabel="Hide this suggested post"
-                          hitSlop={8}
-                          onPress={() => onHidePost(item)}
-                        >
-                          <Text
-                            style={[
-                              styles.suggestedHideText,
-                              { color: theme.textSecondary },
-                            ]}
-                          >
-                            Hide
-                          </Text>
-                        </Pressable>
-                      </View>
-                    ) : null}
-                  </View>
-
-                  {!isMine && (
-                    <PostFriendshipButton
-                      authorId={authorId}
-                      authorName={item.author?.name}
-                      status={postFriendshipStatus}
-                      acting={postFriendshipActing}
-                      theme={theme}
-                      onPress={onPostFriendshipPress}
-                    />
-                  )}
-
-                  {isMine && (
-                    <Pressable
-                      ref={(node) => registerMenuButton(item.id, node)}
-                      accessibilityLabel="Post options"
-                      onPress={() => onOpenMenu(item)}
-                      hitSlop={10}
-                    >
-                      <SymbolView
-                        name={{
-                          ios: "ellipsis",
-                          android: "more_vert",
-                          web: "more_vert",
-                        }}
-                        size={22}
-                        tintColor={theme.textSecondary}
-                      />
-                    </Pressable>
-                  )}
-                </View>
-
-                {/* Full-width Media - No Card */}
-                {item.type === "text" ? (
-                  <View style={[styles.textStage, { backgroundColor: textBg }]}>
-                    <Text
-                      style={[
-                        styles.postTextBody,
-                        {
-                          color: textFg,
-                          fontSize,
-                          lineHeight: Math.round(fontSize * 1.3),
-                        },
-                      ]}
-                    >
-                      {item.textContent}
-                    </Text>
-                  </View>
-                ) : item.type === "video" && item.videoUrl ? (
-                  mediaUnavailableOffline ? (
-                    unavailableMediaPlaceholder
-                  ) : (
-                    <View style={styles.videoMediaBox}>
-                      <StatusVideoPlayer
-                        uri={localVideoUri ?? remoteVideoUrl ?? item.videoUrl}
-                      style={styles.videoFill}
-                      loop={false}
-                      muted={videoMuted}
-                      isActive={isActiveVideo}
-                      contentFit="cover"
-                      dynamicAspectRatio
-                    />
-                    <Pressable
-                      accessibilityLabel={
-                        videoMuted ? "Unmute video" : "Mute video"
-                      }
-                      accessibilityRole="button"
-                      onPress={() => onToggleMute()}
-                      style={styles.muteButton}
-                      hitSlop={8}
-                    >
-                      <SymbolView
-                        name={{
-                          ios: videoMuted
-                            ? "speaker.slash.fill"
-                            : "speaker.wave.2.fill",
-                          android: videoMuted ? "volume_off" : "volume_up",
-                          web: videoMuted ? "volume_off" : "volume_up",
-                        }}
-                        size={18}
-                        tintColor="#FFFFFF"
-                      />
-                    </Pressable>
-                    </View>
-                  )
-                ) : item.imageUrl ? (
-                  mediaUnavailableOffline ? (
-                    unavailableMediaPlaceholder
-                  ) : localImageUri ? (
-                    <View style={styles.mediaBox}>
-                      <Image
-                        source={{ uri: localImageUri }}
-                        style={styles.mediaFill}
-                        contentFit="cover"
-                        recyclingKey={item.id}
-                      />
-                    </View>
-                  ) : remoteImageUrl && imageKey ? (
-                    <View style={styles.mediaBox}>
-                      <ManagedRemoteImage
-                        cacheKey={imageKey}
-                        url={remoteImageUrl}
-                        scope="status"
-                        expiresAt={
-                          Number.isFinite(imageExpiresAt)
-                            ? imageExpiresAt
-                            : null
-                        }
-                        style={styles.mediaFill}
-                        contentFit="cover"
-                        recyclingKey={item.id}
-                      />
-                    </View>
-                  ) : (
-                    unavailableMediaPlaceholder
-                  )
-                ) : (
-                  unavailableMediaPlaceholder
-                )}
-
-                {/* Music */}
-                {item.music && (
-                  <View style={styles.musicRow}>
-                    <StatusMusicBadge
-                      track={item.music.track}
-                      startSeconds={item.music.startSeconds}
-                      endSeconds={item.music.endSeconds}
-                    />
-                  </View>
-                )}
-
-                {/* Actions */}
-
-                <View style={styles.actionBar}>
-                  {/* LEFT: LIKE */}
-                  <Pressable
-                    accessibilityLabel={reacted ? "Remove love" : "Love post"}
-                    accessibilityRole="button"
-                    onPress={() => void onToggleLike(item)}
-                    style={({ pressed }) => [
-                      styles.actionBtn,
-                      styles.actionBtnStart,
-                      { transform: [{ scale: pressed ? 0.88 : 1 }] },
-                    ]}
-                    hitSlop={8}
-                  >
-                    {reacted ? (
-                      <FilledHeartIcon size={25} color="#BFD535" />
-                    ) : (
-                      <SymbolView
-                        name={{
-                          ios: "heart",
-                          android: "favorite_border",
-                          web: "favorite_border",
-                        }}
-                        size={25}
-                        tintColor={theme.text}
-                      />
-                    )}
-
-                    <Text
-                      numberOfLines={1}
-                      style={[styles.actionLabel, { color: theme.text }]}>
-                      Love
-                    </Text>
-                    {reactionCount > 0 && (
-                      <Text
-                        numberOfLines={1}
-                        style={[
-                          styles.actionCount,
-                          { color: theme.textSecondary },
-                        ]}>
-                        {reactionCount}
-                      </Text>
-                    )}
-                  </Pressable>
-
-                  {/* CENTER: COMMENT */}
-                  <Pressable
-                    accessibilityLabel="View comments"
-                    accessibilityRole="button"
-                    onPress={() => onOpenComments(item)}
-                    hitSlop={8}
-                    style={styles.actionBtn}
-                  >
-                    <SymbolView
-                      name={{
-                        ios: "bubble.left",
-                        android: "chat_bubble_outline",
-                        web: "chat_bubble_outline",
-                      }}
-                      size={24}
-                      tintColor={theme.text}
-                    />
-                    <Text
-                      numberOfLines={1}
-                      style={[styles.actionLabel, { color: theme.text }]}>
-                      Comment
-                    </Text>
-                    {commentCount > 0 && (
-                      <Text
-                        numberOfLines={1}
-                        style={[
-                          styles.actionCount,
-                          { color: theme.textSecondary },
-                        ]}>
-                        {commentCount}
-                      </Text>
-                    )}
-                  </Pressable>
-
-                  {/* RIGHT: SHARE */}
-                  <Pressable
-                    accessibilityLabel="Share post"
-                    accessibilityRole="button"
-                    onPress={() => onShare(item)}
-                    hitSlop={8}
-                    style={[styles.actionBtn, styles.actionBtnEnd]}
-                  >
-                    <SymbolView
-                      name={{
-                        ios: "square.and.arrow.up",
-                        android: "share",
-                        web: "share",
-                      }}
-                      size={22}
-                      tintColor={theme.text}
-                    />
-                    <Text
-                      numberOfLines={1}
-                      style={[styles.actionLabel, { color: theme.text }]}>
-                      Share
-                    </Text>
-                  </Pressable>
-                </View>
-
-                {/* Caption */}
-                {item.type !== "text" && item.textContent ? (
-                  <Text style={[styles.captionText, { color: theme.text }]}>
-                    <Text style={styles.captionAuthor}>
-                      {item.author?.name}{" "}
-                    </Text>
-                    {item.textContent}
-                  </Text>
-                ) : null}
-
-                {/* Post Separator */}
-                <View
+          {item.feedSource === "sponsored" ? (
+            <View style={styles.suggestedRow}>
+              <Text
+                style={[styles.suggestedLabel, { color: theme.textSecondary }]}
+              >
+                Sponsored
+              </Text>
+            </View>
+          ) : item.feedSource === "recommended" && !isMine ? (
+            <View style={styles.suggestedRow}>
+              <Text
+                style={[styles.suggestedLabel, { color: theme.textSecondary }]}
+              >
+                Suggested for you
+              </Text>
+              <Pressable
+                accessibilityLabel="Hide this suggested post"
+                hitSlop={8}
+                onPress={() => onHidePost(item)}
+              >
+                <Text
                   style={[
-                    styles.postSeparator,
-                    { backgroundColor: theme.border },
+                    styles.suggestedHideText,
+                    { color: theme.textSecondary },
                   ]}
-                />
-              </View>
-            );
+                >
+                  Hide
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
+        </View>
+
+        {!isMine && (
+          <PostFriendshipButton
+            authorId={authorId}
+            authorName={item.author?.name}
+            status={postFriendshipStatus}
+            acting={postFriendshipActing}
+            theme={theme}
+            onPress={onPostFriendshipPress}
+          />
+        )}
+
+        {isMine && (
+          <Pressable
+            ref={(node) => registerMenuButton(item.id, node)}
+            accessibilityLabel="Post options"
+            onPress={() => onOpenMenu(item)}
+            hitSlop={10}
+          >
+            <SymbolView
+              name={{
+                ios: "ellipsis",
+                android: "more_vert",
+                web: "more_vert",
+              }}
+              size={22}
+              tintColor={theme.textSecondary}
+            />
+          </Pressable>
+        )}
+      </View>
+
+      {/* Full-width Media - No Card */}
+      {item.type === "text" ? (
+        <View style={[styles.textStage, { backgroundColor: textBg }]}>
+          <Text
+            style={[
+              styles.postTextBody,
+              {
+                color: textFg,
+                fontSize,
+                lineHeight: Math.round(fontSize * 1.3),
+              },
+            ]}
+          >
+            {item.textContent}
+          </Text>
+        </View>
+      ) : item.type === "video" && item.videoUrl ? (
+        mediaUnavailableOffline ? (
+          unavailableMediaPlaceholder
+        ) : (
+          <View style={styles.videoMediaBox}>
+            <StatusVideoPlayer
+              uri={localVideoUri ?? remoteVideoUrl ?? item.videoUrl}
+              style={styles.videoFill}
+              loop={false}
+              muted={videoMuted}
+              isActive={isActiveVideo}
+              contentFit="cover"
+              dynamicAspectRatio
+            />
+            <Pressable
+              accessibilityLabel={videoMuted ? "Unmute video" : "Mute video"}
+              accessibilityRole="button"
+              onPress={() => onToggleMute()}
+              style={styles.muteButton}
+              hitSlop={8}
+            >
+              <SymbolView
+                name={{
+                  ios: videoMuted
+                    ? "speaker.slash.fill"
+                    : "speaker.wave.2.fill",
+                  android: videoMuted ? "volume_off" : "volume_up",
+                  web: videoMuted ? "volume_off" : "volume_up",
+                }}
+                size={18}
+                tintColor="#FFFFFF"
+              />
+            </Pressable>
+          </View>
+        )
+      ) : item.imageUrl ? (
+        mediaUnavailableOffline ? (
+          unavailableMediaPlaceholder
+        ) : localImageUri ? (
+          <View style={styles.mediaBox}>
+            <Image
+              source={{ uri: localImageUri }}
+              style={styles.mediaFill}
+              contentFit="cover"
+              recyclingKey={item.id}
+            />
+          </View>
+        ) : remoteImageUrl && imageKey ? (
+          <View style={styles.mediaBox}>
+            <ManagedRemoteImage
+              cacheKey={imageKey}
+              url={remoteImageUrl}
+              scope="status"
+              expiresAt={
+                Number.isFinite(imageExpiresAt) ? imageExpiresAt : null
+              }
+              style={styles.mediaFill}
+              contentFit="cover"
+              recyclingKey={item.id}
+            />
+          </View>
+        ) : (
+          unavailableMediaPlaceholder
+        )
+      ) : (
+        unavailableMediaPlaceholder
+      )}
+
+      {/* Music */}
+      {item.music && (
+        <View style={styles.musicRow}>
+          <StatusMusicBadge
+            track={item.music.track}
+            startSeconds={item.music.startSeconds}
+            endSeconds={item.music.endSeconds}
+          />
+        </View>
+      )}
+
+      {/* Actions */}
+
+      <View style={styles.actionBar}>
+        {/* LEFT: LIKE */}
+        <Pressable
+          accessibilityLabel={reacted ? "Remove love" : "Love post"}
+          accessibilityRole="button"
+          onPress={() => void onToggleLike(item)}
+          style={({ pressed }) => [
+            styles.actionBtn,
+            styles.actionBtnStart,
+            { transform: [{ scale: pressed ? 0.88 : 1 }] },
+          ]}
+          hitSlop={8}
+        >
+          {reacted ? (
+            <FilledHeartIcon size={25} color="#BFD535" />
+          ) : (
+            <SymbolView
+              name={{
+                ios: "heart",
+                android: "favorite_border",
+                web: "favorite_border",
+              }}
+              size={25}
+              tintColor={theme.text}
+            />
+          )}
+
+          <Text
+            numberOfLines={1}
+            style={[styles.actionLabel, { color: theme.text }]}
+          >
+            Love
+          </Text>
+          {reactionCount > 0 && (
+            <Text
+              numberOfLines={1}
+              style={[styles.actionCount, { color: theme.textSecondary }]}
+            >
+              {reactionCount}
+            </Text>
+          )}
+        </Pressable>
+
+        {/* CENTER: COMMENT */}
+        <Pressable
+          accessibilityLabel="View comments"
+          accessibilityRole="button"
+          onPress={() => onOpenComments(item)}
+          hitSlop={8}
+          style={styles.actionBtn}
+        >
+          <SymbolView
+            name={{
+              ios: "bubble.left",
+              android: "chat_bubble_outline",
+              web: "chat_bubble_outline",
+            }}
+            size={24}
+            tintColor={theme.text}
+          />
+          <Text
+            numberOfLines={1}
+            style={[styles.actionLabel, { color: theme.text }]}
+          >
+            Comment
+          </Text>
+          {commentCount > 0 && (
+            <Text
+              numberOfLines={1}
+              style={[styles.actionCount, { color: theme.textSecondary }]}
+            >
+              {commentCount}
+            </Text>
+          )}
+        </Pressable>
+
+        {/* RIGHT: SHARE */}
+        <Pressable
+          accessibilityLabel="Share post"
+          accessibilityRole="button"
+          onPress={() => onShare(item)}
+          hitSlop={8}
+          style={[styles.actionBtn, styles.actionBtnEnd]}
+        >
+          <SymbolView
+            name={{
+              ios: "square.and.arrow.up",
+              android: "share",
+              web: "share",
+            }}
+            size={22}
+            tintColor={theme.text}
+          />
+          <Text
+            numberOfLines={1}
+            style={[styles.actionLabel, { color: theme.text }]}
+          >
+            Share
+          </Text>
+        </Pressable>
+      </View>
+
+      {/* Caption */}
+      {item.type !== "text" && item.textContent ? (
+        <Text style={[styles.captionText, { color: theme.text }]}>
+          <Text style={styles.captionAuthor}>{item.author?.name} </Text>
+          {item.textContent}
+        </Text>
+      ) : null}
+
+      {/* Post Separator */}
+      <View style={[styles.postSeparator, { backgroundColor: theme.border }]} />
+    </View>
+  );
 });
 
 const statusKeyExtractor = (item: StatusItem) => item.id;
@@ -844,6 +836,7 @@ function StatusPanelInner({
   authorFilterUserIds,
   hideFeedHeader,
   listHeaderComponent,
+  showDayStrip,
   onOpenAuthorProfile,
   focusStatus,
 }: StatusPanelProps) {
@@ -908,16 +901,15 @@ function StatusPanelInner({
   );
   const [ownOffline, setOwnOffline] = useState(false);
   const [localMedia, setLocalMedia] = useState<Record<string, string>>({});
-  const [mediaChecked, setMediaChecked] = useState<Record<string, boolean>>(
-    {},
-  );
+  const [mediaChecked, setMediaChecked] = useState<Record<string, boolean>>({});
   // Post-header Mutual button: friendship status + request id cached by
   // author id so repeated posts by the same author share one status fetch.
   const [friendshipByUser, setFriendshipByUser] = useState<
     Record<string, PostFriendshipEntry>
   >({});
-  const [friendshipActingIds, setFriendshipActingIds] =
-    useState<ReadonlySet<string>>(new Set());
+  const [friendshipActingIds, setFriendshipActingIds] = useState<
+    ReadonlySet<string>
+  >(new Set());
   const effectiveOffline = ownOffline || Boolean(isOfflineProp);
 
   const feedSeqRef = useRef(0);
@@ -968,7 +960,7 @@ function StatusPanelInner({
     if (adImpressionSeenRef.current.has(key)) return;
     adImpressionSeenRef.current.add(key);
     void recordAdImpression({ campaignId, postId: item.id }).catch(
-      () => undefined
+      () => undefined,
     );
   }, []);
 
@@ -978,9 +970,7 @@ function StatusPanelInner({
     const key = `${campaignId}:${item.id}`;
     if (adClickSeenRef.current.has(key)) return;
     adClickSeenRef.current.add(key);
-    void recordAdClick({ campaignId, postId: item.id }).catch(
-      () => undefined
-    );
+    void recordAdClick({ campaignId, postId: item.id }).catch(() => undefined);
   }, []);
 
   const flushFeedImpressions = useCallback(async () => {
@@ -1010,7 +1000,7 @@ function StatusPanelInner({
       impressionBatchRef.current.push(...fresh);
       setMemoryCachedJson(
         `feed_impressions_seen:${userId}`,
-        Array.from(seen).slice(-500)
+        Array.from(seen).slice(-500),
       );
       if (impressionBatchRef.current.length >= 20) {
         void flushFeedImpressions();
@@ -1195,8 +1185,7 @@ function StatusPanelInner({
           const page = pageForUser(userId);
           return runDeduped(
             `statuses:author:${userId}:${page}:${FEED_PAGE_SIZE}`,
-            () =>
-              getPublicStatuses({ userId, page, limit: FEED_PAGE_SIZE }),
+            () => getPublicStatuses({ userId, page, limit: FEED_PAGE_SIZE }),
           );
         }),
       );
@@ -1261,7 +1250,7 @@ function StatusPanelInner({
         }
         const res = await runDeduped(
           `feed:${currentUserId}:first:${FEED_PAGE_SIZE}`,
-          () => getPersonalizedFeed({ limit: FEED_PAGE_SIZE })
+          () => getPersonalizedFeed({ limit: FEED_PAGE_SIZE }),
         );
         if (seq !== feedSeqRef.current) return;
         setOwnOffline(false);
@@ -1381,7 +1370,7 @@ function StatusPanelInner({
     });
 
     void runDeduped(`feed:${currentUserId}:first:${FEED_PAGE_SIZE}`, () =>
-      getPersonalizedFeed({ limit: FEED_PAGE_SIZE })
+      getPersonalizedFeed({ limit: FEED_PAGE_SIZE }),
     )
       .then((res) => {
         fetched = true;
@@ -1431,13 +1420,13 @@ function StatusPanelInner({
     if (!focus?.id || isAuthorFilterMode) return;
     let active = true;
     void runDeduped(`status:focus:${focus.id}:${focus.nonce}`, () =>
-      getStatusById(focus.id)
+      getStatusById(focus.id),
     )
       .then((post) => {
         if (!active || !post?.id) return;
         setOwnOffline(false);
         setItems((prev) =>
-          dedupeStatuses([post, ...withoutHiddenFeedPosts(prev)])
+          dedupeStatuses([post, ...withoutHiddenFeedPosts(prev)]),
         );
         if (focus.commentId) {
           setCommentsTarget({
@@ -1703,8 +1692,7 @@ function StatusPanelInner({
           const usage = currentUserId
             ? mutualSendUsageRef.current.get(currentUserId)
             : undefined;
-          message =
-            getFriendshipRateLimitMessage(err, usage) ?? fallback;
+          message = getFriendshipRateLimitMessage(err, usage) ?? fallback;
         } else if (status === 429) {
           message = fallback;
         } else if (
@@ -1931,7 +1919,7 @@ function StatusPanelInner({
         },
       } as never);
     },
-    [onOpenAuthorProfile, router]
+    [onOpenAuthorProfile, router],
   );
 
   // Dismisses a recommended post: optimistic removal (persisted via the
@@ -1949,13 +1937,13 @@ function StatusPanelInner({
       setItems((prev) =>
         prev.some((s) => s.id === removed.id)
           ? prev
-          : [...prev.slice(0, index), removed, ...prev.slice(index)]
+          : [...prev.slice(0, index), removed, ...prev.slice(index)],
       );
       Alert.alert(
         "Feed",
         err instanceof Error
           ? err.message
-          : "Couldn't hide this post. Please try again."
+          : "Couldn't hide this post. Please try again.",
       );
     });
   };
@@ -2009,7 +1997,7 @@ function StatusPanelInner({
     try {
       const res = await runDeduped(
         `feed:${currentUserId}:${cursor}:${FEED_PAGE_SIZE}`,
-        () => getPersonalizedFeed({ cursor, limit: FEED_PAGE_SIZE })
+        () => getPersonalizedFeed({ cursor, limit: FEED_PAGE_SIZE }),
       );
       if (seq !== feedSeqRef.current) return;
       const nextItems = dedupeStatuses(withoutHiddenFeedPosts(res.items));
@@ -2074,94 +2062,101 @@ function StatusPanelInner({
     };
   }, []);
 
-  const handleToggleLike = useCallback((item: StatusItem) => {
-    const id = item.id;
-    // A Love tap on a sponsored post is its click signal (tracked
-    // separately from organic engagement, once per session).
-    if (item.feedSource === "sponsored") recordAdClickOnce(item);
-    // Read the latest optimistic state synchronously (never the stale
-    // render-time `item`), so rapid taps each flip from the previous tap.
-    const current = likeOptimisticRef.current.get(id) ?? {
-      reacted: Boolean(item.reactedByMe),
-      count: item.reactionCount ?? 0,
-    };
-    const desired = !current.reacted;
-    const nextCount = Math.max(0, current.count + (desired ? 1 : -1));
+  const handleToggleLike = useCallback(
+    (item: StatusItem) => {
+      const id = item.id;
+      // A Love tap on a sponsored post is its click signal (tracked
+      // separately from organic engagement, once per session).
+      if (item.feedSource === "sponsored") recordAdClickOnce(item);
+      // Read the latest optimistic state synchronously (never the stale
+      // render-time `item`), so rapid taps each flip from the previous tap.
+      const current = likeOptimisticRef.current.get(id) ?? {
+        reacted: Boolean(item.reactedByMe),
+        count: item.reactionCount ?? 0,
+      };
+      const desired = !current.reacted;
+      const nextCount = Math.max(0, current.count + (desired ? 1 : -1));
 
-    const pending = likePendingRef.current.get(id) ?? 0;
-    if (pending === 0) {
-      // First tap of a burst: remember the server-confirmed base state.
-      likeBaseRef.current.set(id, current);
-    }
-    const seq = (likeSeqRef.current.get(id) ?? 0) + 1;
-    likeSeqRef.current.set(id, seq);
-    likePendingRef.current.set(id, pending + 1);
-    likeOptimisticRef.current.set(id, { reacted: desired, count: nextCount });
-
-    // Optimistic UI updates immediately on every tap — no tap is dropped.
-    setItems((prev) =>
-      prev.map((s) =>
-        s.id === id
-          ? { ...s, reactedByMe: desired, reactionCount: nextCount }
-          : s,
-      ),
-    );
-
-    // Serialize requests per post so they cannot race or duplicate; each
-    // sends its absolute desired state. A response is applied only if it
-    // still belongs to the latest tap — stale responses never overwrite
-    // newer user actions. Rollback happens only when the latest tap's
-    // request genuinely fails, restoring the pre-burst base state.
-    const previous = likeChainRef.current.get(id) ?? Promise.resolve();
-    let run: Promise<void>;
-    run = previous.then(async () => {
-      try {
-        const res = await toggleStatusReaction(id, desired);
-        if (likeSeqRef.current.get(id) === seq) {
-          const authoritative = {
-            reacted: res.reactedByMe,
-            count: res.reactionCount,
-          };
-          likeOptimisticRef.current.set(id, authoritative);
-          setItems((prev) =>
-            prev.map((s) =>
-              s.id === id
-                ? {
-                    ...s,
-                    reactedByMe: authoritative.reacted,
-                    reactionCount: authoritative.count,
-                  }
-                : s,
-            ),
-          );
-        }
-      } catch {
-        if (likeSeqRef.current.get(id) === seq) {
-          const base = likeBaseRef.current.get(id) ?? current;
-          likeOptimisticRef.current.set(id, base);
-          setItems((prev) =>
-            prev.map((s) =>
-              s.id === id
-                ? { ...s, reactedByMe: base.reacted, reactionCount: base.count }
-                : s,
-            ),
-          );
-        }
-      } finally {
-        const remaining = (likePendingRef.current.get(id) ?? 1) - 1;
-        if (remaining <= 0) {
-          likePendingRef.current.delete(id);
-          likeBaseRef.current.delete(id);
-        } else {
-          likePendingRef.current.set(id, remaining);
-        }
-        if (likeChainRef.current.get(id) === run) {
-          likeChainRef.current.delete(id);
-        }
+      const pending = likePendingRef.current.get(id) ?? 0;
+      if (pending === 0) {
+        // First tap of a burst: remember the server-confirmed base state.
+        likeBaseRef.current.set(id, current);
       }
-    });
-    likeChainRef.current.set(id, run);
-  }, [recordAdClickOnce]);
+      const seq = (likeSeqRef.current.get(id) ?? 0) + 1;
+      likeSeqRef.current.set(id, seq);
+      likePendingRef.current.set(id, pending + 1);
+      likeOptimisticRef.current.set(id, { reacted: desired, count: nextCount });
+
+      // Optimistic UI updates immediately on every tap — no tap is dropped.
+      setItems((prev) =>
+        prev.map((s) =>
+          s.id === id
+            ? { ...s, reactedByMe: desired, reactionCount: nextCount }
+            : s,
+        ),
+      );
+
+      // Serialize requests per post so they cannot race or duplicate; each
+      // sends its absolute desired state. A response is applied only if it
+      // still belongs to the latest tap — stale responses never overwrite
+      // newer user actions. Rollback happens only when the latest tap's
+      // request genuinely fails, restoring the pre-burst base state.
+      const previous = likeChainRef.current.get(id) ?? Promise.resolve();
+      let run: Promise<void>;
+      run = previous.then(async () => {
+        try {
+          const res = await toggleStatusReaction(id, desired);
+          if (likeSeqRef.current.get(id) === seq) {
+            const authoritative = {
+              reacted: res.reactedByMe,
+              count: res.reactionCount,
+            };
+            likeOptimisticRef.current.set(id, authoritative);
+            setItems((prev) =>
+              prev.map((s) =>
+                s.id === id
+                  ? {
+                      ...s,
+                      reactedByMe: authoritative.reacted,
+                      reactionCount: authoritative.count,
+                    }
+                  : s,
+              ),
+            );
+          }
+        } catch {
+          if (likeSeqRef.current.get(id) === seq) {
+            const base = likeBaseRef.current.get(id) ?? current;
+            likeOptimisticRef.current.set(id, base);
+            setItems((prev) =>
+              prev.map((s) =>
+                s.id === id
+                  ? {
+                      ...s,
+                      reactedByMe: base.reacted,
+                      reactionCount: base.count,
+                    }
+                  : s,
+              ),
+            );
+          }
+        } finally {
+          const remaining = (likePendingRef.current.get(id) ?? 1) - 1;
+          if (remaining <= 0) {
+            likePendingRef.current.delete(id);
+            likeBaseRef.current.delete(id);
+          } else {
+            likePendingRef.current.set(id, remaining);
+          }
+          if (likeChainRef.current.get(id) === run) {
+            likeChainRef.current.delete(id);
+          }
+        }
+      });
+      likeChainRef.current.set(id, run);
+    },
+    [recordAdClickOnce],
+  );
 
   const closeMenu = useCallback(() => {
     setMenuTarget(null);
@@ -2181,29 +2176,36 @@ function StatusPanelInner({
     }
   }, []);
 
-  const confirmDelete = useCallback((item: StatusItem) => {
-    closeMenu();
-    Alert.alert("Delete status?", "This status will be removed for everyone.", [
-      { text: "Cancel", style: "cancel" },
-      {
-        text: "Delete",
-        style: "destructive",
-        onPress: () => {
-          void (async () => {
-            try {
-              await deleteStatus(item.id);
-              setItems((prev) => prev.filter((s) => s.id !== item.id));
-            } catch (err) {
-              Alert.alert(
-                "Could not delete",
-                err instanceof Error ? err.message : "Please try again.",
-              );
-            }
-          })();
-        },
-      },
-    ]);
-  }, [closeMenu]);
+  const confirmDelete = useCallback(
+    (item: StatusItem) => {
+      closeMenu();
+      Alert.alert(
+        "Delete status?",
+        "This status will be removed for everyone.",
+        [
+          { text: "Cancel", style: "cancel" },
+          {
+            text: "Delete",
+            style: "destructive",
+            onPress: () => {
+              void (async () => {
+                try {
+                  await deleteStatus(item.id);
+                  setItems((prev) => prev.filter((s) => s.id !== item.id));
+                } catch (err) {
+                  Alert.alert(
+                    "Could not delete",
+                    err instanceof Error ? err.message : "Please try again.",
+                  );
+                }
+              })();
+            },
+          },
+        ],
+      );
+    },
+    [closeMenu],
+  );
 
   // Stable callbacks for the memoized post cards: the plain
   // (non-memoized) hide handler and the shell chat callback are
@@ -2214,16 +2216,19 @@ function StatusPanelInner({
   });
   const handleHideFeedPostStable = useCallback(
     (post: StatusItem) => handleHideFeedPostRef.current(post),
-    []
+    [],
   );
   const handleOpenComments = useCallback((item: StatusItem) => {
     setCommentsTarget({ postId: item.id, postAuthorId: item.userId });
   }, []);
-  const handleCommentCountChange = useCallback((postId: string, commentCount: number) => {
-    setItems((prev) =>
-      prev.map((s) => (s.id === postId ? { ...s, commentCount } : s))
-    );
-  }, []);
+  const handleCommentCountChange = useCallback(
+    (postId: string, commentCount: number) => {
+      setItems((prev) =>
+        prev.map((s) => (s.id === postId ? { ...s, commentCount } : s)),
+      );
+    },
+    [],
+  );
   const toggleVideoMute = useCallback(() => {
     setVideoMuted((m) => !m);
   }, []);
@@ -2232,7 +2237,7 @@ function StatusPanelInner({
       if (node) menuButtonRefs.current.set(id, node);
       else menuButtonRefs.current.delete(id);
     },
-    []
+    [],
   );
 
   const renderPostItem = useCallback(
@@ -2301,25 +2306,150 @@ function StatusPanelInner({
       handleToggleLike,
       handleOpenComments,
       toggleVideoMute,
-    ]
+    ],
   );
 
   const handleEndReached = useCallback(() => {
     void handleLoadMore();
   }, [handleLoadMore]);
 
+  // --- Day story strip (Home feed only, see `showDayStrip`) -----------
+  // Primary source: backend active-Day summary (GET /statuses/days/summary)
+  // — one lightweight metadata-only request covering every author with an
+  // unexpired text/image Day (including the viewer) plus server-side
+  // per-day viewed flags. Fallback (older backend / before first summary
+  // lands): groups derived from the already-loaded feed items. Viewed
+  // state persists server-side (status_views) and is mirrored locally.
+  const [dayComposerOpen, setDayComposerOpen] = useState(false);
+  const [dayViewerAuthorId, setDayViewerAuthorId] = useState<string | null>(
+    null,
+  );
+  const [viewedDayIds, setViewedDayIds] = useState<string[]>([]);
+  const dayViewApiCalledRef = useRef<Set<string>>(new Set());
+  const [daySummaryGroups, setDaySummaryGroups] = useState<DayGroup[] | null>(
+    () =>
+      showDayStrip && !isAuthorFilterMode
+        ? getMemoryCachedJson<DayGroup[]>(`day_summary:${currentUserId}`)
+        : null,
+  );
+  const [myDayProfile, setMyDayProfile] = useState<{
+    name: string;
+    avatarUrl: string | null;
+  }>(() => {
+    const cached = showDayStrip ? getMemoryCachedProfile(currentUserId) : null;
+    return {
+      name: cached?.name || "You",
+      avatarUrl: cached?.avatarUrl ?? null,
+    };
+  });
+
+  const refreshDaySummary = useCallback(async () => {
+    if (!showDayStrip || !currentUserId) return;
+    try {
+      const summary = await runDeduped(`day-summary:${currentUserId}`, () =>
+        getActiveDaySummary(),
+      );
+      const groups: DayGroup[] = summary.map((g) => ({
+        author: g.author,
+        days: g.days,
+      }));
+      setDaySummaryGroups(groups);
+      setMemoryCachedJson(`day_summary:${currentUserId}`, groups);
+      const serverViewed = summary.flatMap((g) =>
+        g.days.filter((d) => d.viewedByMe).map((d) => d.id),
+      );
+      if (serverViewed.length > 0) {
+        setViewedDayIds((prev) => {
+          const merged = Array.from(new Set([...prev, ...serverViewed]));
+          if (merged.length === prev.length) return prev;
+          void saveViewedDayIds(currentUserId, merged);
+          return merged;
+        });
+      }
+    } catch {
+      // Offline or older backend without the summary endpoint: keep the
+      // cached summary (if any) or the feed-derived fallback groups.
+    }
+  }, [showDayStrip, currentUserId]);
+
+  useEffect(() => {
+    if (!showDayStrip || !currentUserId) return;
+    let active = true;
+    void loadViewedDayIds(currentUserId).then((ids) => {
+      if (active) setViewedDayIds(ids);
+    });
+    void loadCachedProfile(currentUserId).then((profile) => {
+      if (active && profile) {
+        setMyDayProfile({
+          name: profile.name || "You",
+          avatarUrl: profile.avatarUrl ?? null,
+        });
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [showDayStrip, currentUserId]);
+
+  // Initial Day-summary fetch (deferred out of the effect body; refreshes
+  // also happen on pull-to-refresh, after posting, and on viewer close).
+  useEffect(() => {
+    if (!showDayStrip || !currentUserId) return;
+    const timer = setTimeout(() => {
+      void refreshDaySummary();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [showDayStrip, currentUserId, refreshDaySummary]);
+
+  const feedDayGroups = useMemo(
+    () =>
+      showDayStrip && !isAuthorFilterMode
+        ? buildDayGroups(items, currentUserId)
+        : [],
+    [showDayStrip, isAuthorFilterMode, items, currentUserId],
+  );
+  const dayGroups =
+    showDayStrip && !isAuthorFilterMode
+      ? (daySummaryGroups ?? feedDayGroups)
+      : [];
+
+  const handleDayViewed = useCallback(
+    (dayId: string) => {
+      setViewedDayIds((prev) => {
+        if (prev.includes(dayId)) return prev;
+        const next = [...prev, dayId];
+        void saveViewedDayIds(currentUserId, next);
+        return next;
+      });
+      // Persist server-side too (once per Day per session); on failure the
+      // local ring still updates and the next view retries the write.
+      if (!dayViewApiCalledRef.current.has(dayId)) {
+        dayViewApiCalledRef.current.add(dayId);
+        void markStatusViewed(dayId).catch(() => {
+          dayViewApiCalledRef.current.delete(dayId);
+        });
+      }
+    },
+    [currentUserId],
+  );
+
   // Memoized FlatList chrome: rebuilding these elements inline caused the
   // header/footer/refresh control to re-render on every parent render
   // (scroll-driven active-video changes, notification badge polls, etc.).
+  // Pull-to-refresh also revalidates the Day summary so rings/authors
+  // reflect the latest server state.
   const feedRefreshControl = useMemo(
     () => (
       <RefreshControl
         refreshing={refreshing}
-        onRefresh={() => void fetchStatuses(true)}
+        onRefresh={() => {
+          void fetchStatuses(true);
+          void refreshDaySummary();
+        }}
         tintColor={Brand.colors.primary}
       />
     ),
-    [refreshing, fetchStatuses]
+    [refreshing, fetchStatuses, refreshDaySummary],
   );
 
   const feedHeader = useMemo(
@@ -2443,7 +2573,7 @@ function StatusPanelInner({
       theme,
       router,
       setSearchOpen,
-    ]
+    ],
   );
 
   const feedEmpty = useMemo(
@@ -2461,7 +2591,7 @@ function StatusPanelInner({
         </Text>
       </View>
     ),
-    [isAuthorFilterMode, authorFilterKey, theme]
+    [isAuthorFilterMode, authorFilterKey, theme],
   );
 
   const feedFooter = useMemo(
@@ -2471,7 +2601,7 @@ function StatusPanelInner({
           <ActivityIndicator color={Brand.colors.primary} />
         </View>
       ) : undefined,
-    [loadingMore]
+    [loadingMore],
   );
 
   // Anchor the delete menu to the three-dot button that opened it, clamped
@@ -2483,8 +2613,11 @@ function StatusPanelInner({
     height: 0,
   };
   const menuLeft = Math.min(
-    Math.max(effectiveAnchor.x + effectiveAnchor.width - MENU_WIDTH, MENU_MARGIN),
-    Math.max(MENU_MARGIN, windowWidth - MENU_WIDTH - MENU_MARGIN)
+    Math.max(
+      effectiveAnchor.x + effectiveAnchor.width - MENU_WIDTH,
+      MENU_MARGIN,
+    ),
+    Math.max(MENU_MARGIN, windowWidth - MENU_WIDTH - MENU_MARGIN),
   );
   const belowMenuTop = effectiveAnchor.y + effectiveAnchor.height + MENU_GAP;
   const rawMenuTop =
@@ -2493,7 +2626,28 @@ function StatusPanelInner({
       : effectiveAnchor.y - MENU_HEIGHT - MENU_GAP;
   const menuTop = Math.min(
     Math.max(rawMenuTop, MENU_MARGIN),
-    Math.max(MENU_MARGIN, windowHeight - MENU_HEIGHT - MENU_MARGIN)
+    Math.max(MENU_MARGIN, windowHeight - MENU_HEIGHT - MENU_MARGIN),
+  );
+
+  const dayStripElement = showDayStrip ? (
+    <DayStoryStrip
+      currentUserId={currentUserId}
+      myName={myDayProfile.name}
+      myAvatarUrl={myDayProfile.avatarUrl}
+      groups={dayGroups}
+      viewedIds={viewedDayIds}
+      onCreateDay={() => setDayComposerOpen(true)}
+      onOpenDay={(authorId) => setDayViewerAuthorId(authorId)}
+    />
+  ) : null;
+
+  const listHeader = showDayStrip ? (
+    <>
+      {listHeaderComponent ?? feedHeader}
+      {dayStripElement}
+    </>
+  ) : (
+    (listHeaderComponent ?? feedHeader)
   );
 
   return (
@@ -2501,6 +2655,7 @@ function StatusPanelInner({
       <OfflineBanner visible={effectiveOffline} />
       {loading && items.length === 0 ? (
         <>
+          {dayStripElement}
           {listHeaderComponent}
           <View style={styles.centered}>
             <ActivityIndicator color={Brand.colors.primary} />
@@ -2508,6 +2663,7 @@ function StatusPanelInner({
         </>
       ) : error && items.length === 0 ? (
         <>
+          {dayStripElement}
           {listHeaderComponent}
           <View style={styles.centered}>
             <Text style={[styles.emptyTitle, { color: theme.error }]}>
@@ -2542,7 +2698,7 @@ function StatusPanelInner({
           onEndReached={handleEndReached}
           onEndReachedThreshold={0.4}
           refreshControl={feedRefreshControl}
-          ListHeaderComponent={listHeaderComponent ?? feedHeader}
+          ListHeaderComponent={listHeader}
           ListEmptyComponent={feedEmpty}
           ListFooterComponent={feedFooter}
           renderItem={renderPostItem}
@@ -2611,6 +2767,29 @@ function StatusPanelInner({
         onClose={() => setSearchOpen(false)}
         onOpenPosts={handleOpenUserPosts}
       />
+
+      {showDayStrip ? (
+        <>
+          <DayComposerModal
+            visible={dayComposerOpen}
+            onClose={() => setDayComposerOpen(false)}
+            onPosted={() => {
+              void fetchStatuses();
+              void refreshDaySummary();
+            }}
+          />
+          <DayStoryViewer
+            visible={dayViewerAuthorId !== null}
+            groups={dayGroups}
+            initialAuthorId={dayViewerAuthorId}
+            onClose={() => {
+              setDayViewerAuthorId(null);
+              void refreshDaySummary();
+            }}
+            onMarkViewed={handleDayViewed}
+          />
+        </>
+      ) : null}
     </View>
   );
 }

@@ -29,7 +29,7 @@ import { StatusVideoPlayer } from '@/components/shared/video/StatusVideoPlayer';
 const MAX_TEXT_STATUS_LENGTH = 500;
 const MAX_IMAGE_CAPTION_LENGTH = 700;
 
-const STATUS_BG_COLORS = [
+export const STATUS_BG_COLORS = [
   { hex: '#273A48', label: 'QMeet Slate' },
   { hex: '#17232C', label: 'Midnight' },
   { hex: '#BFD535', label: 'QMeet Lime' },

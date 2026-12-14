@@ -1,13 +1,15 @@
-import { SymbolView } from 'expo-symbols';
+import { unstable_getMaterialSymbolSourceAsync } from 'expo-symbols';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
+  type ImageSourcePropType,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -24,6 +26,53 @@ function formatPeriodDay(iso: string): string {
     month: 'short',
     day: 'numeric',
   });
+}
+
+/**
+ * Dashboard icons are rendered as bitmaps, not font glyphs.
+ *
+ * expo-symbols on Android renders a <Text> glyph (Material Symbols
+ * font). RN's Android TextView font-padding/line metrics differ
+ * between Android 10 (API 29) and Android 13 (API 33), which made the
+ * same APK draw unwanted boxes/borders around these text icons on
+ * API 33 only. Rendering the glyph to an image via expo-font's
+ * Canvas-based renderToImageAsync (density-scaled natively) produces
+ * pixel-identical icons on every Android version — same glyph, size
+ * and color, no Text path involved.
+ */
+function DashboardSymbolIcon({
+  name,
+  size,
+  color,
+}: {
+  name: Parameters<typeof unstable_getMaterialSymbolSourceAsync>[0];
+  size: number;
+  color: string;
+}) {
+  const [source, setSource] = useState<ImageSourcePropType | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    unstable_getMaterialSymbolSourceAsync(name, size, color)
+      .then((imageSource) => {
+        if (active && imageSource) setSource(imageSource);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [name, size, color]);
+
+  if (!source) {
+    return <View style={{ width: size, height: size }} />;
+  }
+  return (
+    <Image
+      source={source}
+      style={{ width: size, height: size }}
+      resizeMode="contain"
+    />
+  );
 }
 
 export default function DashboardScreen() {
@@ -60,22 +109,8 @@ export default function DashboardScreen() {
           accessibilityLabel="Go back"
           hitSlop={8}
           onPress={() => router.back()}
-          style={[
-            styles.backButton,
-            {
-              backgroundColor: theme.backgroundElement,
-              borderColor: theme.border,
-            },
-          ]}>
-          <SymbolView
-            name={{
-              ios: 'chevron.left',
-              android: 'arrow_back',
-              web: 'arrow_back',
-            }}
-            size={18}
-            tintColor={theme.text}
-          />
+          style={styles.backButton}>
+          <DashboardSymbolIcon name="arrow_back" size={18} color={theme.text} />
         </Pressable>
         <Text style={[styles.title, { color: theme.text }]}>Dashboard</Text>
       </View>
@@ -126,15 +161,7 @@ export default function DashboardScreen() {
                   borderColor: theme.border,
                 },
               ]}>
-              <SymbolView
-                name={{
-                  ios: 'eye.fill',
-                  android: 'visibility',
-                  web: 'visibility',
-                }}
-                size={20}
-                tintColor={theme.primary}
-              />
+              <DashboardSymbolIcon name="visibility" size={20} color={theme.primary} />
               <Text style={[styles.insightValue, { color: theme.text }]}>
                 {insights ? insights.views.toLocaleString('en-US') : '—'}
               </Text>
@@ -151,15 +178,7 @@ export default function DashboardScreen() {
                   borderColor: theme.border,
                 },
               ]}>
-              <SymbolView
-                name={{
-                  ios: 'person.2.fill',
-                  android: 'group',
-                  web: 'group',
-                }}
-                size={20}
-                tintColor={theme.primary}
-              />
+              <DashboardSymbolIcon name="group" size={20} color={theme.primary} />
               <Text style={[styles.insightValue, { color: theme.text }]}>
                 {insights ? insights.newMutuals.toLocaleString('en-US') : '—'}
               </Text>
@@ -182,15 +201,7 @@ export default function DashboardScreen() {
               },
               pressed && styles.pressed,
             ]}>
-            <SymbolView
-              name={{
-                ios: 'checkmark.seal.fill',
-                android: 'verified',
-                web: 'verified',
-              }}
-              size={34}
-              tintColor={theme.primary}
-            />
+            <DashboardSymbolIcon name="verified" size={34} color={theme.primary} />
             <View style={styles.verifiedTextWrap}>
               <Text style={[styles.verifiedTitle, { color: theme.text }]}>
                 Verified Profile
@@ -205,15 +216,7 @@ export default function DashboardScreen() {
                   : 'Not verified yet — see how verification works'}
               </Text>
             </View>
-            <SymbolView
-              name={{
-                ios: 'chevron.right',
-                android: 'chevron_right',
-                web: 'chevron_right',
-              }}
-              size={18}
-              tintColor={theme.textSecondary}
-            />
+            <DashboardSymbolIcon name="chevron_right" size={18} color={theme.textSecondary} />
           </Pressable>
 
           <Pressable
@@ -228,27 +231,11 @@ export default function DashboardScreen() {
               },
               pressed && styles.pressed,
             ]}>
-            <SymbolView
-              name={{
-                ios: 'megaphone.fill',
-                android: 'campaign',
-                web: 'campaign',
-              }}
-              size={22}
-              tintColor={theme.primary}
-            />
+            <DashboardSymbolIcon name="campaign" size={22} color={theme.primary} />
             <Text style={[styles.optionLabel, { color: theme.text }]}>
               Run Ad
             </Text>
-            <SymbolView
-              name={{
-                ios: 'chevron.right',
-                android: 'chevron_right',
-                web: 'chevron_right',
-              }}
-              size={18}
-              tintColor={theme.textSecondary}
-            />
+            <DashboardSymbolIcon name="chevron_right" size={18} color={theme.textSecondary} />
           </Pressable>
 
           <Pressable
@@ -263,27 +250,11 @@ export default function DashboardScreen() {
               },
               pressed && styles.pressed,
             ]}>
-            <SymbolView
-              name={{
-                ios: 'dollarsign.circle.fill',
-                android: 'payments',
-                web: 'payments',
-              }}
-              size={22}
-              tintColor={theme.primary}
-            />
+            <DashboardSymbolIcon name="payments" size={22} color={theme.primary} />
             <Text style={[styles.optionLabel, { color: theme.text }]}>
               Monetization
             </Text>
-            <SymbolView
-              name={{
-                ios: 'chevron.right',
-                android: 'chevron_right',
-                web: 'chevron_right',
-              }}
-              size={18}
-              tintColor={theme.textSecondary}
-            />
+            <DashboardSymbolIcon name="chevron_right" size={18} color={theme.textSecondary} />
           </Pressable>
 
           <Pressable
@@ -298,27 +269,15 @@ export default function DashboardScreen() {
               },
               pressed && styles.pressed,
             ]}>
-            <SymbolView
-              name={{
-                ios: 'wallet.pass.fill',
-                android: 'account_balance_wallet',
-                web: 'account_balance_wallet',
-              }}
+            <DashboardSymbolIcon
+              name="account_balance_wallet"
               size={22}
-              tintColor={theme.primary}
+              color={theme.primary}
             />
             <Text style={[styles.optionLabel, { color: theme.text }]}>
               Wallet
             </Text>
-            <SymbolView
-              name={{
-                ios: 'chevron.right',
-                android: 'chevron_right',
-                web: 'chevron_right',
-              }}
-              size={18}
-              tintColor={theme.textSecondary}
-            />
+            <DashboardSymbolIcon name="chevron_right" size={18} color={theme.textSecondary} />
           </Pressable>
         </ScrollView>
       )}
@@ -337,8 +296,6 @@ const styles = StyleSheet.create({
   },
   backButton: {
     alignItems: 'center',
-    borderRadius: 999,
-    borderWidth: 1,
     height: 36,
     justifyContent: 'center',
     width: 36,

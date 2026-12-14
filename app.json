@@ -65,7 +65,7 @@
   {
     "icon": "./assets/images/notification-icon.png",
     "color": "#BFD535",
-    "defaultChannel": "messages"
+    "defaultChannel": "messages_v2"
   }
 ],
       "expo-video",

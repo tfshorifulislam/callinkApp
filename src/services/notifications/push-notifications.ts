@@ -157,15 +157,35 @@ export async function setupAndroidNotificationChannel(): Promise<void> {
 
   if (Platform.OS === 'android') {
     try {
-      await Notifications.setNotificationChannelAsync('messages', {
+      // v2 channels: the original 'messages'/'calls' channels were
+      // created without a sound option, and Android channels are
+      // immutable after creation — they can never gain sound. The v2
+      // IDs start fresh with sound configured at creation time. The
+      // backend payloads target these IDs (see push.service.ts).
+      // 'messages_v2_silent' honors the per-user soundsEnabled
+      // preference: channel sound wins over the payload sound field,
+      // so preference-off recipients must land on a silent channel.
+      await Notifications.setNotificationChannelAsync('messages_v2', {
         name: 'Messages',
+        description: 'Notifications for new messages',
         importance: AndroidImportance.HIGH,
+        sound: 'default',
         vibrationPattern: [0, 200, 150, 200],
         lightColor: '#BFD535',
       });
-      await Notifications.setNotificationChannelAsync('calls', {
+      await Notifications.setNotificationChannelAsync('messages_v2_silent', {
+        name: 'Messages (silent)',
+        description: 'Message notifications with sound turned off in app settings',
+        importance: AndroidImportance.HIGH,
+        sound: null,
+        vibrationPattern: [0, 200, 150, 200],
+        lightColor: '#BFD535',
+      });
+      await Notifications.setNotificationChannelAsync('calls_v2', {
         name: 'Incoming Calls',
+        description: 'Incoming call notifications',
         importance: AndroidImportance.MAX,
+        sound: 'default',
         vibrationPattern: [0, 500, 300, 500],
         lightColor: '#BFD535',
         bypassDnd: true,

@@ -946,6 +946,7 @@ export default function HomeScreen() {
               refreshKey={statusRefreshKey}
               isOffline={isOffline}
               focusStatus={focusStatus}
+              showDayStrip
               onOpenAuthorProfile={openViewedProfile}
             />
           </View>

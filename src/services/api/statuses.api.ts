@@ -1,5 +1,9 @@
 import { API_BASE_URL } from '@/constants/api';
-import type { PaginatedStatuses, StatusItem } from '@/types/chat';
+import type {
+  PaginatedStatuses,
+  StatusAuthor,
+  StatusItem,
+} from '@/types/chat';
 import { ApiError, apiRequest, getApiAccessToken } from './client';
 
 type DataResponse<T> = {
@@ -210,6 +214,40 @@ export async function deleteStatus(statusId: string): Promise<void> {
   await apiRequest<{ success: boolean }>(
     `/statuses/${encodeURIComponent(statusId)}`,
     { method: 'DELETE' }
+  );
+}
+
+export type DaySummaryDay = StatusItem & { viewedByMe: boolean };
+
+export type DaySummaryAuthor = {
+  author: StatusAuthor;
+  latestCreatedAt: string;
+  dayCount: number;
+  hasUnviewed: boolean;
+  days: DaySummaryDay[];
+};
+
+/**
+ * Lightweight active-Day summary for the Home story strip: authors with
+ * unexpired text/image statuses in the last 24h (including the viewer),
+ * with per-day viewed flags. Metadata/URLs only — no media bytes.
+ */
+export async function getActiveDaySummary(): Promise<DaySummaryAuthor[]> {
+  const response = await apiRequest<DataResponse<DaySummaryAuthor[]>>(
+    '/statuses/days/summary',
+    { method: 'GET' }
+  );
+  return response.data;
+}
+
+/**
+ * Records that the current user viewed a status in the Day viewer so the
+ * strip ring state persists across devices (backend status_views).
+ */
+export async function markStatusViewed(statusId: string): Promise<void> {
+  await apiRequest<DataResponse<unknown>>(
+    `/statuses/${encodeURIComponent(statusId)}/view`,
+    { method: 'POST', body: {} }
   );
 }
 
