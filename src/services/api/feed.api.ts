@@ -61,22 +61,6 @@ export async function getPersonalizedFeed(params?: {
   };
 }
 
-/**
- * Batch-tracks impressions for posts actually displayed to the user.
- * Callers should batch/debounce (see StatusPanel) and may fire-and-forget;
- * failures are the caller's cue to queue the IDs locally for retry.
- */
-export async function sendFeedImpressions(postIds: string[]): Promise<void> {
-  const uniqueIds = Array.from(
-    new Set(postIds.filter((id) => typeof id === 'string' && id.length > 0))
-  );
-  if (uniqueIds.length === 0) return;
-  await apiRequest<{ success: boolean }>('/feed/impressions', {
-    method: 'POST',
-    body: { postIds: uniqueIds },
-  });
-}
-
 /** Dismisses a recommended post from the user's personalized feed. */
 export async function hideFeedPost(postId: string): Promise<void> {
   await apiRequest<{ success: boolean }>(

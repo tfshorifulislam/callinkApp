@@ -1,4 +1,10 @@
 import { SymbolView } from "expo-symbols";
+import {
+  Ellipsis,
+  ExternalLink,
+  Heart,
+  MessageSquareMore,
+} from "lucide-react-native";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -21,27 +27,21 @@ import { recordAdClick, recordAdImpression } from "@/services/api/ads.api";
 import {
   getPersonalizedFeed,
   hideFeedPost,
-  sendFeedImpressions,
   type PersonalizedFeedPage,
 } from "@/services/api/feed.api";
 import {
   deleteStatus,
+  repostStatus,
   resolveStatusMediaUrl,
   toggleStatusReaction,
 } from "@/services/api/statuses.api";
 import { blockUser, reportUser } from "@/services/api/users.api";
-import {
-  enqueuePendingFeedImpressions,
-  getMemoryCachedJson,
-  loadPendingFeedImpressions,
-  removePendingFeedImpressions,
-  runDeduped,
-  setMemoryCachedJson,
-} from "@/services/cache/offline-cache";
+import { runDeduped } from "@/services/cache/offline-cache";
 import type { Chat, StatusAuthor, StatusItem } from "@/types/chat";
 import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
 import { VerifiedSeal } from "@/components/shared/VerifiedSeal";
 import { ShareStatusModal } from "./ShareStatusModal";
+import { PostCommentsModal } from "./PostCommentsModal";
 import { FilledHeartIcon } from "./StatusPanel";
 import { StatusVideoPlayer } from "@/components/shared/video/StatusVideoPlayer";
 
@@ -105,7 +105,6 @@ type ReelsPanelProps = {
   chats: Chat[];
   isPaneActive: boolean;
   onOpenAuthorProfile?: (author: StatusAuthor) => void;
-  onOpenChatWithUser: (userId: string) => void;
 };
 
 type ReelItemProps = {
@@ -150,6 +149,7 @@ const ReelItem = memo(function ReelItem({
     resolveStatusMediaUrl(item.videoUrl) ?? item.videoUrl ?? undefined;
   const reacted = Boolean(item.reactedByMe);
   const reactionCount = item.reactionCount ?? 0;
+  const commentCount = item.commentCount ?? 0;
   const caption = item.textContent?.trim();
 
   return (
@@ -259,15 +259,7 @@ const ReelItem = memo(function ReelItem({
           {reacted ? (
             <FilledHeartIcon size={25} color="#BFD535" />
           ) : (
-            <SymbolView
-              name={{
-                ios: "heart",
-                android: "favorite_border",
-                web: "favorite_border",
-              }}
-              size={25}
-              tintColor="#FFFFFF"
-            />
+            <Heart size={26} color="#FFFFFF" />
           )}
           {reactionCount > 0 ? (
             <Text style={styles.actionCount}>{formatCount(reactionCount)}</Text>
@@ -275,7 +267,7 @@ const ReelItem = memo(function ReelItem({
         </Pressable>
 
         <Pressable
-          accessibilityLabel="Message the author"
+          accessibilityLabel="View comments"
           accessibilityRole="button"
           hitSlop={8}
           onPress={() => onComment(item)}
@@ -284,15 +276,10 @@ const ReelItem = memo(function ReelItem({
             pressed && styles.actionButtonPressed,
           ]}
         >
-          <SymbolView
-            name={{
-              ios: "bubble.left.fill",
-              android: "chat_bubble",
-              web: "chat_bubble",
-            }}
-            size={26}
-            tintColor="#FFFFFF"
-          />
+          <MessageSquareMore size={26} color="#FFFFFF" />
+          {commentCount > 0 ? (
+            <Text style={styles.actionCount}>{formatCount(commentCount)}</Text>
+          ) : null}
         </Pressable>
 
         <Pressable
@@ -305,15 +292,7 @@ const ReelItem = memo(function ReelItem({
             pressed && styles.actionButtonPressed,
           ]}
         >
-          <SymbolView
-            name={{
-              ios: "square.and.arrow.up",
-              android: "share",
-              web: "share",
-            }}
-            size={26}
-            tintColor="#FFFFFF"
-          />
+          <ExternalLink size={25} color="#FFFFFF" />
         </Pressable>
 
         <Pressable
@@ -329,15 +308,7 @@ const ReelItem = memo(function ReelItem({
             pressed && styles.actionButtonPressed,
           ]}
         >
-          <SymbolView
-            name={{
-              ios: "ellipsis",
-              android: "more_vert",
-              web: "more_vert",
-            }}
-            size={24}
-            tintColor="#FFFFFF"
-          />
+          <Ellipsis size={24} color="#FFFFFF" />
         </Pressable>
       </View>
     </View>
@@ -349,7 +320,6 @@ export function ReelsPanel({
   chats,
   isPaneActive,
   onOpenAuthorProfile,
-  onOpenChatWithUser,
 }: ReelsPanelProps) {
   const theme = useTheme();
   const reelsScrollHandler = useNavBarScrollHandler("reels");
@@ -372,14 +342,18 @@ export function ReelsPanel({
     null,
   );
   const [shareTarget, setShareTarget] = useState<StatusItem | null>(null);
+  const [commentsTarget, setCommentsTarget] = useState<{
+    postId: string;
+    postAuthorId?: string;
+  } | null>(null);
   const [isAppActive, setIsAppActive] = useState(
     () => AppState.currentState === "active",
   );
 
-  // Same personalized feed as Status (cursor pagination, impressions,
-  // hide), with the backend video-only filter so Reels receives only
-  // video posts. Ranking/categories (mutual/recommended/public) are
-  // entirely backend-owned.
+  // Same personalized feed as Status (cursor pagination, hide), with
+  // the backend video-only filter so Reels receives only video posts.
+  // Ranking/categories (mutual/recommended/public) are entirely
+  // backend-owned.
   const cursorRef = useRef<{ nextCursor: string | null; hasMore: boolean }>({
     nextCursor: null,
     hasMore: true,
@@ -411,13 +385,7 @@ export function ReelsPanel({
   } | null>(null);
   const menuButtonRefs = useRef<Map<string, MenuAnchorNode>>(new Map());
 
-  // --- Personalized-feed impression tracking (mirrors StatusPanel) -------
-  const impressionSeenRef = useRef<Set<string>>(new Set());
-  const impressionBatchRef = useRef<string[]>([]);
-  const impressionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const impressionUserIdRef = useRef(currentUserId);
-  // Sponsored events tracked separately from organic impressions,
-  // deduped per session (mirrors StatusPanel).
+  // --- Sponsored-event tracking (mirrors StatusPanel) ---------------------
   const adImpressionSeenRef = useRef<Set<string>>(new Set());
   const adClickSeenRef = useRef<Set<string>>(new Set());
 
@@ -440,82 +408,6 @@ export function ReelsPanel({
     adClickSeenRef.current.add(key);
     void recordAdClick({ campaignId, postId: item.id }).catch(() => undefined);
   }, []);
-
-  const flushFeedImpressions = useCallback(async () => {
-    if (impressionTimerRef.current) {
-      clearTimeout(impressionTimerRef.current);
-      impressionTimerRef.current = null;
-    }
-    const batch = impressionBatchRef.current.splice(0);
-    if (batch.length === 0) return;
-    const userId = impressionUserIdRef.current;
-    try {
-      await sendFeedImpressions(batch);
-      if (userId) void removePendingFeedImpressions(userId, batch);
-    } catch {
-      if (userId) void enqueuePendingFeedImpressions(userId, batch);
-    }
-  }, []);
-
-  const recordFeedImpressions = useCallback(
-    (postIds: string[]) => {
-      const userId = impressionUserIdRef.current;
-      if (!userId) return;
-      const seen = impressionSeenRef.current;
-      const fresh = postIds.filter((id) => id && !seen.has(id));
-      if (fresh.length === 0) return;
-      for (const id of fresh) seen.add(id);
-      impressionBatchRef.current.push(...fresh);
-      setMemoryCachedJson(
-        `feed_impressions_seen:${userId}`,
-        Array.from(seen).slice(-500),
-      );
-      if (impressionBatchRef.current.length >= 20) {
-        void flushFeedImpressions();
-        return;
-      }
-      if (!impressionTimerRef.current) {
-        impressionTimerRef.current = setTimeout(() => {
-          impressionTimerRef.current = null;
-          void flushFeedImpressions();
-        }, 3000);
-      }
-    },
-    [flushFeedImpressions],
-  );
-
-  // Restore session impression dedupe from RAM and retry queued offline
-  // impressions in the background (shared with StatusPanel).
-  useEffect(() => {
-    if (!currentUserId) return;
-    impressionUserIdRef.current = currentUserId;
-    const priorSeen = getMemoryCachedJson<string[]>(
-      `feed_impressions_seen:${currentUserId}`,
-    );
-    if (priorSeen && priorSeen.length > 0) {
-      impressionSeenRef.current = new Set(priorSeen);
-    }
-    let active = true;
-    void loadPendingFeedImpressions(currentUserId).then(async (pending) => {
-      if (!active || pending.length === 0) return;
-      try {
-        await sendFeedImpressions(pending);
-        if (active) void removePendingFeedImpressions(currentUserId, pending);
-      } catch {
-        // Still offline/unreachable: keep the queue for the next pass.
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [currentUserId]);
-
-  // Best-effort flush of the in-memory batch when the panel unmounts.
-  useEffect(() => {
-    return () => {
-      void flushFeedImpressions();
-    };
-  }, [flushFeedImpressions]);
 
   useEffect(() => {
     itemsRef.current = items;
@@ -625,23 +517,19 @@ export function ReelsPanel({
       if (visible && typeof visible.index === "number") {
         setActiveIndex(visible.index);
         const item = itemsRef.current[visible.index];
-        if (item) {
-          if (item.feedSource === "sponsored") {
-            recordAdImpressionOnce(item);
-          } else {
-            recordFeedImpressions([item.id]);
-          }
+        if (item?.feedSource === "sponsored") {
+          recordAdImpressionOnce(item);
         }
       }
     },
-    [recordAdImpressionOnce, recordFeedImpressions],
+    [recordAdImpressionOnce],
   );
 
-  // Dismisses a recommended reel: optimistic removal, then
-  // POST /feed/:postId/hide, rolling back to the original index on
-  // failure. Recommended only — mirrors StatusPanel.handleHideFeedPost.
+  // Hides a reel: optimistic removal, then POST /feed/:postId/hide,
+  // rolling back to the original index on failure. Used by the inline
+  // "Hide" affordance on recommended reels and by Hide Post in the
+  // options menu (any reel) — mirrors StatusPanel.handleHideFeedPost.
   const handleHideFeedPost = useCallback((post: StatusItem) => {
-    if (post.feedSource !== "recommended") return;
     const index = itemsRef.current.findIndex((s) => s.id === post.id);
     if (index < 0) return;
     const removed = itemsRef.current[index];
@@ -809,13 +697,42 @@ export function ReelsPanel({
     [],
   );
 
+  // Repost mirrors StatusPanel.handleRepost, but the created repost is
+  // not inserted into the paging list (that would shift the active
+  // index); it appears in the Status feed instead.
+  const handleRepost = useCallback(
+    (item: StatusItem) => {
+      closeMenu();
+      void (async () => {
+        try {
+          await repostStatus(item.id);
+          Alert.alert("Reposted", "This post has been reposted to your feed.");
+        } catch (err) {
+          Alert.alert(
+            "Could not repost",
+            err instanceof Error ? err.message : "Please try again.",
+          );
+        }
+      })();
+    },
+    [closeMenu],
+  );
+
+  const handleHidePostFromMenu = useCallback(
+    (item: StatusItem) => {
+      closeMenu();
+      handleHideFeedPost(item);
+    },
+    [closeMenu, handleHideFeedPost],
+  );
+
   // Same confirmation + copy as StatusPanel.confirmDelete.
   const confirmDelete = useCallback(
     (item: StatusItem) => {
       closeMenu();
       Alert.alert(
-        "Delete status?",
-        "This status will be removed for everyone.",
+        "Delete post?",
+        "This post will be removed for everyone.",
         [
           { text: "Cancel", style: "cancel" },
           {
@@ -914,15 +831,20 @@ export function ReelsPanel({
     [closeMenu, removeReelsWhere],
   );
 
-  // No comments API exists in the app/backend, so Comment reuses the
-  // existing per-post flow: opening a DM with the video's author.
-  const handleComment = useCallback(
-    (item: StatusItem) => {
-      if (item.userId && item.userId !== currentUserId) {
-        onOpenChatWithUser(item.userId);
-      }
+  // Comments reuse the Status post comment system (PostCommentsModal):
+  // the target post's comments open in the shared modal, and the modal's
+  // authoritative count is synced back onto the reel item.
+  const handleOpenComments = useCallback((item: StatusItem) => {
+    setCommentsTarget({ postId: item.id, postAuthorId: item.userId });
+  }, []);
+
+  const handleCommentCountChange = useCallback(
+    (postId: string, commentCount: number) => {
+      setItems((prev) =>
+        prev.map((s) => (s.id === postId ? { ...s, commentCount } : s)),
+      );
     },
-    [currentUserId, onOpenChatWithUser],
+    [],
   );
 
   const handleShare = useCallback((item: StatusItem) => {
@@ -983,7 +905,12 @@ export function ReelsPanel({
       <ReelItem
         item={item}
         height={itemHeight}
-        isActive={isPaneActive && isAppActive && index === activeIndex}
+        isActive={
+          isPaneActive &&
+          isAppActive &&
+          index === activeIndex &&
+          commentsTarget === null
+        }
         // Strict slot budget: at most two live players — the current
         // reel and the next one (paused, ≤10s forward buffer). The
         // previous reel's player unmounts here once the swipe settles
@@ -1001,7 +928,7 @@ export function ReelsPanel({
         }
         showSponsored={item.feedSource === "sponsored"}
         onToggleLike={handleToggleLike}
-        onComment={handleComment}
+        onComment={handleOpenComments}
         onShare={handleShare}
         onAuthorPress={handleAuthorPress}
         onHidePost={handleHideFeedPost}
@@ -1018,9 +945,10 @@ export function ReelsPanel({
       isAppActive,
       activeIndex,
       isPreloadPaused,
+      commentsTarget,
       currentUserId,
       handleToggleLike,
-      handleComment,
+      handleOpenComments,
       handleShare,
       handleToggleMute,
       handlePlaybackStall,
@@ -1050,7 +978,9 @@ export function ReelsPanel({
   // Anchor the options menu to the 3-dot button that opened it, clamped
   // inside the window (same math as StatusPanel).
   const menuIsOwn = menuTarget !== null && menuTarget.userId === currentUserId;
-  const menuHeight = (menuIsOwn ? 1 : 2) * MENU_ITEM_HEIGHT;
+  // Owner: Repost / Hide Post / Delete Post. Others: Repost / Hide Post
+  // plus the existing Report / Hide User actions (preserved).
+  const menuHeight = (menuIsOwn ? 3 : 4) * MENU_ITEM_HEIGHT;
   const effectiveAnchor = menuAnchor ?? {
     x: windowWidth,
     y: MENU_MARGIN + 56,
@@ -1128,7 +1058,8 @@ export function ReelsPanel({
         />
       )}
 
-      {/* 3-dot options: owner → Delete; others → Report / Hide User */}
+      {/* Ellipsis options: Repost / Hide Post / Delete Post (owner only);
+          Report / Hide User preserved for other users' reels. */}
       <Modal
         visible={Boolean(menuTarget)}
         animationType="fade"
@@ -1155,37 +1086,59 @@ export function ReelsPanel({
             ]}
           >
             {menuTarget ? (
-              menuIsOwn ? (
+              <>
                 <Pressable
-                  onPress={() => confirmDelete(menuTarget)}
+                  onPress={() => handleRepost(menuTarget)}
                   style={styles.menuItem}
                 >
-                  <Text style={[styles.menuItemDanger, { color: theme.error }]}>
-                    Delete
+                  <Text style={[styles.menuItemText, { color: theme.text }]}>
+                    Repost
                   </Text>
                 </Pressable>
-              ) : (
-                <>
+                <Pressable
+                  onPress={() => handleHidePostFromMenu(menuTarget)}
+                  style={styles.menuItem}
+                >
+                  <Text style={[styles.menuItemText, { color: theme.text }]}>
+                    Hide Post
+                  </Text>
+                </Pressable>
+                {menuIsOwn ? (
                   <Pressable
-                    onPress={() => handleReportReel(menuTarget)}
-                    style={styles.menuItem}
-                  >
-                    <Text style={[styles.menuItemText, { color: theme.text }]}>
-                      Report
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => confirmHideUser(menuTarget)}
+                    onPress={() => confirmDelete(menuTarget)}
                     style={styles.menuItem}
                   >
                     <Text
                       style={[styles.menuItemDanger, { color: theme.error }]}
                     >
-                      Hide User
+                      Delete Post
                     </Text>
                   </Pressable>
-                </>
-              )
+                ) : (
+                  <>
+                    <Pressable
+                      onPress={() => handleReportReel(menuTarget)}
+                      style={styles.menuItem}
+                    >
+                      <Text
+                        style={[styles.menuItemText, { color: theme.text }]}
+                      >
+                        Report
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => confirmHideUser(menuTarget)}
+                      style={styles.menuItem}
+                    >
+                      <Text
+                        style={[styles.menuItemDanger, { color: theme.error }]}
+                      >
+                        Hide User
+                      </Text>
+                    </Pressable>
+                  </>
+                )}
+              </>
             ) : null}
           </View>
         </View>
@@ -1196,6 +1149,15 @@ export function ReelsPanel({
         status={shareTarget}
         chats={chats}
         onClose={() => setShareTarget(null)}
+      />
+
+      <PostCommentsModal
+        visible={Boolean(commentsTarget)}
+        postId={commentsTarget?.postId ?? null}
+        postAuthorId={commentsTarget?.postAuthorId ?? null}
+        onClose={() => setCommentsTarget(null)}
+        onCommentCountChange={handleCommentCountChange}
+        onAuthorPress={handleAuthorPress}
       />
     </View>
   );

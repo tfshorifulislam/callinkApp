@@ -1487,62 +1487,6 @@ export function getMemoryCachedFeed(userId: string): CachedFeed | null {
   return getMemoryCachedJson<CachedFeed>(memoryKey('feed', userId));
 }
 
-// Pending (unsent) feed impressions, persisted so offline impression
-// tracking survives restarts and flushes on the next online pass.
-const MAX_PENDING_FEED_IMPRESSIONS = 500;
-
-function pendingImpressionsFileName(userId: string): string {
-  return `feed_impressions_pending_${sanitizeKey(userId || 'anon')}.json`;
-}
-
-/** Appends IDs to the per-user pending-impressions queue (deduped, capped). */
-export async function enqueuePendingFeedImpressions(
-  userId: string,
-  postIds: string[]
-): Promise<void> {
-  if (!userId || !Array.isArray(postIds) || postIds.length === 0) return;
-  const existing = await loadPendingFeedImpressions(userId);
-  const merged = Array.from(new Set([...existing, ...postIds])).slice(
-    -MAX_PENDING_FEED_IMPRESSIONS
-  );
-  setMemoryCachedJson(memoryKey('feed_impressions', userId), merged);
-  await writeJson(pendingImpressionsFileName(userId), merged);
-}
-
-export async function loadPendingFeedImpressions(
-  userId: string
-): Promise<string[]> {
-  if (!userId) return [];
-  const memory = getMemoryCachedJson<string[]>(
-    memoryKey('feed_impressions', userId)
-  );
-  if (memory) return memory;
-  const data = await readJson<string[]>(pendingImpressionsFileName(userId));
-  const result = Array.isArray(data)
-    ? data.filter((id) => typeof id === 'string' && id.length > 0)
-    : [];
-  if (result.length > 0) {
-    setMemoryCachedJson(memoryKey('feed_impressions', userId), result);
-  }
-  return result;
-}
-
-/** Removes successfully-sent IDs from the pending queue (keeps newer ones). */
-export async function removePendingFeedImpressions(
-  userId: string,
-  sentPostIds: string[]
-): Promise<void> {
-  if (!userId || !Array.isArray(sentPostIds) || sentPostIds.length === 0) {
-    return;
-  }
-  const sent = new Set(sentPostIds);
-  const remaining = (await loadPendingFeedImpressions(userId)).filter(
-    (id) => !sent.has(id)
-  );
-  setMemoryCachedJson(memoryKey('feed_impressions', userId), remaining);
-  await writeJson(pendingImpressionsFileName(userId), remaining);
-}
-
 // Viewed Day (story) status IDs for the Home Day strip. The backend has no
 // per-status viewed endpoint (only reactions), so viewed state is kept
 // locally per user: RAM tier for instant reads, disk JSON to survive

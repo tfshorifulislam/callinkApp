@@ -1,5 +1,6 @@
 import { usePathname } from "expo-router";
 import { SymbolView } from "expo-symbols";
+import { House, Play, Send, type LucideIcon } from "lucide-react-native";
 import { memo, useEffect, useState } from "react";
 import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
 
@@ -69,20 +70,17 @@ export const BottomNavBar = memo(function BottomNavBar({
   const tabs: {
     id: HomeBottomTab;
     label: string;
-    ios: string;
-    android: string;
+    Icon: LucideIcon;
   }[] = [
     {
       id: "status",
       label: "Status",
-      ios: "circle.dashed",
-      android: "donut_large",
+      Icon: House,
     },
     {
       id: "reels",
       label: "Reels",
-      ios: "clapperboard.fill",
-      android: "movie",
+      Icon: Play,
     },
   ];
 
@@ -101,6 +99,7 @@ export const BottomNavBar = memo(function BottomNavBar({
     >
       {tabs.map((item) => {
         const active = effectiveActiveTab === item.id;
+        const TabIcon = item.Icon;
         return (
           <Pressable
             key={item.id}
@@ -119,14 +118,9 @@ export const BottomNavBar = memo(function BottomNavBar({
                 },
               ]}
             >
-              <SymbolView
-                name={{
-                  ios: item.ios as never,
-                  android: item.android as never,
-                  web: item.android as never,
-                }}
-                size={20}
-                tintColor={active ? theme.text : theme.textSecondary}
+              <TabIcon
+                size={22}
+                color={active ? theme.text : theme.textSecondary}
               />
             </View>
           </Pressable>
@@ -167,14 +161,9 @@ export const BottomNavBar = memo(function BottomNavBar({
             },
           ]}
         >
-          <SymbolView
-            name={{
-              ios: "bubble.left.and.bubble.right.fill",
-              android: "chat",
-              web: "chat",
-            }}
-            size={20}
-            tintColor={
+          <Send
+            size={22}
+            color={
               effectiveActiveTab === "chat" ? theme.text : theme.textSecondary
             }
           />

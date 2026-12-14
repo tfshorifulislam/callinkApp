@@ -824,12 +824,6 @@ export default function HomeScreen() {
   // Stable callback identities for the memoized tab panes below (the
   // panes re-render only when their data actually changes, not on every
   // home-shell update such as socket/search state changes).
-  const openChatWithUserId = useCallback(
-    (userId: string) => {
-      void handleOpenUserChat({ id: userId });
-    },
-    [handleOpenUserChat],
-  );
   const openSettings = useCallback(() => {
     router.push("/settings" as never);
   }, []);
@@ -980,7 +974,6 @@ export default function HomeScreen() {
               currentUserId={currentUserId}
               chats={chats}
               isPaneActive={!viewingUser && activeTab === "reels"}
-              onOpenChatWithUser={openChatWithUserId}
               onOpenAuthorProfile={openViewedProfile}
             />
           </View>

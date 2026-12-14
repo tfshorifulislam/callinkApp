@@ -2,6 +2,12 @@ import { Image } from "expo-image";
 import { useRouter } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import {
+  Ellipsis,
+  ExternalLink,
+  Heart,
+  MessageSquareMore,
+} from "lucide-react-native";
+import {
   memo,
   useCallback,
   useEffect,
@@ -38,11 +44,7 @@ import { useMutualUnread } from "@/providers/mutual-unread-provider";
 import { useNotifications } from "@/providers/notifications-provider";
 import { recordAdClick, recordAdImpression } from "@/services/api/ads.api";
 import { ApiError } from "@/services/api/client";
-import {
-  getPersonalizedFeed,
-  hideFeedPost,
-  sendFeedImpressions,
-} from "@/services/api/feed.api";
+import { getPersonalizedFeed, hideFeedPost } from "@/services/api/feed.api";
 import {
   acceptMutualRequest,
   cancelMutualRequest,
@@ -64,12 +66,12 @@ import {
   getPublicStatuses,
   getStatusById,
   markStatusViewed,
+  repostStatus,
   resolveStatusMediaUrl,
   toggleStatusReaction,
 } from "@/services/api/statuses.api";
 import {
   cacheMediaFile,
-  enqueuePendingFeedImpressions,
   getCachedMediaUri,
   getMemoryCachedFeed,
   getMemoryCachedFriendshipStatuses,
@@ -79,9 +81,7 @@ import {
   loadCachedFeed,
   loadCachedFriendshipStatuses,
   loadCachedProfile,
-  loadPendingFeedImpressions,
   loadViewedDayIds,
-  removePendingFeedImpressions,
   runDeduped,
   saveCachedFeed,
   saveCachedFriendshipStatuses,
@@ -603,24 +603,16 @@ const StatusPostCard = memo(function StatusPostCard({
           />
         )}
 
-        {isMine && (
-          <Pressable
-            ref={(node) => registerMenuButton(item.id, node)}
-            accessibilityLabel="Post options"
-            onPress={() => onOpenMenu(item)}
-            hitSlop={10}
-          >
-            <SymbolView
-              name={{
-                ios: "ellipsis",
-                android: "more_vert",
-                web: "more_vert",
-              }}
-              size={22}
-              tintColor={theme.textSecondary}
-            />
-          </Pressable>
-        )}
+        <Pressable
+          ref={(node) => registerMenuButton(item.id, node)}
+          accessibilityLabel="Post options"
+          accessibilityRole="button"
+          hitSlop={10}
+          onPress={() => onOpenMenu(item)}
+          style={styles.postMenuButton}
+        >
+          <Ellipsis size={22} color={theme.textSecondary} />
+        </Pressable>
       </View>
 
       {/* Full-width Media - No Card */}
@@ -718,10 +710,9 @@ const StatusPostCard = memo(function StatusPostCard({
         </View>
       )}
 
-      {/* Actions */}
-
+      {/* Actions: icons only (numeric counts kept, no word labels). */}
       <View style={styles.actionBar}>
-        {/* LEFT: LIKE */}
+        {/* LEFT: LOVE */}
         <Pressable
           accessibilityLabel={reacted ? "Remove love" : "Love post"}
           accessibilityRole="button"
@@ -736,23 +727,8 @@ const StatusPostCard = memo(function StatusPostCard({
           {reacted ? (
             <FilledHeartIcon size={25} color="#BFD535" />
           ) : (
-            <SymbolView
-              name={{
-                ios: "heart",
-                android: "favorite_border",
-                web: "favorite_border",
-              }}
-              size={25}
-              tintColor={theme.text}
-            />
+            <Heart size={25} color={theme.text} />
           )}
-
-          <Text
-            numberOfLines={1}
-            style={[styles.actionLabel, { color: theme.text }]}
-          >
-            Love
-          </Text>
           {reactionCount > 0 && (
             <Text
               numberOfLines={1}
@@ -763,7 +739,7 @@ const StatusPostCard = memo(function StatusPostCard({
           )}
         </Pressable>
 
-        {/* CENTER: COMMENT */}
+        {/* COMMENT */}
         <Pressable
           accessibilityLabel="View comments"
           accessibilityRole="button"
@@ -771,21 +747,7 @@ const StatusPostCard = memo(function StatusPostCard({
           hitSlop={8}
           style={styles.actionBtn}
         >
-          <SymbolView
-            name={{
-              ios: "bubble.left",
-              android: "chat_bubble_outline",
-              web: "chat_bubble_outline",
-            }}
-            size={24}
-            tintColor={theme.text}
-          />
-          <Text
-            numberOfLines={1}
-            style={[styles.actionLabel, { color: theme.text }]}
-          >
-            Comment
-          </Text>
+          <MessageSquareMore size={24} color={theme.text} />
           {commentCount > 0 && (
             <Text
               numberOfLines={1}
@@ -796,7 +758,7 @@ const StatusPostCard = memo(function StatusPostCard({
           )}
         </Pressable>
 
-        {/* RIGHT: SHARE */}
+        {/* SHARE */}
         <Pressable
           accessibilityLabel="Share post"
           accessibilityRole="button"
@@ -804,21 +766,7 @@ const StatusPostCard = memo(function StatusPostCard({
           hitSlop={8}
           style={[styles.actionBtn, styles.actionBtnEnd]}
         >
-          <SymbolView
-            name={{
-              ios: "square.and.arrow.up",
-              android: "share",
-              web: "share",
-            }}
-            size={22}
-            tintColor={theme.text}
-          />
-          <Text
-            numberOfLines={1}
-            style={[styles.actionLabel, { color: theme.text }]}
-          >
-            Share
-          </Text>
+          <ExternalLink size={22} color={theme.text} />
         </Pressable>
       </View>
 
@@ -949,19 +897,10 @@ function StatusPanelInner({
   const mutualSendUsageRef = useRef<Map<string, MutualUsageState>>(new Map()); // per-user send counters for approaching-limit warnings
   const friendshipCacheReadyRef = useRef(false); // true once the persistent friendship cache has been read (guards the persist effect below)
 
-  // --- Personalized-feed impression tracking --------------------------------
-  // Only posts that actually become viewable are recorded. IDs are deduped
-  // for the session (RAM-backed, survives tab switches), batched, and sent
-  // after a short debounce (or immediately at 20). Failures (e.g. offline)
-  // are queued in the persistent pending-impressions store and retried on
-  // mount / on the next flush; tracking never blocks scrolling/rendering.
-  const impressionSeenRef = useRef<Set<string>>(new Set());
-  const impressionBatchRef = useRef<string[]>([]);
-  const impressionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const impressionUserIdRef = useRef(currentUserId);
+  // --- Sponsored-event tracking -------------------------------------------
   const hiddenFeedIdsRef = useRef<Set<string>>(new Set()); // posts hidden this session; in-flight responses must not resurrect them
-  // Sponsored events are tracked separately from organic impressions
-  // (never counted as organic recommendations), deduped per session.
+  // Sponsored events are tracked separately from organic feed delivery,
+  // deduped per session.
   const adImpressionSeenRef = useRef<Set<string>>(new Set());
   const adClickSeenRef = useRef<Set<string>>(new Set());
 
@@ -984,83 +923,6 @@ function StatusPanelInner({
     adClickSeenRef.current.add(key);
     void recordAdClick({ campaignId, postId: item.id }).catch(() => undefined);
   }, []);
-
-  const flushFeedImpressions = useCallback(async () => {
-    if (impressionTimerRef.current) {
-      clearTimeout(impressionTimerRef.current);
-      impressionTimerRef.current = null;
-    }
-    const batch = impressionBatchRef.current.splice(0);
-    if (batch.length === 0) return;
-    const userId = impressionUserIdRef.current;
-    try {
-      await sendFeedImpressions(batch);
-      if (userId) void removePendingFeedImpressions(userId, batch);
-    } catch {
-      if (userId) void enqueuePendingFeedImpressions(userId, batch);
-    }
-  }, []);
-
-  const recordFeedImpressions = useCallback(
-    (postIds: string[]) => {
-      const userId = impressionUserIdRef.current;
-      if (!userId) return;
-      const seen = impressionSeenRef.current;
-      const fresh = postIds.filter((id) => id && !seen.has(id));
-      if (fresh.length === 0) return;
-      for (const id of fresh) seen.add(id);
-      impressionBatchRef.current.push(...fresh);
-      setMemoryCachedJson(
-        `feed_impressions_seen:${userId}`,
-        Array.from(seen).slice(-500),
-      );
-      if (impressionBatchRef.current.length >= 20) {
-        void flushFeedImpressions();
-        return;
-      }
-      if (!impressionTimerRef.current) {
-        impressionTimerRef.current = setTimeout(() => {
-          impressionTimerRef.current = null;
-          void flushFeedImpressions();
-        }, 3000);
-      }
-    },
-    [flushFeedImpressions],
-  );
-
-  // Restore session impression dedupe from RAM and retry queued offline
-  // impressions in the background.
-  useEffect(() => {
-    if (!currentUserId) return;
-    impressionUserIdRef.current = currentUserId;
-    const priorSeen = getMemoryCachedJson<string[]>(
-      `feed_impressions_seen:${currentUserId}`,
-    );
-    if (priorSeen && priorSeen.length > 0) {
-      impressionSeenRef.current = new Set(priorSeen);
-    }
-    let active = true;
-    void loadPendingFeedImpressions(currentUserId).then(async (pending) => {
-      if (!active || pending.length === 0) return;
-      try {
-        await sendFeedImpressions(pending);
-        if (active) void removePendingFeedImpressions(currentUserId, pending);
-      } catch {
-        // Still offline/unreachable: keep the queue for the next pass.
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [currentUserId]);
-
-  // Best-effort flush of the in-memory batch when the panel unmounts
-  // (tab switch); failures land in the persistent pending queue.
-  useEffect(() => {
-    return () => {
-      void flushFeedImpressions();
-    };
-  }, [flushFeedImpressions]);
 
   // Pause videos while the app is backgrounded; resume if still visible.
   useEffect(() => {
@@ -1136,25 +998,16 @@ function StatusPanelInner({
         });
       }
 
-      // Track impressions only for posts actually on screen (batched,
-      // deduped, non-blocking; see recordFeedImpressions). Sponsored
-      // posts are excluded from organic impressions and routed to the
-      // ads impression endpoint instead.
-      const viewableOrganicIds: string[] = [];
+      // Record sponsored (ad) impressions for posts actually on screen.
       for (const entry of viewableItems) {
         if (!entry.isViewable) continue;
         const viewedItem = entry.item as StatusItem | undefined;
-        if (!viewedItem?.id) continue;
-        if (viewedItem.feedSource === "sponsored") {
+        if (viewedItem?.feedSource === "sponsored") {
           recordAdImpressionOnce(viewedItem);
-        } else {
-          viewableOrganicIds.push(viewedItem.id);
         }
       }
-      if (viewableOrganicIds.length > 0 && !authorFilterModeRef.current)
-        recordFeedImpressions(viewableOrganicIds);
     },
-    [recordAdImpressionOnce, recordFeedImpressions],
+    [recordAdImpressionOnce],
   );
 
   const dedupeStatuses = useCallback((list: StatusItem[]): StatusItem[] => {
@@ -1934,11 +1787,12 @@ function StatusPanelInner({
     [onOpenAuthorProfile, router],
   );
 
-  // Dismisses a recommended post: optimistic removal (persisted via the
+  // Hides a post from this feed: optimistic removal (persisted via the
   // feed persist effect above), then POST /feed/:postId/hide, rolling
-  // back to the original index if the request fails. Recommended only.
+  // back to the original index if the request fails. Used by the inline
+  // "Hide" affordance on recommended posts and by Hide Post in the
+  // post options menu (any post).
   const handleHideFeedPost = (post: StatusItem) => {
-    if (post.feedSource !== "recommended") return;
     const index = items.findIndex((s) => s.id === post.id);
     if (index < 0) return;
     const removed = items[index];
@@ -2188,12 +2042,41 @@ function StatusPanelInner({
     }
   }, []);
 
+  const handleRepost = useCallback(
+    (item: StatusItem) => {
+      closeMenu();
+      void (async () => {
+        try {
+          const res = await repostStatus(item.id);
+          // When the backend returns the created repost, surface it at
+          // the top of the feed (deduped); confirmation-only responses
+          // leave the feed unchanged.
+          if (res.status?.id && res.status.id !== item.id) {
+            const repost = res.status;
+            setItems((prev) =>
+              prev.some((s) => s.id === repost.id)
+                ? prev
+                : [repost, ...withoutHiddenFeedPosts(prev)],
+            );
+          }
+          Alert.alert("Reposted", "This post has been reposted to your feed.");
+        } catch (err) {
+          Alert.alert(
+            "Could not repost",
+            err instanceof Error ? err.message : "Please try again.",
+          );
+        }
+      })();
+    },
+    [closeMenu, withoutHiddenFeedPosts],
+  );
+
   const confirmDelete = useCallback(
     (item: StatusItem) => {
       closeMenu();
       Alert.alert(
-        "Delete status?",
-        "This status will be removed for everyone.",
+        "Delete post?",
+        "This post will be removed for everyone.",
         [
           { text: "Cancel", style: "cancel" },
           {
@@ -2229,6 +2112,13 @@ function StatusPanelInner({
   const handleHideFeedPostStable = useCallback(
     (post: StatusItem) => handleHideFeedPostRef.current(post),
     [],
+  );
+  const handleHidePostFromMenu = useCallback(
+    (item: StatusItem) => {
+      closeMenu();
+      handleHideFeedPostRef.current(item);
+    },
+    [closeMenu],
   );
   const handleOpenComments = useCallback((item: StatusItem) => {
     setCommentsTarget({ postId: item.id, postAuthorId: item.userId });
@@ -2616,8 +2506,13 @@ function StatusPanelInner({
     [loadingMore],
   );
 
-  // Anchor the delete menu to the three-dot button that opened it, clamped
-  // inside the window so it never renders off-screen or clipped.
+  // Anchor the options menu to the ellipsis button that opened it, clamped
+  // inside the window so it never renders off-screen or clipped. The menu
+  // has three items for the owner's own posts (Repost / Hide Post / Delete
+  // Post) and two for everyone else's (Repost / Hide Post).
+  const menuIsOwn =
+    menuTarget !== null && menuTarget.userId === currentUserId;
+  const menuVisibleHeight = (menuIsOwn ? 3 : 2) * MENU_HEIGHT;
   const effectiveAnchor = menuAnchor ?? {
     x: windowWidth,
     y: MENU_MARGIN + 56,
@@ -2633,12 +2528,12 @@ function StatusPanelInner({
   );
   const belowMenuTop = effectiveAnchor.y + effectiveAnchor.height + MENU_GAP;
   const rawMenuTop =
-    belowMenuTop + MENU_HEIGHT <= windowHeight - MENU_MARGIN
+    belowMenuTop + menuVisibleHeight <= windowHeight - MENU_MARGIN
       ? belowMenuTop
-      : effectiveAnchor.y - MENU_HEIGHT - MENU_GAP;
+      : effectiveAnchor.y - menuVisibleHeight - MENU_GAP;
   const menuTop = Math.min(
     Math.max(rawMenuTop, MENU_MARGIN),
-    Math.max(MENU_MARGIN, windowHeight - MENU_HEIGHT - MENU_MARGIN),
+    Math.max(MENU_MARGIN, windowHeight - menuVisibleHeight - MENU_MARGIN),
   );
 
   const dayStripElement = showDayStrip ? (
@@ -2719,7 +2614,7 @@ function StatusPanelInner({
         />
       )}
 
-      {/* Own-post options (Delete) */}
+      {/* Post options: Repost / Hide Post / Delete Post (owner only) */}
       <Modal
         visible={Boolean(menuTarget)}
         animationType="fade"
@@ -2746,14 +2641,36 @@ function StatusPanelInner({
             ]}
           >
             {menuTarget ? (
-              <Pressable
-                onPress={() => confirmDelete(menuTarget)}
-                style={styles.menuItem}
-              >
-                <Text style={[styles.menuItemDanger, { color: theme.error }]}>
-                  Delete Status
-                </Text>
-              </Pressable>
+              <>
+                <Pressable
+                  onPress={() => handleRepost(menuTarget)}
+                  style={styles.menuItem}
+                >
+                  <Text style={[styles.menuItemText, { color: theme.text }]}>
+                    Repost
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => handleHidePostFromMenu(menuTarget)}
+                  style={styles.menuItem}
+                >
+                  <Text style={[styles.menuItemText, { color: theme.text }]}>
+                    Hide Post
+                  </Text>
+                </Pressable>
+                {menuIsOwn ? (
+                  <Pressable
+                    onPress={() => confirmDelete(menuTarget)}
+                    style={styles.menuItem}
+                  >
+                    <Text
+                      style={[styles.menuItemDanger, { color: theme.error }]}
+                    >
+                      Delete Post
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </>
             ) : null}
           </View>
         </View>
@@ -2953,6 +2870,14 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
 
+  postMenuButton: {
+    alignItems: "center",
+    flexShrink: 0,
+    justifyContent: "center",
+    minHeight: 34,
+    minWidth: 34,
+  },
+
   authorMeta: {
     flex: 1,
     gap: 2,
@@ -3065,10 +2990,10 @@ const styles = StyleSheet.create({
     paddingTop: 10,
   },
 
-  // Love, Share, Message — three equal cells spanning the same content
-  // box as the post header (paddingHorizontal 14, like postHeader), so
-  // Love's content starts at the avatar's left edge and Message's
-  // content ends at the Mutual button's right edge.
+  // Love, Comment, Share — three equal icon-only cells spanning the
+  // same content box as the post header (paddingHorizontal 14, like
+  // postHeader), so Love's content starts at the avatar's left edge
+  // and Share's content ends at the Mutual button's right edge.
   actionBar: {
     flexDirection: "row",
     alignItems: "center",
@@ -3088,20 +3013,14 @@ const styles = StyleSheet.create({
     gap: 6,
   },
 
-  // Edge cells hug the header boundaries; the center cell (Share) stays
-  // centered, keeping the distribution balanced.
+  // Edge cells hug the header boundaries (Love left, Share right);
+  // the inner cell stays centered, keeping the distribution balanced.
   actionBtnStart: {
     justifyContent: "flex-start",
   },
 
   actionBtnEnd: {
     justifyContent: "flex-end",
-  },
-
-  actionLabel: {
-    fontSize: 13,
-    fontWeight: "600",
-    includeFontPadding: false,
   },
 
   actionCount: {
@@ -3121,7 +3040,7 @@ const styles = StyleSheet.create({
   },
 
   // Delete menu: backdrop fills the modal; the card itself is absolutely
-  // positioned from the measured three-dot button (see menuLeft/menuTop).
+  // positioned from the measured ellipsis button (see menuLeft/menuTop).
   menuBackdrop: {
     backgroundColor: "rgba(0,0,0,0.35)",
     flex: 1,
@@ -3143,6 +3062,11 @@ const styles = StyleSheet.create({
   menuItem: {
     paddingHorizontal: 16,
     paddingVertical: 14,
+  },
+
+  menuItemText: {
+    fontSize: 15,
+    fontWeight: "600",
   },
 
   menuItemDanger: {

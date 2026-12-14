@@ -217,6 +217,38 @@ export async function deleteStatus(statusId: string): Promise<void> {
   );
 }
 
+/**
+ * Reposts a status to the current user's feed. Returns the newly created
+ * repost when the backend provides one (older/proxied responses may only
+ * confirm success, in which case `status` is null and callers should just
+ * confirm the action without inserting a post).
+ */
+export async function repostStatus(
+  statusId: string
+): Promise<{ status: StatusItem | null }> {
+  const response = await apiRequest<
+    DataResponse<{ status?: StatusItem } | StatusItem>
+  >(`/statuses/${encodeURIComponent(statusId)}/repost`, {
+    method: 'POST',
+    body: {},
+  });
+  const data = response.data as
+    | { status?: StatusItem }
+    | StatusItem
+    | null
+    | undefined;
+  if (data && typeof data === 'object') {
+    if ('status' in data && data.status?.id) {
+      return { status: data.status };
+    }
+    const candidate = data as StatusItem;
+    if (candidate.id && candidate.type) {
+      return { status: candidate };
+    }
+  }
+  return { status: null };
+}
+
 export type DaySummaryDay = StatusItem & { viewedByMe: boolean };
 
 export type DaySummaryAuthor = {
@@ -285,9 +317,12 @@ export async function toggleStatusReaction(
   return response.data;
 }
 
-// Post video limits (backend rules): up to 100 MB and 60 seconds per
-// video, with no daily upload count restriction.
-export const MAX_STATUS_VIDEO_BYTES = 104857600;
+// Post video limits: up to 50 MB and 60 seconds per video, with no daily
+// upload count restriction. Enforced here before the backend authorize
+// call, re-checked against the storage provider's response below, and
+// sent to the backend (`/statuses/video/authorize` and `/statuses/video`)
+// which enforces the same limits server-side.
+export const MAX_STATUS_VIDEO_BYTES = 52428800;
 export const MAX_STATUS_VIDEO_DURATION_SECONDS = 60;
 
 export type VideoStatusQuota = {
@@ -400,6 +435,11 @@ export async function createVideoStatus(
       name: safeName,
       type: mimeType,
     } as unknown as Blob);
+    // Deliberately no `quality`, `eager`, or transformation parameters:
+    // the signed upload stores the picked file exactly as-is, so the
+    // original resolution/bitrate is preserved end-to-end (the returned
+    // `secure_url` is then played back directly, with no delivery-time
+    // downscaling transformation applied in this client).
     form.append('api_key', auth.apiKey);
     form.append('timestamp', String(auth.timestamp));
     form.append('signature', auth.signature);
@@ -430,14 +470,38 @@ export async function createVideoStatus(
           error?: { message?: string };
         };
         if (xhr.status >= 200 && xhr.status < 300 && parsed.secure_url) {
+          const uploadedBytes = parsed.bytes ?? Math.round(input.byteSize);
+          const uploadedDuration =
+            parsed.duration ?? input.durationSeconds;
+          // Re-check the provider-reported size/duration against the
+          // limits instead of silently clamping them: an over-limit
+          // upload must fail here rather than be recorded as in-limit.
+          if (uploadedBytes <= 0 || uploadedBytes > MAX_STATUS_VIDEO_BYTES) {
+            reject(
+              new ApiError(
+                `Video exceeds maximum size of ${MAX_STATUS_VIDEO_BYTES / (1024 * 1024)} MB.`,
+                413
+              )
+            );
+            return;
+          }
+          if (
+            uploadedDuration <= 0 ||
+            uploadedDuration > MAX_STATUS_VIDEO_DURATION_SECONDS
+          ) {
+            reject(
+              new ApiError(
+                `Video duration cannot exceed ${MAX_STATUS_VIDEO_DURATION_SECONDS} seconds.`,
+                400
+              )
+            );
+            return;
+          }
           resolve({
             publicId: parsed.public_id || `${auth.folder}/${auth.publicId}`,
             secureUrl: parsed.secure_url,
-            bytes: parsed.bytes ?? Math.round(input.byteSize),
-            durationSeconds: Math.min(
-              MAX_STATUS_VIDEO_DURATION_SECONDS,
-              parsed.duration ?? input.durationSeconds
-            ),
+            bytes: uploadedBytes,
+            durationSeconds: uploadedDuration,
             width: parsed.width ?? input.width ?? 720,
             height: parsed.height ?? input.height ?? 1280,
           });
@@ -470,7 +534,7 @@ export async function createVideoStatus(
       uploadToken: auth.uploadToken,
       publicId: uploaded.publicId,
       secureUrl: uploaded.secureUrl,
-      bytes: Math.min(MAX_STATUS_VIDEO_BYTES, Math.round(uploaded.bytes)),
+      bytes: Math.round(uploaded.bytes),
       durationSeconds: Number(uploaded.durationSeconds.toFixed(2)),
       width: Math.max(1, Math.round(uploaded.width)),
       height: Math.max(1, Math.round(uploaded.height)),

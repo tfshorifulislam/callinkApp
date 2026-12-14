@@ -54,6 +54,8 @@ type PickedMedia = {
   mimeType: string;
   durationSeconds?: number;
   byteSize?: number;
+  width?: number;
+  height?: number;
 };
 
 export function StatusComposerModal({
@@ -155,6 +157,15 @@ export function StatusComposerModal({
       mediaTypes: ['videos'],
       videoMaxDuration: MAX_STATUS_VIDEO_DURATION_SECONDS,
       allowsEditing: false,
+      // Preserve the original file: Passthrough skips any video
+      // compression/re-encode, and Current representation avoids a
+      // transcoding conversion when the asset can be read directly.
+      // `shouldDownloadFromNetwork` lets iCloud-hosted originals be
+      // fetched at full quality instead of a proxy copy.
+      videoExportPreset: ImagePicker.VideoExportPreset.Passthrough,
+      preferredAssetRepresentationMode:
+        ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Current,
+      shouldDownloadFromNetwork: true,
     });
     if (result.canceled || !result.assets?.[0]) return;
     const asset = result.assets[0];
@@ -203,6 +214,8 @@ export function StatusComposerModal({
       mimeType: asset.mimeType || 'video/mp4',
       durationSeconds,
       byteSize,
+      width: asset.width || undefined,
+      height: asset.height || undefined,
     });
     setMediaType('video');
     setError(null);
@@ -249,6 +262,8 @@ export function StatusComposerModal({
             mimeType: pickedMedia.mimeType,
             byteSize: pickedMedia.byteSize ?? 0,
             durationSeconds: pickedMedia.durationSeconds ?? 0,
+            width: pickedMedia.width,
+            height: pickedMedia.height,
             caption: trimmed || undefined,
           },
           (pct) => setUploadProgress(pct)
@@ -354,53 +369,61 @@ export function StatusComposerModal({
 
             {/* Media picker buttons */}
             {!pickedMedia ? (
-              <View style={styles.mediaBtnsRow}>
-                <Pressable
-                  onPress={handlePickImage}
-                  style={[
-                    styles.mediaBtn,
-                    {
-                      backgroundColor: theme.backgroundElement,
-                      borderColor: theme.border,
-                    },
-                  ]}>
-                  <SymbolView
-                    name={{
-                      ios: 'photo.fill',
-                      android: 'image',
-                      web: 'image',
-                    }}
-                    size={18}
-                    tintColor={Brand.colors.primaryRing}
-                  />
-                  <Text style={[styles.mediaBtnText, { color: theme.text }]}>
-                    Photo
-                  </Text>
-                </Pressable>
+              <>
+                <View style={styles.mediaBtnsRow}>
+                  <Pressable
+                    onPress={handlePickImage}
+                    style={[
+                      styles.mediaBtn,
+                      {
+                        backgroundColor: theme.backgroundElement,
+                        borderColor: theme.border,
+                      },
+                    ]}>
+                    <SymbolView
+                      name={{
+                        ios: 'photo.fill',
+                        android: 'image',
+                        web: 'image',
+                      }}
+                      size={18}
+                      tintColor={Brand.colors.primaryRing}
+                    />
+                    <Text style={[styles.mediaBtnText, { color: theme.text }]}>
+                      Photo
+                    </Text>
+                  </Pressable>
 
-                <Pressable
-                  onPress={handlePickVideo}
-                  style={[
-                    styles.mediaBtn,
-                    {
-                      backgroundColor: theme.backgroundElement,
-                      borderColor: theme.border,
-                    },
-                  ]}>
-                  <SymbolView
-                    name={{
-                      ios: 'video.fill',
-                      android: 'videocam',
-                      web: 'videocam',
-                    }}
-                    size={18}
-                    tintColor={Brand.colors.primaryRing}
-                  />
-                  <Text style={[styles.mediaBtnText, { color: theme.text }]}>
-                    Video
-                  </Text>
-                </Pressable>
-              </View>
+                  <Pressable
+                    onPress={handlePickVideo}
+                    style={[
+                      styles.mediaBtn,
+                      {
+                        backgroundColor: theme.backgroundElement,
+                        borderColor: theme.border,
+                      },
+                    ]}>
+                    <SymbolView
+                      name={{
+                        ios: 'video.fill',
+                        android: 'videocam',
+                        web: 'videocam',
+                      }}
+                      size={18}
+                      tintColor={Brand.colors.primaryRing}
+                    />
+                    <Text style={[styles.mediaBtnText, { color: theme.text }]}>
+                      Video
+                    </Text>
+                  </Pressable>
+                </View>
+                <Text
+                  style={[styles.videoLimitHint, { color: theme.textSecondary }]}>
+                  Videos up to {MAX_STATUS_VIDEO_BYTES / (1024 * 1024)} MB and{' '}
+                  {MAX_STATUS_VIDEO_DURATION_SECONDS} seconds, uploaded at
+                  original quality.
+                </Text>
+              </>
             ) : null}
 
             {/* Text input (shown for text status, or caption for media) */}
@@ -583,6 +606,11 @@ const styles = StyleSheet.create({
   mediaBtnText: {
     fontSize: 12,
     fontWeight: '600',
+  },
+  videoLimitHint: {
+    fontSize: 11,
+    marginBottom: 10,
+    marginTop: -2,
   },
   composerPreview: {
     borderRadius: 14,
