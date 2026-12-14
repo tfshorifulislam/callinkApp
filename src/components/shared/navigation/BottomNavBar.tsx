@@ -1,11 +1,12 @@
 import { usePathname } from "expo-router";
 import { SymbolView } from "expo-symbols";
-import { memo } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { memo, useEffect, useState } from "react";
+import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
 
 import { useTheme } from "@/hooks/use-theme";
 
 import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
+import { useNavBarState } from "./NavBarVisibility";
 
 /** Screens shown in the main pane. Status is the initial screen.
  *  Bottom bar renders five icons: Status, Reels, Post (action),
@@ -41,6 +42,24 @@ export const BottomNavBar = memo(function BottomNavBar({
 }: BottomNavBarProps) {
   const theme = useTheme();
   const pathname = usePathname();
+  // Scroll-aware show/hide frame (shared mechanism, see
+  // NavBarVisibility): present only under NavBarVisibilityProvider,
+  // which wraps the app shell; without it the bar renders plain.
+  const navState = useNavBarState();
+  // Interactivity follows the hide/show animation: once the bar is
+  // mostly slid away it stops taking touches (and leaves the
+  // accessibility tree) instead of intercepting input off-screen.
+  const [navInteractive, setNavInteractive] = useState(true);
+  useEffect(() => {
+    if (!navState) return undefined;
+    const listenerId = navState.hiddenProgress.addListener(({ value }) => {
+      const nextInteractive = value < 0.5;
+      setNavInteractive((prev) =>
+        prev === nextInteractive ? prev : nextInteractive
+      );
+    });
+    return () => navState.hiddenProgress.removeListener(listenerId);
+  }, [navState]);
   // Route is the source of truth on the Mutual page: this bar is also
   // rendered there, where no home-shell tab is current. Deriving the
   // active tab from the actual pathname prevents a stale/hardcoded
@@ -67,8 +86,14 @@ export const BottomNavBar = memo(function BottomNavBar({
     },
   ];
 
-  return (
+  const bar = (
     <View
+      onLayout={
+        navState
+          ? (event) =>
+              navState.setBarHeight(event.nativeEvent.layout.height)
+          : undefined
+      }
       style={[
         styles.bar,
         { backgroundColor: theme.background, borderTopColor: theme.border },
@@ -192,9 +217,50 @@ export const BottomNavBar = memo(function BottomNavBar({
       </Pressable>
     </View>
   );
+
+  if (!navState) {
+    return bar;
+  }
+
+  const { hiddenProgress, barHeight } = navState;
+  return (
+    <Animated.View
+      pointerEvents={navInteractive ? "auto" : "none"}
+      accessibilityElementsHidden={!navInteractive}
+      importantForAccessibility={
+        navInteractive ? "auto" : "no-hide-descendants"
+      }
+      style={[
+        styles.frame,
+        {
+          height: Animated.multiply(
+            barHeight,
+            hiddenProgress.interpolate({
+              inputRange: [0, 1],
+              outputRange: [1, 0],
+              extrapolate: "clamp",
+            })
+          ),
+        },
+      ]}
+    >
+      <Animated.View
+        style={{
+          transform: [
+            { translateY: Animated.multiply(barHeight, hiddenProgress) },
+          ],
+        }}
+      >
+        {bar}
+      </Animated.View>
+    </Animated.View>
+  );
 });
 
 const styles = StyleSheet.create({
+  frame: {
+    overflow: "hidden",
+  },
   bar: {
     alignItems: "center",
     borderTopWidth: StyleSheet.hairlineWidth,

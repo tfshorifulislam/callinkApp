@@ -18,6 +18,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
 import { BottomNavBar, type HomeBottomTab } from '@/components/shared/navigation/BottomNavBar';
+import { useNavBarScrollHandler } from '@/components/shared/navigation/NavBarVisibility';
 import { OfflineBanner } from '@/components/shared/OfflineBanner';
 import { Brand } from '@/constants/brand';
 import {
@@ -321,6 +322,7 @@ export default function MutualScreen() {
   const theme = useTheme();
   const router = useRouter();
   const { session } = useAuth();
+  const mutualScrollHandler = useNavBarScrollHandler('mutual');
   const { refreshMutualUnreadCount, markMutualRequestRead } =
     useMutualUnread();
   const userId = session?.user.id ?? '';
@@ -1186,6 +1188,8 @@ export default function MutualScreen() {
               : styles.listContent
           }
           refreshControl={mutualRefreshControl}
+          onScroll={mutualScrollHandler}
+          scrollEventThrottle={16}
           onEndReached={handleLoadMoreStable}
           onEndReachedThreshold={0.4}
           ListEmptyComponent={mutualListEmpty}

@@ -22,6 +22,10 @@ import {
   BottomNavBar,
   type HomeBottomTab,
 } from "@/components/shared/navigation/BottomNavBar";
+import {
+  useNavBarActions,
+  useNavBarScrollHandler,
+} from "@/components/shared/navigation/NavBarVisibility";
 import { ContactsPanel } from "@/components/home/ContactsPanel";
 import { ConversationRow } from "@/components/home/ConversationRow";
 import { FavoritesPanel } from "@/components/home/FavoritesPanel";
@@ -318,6 +322,16 @@ export default function HomeScreen() {
   useEffect(() => {
     viewingUserRef.current = viewingUser;
   }, [viewingUser]);
+
+  // Bottom navbar scroll visibility: report the active pane so only
+  // its primary scroller drives show/hide. Panes stay mounted hidden
+  // (display:'none'), so events from inactive panes are ignored by
+  // the shared mechanism; each switch resets to a visible bar.
+  const navBarActions = useNavBarActions();
+  const chatScrollHandler = useNavBarScrollHandler("chat");
+  useEffect(() => {
+    navBarActions?.activateSource(viewingUser ? "profile" : activeTab);
+  }, [activeTab, viewingUser, navBarActions]);
 
   useEffect(() => {
     anyModalOpenRef.current =
@@ -1171,6 +1185,8 @@ export default function HomeScreen() {
                 windowSize={7}
                 maxToRenderPerBatch={6}
                 removeClippedSubviews={Platform.OS === "android"}
+                onScroll={chatScrollHandler}
+                scrollEventThrottle={16}
                 refreshControl={chatRefreshControl}
                 ListEmptyComponent={chatListEmpty}
                 renderItem={renderChatItem}

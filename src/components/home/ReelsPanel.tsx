@@ -16,6 +16,7 @@ import {
 
 import { Brand } from "@/constants/brand";
 import { useTheme } from "@/hooks/use-theme";
+import { useNavBarScrollHandler } from "@/components/shared/navigation/NavBarVisibility";
 import { recordAdClick, recordAdImpression } from "@/services/api/ads.api";
 import {
   getPersonalizedFeed,
@@ -349,6 +350,7 @@ export function ReelsPanel({
   onOpenChatWithUser,
 }: ReelsPanelProps) {
   const theme = useTheme();
+  const reelsScrollHandler = useNavBarScrollHandler("reels");
   const { height: windowHeight, width: windowWidth } = useWindowDimensions();
   const [paneHeight, setPaneHeight] = useState(0);
   const itemHeight = paneHeight > 0 ? paneHeight : windowHeight;
@@ -1106,6 +1108,8 @@ export function ReelsPanel({
           removeClippedSubviews={Platform.OS === "android"}
           onViewableItemsChanged={handleViewableItemsChanged}
           viewabilityConfig={VIEWABILITY_CONFIG}
+          onScroll={reelsScrollHandler}
+          scrollEventThrottle={16}
           onEndReached={handleEndReached}
           onEndReachedThreshold={0.6}
           ListFooterComponent={listFooter}

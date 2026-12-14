@@ -14,6 +14,7 @@ import {
 
 import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
+import { useNavBarScrollHandler } from '@/components/shared/navigation/NavBarVisibility';
 import { useAuth } from '@/providers/auth-provider';
 import { getContacts, searchUsers } from '@/services/api/users.api';
 import {
@@ -72,6 +73,7 @@ const ContactRow = memo(function ContactRow({
 
 export function ContactsPanel({ onSelectUser }: ContactsPanelProps) {
   const theme = useTheme();
+  const contactsScrollHandler = useNavBarScrollHandler('contacts');
   const { session } = useAuth();
   const userId = session?.user.id ?? '';
   // Tier 1 (RAM) seed; tier 2 (disk) + API revalidation happen in loadContacts.
@@ -293,6 +295,8 @@ export function ContactsPanel({ onSelectUser }: ContactsPanelProps) {
           windowSize={7}
           maxToRenderPerBatch={6}
           removeClippedSubviews={Platform.OS === 'android'}
+          onScroll={contactsScrollHandler}
+          scrollEventThrottle={16}
           refreshControl={refreshControl}
           ListEmptyComponent={listEmpty}
           renderItem={renderContactItem}

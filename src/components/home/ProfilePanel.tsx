@@ -817,6 +817,7 @@ function ProfilePanelInner({
           onOpenAuthorProfile={onOpenAuthorProfile}
           authorFilterUserIds={[viewedUserId]}
           hideFeedHeader
+          navBarSourceId="profile"
           listHeaderComponent={profileInfoHeader}
         />
       ) : (

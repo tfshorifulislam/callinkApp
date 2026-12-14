@@ -32,6 +32,7 @@ import { OfflineBanner } from "@/components/shared/OfflineBanner";
 import { StatusVideoPlayer } from "@/components/shared/video/StatusVideoPlayer";
 import { Brand } from "@/constants/brand";
 import { useTheme } from "@/hooks/use-theme";
+import { useNavBarScrollHandler } from "@/components/shared/navigation/NavBarVisibility";
 import { useMutualUnread } from "@/providers/mutual-unread-provider";
 import { useNotifications } from "@/providers/notifications-provider";
 import { recordAdClick, recordAdImpression } from "@/services/api/ads.api";
@@ -396,6 +397,11 @@ type StatusPanelProps = {
    * the built-in feed header; also shown above the loading/error states.
    */
   listHeaderComponent?: ReactElement;
+  /**
+   * Bottom-navbar scroll source for the feed list (default "status";
+   *  the Profile page passes "profile" for its embedded feed).
+   */
+  navBarSourceId?: string;
   /**
    * Home feed only: render the Instagram-style Day story strip above the
    * feed header, backed by the active-Day summary endpoint (with the
@@ -839,9 +845,11 @@ function StatusPanelInner({
   showDayStrip,
   onOpenAuthorProfile,
   focusStatus,
+  navBarSourceId = "status",
 }: StatusPanelProps) {
   const theme = useTheme();
   const router = useRouter();
+  const navScrollHandler = useNavBarScrollHandler(navBarSourceId);
   const { unreadCount: unreadNotificationCount } = useNotifications();
   const { mutualUnreadCount } = useMutualUnread();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
@@ -2697,6 +2705,8 @@ function StatusPanelInner({
           onViewableItemsChanged={handleViewableItemsChanged}
           onEndReached={handleEndReached}
           onEndReachedThreshold={0.4}
+          onScroll={navScrollHandler}
+          scrollEventThrottle={16}
           refreshControl={feedRefreshControl}
           ListHeaderComponent={listHeader}
           ListEmptyComponent={feedEmpty}

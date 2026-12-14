@@ -3,6 +3,7 @@ import { Stack } from 'expo-router';
 import { CallOverlay } from '@/components/message/calls/CallOverlay';
 import { GroupCallOverlay } from '@/components/message/calls/GroupCallOverlay';
 import { ForegroundMessageToast } from '@/components/shared/notifications/ForegroundMessageToast';
+import { NavBarVisibilityProvider } from '@/components/shared/navigation/NavBarVisibility';
 import { CallProvider } from '@/providers/call-provider';
 import { E2eeProvider } from '@/providers/e2ee-provider';
 import { MutualUnreadProvider } from '@/providers/mutual-unread-provider';
@@ -19,7 +20,10 @@ export default function AppLayout() {
                 switches, with no distracting horizontal slide. The Mutual
                 screen also owns horizontal gestures itself (main-page and
                 internal-tab swipes), so the native edge-swipe-back is off. */}
-            <Stack screenOptions={{ headerShown: false }}>
+            {/* Scroll-aware bottom navbar visibility, shared by the
+                home shell panes and the Mutual page. */}
+            <NavBarVisibilityProvider>
+              <Stack screenOptions={{ headerShown: false }}>
               <Stack.Screen name="index" options={{ animation: 'none' }} />
               <Stack.Screen
                 name="mutual"
@@ -44,7 +48,8 @@ export default function AppLayout() {
               <Stack.Screen name="subscription" options={{ animation: 'fade' }} />
               <Stack.Screen name="deposit" options={{ animation: 'fade' }} />
               <Stack.Screen name="deposit-history" options={{ animation: 'fade' }} />
-            </Stack>
+              </Stack>
+            </NavBarVisibilityProvider>
             <CallOverlay />
             <GroupCallOverlay />
             <ForegroundMessageToast />
