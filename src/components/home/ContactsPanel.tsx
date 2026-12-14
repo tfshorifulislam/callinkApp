@@ -26,6 +26,7 @@ import {
 } from '@/services/cache/offline-cache';
 import type { PublicUser } from '@/types/chat';
 import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
+import { VerifiedSeal } from '@/components/shared/VerifiedSeal';
 import { OfflineBanner } from '@/components/shared/OfflineBanner';
 
 type ContactsPanelProps = {
@@ -55,9 +56,12 @@ const ContactRow = memo(function ContactRow({
       ]}>
       <AvatarBadge uri={item.avatarUrl} name={item.name} size={44} online={item.online} />
       <View style={styles.meta}>
-        <Text numberOfLines={1} style={[styles.name, { color: theme.text }]}>
-          {item.name}
-        </Text>
+        <View style={styles.nameRow}>
+          <Text numberOfLines={1} style={[styles.name, { color: theme.text }]}>
+            {item.name}
+          </Text>
+          {item.isVerified ? <VerifiedSeal size={15} /> : null}
+        </View>
         <Text numberOfLines={1} style={[styles.username, { color: theme.textSecondary }]}>
           @{item.username}
         </Text>
@@ -351,6 +355,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   meta: { flex: 1, minWidth: 0 },
-  name: { fontSize: 15, fontWeight: '600' },
+  nameRow: { alignItems: 'center', flexDirection: 'row', gap: 5 },
+  name: { flexShrink: 1, fontSize: 15, fontWeight: '600' },
   username: { fontSize: 12 },
 });

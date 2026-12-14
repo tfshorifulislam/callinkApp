@@ -48,6 +48,7 @@ export default function AppLayout() {
               <Stack.Screen name="subscription" options={{ animation: 'fade' }} />
               <Stack.Screen name="deposit" options={{ animation: 'fade' }} />
               <Stack.Screen name="deposit-history" options={{ animation: 'fade' }} />
+              <Stack.Screen name="verification-payment" options={{ animation: 'fade' }} />
               </Stack>
             </NavBarVisibilityProvider>
             <CallOverlay />

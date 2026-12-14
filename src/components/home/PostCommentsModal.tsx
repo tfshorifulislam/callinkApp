@@ -20,6 +20,7 @@ import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/providers/auth-provider';
 import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
+import { VerifiedSeal } from '@/components/shared/VerifiedSeal';
 import {
   createPostComment,
   deletePostComment,
@@ -604,21 +605,24 @@ export function PostCommentsModal({
             </Pressable>
             <View style={styles.commentMeta}>
               <Pressable hitSlop={2} onPress={() => openAuthor(comment.author)}>
-                <Text
-                  numberOfLines={1}
-                  style={[styles.authorName, { color: theme.text }]}>
-                  {comment.author?.name ?? 'Unknown'}
-                  {comment.author?.username ? (
+                <View style={styles.authorNameRow}>
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.authorName, { color: theme.text }]}>
+                    {comment.author?.name ?? 'Unknown'}
+                    {comment.author?.username ? (
+                      <Text style={{ color: theme.textSecondary, fontWeight: '400' }}>
+                        {' '}
+                        @{comment.author.username}
+                      </Text>
+                    ) : null}
                     <Text style={{ color: theme.textSecondary, fontWeight: '400' }}>
                       {' '}
-                      @{comment.author.username}
+                      · {formatRelativeTime(comment.createdAt)}
                     </Text>
-                  ) : null}
-                  <Text style={{ color: theme.textSecondary, fontWeight: '400' }}>
-                    {' '}
-                    · {formatRelativeTime(comment.createdAt)}
                   </Text>
-                </Text>
+                  {comment.author?.isVerified ? <VerifiedSeal size={14} /> : null}
+                </View>
               </Pressable>
               {renderRichContent(comment)}
               {!comment.isDeleted ? (
@@ -833,6 +837,7 @@ export function PostCommentsModal({
                       style={[styles.suggestionSub, { color: theme.textSecondary }]}>
                       {user.name}
                     </Text>
+                    {user.isVerified ? <VerifiedSeal size={14} /> : null}
                   </Pressable>
                 ))}
               </View>
@@ -951,7 +956,8 @@ const styles = StyleSheet.create({
   commentBlock: { marginBottom: 10 },
   commentRow: { flexDirection: 'row', gap: 10, padding: 4 },
   commentMeta: { flex: 1 },
-  authorName: { fontSize: 13, fontWeight: '600' },
+  authorNameRow: { alignItems: 'center', flexDirection: 'row', gap: 5 },
+  authorName: { flexShrink: 1, fontSize: 13, fontWeight: '600' },
   content: { fontSize: 14, marginTop: 2 },
   deletedText: { fontSize: 14, fontStyle: 'italic', marginTop: 2 },
   actionRow: { flexDirection: 'row', gap: 16, marginTop: 6 },

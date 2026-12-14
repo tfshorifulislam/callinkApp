@@ -96,6 +96,7 @@ type ViewingUser = {
   username: string;
   name: string;
   avatarUrl: string | null;
+  isVerified?: boolean;
 };
 
 const chatListKeyExtractor = (item: Chat) => item.id;
@@ -392,6 +393,7 @@ export default function HomeScreen() {
         username: author.username ?? "",
         name: author.name ?? "",
         avatarUrl: author.avatarUrl ?? null,
+        isVerified: author.isVerified,
       });
       // Cache-first: seed from RAM synchronously at tap time.
       setViewedProfileState({
@@ -940,6 +942,7 @@ export default function HomeScreen() {
             username={viewedProfile?.username ?? viewingUser.username}
             avatarUrl={viewedProfile?.avatarUrl ?? viewingUser.avatarUrl}
             mutualCount={viewedProfile?.mutualCount}
+            isVerified={viewedProfile?.isVerified ?? viewingUser.isVerified}
             chats={chats}
             isOffline={isOffline}
             refreshKey={statusRefreshKey}
@@ -1221,6 +1224,7 @@ export default function HomeScreen() {
               username={profile?.username ?? ""}
               avatarUrl={displayAvatar}
               mutualCount={profile?.mutualCount}
+              isVerified={profile?.isVerified}
               chats={chats}
               isOffline={isOffline}
               refreshKey={statusRefreshKey}

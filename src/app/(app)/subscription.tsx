@@ -86,6 +86,7 @@ export default function SubscriptionScreen() {
         plan: result.status === "active" ? "verified_creator" : null,
         status: result.status,
         expiresAt: result.expiresAt,
+        verifiedUntil: result.verifiedUntil,
         isActive: result.status === "active",
         daysRemaining: result.status === "active" ? 30 : 0,
       });

@@ -18,6 +18,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { searchUsers } from '@/services/api/users.api';
 import type { PublicUser } from '@/types/chat';
 import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
+import { VerifiedSeal } from '@/components/shared/VerifiedSeal';
 
 type StatusUserSearchModalProps = {
   visible: boolean;
@@ -237,12 +238,15 @@ export function StatusUserSearchModal({
                     size={36}
                   />
                   <View style={styles.meta}>
-                    <Text
-                      numberOfLines={1}
-                      style={[styles.name, { color: theme.text }]}
-                    >
-                      {item.name}
-                    </Text>
+                    <View style={styles.nameRow}>
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.name, { color: theme.text }]}
+                      >
+                        {item.name}
+                      </Text>
+                      {item.isVerified ? <VerifiedSeal size={15} /> : null}
+                    </View>
                     <Text
                       numberOfLines={1}
                       style={[styles.sub, { color: theme.textSecondary }]}
@@ -317,7 +321,8 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   meta: { flex: 1 },
-  name: { fontSize: 14, fontWeight: '600' },
+  nameRow: { alignItems: 'center', flexDirection: 'row', gap: 5 },
+  name: { flexShrink: 1, fontSize: 14, fontWeight: '600' },
   sub: { fontSize: 12 },
   stateWrap: {
     alignItems: 'center',

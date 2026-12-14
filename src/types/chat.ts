@@ -4,6 +4,9 @@ export type PublicUser = {
   username: string;
   avatarUrl: string | null;
   bio: string;
+  /** Effective Verified Profile status (paid subscription active). */
+  isVerified?: boolean;
+  verifiedUntil?: string | null;
   online: boolean;
   lastSeen: string | null;
   /** Profile owner's accepted-Mutual total. Present on profile
@@ -193,6 +196,8 @@ export type StatusAuthor = {
   name: string;
   username: string;
   avatarUrl: string | null;
+  isVerified?: boolean;
+  verifiedUntil?: string | null;
 };
 
 export type MusicTrack = {

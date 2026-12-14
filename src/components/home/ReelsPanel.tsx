@@ -40,6 +40,7 @@ import {
 } from "@/services/cache/offline-cache";
 import type { Chat, StatusAuthor, StatusItem } from "@/types/chat";
 import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
+import { VerifiedSeal } from "@/components/shared/VerifiedSeal";
 import { ShareStatusModal } from "./ShareStatusModal";
 import { FilledHeartIcon } from "./StatusPanel";
 import { StatusVideoPlayer } from "@/components/shared/video/StatusVideoPlayer";
@@ -197,6 +198,7 @@ const ReelItem = memo(function ReelItem({
           <Text numberOfLines={1} style={styles.authorName}>
             {item.author.name}
           </Text>
+          {item.author.isVerified ? <VerifiedSeal size={16} /> : null}
         </Pressable>
         {showSponsored ? (
           <View style={styles.suggestedRow}>

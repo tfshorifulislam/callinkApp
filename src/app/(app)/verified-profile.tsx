@@ -1,7 +1,8 @@
 import { SymbolView } from 'expo-symbols';
-import { useRouter } from 'expo-router';
-import { useEffect, useState, type ComponentProps } from 'react';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -11,59 +12,38 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
+import { VerifiedSeal } from '@/components/shared/VerifiedSeal';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/providers/auth-provider';
+import {
+  getSubscriptionPlan,
+  getSubscriptionStatus,
+  type SubscriptionPlanInfo,
+  type SubscriptionStatusResult,
+} from '@/services/api/subscription.api';
+import { formatWalletDateTime } from '@/services/api/wallet-format';
 import {
   getMemoryCachedProfile,
   loadCachedProfile,
 } from '@/services/cache/offline-cache';
 import type { UserProfile } from '@/types/chat';
 
-type Requirement = {
-  number: number;
-  title: string;
-  description: string;
-  name: ComponentProps<typeof SymbolView>['name'];
-};
-
-const REQUIREMENTS: Requirement[] = [
-  {
-    number: 1,
-    title: 'Selfie Photo',
-    description: 'A clear photo of your face.',
-    name: {
-      ios: 'camera.fill',
-      android: 'photo_camera',
-      web: 'photo_camera',
-    },
-  },
-  {
-    number: 2,
-    title: 'NID Card (Front Side)',
-    description: 'A clear photo of the front side of your National ID card.',
-    name: {
-      ios: 'creditcard.fill',
-      android: 'badge',
-      web: 'badge',
-    },
-  },
-  {
-    number: 3,
-    title: 'NID Card (Back Side)',
-    description: 'A clear photo of the back side of your National ID card.',
-    name: {
-      ios: 'creditcard.fill',
-      android: 'badge',
-      web: 'badge',
-    },
-  },
+const BENEFITS: string[] = [
+  'Verified badge on your profile',
+  'Increased reach and more impressions',
+  'Eligible for creator monetization',
+  'Advanced priority in search results',
+  'Greater visibility and creator credibility',
 ];
 
 /**
- * Verified Profile information page. This screen intentionally has no
- * upload or submission flow yet and does not change any verification
- * status. The header uses the existing seal icon in Callink's primary
- * color (`#BFD535` via the theme).
+ * Verified Profile page: monthly paid verification (৳150 / 30 days).
+ * Status is always read from the backend (`GET /subscription/me`), which
+ * computes effective verification from `verified_until`; the seal shows
+ * only while the subscription is active, and an expired subscription
+ * reads as expired with the option to purchase again. Get Started /
+ * Renew initiates the bKash/Nagad payment flow; verification activates
+ * only after the backend confirms the payment.
  */
 export default function VerifiedProfileScreen() {
   const router = useRouter();
@@ -88,11 +68,49 @@ export default function VerifiedProfileScreen() {
     };
   }, [userId]);
 
+  const [plan, setPlan] = useState<SubscriptionPlanInfo | null>(null);
+  const [status, setStatus] = useState<SubscriptionStatusResult | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const [nextPlan, nextStatus] = await Promise.all([
+        getSubscriptionPlan(),
+        getSubscriptionStatus(),
+      ]);
+      setPlan(nextPlan);
+      setStatus(nextStatus);
+      setLoadError(null);
+    } catch {
+      setLoadError("Couldn't load your verification status");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      void load();
+    }, [load])
+  );
+
   const displayName =
     cachedProfile?.name?.trim() || session?.user.name?.trim() || 'Your profile';
   const avatarUri =
     cachedProfile?.avatarUrl ?? session?.user.avatarUrl ?? null;
   const username = cachedProfile?.username?.trim();
+
+  const isActive = status?.isActive ?? false;
+  const expiryIso = status?.verifiedUntil ?? status?.expiresAt ?? null;
+  const hasExpired =
+    !isActive && status !== null && status.expiresAt !== null;
+  const amount = plan?.amount ?? 150;
+  const days = plan?.days ?? 30;
+
+  const handleGetStarted = useCallback(() => {
+    router.push('/verification-payment');
+  }, [router]);
 
   return (
     <SafeAreaView
@@ -144,16 +162,7 @@ export default function VerifiedProfileScreen() {
                 style={[styles.userName, { color: theme.text }]}>
                 {displayName}
               </Text>
-              <SymbolView
-                accessibilityLabel="Verified profile badge"
-                name={{
-                  ios: 'checkmark.seal.fill',
-                  android: 'verified',
-                  web: 'verified',
-                }}
-                size={20}
-                tintColor={theme.primary}
-              />
+              {isActive ? <VerifiedSeal size={20} /> : null}
             </View>
             {username ? (
               <Text
@@ -165,65 +174,168 @@ export default function VerifiedProfileScreen() {
           </View>
         </View>
 
-        <View style={styles.instructions}>
-          <Text style={[styles.heading, { color: theme.text }]}>
-            How to get verified:
-          </Text>
-          <Text style={[styles.intro, { color: theme.textSecondary }]}>
-            To get your profile verified, you need to submit:
-          </Text>
-        </View>
-
-        <View style={styles.requirementsList}>
-          {REQUIREMENTS.map((requirement) => (
+        {loading && status === null ? (
+          <View style={styles.centered}>
+            <ActivityIndicator color={theme.primary} />
+          </View>
+        ) : loadError && status === null ? (
+          <View style={styles.centered}>
+            <Text style={[styles.emptyTitle, { color: theme.text }]}>
+              {loadError}
+            </Text>
+            <Text style={[styles.emptySub, { color: theme.textSecondary }]}>
+              Check your connection and try again.
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Retry loading verification status"
+              onPress={() => {
+                setLoading(true);
+                void load();
+              }}
+              style={[styles.retryButton, { borderColor: theme.border }]}>
+              <Text style={[styles.retryText, { color: theme.text }]}>
+                Retry
+              </Text>
+            </Pressable>
+          </View>
+        ) : isActive ? (
+          <View
+            style={[
+              styles.statusCard,
+              {
+                backgroundColor: theme.backgroundElement,
+                borderColor: theme.primary,
+              },
+            ]}>
+            <View style={styles.statusBadgeRow}>
+              <VerifiedSeal size={22} />
+              <Text style={[styles.statusTitle, { color: theme.text }]}>
+                Active Verified
+              </Text>
+            </View>
+            <View style={styles.detailRow}>
+              <Text
+                style={[styles.detailLabel, { color: theme.textSecondary }]}>
+                Expires on
+              </Text>
+              <Text style={[styles.detailValue, { color: theme.text }]}>
+                {expiryIso ? formatWalletDateTime(expiryIso) : '—'}
+              </Text>
+            </View>
+            <View style={styles.detailRow}>
+              <Text
+                style={[styles.detailLabel, { color: theme.textSecondary }]}>
+                Remaining days
+              </Text>
+              <Text style={[styles.detailValue, { color: theme.text }]}>
+                {status?.daysRemaining ?? 0}
+              </Text>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Renew verification"
+              onPress={handleGetStarted}
+              style={({ pressed }) => [
+                styles.primaryButton,
+                {
+                  backgroundColor: theme.primary,
+                  opacity: pressed ? 0.8 : 1,
+                },
+              ]}>
+              <Text
+                style={[
+                  styles.primaryButtonText,
+                  { color: theme.primaryForeground },
+                ]}>
+                Renew Verification
+              </Text>
+            </Pressable>
+            <Text
+              style={[styles.statusHint, { color: theme.textSecondary }]}>
+              Renewing early extends your current expiry by {days} days — you
+              never lose remaining validity.
+            </Text>
+          </View>
+        ) : (
+          <>
             <View
-              key={requirement.number}
               style={[
-                styles.requirementCard,
+                styles.statusCard,
                 {
                   backgroundColor: theme.backgroundElement,
                   borderColor: theme.border,
                 },
               ]}>
-              <View
-                style={[
-                  styles.numberBadge,
-                  { backgroundColor: theme.primary },
+              <Text style={[styles.statusTitle, { color: theme.text }]}>
+                {hasExpired ? 'Verification expired' : 'Get verified'}
+              </Text>
+              {hasExpired && expiryIso ? (
+                <Text
+                  style={[styles.statusHint, { color: theme.textSecondary }]}>
+                  Your previous verification expired on{' '}
+                  {formatWalletDateTime(expiryIso)}. Purchase again to restore
+                  your badge.
+                </Text>
+              ) : null}
+              <Text style={[styles.priceAmount, { color: theme.text }]}>
+                ৳{amount}
+                <Text
+                  style={[styles.pricePeriod, { color: theme.textSecondary }]}>
+                  {' '}
+                  / {days} Days
+                </Text>
+              </Text>
+              <Text
+                style={[styles.statusHint, { color: theme.textSecondary }]}>
+                One-time payment per 30-day period via bKash or Nagad. Your
+                badge activates after the payment is confirmed — no automatic
+                recurring charges.
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Get started with verification"
+                onPress={handleGetStarted}
+                style={({ pressed }) => [
+                  styles.primaryButton,
+                  {
+                    backgroundColor: theme.primary,
+                    opacity: pressed ? 0.8 : 1,
+                  },
                 ]}>
                 <Text
                   style={[
-                    styles.numberText,
+                    styles.primaryButtonText,
                     { color: theme.primaryForeground },
                   ]}>
-                  {requirement.number}
+                  Get Started
                 </Text>
-              </View>
-              <View
-                style={[
-                  styles.requirementIconWrap,
-                  { backgroundColor: theme.brandSoft },
-                ]}>
-                <SymbolView
-                  name={requirement.name}
-                  size={22}
-                  tintColor={theme.primary}
-                />
-              </View>
-              <View style={styles.requirementTextWrap}>
-                <Text style={[styles.requirementTitle, { color: theme.text }]}>
-                  {requirement.title}
-                </Text>
-                <Text
-                  style={[
-                    styles.requirementDescription,
-                    { color: theme.textSecondary },
-                  ]}>
-                  {requirement.description}
-                </Text>
-              </View>
+              </Pressable>
             </View>
-          ))}
-        </View>
+
+            <View style={styles.benefitsWrap}>
+              <Text style={[styles.heading, { color: theme.text }]}>
+                Verification benefits
+              </Text>
+              {BENEFITS.map((benefit) => (
+                <View key={benefit} style={styles.benefitRow}>
+                  <SymbolView
+                    name={{
+                      ios: 'checkmark.circle.fill',
+                      android: 'check_circle',
+                      web: 'check_circle',
+                    }}
+                    size={18}
+                    tintColor={theme.primary}
+                  />
+                  <Text style={[styles.benefitText, { color: theme.text }]}>
+                    {benefit}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          </>
+        )}
       </ScrollView>
     </SafeAreaView>
   );
@@ -265,34 +377,50 @@ const styles = StyleSheet.create({
     letterSpacing: -0.3,
   },
   username: { fontSize: 13, fontWeight: '600' },
-  instructions: { gap: 8 },
-  heading: { fontSize: 20, fontWeight: '800', letterSpacing: -0.3 },
-  intro: { fontSize: 14, lineHeight: 20 },
-  requirementsList: { gap: 12 },
-  requirementCard: {
+  centered: {
     alignItems: 'center',
-    borderRadius: 18,
-    borderWidth: 1,
-    flexDirection: 'row',
-    gap: 12,
-    padding: 14,
+    gap: 8,
+    paddingVertical: 40,
   },
-  numberBadge: {
+  emptyTitle: { fontSize: 16, fontWeight: '700', textAlign: 'center' },
+  emptySub: { fontSize: 13, textAlign: 'center' },
+  retryButton: {
+    borderRadius: 999,
+    borderWidth: 1,
+    marginTop: 8,
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+  },
+  retryText: { fontSize: 14, fontWeight: '600' },
+  statusCard: {
+    borderRadius: 20,
+    borderWidth: 1.5,
+    gap: 12,
+    padding: 18,
+  },
+  statusBadgeRow: { alignItems: 'center', flexDirection: 'row', gap: 8 },
+  statusTitle: { fontSize: 18, fontWeight: '800' },
+  priceAmount: { fontSize: 34, fontWeight: '800' },
+  pricePeriod: { fontSize: 15, fontWeight: '600' },
+  statusHint: { fontSize: 13, lineHeight: 19 },
+  detailRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  detailLabel: { fontSize: 13 },
+  detailValue: { fontSize: 14, fontWeight: '700' },
+  primaryButton: {
     alignItems: 'center',
     borderRadius: 999,
-    height: 28,
     justifyContent: 'center',
-    width: 28,
+    minHeight: 50,
+    paddingHorizontal: 20,
+    paddingVertical: 14,
   },
-  numberText: { fontSize: 14, fontWeight: '800' },
-  requirementIconWrap: {
-    alignItems: 'center',
-    borderRadius: 14,
-    height: 46,
-    justifyContent: 'center',
-    width: 46,
-  },
-  requirementTextWrap: { flex: 1, gap: 3, minWidth: 0 },
-  requirementTitle: { fontSize: 16, fontWeight: '700' },
-  requirementDescription: { fontSize: 13, lineHeight: 19 },
+  primaryButtonText: { fontSize: 16, fontWeight: '700' },
+  benefitsWrap: { gap: 10 },
+  heading: { fontSize: 18, fontWeight: '800', letterSpacing: -0.3 },
+  benefitRow: { alignItems: 'center', flexDirection: 'row', gap: 10 },
+  benefitText: { flex: 1, fontSize: 15, fontWeight: '600' },
 });

@@ -34,6 +34,7 @@ import {
 } from "@/services/cache/offline-cache";
 import type { Chat, PublicUser, StatusAuthor, UserProfile } from "@/types/chat";
 import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
+import { VerifiedSeal } from "@/components/shared/VerifiedSeal";
 import { StatusPanel } from "./StatusPanel";
 import { StatusUserSearchModal } from "./StatusUserSearchModal";
 
@@ -49,6 +50,8 @@ type ProfilePanelProps = {
    * response (`GET /users/me` for own, `GET /users/:username` for
    * others). Undefined while the profile hasn't loaded yet. */
   mutualCount?: number;
+  /** Effective Verified Profile status from the owner's profile response. */
+  isVerified?: boolean;
   chats: Chat[];
   isOffline: boolean;
   refreshKey?: number;
@@ -69,6 +72,7 @@ function ProfilePanelInner({
   username,
   avatarUrl,
   mutualCount,
+  isVerified,
   chats,
   isOffline,
   refreshKey,
@@ -94,6 +98,10 @@ function ProfilePanelInner({
     username || (isOwnProfile ? ownCachedProfile?.username ?? "" : "");
   const shownName =
     isOwnProfile && !username ? ownCachedProfile?.name ?? name : name;
+  const shownIsVerified =
+    isVerified ??
+    (isOwnProfile ? ownCachedProfile?.isVerified : undefined) ??
+    false;
   const shownAvatarUrl =
     avatarUrl ?? (isOwnProfile ? ownCachedProfile?.avatarUrl ?? null : null);
   // Owner-specific Mutual total, from the profile owner's profile
@@ -544,12 +552,15 @@ function ProfilePanelInner({
         <View style={styles.infoRow}>
           <AvatarBadge uri={shownAvatarUrl} name={shownName} size={64} />
           <View style={styles.infoRight}>
-            <Text
-              numberOfLines={1}
-              style={[styles.displayName, { color: theme.text }]}
-            >
-              {shownName}
-            </Text>
+            <View style={styles.displayNameRow}>
+              <Text
+                numberOfLines={1}
+                style={[styles.displayName, { color: theme.text }]}
+              >
+                {shownName}
+              </Text>
+              {shownIsVerified ? <VerifiedSeal size={19} /> : null}
+            </View>
             <View style={styles.statsRow}>
               <View style={styles.stat}>
                 <Text style={[styles.statValue, { color: theme.text }]}>
@@ -903,7 +914,13 @@ const styles = StyleSheet.create({
     gap: 8,
     minWidth: 0,
   },
+  displayNameRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 6,
+  },
   displayName: {
+    flexShrink: 1,
     fontSize: 18,
     fontWeight: "700",
   },

@@ -5,6 +5,8 @@ export type PostCommentAuthor = {
   name: string;
   username: string;
   avatarUrl: string | null;
+  isVerified?: boolean;
+  verifiedUntil?: string | null;
 };
 
 export type PostCommentMention = {

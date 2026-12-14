@@ -27,6 +27,7 @@ import {
 } from "react-native";
 
 import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
+import { VerifiedSeal } from "@/components/shared/VerifiedSeal";
 import { ManagedRemoteImage } from "@/components/shared/ManagedRemoteImage";
 import { OfflineBanner } from "@/components/shared/OfflineBanner";
 import { StatusVideoPlayer } from "@/components/shared/video/StatusVideoPlayer";
@@ -533,12 +534,15 @@ const StatusPostCard = memo(function StatusPostCard({
             hitSlop={4}
             onPress={() => onAuthorPress(item.author)}
           >
-            <Text
-              numberOfLines={1}
-              style={[styles.authorName, { color: theme.text }]}
-            >
-              {item.author?.name}
-            </Text>
+            <View style={styles.authorNameRow}>
+              <Text
+                numberOfLines={1}
+                style={[styles.authorName, { color: theme.text }]}
+              >
+                {item.author?.name}
+              </Text>
+              {item.author?.isVerified ? <VerifiedSeal size={15} /> : null}
+            </View>
           </Pressable>
 
           <Pressable
@@ -2955,7 +2959,14 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
 
+  authorNameRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 5,
+  },
+
   authorName: {
+    flexShrink: 1,
     fontSize: 14,
     fontWeight: "700",
   },
