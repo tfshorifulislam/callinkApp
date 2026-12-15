@@ -1,4 +1,4 @@
-import { SymbolView } from 'expo-symbols';
+import { CircleCheck } from 'lucide-react-native';
 import { memo } from 'react';
 
 import { useTheme } from '@/hooks/use-theme';
@@ -18,15 +18,10 @@ export const VerifiedSeal = memo(function VerifiedSeal({
 }: VerifiedSealProps) {
   const theme = useTheme();
   return (
-    <SymbolView
+    <CircleCheck
       accessibilityLabel="Verified profile"
-      name={{
-        ios: 'checkmark.seal.fill',
-        android: 'verified',
-        web: 'verified',
-      }}
       size={size}
-      tintColor={theme.primary}
+      color={theme.primary}
     />
   );
 });

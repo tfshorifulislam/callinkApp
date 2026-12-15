@@ -2,10 +2,11 @@ import { Image } from "expo-image";
 import { useRouter } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import {
-  Ellipsis,
+  EllipsisVertical,
   ExternalLink,
   Heart,
   MessageSquareMore,
+  UsersRound,
 } from "lucide-react-native";
 import {
   memo,
@@ -37,6 +38,7 @@ import { VerifiedSeal } from "@/components/shared/VerifiedSeal";
 import { ManagedRemoteImage } from "@/components/shared/ManagedRemoteImage";
 import { OfflineBanner } from "@/components/shared/OfflineBanner";
 import { StatusVideoPlayer } from "@/components/shared/video/StatusVideoPlayer";
+import { ExpandableText } from "@/components/shared/ExpandableText";
 import { Brand } from "@/constants/brand";
 import { useTheme } from "@/hooks/use-theme";
 import { useNavBarScrollHandler } from "@/components/shared/navigation/NavBarVisibility";
@@ -66,10 +68,10 @@ import {
   getPublicStatuses,
   getStatusById,
   markStatusViewed,
-  repostStatus,
   resolveStatusMediaUrl,
   toggleStatusReaction,
 } from "@/services/api/statuses.api";
+import { blockUser, reportUser } from "@/services/api/users.api";
 import {
   cacheMediaFile,
   getCachedMediaUri,
@@ -454,7 +456,7 @@ type StatusPostCardProps = {
  * re-renders (scroll-driven active-video changes, notifications
  * badge, refresh state) only re-render the affected card.
  */
-const StatusPostCard = memo(function StatusPostCard({
+export const StatusPostCard = memo(function StatusPostCard({
   item,
   theme,
   isMine,
@@ -611,7 +613,7 @@ const StatusPostCard = memo(function StatusPostCard({
           onPress={() => onOpenMenu(item)}
           style={styles.postMenuButton}
         >
-          <Ellipsis size={22} color={theme.textSecondary} />
+          <EllipsisVertical size={22} color={theme.textSecondary} />
         </Pressable>
       </View>
 
@@ -725,7 +727,7 @@ const StatusPostCard = memo(function StatusPostCard({
           hitSlop={8}
         >
           {reacted ? (
-            <FilledHeartIcon size={25} color="#BFD535" />
+            <Heart size={25} color="#BFD535" fill="#BFD535" />
           ) : (
             <Heart size={25} color={theme.text} />
           )}
@@ -790,10 +792,13 @@ const StatusPostCard = memo(function StatusPostCard({
 
       {/* Caption */}
       {item.type !== "text" && item.textContent ? (
-        <Text style={[styles.captionText, { color: theme.text }]}>
-          <Text style={styles.captionAuthor}>{item.author?.name} </Text>
-          {item.textContent}
-        </Text>
+        <ExpandableText
+          text={item.textContent}
+          authorName={item.author?.name}
+          authorStyle={styles.captionAuthor}
+          textStyle={styles.captionText}
+          theme={theme}
+        />
       ) : null}
 
       {/* Post Separator */}
@@ -2060,34 +2065,15 @@ function StatusPanelInner({
     }
   }, []);
 
-  const handleRepost = useCallback(
-    (item: StatusItem) => {
-      closeMenu();
-      void (async () => {
-        try {
-          const res = await repostStatus(item.id);
-          // When the backend returns the created repost, surface it at
-          // the top of the feed (deduped); confirmation-only responses
-          // leave the feed unchanged.
-          if (res.status?.id && res.status.id !== item.id) {
-            const repost = res.status;
-            setItems((prev) =>
-              prev.some((s) => s.id === repost.id)
-                ? prev
-                : [repost, ...withoutHiddenFeedPosts(prev)],
-            );
-          }
-          Alert.alert("Reposted", "This post has been reposted to your feed.");
-        } catch (err) {
-          Alert.alert(
-            "Could not repost",
-            err instanceof Error ? err.message : "Please try again.",
-          );
-        }
-      })();
-    },
-    [closeMenu, withoutHiddenFeedPosts],
-  );
+// Same reason set as the chat report flow (chat/[id].tsx) and Reels.
+const REPORT_REASONS = [
+  "Spam",
+  "Harassment",
+  "Impersonation",
+  "Inappropriate content",
+  "Scam or fraud",
+  "Other",
+] as const;
 
   const confirmDelete = useCallback(
     (item: StatusItem) => {
@@ -2108,6 +2094,79 @@ function StatusPanelInner({
                 } catch (err) {
                   Alert.alert(
                     "Could not delete",
+                    err instanceof Error ? err.message : "Please try again.",
+                  );
+                }
+              })();
+            },
+          },
+        ],
+      );
+    },
+    [closeMenu],
+  );
+
+  // No post-level report endpoint exists; reuse the existing user report
+  // API (same reasons/feedback copy as the chat report flow and Reels).
+  const handleReportPost = useCallback(
+    (item: StatusItem) => {
+      closeMenu();
+      Alert.alert("Report", "Choose a reason", [
+        ...REPORT_REASONS.map((reason) => ({
+          text: reason,
+          onPress: () => {
+            void reportUser(item.userId, {
+              reason,
+              details: `Reported from Status post (status ${item.id})`,
+            })
+              .then(() => {
+                Alert.alert(
+                  "Report submitted",
+                  "Thank you. Our team will review your report.",
+                );
+              })
+              .catch((err) => {
+                Alert.alert(
+                  "Report failed",
+                  err instanceof Error
+                    ? err.message
+                    : "Could not submit report.",
+                );
+              });
+          },
+        })),
+        { text: "Cancel", style: "cancel" as const },
+      ]);
+    },
+    [closeMenu],
+  );
+
+  // "Hide User" reuses the existing block API: the personalized feed
+  // excludes blocked authors, and the author's loaded posts are removed
+  // from the current feed immediately.
+  const confirmHideUser = useCallback(
+    (item: StatusItem) => {
+      closeMenu();
+      Alert.alert(
+        "Hide user?",
+        `Posts from @${item.author.username} will no longer appear in your feed.`,
+        [
+          { text: "Cancel", style: "cancel" },
+          {
+            text: "Hide User",
+            style: "destructive",
+            onPress: () => {
+              void (async () => {
+                try {
+                  await blockUser(item.userId);
+                  setItems((prev) => prev.filter((s) => s.userId !== item.userId));
+                  Alert.alert(
+                    "User hidden",
+                    "You won't see this user's posts anymore.",
+                  );
+                } catch (err) {
+                  Alert.alert(
+                    "Could not hide user",
                     err instanceof Error ? err.message : "Please try again.",
                   );
                 }
@@ -2407,15 +2466,7 @@ function StatusPanelInner({
               onPress={() => router.push("/mutual")}
             >
               <View style={styles.notificationBadgeWrap}>
-                <SymbolView
-                  name={{
-                    ios: "person.2.fill",
-                    android: "people",
-                    web: "people",
-                  }}
-                  size={22}
-                  tintColor={theme.text}
-                />
+                <UsersRound size={22} color={theme.text} />
                 {mutualUnreadCount > 0 ? (
                   <View
                     style={[
@@ -2526,11 +2577,11 @@ function StatusPanelInner({
 
   // Anchor the options menu to the ellipsis button that opened it, clamped
   // inside the window so it never renders off-screen or clipped. The menu
-  // has three items for the owner's own posts (Repost / Hide Post / Delete
-  // Post) and two for everyone else's (Repost / Hide Post).
+  // has two items for the owner's own posts (Hide Post / Delete Post)
+  // and three for everyone else's (Hide Post / Report / Hide User).
   const menuIsOwn =
     menuTarget !== null && menuTarget.userId === currentUserId;
-  const menuVisibleHeight = (menuIsOwn ? 3 : 2) * MENU_HEIGHT;
+  const menuVisibleHeight = (menuIsOwn ? 2 : 3) * MENU_HEIGHT;
   const effectiveAnchor = menuAnchor ?? {
     x: windowWidth,
     y: MENU_MARGIN + 56,
@@ -2632,7 +2683,7 @@ function StatusPanelInner({
         />
       )}
 
-      {/* Post options: Repost / Hide Post / Delete Post (owner only) */}
+      {/* Post options: Hide Post / Delete Post (owner only); Report / Hide User (others) */}
       <Modal
         visible={Boolean(menuTarget)}
         animationType="fade"
@@ -2661,14 +2712,6 @@ function StatusPanelInner({
             {menuTarget ? (
               <>
                 <Pressable
-                  onPress={() => handleRepost(menuTarget)}
-                  style={styles.menuItem}
-                >
-                  <Text style={[styles.menuItemText, { color: theme.text }]}>
-                    Repost
-                  </Text>
-                </Pressable>
-                <Pressable
                   onPress={() => handleHidePostFromMenu(menuTarget)}
                   style={styles.menuItem}
                 >
@@ -2687,7 +2730,30 @@ function StatusPanelInner({
                       Delete Post
                     </Text>
                   </Pressable>
-                ) : null}
+                ) : (
+                  <>
+                    <Pressable
+                      onPress={() => handleReportPost(menuTarget)}
+                      style={styles.menuItem}
+                    >
+                      <Text
+                        style={[styles.menuItemText, { color: theme.text }]}
+                      >
+                        Report
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => confirmHideUser(menuTarget)}
+                      style={styles.menuItem}
+                    >
+                      <Text
+                        style={[styles.menuItemDanger, { color: theme.error }]}
+                      >
+                        Hide User
+                      </Text>
+                    </Pressable>
+                  </>
+                )}
               </>
             ) : null}
           </View>
@@ -3000,6 +3066,12 @@ const styles = StyleSheet.create({
 
   captionAuthor: {
     fontWeight: "700",
+  },
+
+  seeMoreText: {
+    fontSize: 13,
+    fontWeight: "600",
+    marginTop: 2,
   },
 
   // Music

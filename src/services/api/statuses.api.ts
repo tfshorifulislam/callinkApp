@@ -35,7 +35,7 @@ export async function getPublicStatuses(params?: {
   userId?: string;
   type?: 'text' | 'image' | 'video';
   excludeMine?: boolean;
-}): Promise<PaginatedStatuses> {
+}): Promise<PaginatedStatuses<StatusItem>> {
   const response = await apiRequest<PaginatedStatusesResponse>('/statuses', {
     method: 'GET',
     query: {
@@ -215,38 +215,6 @@ export async function deleteStatus(statusId: string): Promise<void> {
     `/statuses/${encodeURIComponent(statusId)}`,
     { method: 'DELETE' }
   );
-}
-
-/**
- * Reposts a status to the current user's feed. Returns the newly created
- * repost when the backend provides one (older/proxied responses may only
- * confirm success, in which case `status` is null and callers should just
- * confirm the action without inserting a post).
- */
-export async function repostStatus(
-  statusId: string
-): Promise<{ status: StatusItem | null }> {
-  const response = await apiRequest<
-    DataResponse<{ status?: StatusItem } | StatusItem>
-  >(`/statuses/${encodeURIComponent(statusId)}/repost`, {
-    method: 'POST',
-    body: {},
-  });
-  const data = response.data as
-    | { status?: StatusItem }
-    | StatusItem
-    | null
-    | undefined;
-  if (data && typeof data === 'object') {
-    if ('status' in data && data.status?.id) {
-      return { status: data.status };
-    }
-    const candidate = data as StatusItem;
-    if (candidate.id && candidate.type) {
-      return { status: candidate };
-    }
-  }
-  return { status: null };
 }
 
 export type DaySummaryDay = StatusItem & { viewedByMe: boolean };

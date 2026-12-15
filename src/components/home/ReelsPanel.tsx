@@ -31,7 +31,6 @@ import {
 } from "@/services/api/feed.api";
 import {
   deleteStatus,
-  repostStatus,
   resolveStatusMediaUrl,
   toggleStatusReaction,
 } from "@/services/api/statuses.api";
@@ -42,8 +41,8 @@ import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
 import { VerifiedSeal } from "@/components/shared/VerifiedSeal";
 import { ShareStatusModal } from "./ShareStatusModal";
 import { PostCommentsModal } from "./PostCommentsModal";
-import { FilledHeartIcon } from "./StatusPanel";
 import { StatusVideoPlayer } from "@/components/shared/video/StatusVideoPlayer";
+import { ExpandableText } from "@/components/shared/ExpandableText";
 
 const PAGE_LIMIT = 10;
 const VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 60 };
@@ -218,13 +217,15 @@ const ReelItem = memo(function ReelItem({
           </View>
         ) : null}
         {caption ? (
-          <Text numberOfLines={2} style={styles.caption}>
-            {caption}
-          </Text>
+          <ExpandableText
+            text={caption}
+            textStyle={styles.caption}
+            theme={{ text: "#FFFFFF", textSecondary: "#FFFFFF" }}
+          />
         ) : null}
       </View>
 
-      <View style={styles.actionColumn}>
+      <View style={styles.soundButtonWrap}>
         <Pressable
           accessibilityLabel={muted ? "Unmute video" : "Mute video"}
           accessibilityRole="button"
@@ -245,7 +246,9 @@ const ReelItem = memo(function ReelItem({
             tintColor="#FFFFFF"
           />
         </Pressable>
+      </View>
 
+      <View style={styles.actionColumn}>
         <Pressable
           accessibilityLabel={reacted ? "Remove love" : "Love video"}
           accessibilityRole="button"
@@ -257,11 +260,10 @@ const ReelItem = memo(function ReelItem({
           ]}
         >
           {reacted ? (
-            <FilledHeartIcon size={25} color="#BFD535" />
+            <Heart size={26} color="#BFD535" fill="#BFD535" />
           ) : (
             <Heart size={26} color="#FFFFFF" />
           )}
-          <Text style={styles.actionLabel}>Love</Text>
           {reactionCount > 0 ? (
             <Text style={styles.actionCount}>{formatCount(reactionCount)}</Text>
           ) : null}
@@ -278,7 +280,6 @@ const ReelItem = memo(function ReelItem({
           ]}
         >
           <MessageSquareMore size={26} color="#FFFFFF" />
-          <Text style={styles.actionLabel}>Comment</Text>
           {commentCount > 0 ? (
             <Text style={styles.actionCount}>{formatCount(commentCount)}</Text>
           ) : null}
@@ -295,7 +296,6 @@ const ReelItem = memo(function ReelItem({
           ]}
         >
           <ExternalLink size={25} color="#FFFFFF" />
-          <Text style={styles.actionLabel}>Share</Text>
         </Pressable>
 
         <Pressable
@@ -700,27 +700,6 @@ export function ReelsPanel({
     [],
   );
 
-  // Repost mirrors StatusPanel.handleRepost, but the created repost is
-  // not inserted into the paging list (that would shift the active
-  // index); it appears in the Status feed instead.
-  const handleRepost = useCallback(
-    (item: StatusItem) => {
-      closeMenu();
-      void (async () => {
-        try {
-          await repostStatus(item.id);
-          Alert.alert("Reposted", "This post has been reposted to your feed.");
-        } catch (err) {
-          Alert.alert(
-            "Could not repost",
-            err instanceof Error ? err.message : "Please try again.",
-          );
-        }
-      })();
-    },
-    [closeMenu],
-  );
-
   const handleHidePostFromMenu = useCallback(
     (item: StatusItem) => {
       closeMenu();
@@ -1091,14 +1070,6 @@ export function ReelsPanel({
             {menuTarget ? (
               <>
                 <Pressable
-                  onPress={() => handleRepost(menuTarget)}
-                  style={styles.menuItem}
-                >
-                  <Text style={[styles.menuItemText, { color: theme.text }]}>
-                    Repost
-                  </Text>
-                </Pressable>
-                <Pressable
                   onPress={() => handleHidePostFromMenu(menuTarget)}
                   style={styles.menuItem}
                 >
@@ -1213,9 +1184,22 @@ const styles = StyleSheet.create({
     ...textShadow,
     color: "#FFFFFF",
     fontSize: 13,
-    lineHeight: 17,
-    marginTop: 8,
+    marginTop: 6,
   },
+  seeMoreText: {
+    ...textShadow,
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontWeight: "600",
+    marginTop: 2,
+  },
+  soundButtonWrap: {
+    left: 14,
+    position: "absolute",
+    top: 14,
+    zIndex: 5,
+  },
+
   actionColumn: {
     alignItems: "center",
     bottom: 20,
@@ -1225,11 +1209,6 @@ const styles = StyleSheet.create({
   },
   actionButton: {
     alignItems: "center",
-    backgroundColor: "rgba(0,0,0,0.35)",
-    borderRadius: 999,
-    minHeight: 48,
-    minWidth: 48,
-    padding: 10,
   },
   actionButtonPressed: { transform: [{ scale: 0.88 }] },
   actionLabel: {

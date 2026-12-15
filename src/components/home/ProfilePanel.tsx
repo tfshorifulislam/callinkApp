@@ -57,7 +57,7 @@ type ProfilePanelProps = {
   refreshKey?: number;
   /** Own profile only: opens the dedicated Settings page. */
   onEditProfile?: () => void;
-  onOpenAuthorProfile?: (author: StatusAuthor) => void;
+  onOpenAuthorProfile?: (author: StatusAuthor | undefined) => void;
 };
 
 function formatCount(value: number | null): string {
@@ -725,6 +725,7 @@ function ProfilePanelInner({
         </View>
       </View>
 
+      {/* Post / Repost tabs */}
       <View
         style={[styles.divider, { borderBottomColor: theme.border }]}
       />

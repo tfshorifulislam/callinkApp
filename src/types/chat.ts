@@ -250,8 +250,8 @@ export type StatusItem = {
   sponsoredCampaignId?: string | null;
 };
 
-export type PaginatedStatuses = {
-  items: StatusItem[];
+export type PaginatedStatuses<T = StatusItem> = {
+  items: T[];
   pagination: PaginationMeta;
 };
 

@@ -381,7 +381,7 @@ export default function HomeScreen() {
   // Post author tap inside the shell: own author -> own Profile tab,
   // anyone else -> their profile pane replacing the active tab content.
   const openViewedProfile = useCallback(
-    (author: StatusAuthor) => {
+    (author: StatusAuthor | undefined) => {
       if (!author?.id) return;
       if (author.id === currentUserId) {
         setViewingUser(null);
