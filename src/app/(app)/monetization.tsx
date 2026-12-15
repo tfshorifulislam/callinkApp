@@ -12,6 +12,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { BadgeCheck } from 'lucide-react-native';
+
 import { useTheme } from '@/hooks/use-theme';
 import {
   getMonetizationEligibility,
@@ -224,15 +226,7 @@ export default function MonetizationScreen() {
         ]}>
         <View style={styles.subscriptionHeader}>
           <View style={styles.statusIconWrap}>
-            <SymbolView
-              name={{
-                ios: isActive ? 'checkmark.seal.fill' : 'lock.fill',
-                android: isActive ? 'check_circle' : 'lock',
-                web: isActive ? 'check_circle' : 'lock',
-              }}
-              size={24}
-              tintColor={isActive ? theme.primary : theme.textSecondary}
-            />
+            <BadgeCheck size={24} color={isActive ? theme.primary : theme.textSecondary} />
           </View>
           <View style={styles.subscriptionInfo}>
             <Text

@@ -68,7 +68,7 @@ export default function VerifiedProfileScreen() {
       setLoadError(null);
       setIsOffline(false);
     } catch {
-      setLoadError("Couldn't load your verification status");
+      setLoadError("You are currently offline");
       setIsOffline(true);
     } finally {
       setLoading(false);

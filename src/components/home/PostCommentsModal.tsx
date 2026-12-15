@@ -14,7 +14,10 @@ import {
   Text,
   TextInput,
   View,
+  useWindowDimensions,
 } from 'react-native';
+
+import { Ellipsis } from 'lucide-react-native';
 
 import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
@@ -51,6 +54,12 @@ const PAGE_LIMIT = 20;
 const REPLIES_LIMIT = 50;
 const MAX_CONTENT_LENGTH = 1000;
 const MAX_STORED_DEPTH = 9;
+
+type MenuAnchorNode = {
+  measureInWindow: (
+    callback: (x: number, y: number, width: number, height: number) => void,
+  ) => void;
+};
 
 function formatRelativeTime(iso: string): string {
   const time = Date.parse(iso);
@@ -92,7 +101,6 @@ export function PostCommentsModal({
 }: PostCommentsModalProps) {
   const theme = useTheme();
   const { session } = useAuth();
-  const currentUserId = session?.user.id ?? '';
 
   const [items, setItems] = useState<PostCommentItem[]>([]);
   const [repliesByParent, setRepliesByParent] = useState<
@@ -125,6 +133,16 @@ export function PostCommentsModal({
   const listRef = useRef<FlatList<PostCommentItem>>(null);
   const loadSeqRef = useRef(0);
 
+  // Options menu anchored to a comment's three-dot button (owner only).
+  const [menuTarget, setMenuTarget] = useState<PostCommentItem | null>(null);
+  const [menuAnchor, setMenuAnchor] = useState<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const menuButtonRefs = useRef<Map<string, MenuAnchorNode>>(new Map());
+
   // Reset per-open state during render when the modal opens for a new
   // post (React-endorsed alternative to resetting in an effect). The
   // fetch itself stays in the effect below, keyed by the same value.
@@ -150,6 +168,63 @@ export function PostCommentsModal({
       setLoadFailed(false);
     }
   }
+
+  const { height: windowHeight, width: windowWidth } = useWindowDimensions();
+
+  const MENU_WIDTH = 170;
+  const MENU_ITEM_HEIGHT = 36;
+  const MENU_GAP = 6;
+  const MENU_MARGIN = 10;
+
+  const closeMenu = useCallback(() => {
+    setMenuTarget(null);
+    setMenuAnchor(null);
+  }, []);
+
+  const openMenu = useCallback(
+    (comment: PostCommentItem) => {
+      const node = menuButtonRefs.current.get(comment.id);
+      if (node) {
+        node.measureInWindow((x, y, width, height) => {
+          setMenuAnchor({ x, y, width, height });
+          setMenuTarget(comment);
+        });
+      } else {
+        setMenuAnchor(null);
+        setMenuTarget(comment);
+      }
+    },
+    [],
+  );
+
+  const registerMenuButton = useCallback(
+    (id: string, node: MenuAnchorNode | null) => {
+      if (node) {
+        menuButtonRefs.current.set(id, node);
+      } else {
+        menuButtonRefs.current.delete(id);
+      }
+    },
+    [],
+  );
+
+  // Position the menu below the tapped button, flipping above when there
+  // isn't enough room, and keeping it within the screen bounds.
+  const menuHeight = 2 * MENU_ITEM_HEIGHT;
+  const anchor = menuAnchor ?? { x: 0, y: 0, width: 0, height: 0 };
+  const belowMenuTop = anchor.y + anchor.height + MENU_GAP;
+  const rawMenuTop =
+    belowMenuTop + menuHeight <= windowHeight - MENU_MARGIN
+      ? belowMenuTop
+      : Math.max(0, anchor.y - menuHeight - MENU_GAP);
+  const menuTop = Math.min(
+    Math.max(rawMenuTop, MENU_MARGIN),
+    Math.max(MENU_MARGIN, windowHeight - menuHeight - MENU_MARGIN),
+  );
+  const menuLeft = Math.min(
+    Math.max(anchor.x, MENU_MARGIN),
+    Math.max(MENU_MARGIN, windowWidth - MENU_WIDTH - MENU_MARGIN),
+  );
 
   const applyServerCount = useCallback(
     (count: number) => {
@@ -569,9 +644,6 @@ export function PostCommentsModal({
   // below can reference it without a TDZ/lint violation.
   function renderComment(comment: PostCommentItem) {
       const isFocused = focusCommentId === comment.id;
-      const canDelete =
-        !comment.isDeleted &&
-        (comment.isMine || (!!postAuthorId && postAuthorId === currentUserId));
       const replies = repliesByParent[comment.id] ?? [];
       const meta = repliesMeta[comment.id];
       const expanded = expandedIds.has(comment.id);
@@ -604,8 +676,9 @@ export function PostCommentsModal({
               />
             </Pressable>
             <View style={styles.commentMeta}>
-              <Pressable hitSlop={2} onPress={() => openAuthor(comment.author)}>
-                <View style={styles.authorNameRow}>
+              <View
+                style={[styles.authorNameRow, { justifyContent: 'space-between' }]}>
+                <Pressable hitSlop={2} onPress={() => openAuthor(comment.author)}>
                   <Text
                     numberOfLines={1}
                     style={[styles.authorName, { color: theme.text }]}>
@@ -622,8 +695,18 @@ export function PostCommentsModal({
                     </Text>
                   </Text>
                   {comment.author?.isVerified ? <VerifiedSeal size={14} /> : null}
-                </View>
-              </Pressable>
+                </Pressable>
+                {comment.isMine ? (
+                  <Pressable
+                    accessibilityLabel="Open comment options"
+                    hitSlop={6}
+                    style={styles.menuButton}
+                    onPress={() => openMenu(comment)}
+                    ref={(node) => registerMenuButton(comment.id, node)}>
+                    <Ellipsis nonScalingStroke />
+                  </Pressable>
+                ) : null}
+              </View>
               {renderRichContent(comment)}
               {!comment.isDeleted ? (
                 <View style={styles.actionRow}>
@@ -638,28 +721,6 @@ export function PostCommentsModal({
                       <Text style={[styles.actionText, { color: theme.textSecondary }]}>
                         Reply
                       </Text>
-                    </Pressable>
-                  ) : null}
-                  {comment.isMine ? (
-                    <Pressable
-                      accessibilityLabel="Edit comment"
-                      hitSlop={6}
-                      onPress={() => {
-                        setReplyTarget(null);
-                        setEditTarget(comment);
-                        setDraft(comment.content);
-                      }}>
-                      <Text style={[styles.actionText, { color: theme.textSecondary }]}>
-                        Edit
-                      </Text>
-                    </Pressable>
-                  ) : null}
-                  {canDelete ? (
-                    <Pressable
-                      accessibilityLabel="Delete comment"
-                      hitSlop={6}
-                      onPress={() => handleDelete(comment)}>
-                      <Text style={[styles.actionText, { color: '#e5534b' }]}>Delete</Text>
                     </Pressable>
                   ) : null}
                 </View>
@@ -917,8 +978,70 @@ export function PostCommentsModal({
             </Text>
           </View>
         </View>
-      </KeyboardAvoidingView>
-    </Modal>
+        </KeyboardAvoidingView>
+
+        {/* Comment options menu: Edit / Delete (owner only). */}
+        <Modal
+          visible={Boolean(menuTarget)}
+          animationType="fade"
+          transparent
+          onRequestClose={closeMenu}
+        >
+          <View style={styles.menuBackdrop}>
+            <Pressable
+              style={StyleSheet.absoluteFill}
+              onPress={closeMenu}
+              accessibilityRole="button"
+              accessibilityLabel="Close menu"
+            />
+            <View
+              style={[
+                styles.menuCard,
+                {
+                  backgroundColor: theme.card,
+                  borderColor: theme.border,
+                  left: menuLeft,
+                  top: menuTop,
+                  width: MENU_WIDTH,
+                },
+              ]}
+            >
+              {menuTarget ? (
+                <>
+                  <Pressable
+                    accessibilityLabel="Edit comment"
+                    hitSlop={6}
+                    onPress={() => {
+                      closeMenu();
+                      setReplyTarget(null);
+                      setEditTarget(menuTarget);
+                      setDraft(menuTarget.content);
+                    }}
+                    style={styles.menuItem}
+                  >
+                    <Text style={[styles.menuItemText, { color: theme.text }]}>
+                      Edit
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityLabel="Delete comment"
+                    hitSlop={6}
+                    onPress={() => {
+                      closeMenu();
+                      handleDelete(menuTarget);
+                    }}
+                    style={styles.menuItem}
+                  >
+                    <Text style={[styles.menuItemDanger, { color: theme.error }]}>
+                      Delete
+                    </Text>
+                  </Pressable>
+                </>
+              ) : null}
+            </View>
+          </View>
+        </Modal>
+      </Modal>
   );
 }
 
@@ -962,6 +1085,27 @@ const styles = StyleSheet.create({
   deletedText: { fontSize: 14, fontStyle: 'italic', marginTop: 2 },
   actionRow: { flexDirection: 'row', gap: 16, marginTop: 6 },
   actionText: { fontSize: 12, fontWeight: '600' },
+  menuButton: { padding: 4 },
+  menuBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.4)',
+    justifyContent: 'flex-end',
+  },
+  menuCard: {
+    position: 'absolute',
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingVertical: 4,
+  },
+  menuItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  menuItemText: { fontSize: 14, fontWeight: '600' },
+  menuItemDanger: { fontSize: 14, fontWeight: '600' },
   repliesToggle: { marginLeft: 44, marginTop: 4, paddingVertical: 2 },
   repliesToggleText: { fontSize: 12, fontWeight: '700' },
   repliesLoading: { marginLeft: 44, marginTop: 6 },

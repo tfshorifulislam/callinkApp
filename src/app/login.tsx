@@ -1,8 +1,7 @@
-import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Image, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { GoogleSignInButton } from '@/components/auth/google-sign-in-button';
-import { CallinkLogo } from '@/components/brand/callink-logo';
 import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/providers/auth-provider';
@@ -22,7 +21,10 @@ export default function LoginScreen() {
       <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
         <View style={[styles.content, { width: contentWidth }]}>
           <View style={styles.hero}>
-            <CallinkLogo size={84} />
+            <Image
+              source={require('../../assets/images/splash icon.png')}
+              style={styles.logo}
+            />
             <Text style={[styles.title, { color: theme.text }]}>Welcome to QMeet</Text>
             <Text style={[styles.subtitle, { color: theme.textSecondary }]}>{Brand.tagline}</Text>
           </View>
@@ -78,6 +80,11 @@ const styles = StyleSheet.create({
   hero: {
     alignItems: 'center',
     gap: 16,
+  },
+  logo: {
+    width: 84,
+    height: 84,
+    resizeMode: 'contain',
   },
   title: {
     fontSize: 30,

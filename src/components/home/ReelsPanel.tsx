@@ -104,6 +104,7 @@ type ReelsPanelProps = {
   chats: Chat[];
   isPaneActive: boolean;
   onOpenAuthorProfile?: (author: StatusAuthor) => void;
+  refreshKey?: number;
 };
 
 type ReelItemProps = {
@@ -323,6 +324,7 @@ export function ReelsPanel({
   chats,
   isPaneActive,
   onOpenAuthorProfile,
+  refreshKey,
 }: ReelsPanelProps) {
   const theme = useTheme();
   const reelsScrollHandler = useNavBarScrollHandler("reels");
@@ -474,7 +476,7 @@ export function ReelsPanel({
         );
         applyPage(res, mode);
       } catch {
-        if (mode === "initial") setError("Couldn't load reels");
+        if (mode === "initial") setError("You are currently offline");
       } finally {
         if (mode === "more") {
           loadingMoreRef.current = false;
@@ -490,11 +492,19 @@ export function ReelsPanel({
     let cancelled = false;
     void (async () => {
       try {
+        // Reset pagination state on refresh (reselect-to-refresh)
+        cursorRef.current = { nextCursor: null, hasMore: true };
+        seenIdsRef.current = new Set();
+        setItems([]);
+        setActiveIndex(0);
+        setLoading(true);
+        setError(null);
+
         const res = await fetchFeedPage(null);
         if (cancelled) return;
         applyPage(res, "initial");
       } catch {
-        if (!cancelled) setError("Couldn't load reels");
+        if (!cancelled) setError("You are currently offline");
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -502,7 +512,7 @@ export function ReelsPanel({
     return () => {
       cancelled = true;
     };
-  }, [applyPage, fetchFeedPage]);
+  }, [applyPage, fetchFeedPage, refreshKey]);
 
   const handleEndReached = useCallback(() => {
     if (!cursorRef.current.hasMore) return;

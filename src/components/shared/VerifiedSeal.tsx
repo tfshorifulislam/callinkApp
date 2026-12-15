@@ -1,4 +1,4 @@
-import { CircleCheck } from 'lucide-react-native';
+import { BadgeCheck } from 'lucide-react-native';
 import { memo } from 'react';
 
 import { useTheme } from '@/hooks/use-theme';
@@ -18,7 +18,7 @@ export const VerifiedSeal = memo(function VerifiedSeal({
 }: VerifiedSealProps) {
   const theme = useTheme();
   return (
-    <CircleCheck
+    <BadgeCheck
       accessibilityLabel="Verified profile"
       size={size}
       color={theme.primary}
