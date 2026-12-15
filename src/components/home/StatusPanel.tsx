@@ -593,6 +593,15 @@ export const StatusPostCard = memo(function StatusPostCard({
         </Pressable>
       </View>
 
+      {/* Caption */}
+      {item.type !== "text" && item.textContent ? (
+        <ExpandableText
+          text={item.textContent}
+          textStyle={styles.captionText}
+          theme={theme}
+        />
+      ) : null}
+
       {/* Full-width Media - No Card */}
       {item.type === "text" ? (
         <View style={[styles.textStage, { backgroundColor: textBg }]}>
@@ -765,17 +774,6 @@ export const StatusPostCard = memo(function StatusPostCard({
           </Text>
         </Pressable>
       </View>
-
-      {/* Caption */}
-      {item.type !== "text" && item.textContent ? (
-        <ExpandableText
-          text={item.textContent}
-          authorName={item.author?.name}
-          authorStyle={styles.captionAuthor}
-          textStyle={styles.captionText}
-          theme={theme}
-        />
-      ) : null}
 
       {/* Post Separator */}
       <View style={[styles.postSeparator, { backgroundColor: theme.border }]} />

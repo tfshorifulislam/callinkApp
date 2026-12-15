@@ -1,4 +1,4 @@
-import { memo, useState, useCallback, useMemo } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
 type ExpandableTextProps = {
@@ -41,12 +41,17 @@ const ExpandableText = memo(function ExpandableText({
   // Measure full text layout at the container width to detect overflow and
   // extract the text that fits in maxLines, reserving room for " See more".
   const handleMeasureLayout = useCallback(
-    (e: { nativeEvent: { lines: readonly { text: string; width: number }[] } }) => {
+    (e: {
+      nativeEvent: { lines: readonly { text: string; width: number }[] };
+    }) => {
       const lines = e.nativeEvent.lines;
       if (lines.length > maxLines) {
         setShowSeeMore(true);
         // Text from the first maxLines lines
-        let visible = lines.slice(0, maxLines).map((line) => line.text).join("");
+        let visible = lines
+          .slice(0, maxLines)
+          .map((line) => line.text)
+          .join("");
         // Reserve space on the last line so " See more" fits without wrapping
         const reserve = SEE_MORE_TEXT.length + 2;
         if (visible.length > reserve) {
@@ -58,7 +63,7 @@ const ExpandableText = memo(function ExpandableText({
         setTruncatedText(fullText);
       }
     },
-    [maxLines, fullText]
+    [maxLines, fullText],
   );
 
   const handlePress = () => {
@@ -83,16 +88,8 @@ const ExpandableText = memo(function ExpandableText({
   if (expanded) {
     return (
       <View style={styles.container}>
-        <Text
-          style={[
-            styles.visibleText,
-            { color: theme?.text },
-            textStyle,
-          ]}
-        >
-          {authorName && (
-            <Text style={authorStyle}>{authorName} </Text>
-          )}
+        <Text style={[styles.visibleText, { color: theme?.text }, textStyle]}>
+          {authorName && <Text style={authorStyle}>{authorName} </Text>}
           {text}
         </Text>
 
@@ -120,32 +117,20 @@ const ExpandableText = memo(function ExpandableText({
       {/* Hidden measurement text - captures full layout, never rendered visibly */}
       <Text
         onTextLayout={handleMeasureLayout}
-        style={[
-          styles.measureText,
-          { color: theme?.text },
-          textStyle,
-        ]}
+        style={[styles.measureText, { color: theme?.text }, textStyle]}
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
       >
-        {authorName && (
-          <Text style={authorStyle}>{authorName} </Text>
-        )}
+        {authorName && <Text style={authorStyle}>{authorName} </Text>}
         {text}
       </Text>
 
       {/* Visible text - hard-capped to maxLines so the full caption never shows */}
       <Text
         numberOfLines={maxLines}
-        style={[
-          styles.visibleText,
-          { color: theme?.text },
-          textStyle,
-        ]}
+        style={[styles.visibleText, { color: theme?.text }, textStyle]}
       >
-        {authorName && (
-          <Text style={authorStyle}>{authorName} </Text>
-        )}
+        {authorName && <Text style={authorStyle}>{authorName} </Text>}
         {!showSeeMore ? text : captionOnly}
       </Text>
 
@@ -185,8 +170,8 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
   seeMoreBelow: {
-    marginTop: 2,
-    paddingBottom: 4,
+    marginTop: 0,
+    paddingBottom: 10,
   },
 });
 
