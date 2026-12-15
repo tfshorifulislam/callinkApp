@@ -15,7 +15,7 @@ const SHOW_DELAY_MS = 1200;
 
 /**
  * Shared offline indicator for Chat and Status. Shows only the single
- * "You're currently offline" message, appears after a short delay so brief
+ * "You are currently offline" message, appears after a short delay so brief
  * connectivity flips don't flash it, and disappears immediately on reconnect.
  */
 export function OfflineBanner({ visible, style }: OfflineBannerProps) {
@@ -58,7 +58,7 @@ export function OfflineBanner({ visible, style }: OfflineBannerProps) {
         tintColor={theme.text}
       />
       <Text style={[styles.text, { color: theme.text }]}>
-        You&apos;re currently offline
+        You are currently offline
       </Text>
     </View>
   );

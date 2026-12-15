@@ -55,20 +55,7 @@ import {
 } from "@/services/api/conversations.api";
 import { markConversationRead } from "@/services/api/messages.api";
 import { getMyProfile, getPublicUser } from "@/services/api/users.api";
-import {
-  getMemoryCachedConversations,
-  getMemoryCachedProfile,
-  getMemoryCachedPublicProfile,
-  isNetworkError,
-  loadCachedConversations,
-  loadCachedProfile,
-  loadCachedPublicProfile,
-  pruneSharedCache,
-  runDeduped,
-  saveCachedConversations,
-  saveCachedProfile,
-  saveCachedPublicProfile,
-} from "@/services/cache/offline-cache";
+import { isNetworkError } from "@/services/cache/offline-cache";
 import {
   getActivePushConversationId,
   syncAppBadgeCount,
@@ -110,18 +97,14 @@ export default function HomeScreen() {
   const [dmFilter, setDmFilter] = useState<DmFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
 
-  // Tier 1 (RAM) seeds: instant first render on re-mount; effects below
-  // then apply tier 2 (disk) and revalidate from the API in the background.
-  const [chats, setChats] = useState<Chat[]>(
-    () => getMemoryCachedConversations(currentUserId) ?? [],
-  );
+  // Cache reads removed — home data loads fresh from the API on mount and
+  // via socket reconnect. The OfflineBanner indicates connectivity.
+  const [chats, setChats] = useState<Chat[]>([]);
   const [loadingChats, setLoadingChats] = useState(true);
   const [refreshingChats, setRefreshingChats] = useState(false);
   const [chatsError, setChatsError] = useState<string | null>(null);
 
-  const [profile, setProfile] = useState<UserProfile | null>(
-    () => getMemoryCachedProfile(currentUserId),
-  );
+  const [profile, setProfile] = useState<UserProfile | null>(null);
   // Another user's profile shown in place of the active tab pane (bottom
   // bar stays visible). Kept fully separate from `profile` above so
   // viewing someone else never overwrites the viewer's own profile data.
@@ -227,12 +210,6 @@ export default function HomeScreen() {
         name: firstParam(viewName) ?? "",
         avatarUrl: firstParam(viewAvatarUrl) || null,
       });
-      // Cache-first: seed the viewed profile from RAM synchronously so
-      // the pane renders real data on its first frame.
-      setViewedProfileState({
-        id,
-        profile: getMemoryCachedPublicProfile(id),
-      });
     }
   }
 
@@ -260,32 +237,17 @@ export default function HomeScreen() {
     }
   }
 
-  // Cache-first viewed profile (separate from own profile): RAM was
-  // seeded at tap time, the disk cache applies next without overwriting
-  // fresher data, then the deduped API call revalidates in the
-  // background. Responses arriving after switching users are discarded;
-  // failures keep whatever the cache already showed (offline-safe).
+  // Viewed profile loads from the API (no cache). Responses arriving
+  // after switching users are discarded.
   useEffect(() => {
     if (!viewingUser) return;
     let cancelled = false;
     const targetId = viewingUser.id;
 
-    void loadCachedPublicProfile(targetId).then((cached) => {
-      if (cancelled || !cached) return;
-      setViewedProfileState((prev) =>
-        prev.id === targetId && !prev.profile
-          ? { id: targetId, profile: cached }
-          : prev
-      );
-    });
-
     if (viewingUser.username) {
-      void runDeduped(`profile:user:${viewingUser.username}`, () =>
-        getPublicUser(viewingUser.username)
-      )
+      void getPublicUser(viewingUser.username)
         .then((next) => {
           if (cancelled) return;
-          void saveCachedPublicProfile(targetId, next);
           setViewedProfileState({ id: targetId, profile: next });
         })
         .catch(() => {
@@ -395,11 +357,6 @@ export default function HomeScreen() {
         avatarUrl: author.avatarUrl ?? null,
         isVerified: author.isVerified,
       });
-      // Cache-first: seed from RAM synchronously at tap time.
-      setViewedProfileState({
-        id: author.id,
-        profile: getMemoryCachedPublicProfile(author.id),
-      });
     },
     [currentUserId],
   );
@@ -408,15 +365,6 @@ export default function HomeScreen() {
   // this screen, this handler is removed and theirs takes over.
   // Returning from pushed screens (e.g. the Settings page, which writes
   // the RAM/disk profile cache): resync own profile state from cache.
-  useFocusEffect(
-    useCallback(() => {
-      if (!currentUserId) return;
-      void loadCachedProfile(currentUserId).then((cached) => {
-        if (cached) setProfile(cached);
-      });
-    }, [currentUserId])
-  );
-
   useFocusEffect(
     useCallback(() => {
       const sub = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -476,38 +424,24 @@ export default function HomeScreen() {
 
       try {
         const [convRes, myProf] = await Promise.all([
-          runDeduped(`conversations:list:${currentUserId}:50`, () =>
-            listConversations({ page: 1, limit: 50 })
-          ),
-          runDeduped(`profile:me:${currentUserId}`, () => getMyProfile()).catch(
-            () => null
-          ),
+          listConversations({ page: 1, limit: 50 }),
+          getMyProfile().catch(() => null),
         ]);
         setChats(convRes.items);
         setIsOffline(false);
-        void saveCachedConversations(currentUserId, convRes.items);
-        void pruneSharedCache();
         if (myProf) {
           setProfile(myProf);
-          void saveCachedProfile(currentUserId, myProf);
         }
+        setChatsError(null);
       } catch (err) {
-        const cached = await loadCachedConversations(currentUserId);
-        if (cached.length > 0 || isNetworkError(err)) {
+        if (isNetworkError(err)) {
           setIsOffline(true);
-          if (cached.length > 0) {
-            setChats(cached);
-            setChatsError(null);
-          } else {
-            setChatsError(
-              err instanceof Error
-                ? err.message
-                : "Failed to load conversations",
-            );
-          }
+          setChatsError(null);
         } else {
           setChatsError(
-            err instanceof Error ? err.message : "Failed to load conversations",
+            err instanceof Error
+              ? err.message
+              : "Failed to load conversations",
           );
         }
       } finally {
@@ -521,58 +455,31 @@ export default function HomeScreen() {
   useEffect(() => {
     let active = true;
 
-    void loadCachedConversations(currentUserId).then((cached) => {
-      if (active && cached.length > 0) {
-        setChats(cached);
-        setLoadingChats(false);
-      }
-    });
-
-    void loadCachedProfile(currentUserId).then((cachedProfile) => {
-      if (active && cachedProfile) {
-        setProfile((prev) => prev ?? cachedProfile);
-      }
-    });
-
-    void Promise.all([
-      runDeduped(`conversations:list:${currentUserId}:50`, () =>
-        listConversations({ page: 1, limit: 50 })
-      ),
-      runDeduped(`profile:me:${currentUserId}`, () => getMyProfile()).catch(
-        () => null
-      ),
-    ])
-      .then(([convRes, myProf]) => {
+    void listConversations({ page: 1, limit: 50 })
+      .then((convRes) => {
         if (!active) return;
         setChats(convRes.items);
         setIsOffline(false);
-        void saveCachedConversations(currentUserId, convRes.items);
-        void pruneSharedCache();
-        if (myProf) {
-          setProfile(myProf);
-          void saveCachedProfile(currentUserId, myProf);
-        }
-        setChatsError(null);
       })
-      .catch(async (err) => {
+      .catch((err) => {
         if (!active) return;
-        const cached = await loadCachedConversations(currentUserId);
-        if (!active) return;
-        if (cached.length > 0 || isNetworkError(err)) {
+        if (isNetworkError(err)) {
           setIsOffline(true);
-          if (cached.length > 0) {
-            setChats(cached);
-            setChatsError(null);
-            return;
-          }
+          setChatsError(null);
+        } else {
+          setChatsError(
+            err instanceof Error ? err.message : "Failed to load conversations",
+          );
         }
-        setChatsError(
-          err instanceof Error ? err.message : "Failed to load conversations",
-        );
-      })
-      .finally(() => {
-        if (active) setLoadingChats(false);
       });
+
+    void getMyProfile()
+      .then((myProf) => {
+        if (!active) return;
+        if (myProf) setProfile(myProf);
+      })
+      .catch(() => {});
+
     return () => {
       active = false;
     };

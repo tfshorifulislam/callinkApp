@@ -3,6 +3,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -12,6 +13,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
+import { OfflineBanner } from '@/components/shared/OfflineBanner';
 import { VerifiedSeal } from '@/components/shared/VerifiedSeal';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/providers/auth-provider';
@@ -22,10 +24,6 @@ import {
   type SubscriptionStatusResult,
 } from '@/services/api/subscription.api';
 import { formatWalletDateTime } from '@/services/api/wallet-format';
-import {
-  getMemoryCachedProfile,
-  loadCachedProfile,
-} from '@/services/cache/offline-cache';
 import type { UserProfile } from '@/types/chat';
 
 const BENEFITS: string[] = [
@@ -49,24 +47,10 @@ export default function VerifiedProfileScreen() {
   const router = useRouter();
   const theme = useTheme();
   const { session } = useAuth();
-  const userId = session?.user.id ?? '';
 
-  // Current-user header data: RAM-cache seed first, then the disk cache,
-  // with the auth session as fallback. No network request is needed here.
-  const [cachedProfile, setCachedProfile] = useState<UserProfile | null>(() =>
-    getMemoryCachedProfile(userId)
-  );
-
-  useEffect(() => {
-    if (!userId) return;
-    let cancelled = false;
-    void loadCachedProfile(userId).then((cached) => {
-      if (!cancelled && cached) setCachedProfile(cached);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [userId]);
+  // Profile data comes from the auth session (no cache on this page).
+  const [cachedProfile] = useState<UserProfile | null>(null);
+  const [isOffline, setIsOffline] = useState(false);
 
   const [plan, setPlan] = useState<SubscriptionPlanInfo | null>(null);
   const [status, setStatus] = useState<SubscriptionStatusResult | null>(null);
@@ -82,8 +66,10 @@ export default function VerifiedProfileScreen() {
       setPlan(nextPlan);
       setStatus(nextStatus);
       setLoadError(null);
+      setIsOffline(false);
     } catch {
       setLoadError("Couldn't load your verification status");
+      setIsOffline(true);
     } finally {
       setLoading(false);
     }
@@ -94,6 +80,16 @@ export default function VerifiedProfileScreen() {
       void load();
     }, [load])
   );
+
+  // Auto-retry when the app returns to foreground while offline.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active' && isOffline) {
+        void load();
+      }
+    });
+    return () => sub.remove();
+  }, [isOffline, load]);
 
   const displayName =
     cachedProfile?.name?.trim() || session?.user.name?.trim() || 'Your profile';
@@ -142,6 +138,8 @@ export default function VerifiedProfileScreen() {
           Verified Profile
         </Text>
       </View>
+
+      <OfflineBanner visible={isOffline} />
 
       <ScrollView
         contentContainerStyle={styles.content}

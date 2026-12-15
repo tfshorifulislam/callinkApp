@@ -32,9 +32,6 @@ import {
   MAX_SHARED_CACHE_BYTES,
   clearAllAppCaches,
   getCacheDiagnostics,
-  getMemoryCachedProfile,
-  loadCachedProfile,
-  saveCachedProfile,
 } from '@/services/cache/offline-cache';
 import {
   getRingtoneMode,
@@ -106,10 +103,9 @@ export default function SettingsScreen() {
     computeSafetyNumber,
   } = useE2ee();
 
-  // Own profile, cache-first (RAM seed, then disk, then API revalidate).
-  const [profile, setProfile] = useState<UserProfile | null>(() =>
-    getMemoryCachedProfile(userId)
-  );
+  // Own profile — loads fresh from the API on mount (no cache). The
+  // Settings page does not cache profile data.
+  const [profile, setProfile] = useState<UserProfile | null>(null);
 
   const goBack = useCallback(() => {
     router.back();
@@ -117,7 +113,6 @@ export default function SettingsScreen() {
 
   const handleProfileUpdated = (next: UserProfile) => {
     setProfile(next);
-    void saveCachedProfile(userId, next);
     updateSessionUser({
       name: next.name,
       avatarUrl: next.avatarUrl ?? undefined,
@@ -235,8 +230,7 @@ export default function SettingsScreen() {
     );
   };
 
-  // Mount init (formerly Modal onShow): devices/contacts refresh plus
-  // cache-first profile load (disk, then API revalidation).
+  // Mount init: devices/contacts refresh plus profile load from API.
   useEffect(() => {
     void refreshDevices().catch(() => {});
     void getContacts()
@@ -244,14 +238,10 @@ export default function SettingsScreen() {
       .catch(() => {});
     if (!userId) return;
     let cancelled = false;
-    void loadCachedProfile(userId).then((cached) => {
-      if (!cancelled && cached) setProfile((prev) => prev ?? cached);
-    });
     void getMyProfile()
       .then((next) => {
         if (cancelled) return;
         setProfile(next);
-        void saveCachedProfile(userId, next);
       })
       .catch(() => {});
     return () => {

@@ -3,6 +3,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   BackHandler,
   FlatList,
   Platform,
@@ -30,13 +31,7 @@ import {
 } from '@/services/api/notifications.api';
 import { resolveStatusMediaUrl } from '@/services/api/statuses.api';
 import type { PostCommentAuthor } from '@/services/api/comments.api';
-import {
-  getMemoryCachedNotifications,
-  isNetworkError,
-  loadCachedNotifications,
-  runDeduped,
-  saveCachedNotifications,
-} from '@/services/cache/offline-cache';
+import { isNetworkError } from '@/services/cache/offline-cache';
 
 const PAGE_LIMIT = 20;
 
@@ -290,11 +285,7 @@ export default function NotificationsScreen() {
     lastNewNotification,
   } = useNotifications();
 
-  // Tier 1 (RAM) seed; the focus effect applies tier 2 (disk) and then
-  // revalidates from the API (including the mark-all-read reconcile).
-  const [items, setItems] = useState<AppNotification[]>(
-    () => getMemoryCachedNotifications(userId) ?? []
-  );
+  const [items, setItems] = useState<AppNotification[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -336,11 +327,8 @@ export default function NotificationsScreen() {
       const sorted = sortNotifications(next);
       itemsRef.current = sorted;
       setItems(sorted);
-      if (userId) {
-        void saveCachedNotifications(userId, sorted);
-      }
     },
-    [userId]
+    []
   );
 
   const loadPage = useCallback(
@@ -360,10 +348,7 @@ export default function NotificationsScreen() {
 
       const seq = ++loadSeqRef.current;
       try {
-        const result = await runDeduped(
-          `notifications:${page}:${PAGE_LIMIT}`,
-          () => getNotifications(page, PAGE_LIMIT)
-        );
+        const result = await getNotifications(page, PAGE_LIMIT);
         if (loadSeqRef.current !== seq) return null;
 
         setIsOffline(false);
@@ -414,14 +399,6 @@ export default function NotificationsScreen() {
       markAllDoneRef.current = false;
 
       void (async () => {
-        if (itemsRef.current.length === 0 && userId) {
-          const cached = await loadCachedNotifications(userId);
-          if (!cancelled && cached.length > 0) {
-            updateItems(cached);
-            setLoaded(true);
-          }
-        }
-
         const fresh = await loadPage(1, 'initial');
         if (cancelled || !fresh) return;
         if (markAllDoneRef.current) return;
@@ -460,8 +437,18 @@ export default function NotificationsScreen() {
         cancelled = true;
         markAllDoneRef.current = false;
       };
-    }, [loadPage, refreshUnreadCount, updateItems, userId])
+    }, [loadPage, refreshUnreadCount, updateItems])
   );
+
+  // Auto-retry when the app returns to foreground while offline.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active' && isOffline) {
+        void loadPage(1, 'refresh');
+      }
+    });
+    return () => sub.remove();
+  }, [isOffline, loadPage]);
 
   // Realtime: reconcile the first page when a new notification arrives
   // while this page is open (the socket payload carries no actor/status

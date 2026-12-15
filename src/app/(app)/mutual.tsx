@@ -44,13 +44,8 @@ import { connectMobileSocket } from '@/services/socket';
 import type { Chat } from '@/types/chat';
 import {
   getMemoryCachedConversations,
-  getMemoryCachedMutualList,
-  isNetworkError,
   loadCachedConversations,
-  loadCachedMutualList,
-  runDeduped,
-  saveCachedMutualList,
-  type CachedListPage,
+  isNetworkError,
 } from '@/services/cache/offline-cache';
 
 const PAGE_LIMIT = 20;
@@ -368,41 +363,6 @@ export default function MutualScreen() {
       .reduce((sum, c) => sum + (c.unreadCount || 0), 0);
   });
 
-  useEffect(() => {
-    if (!userId) return;
-    let mounted = true;
-    const sumUnread = (list: Chat[]) =>
-      list
-        .filter((c) => !c.archived)
-        .reduce((sum, c) => sum + (c.unreadCount || 0), 0);
-    void loadCachedConversations(userId).then((list) => {
-      if (mounted) setNavUnreadTotal(sumUnread(list));
-    });
-
-    let activeSocket: Awaited<ReturnType<typeof connectMobileSocket>> = null;
-    const onConnect = () => {
-      if (mounted) setNavOnline(true);
-    };
-    const onDisconnect = () => {
-      if (mounted) setNavOnline(false);
-    };
-    void connectMobileSocket().then((sock) => {
-      if (!sock || !mounted) return;
-      activeSocket = sock;
-      setNavOnline(sock.connected);
-      sock.on('connect', onConnect);
-      sock.on('disconnect', onDisconnect);
-    });
-    return () => {
-      mounted = false;
-      if (activeSocket) {
-        activeSocket.off('connect', onConnect);
-        activeSocket.off('disconnect', onDisconnect);
-      }
-    };
-  }, [userId]);
-
-  const activeTabRef = useRef<TabKey>(initialTab);
   const loadSeqRefs = useRef<Record<TabKey, number>>({
     incoming: 0,
     all: 0,
@@ -427,53 +387,17 @@ export default function MutualScreen() {
       error: null,
     }));
 
-    // Cache-first (SWR): seed page 1 from RAM, then disk, without
-    // overwriting fresher already-displayed items; the API call below
-    // always revalidates and replaces on success.
-    if (page === 1 && userId) {
-      const applyCached = (cached: CachedListPage<MutualRequest> | null) => {
-        if (!cached || cached.items.length === 0) return;
-        if (seq !== loadSeqRefs.current[tab]) return;
-        setState((prev) =>
-          prev.items.length > 0
-            ? prev
-            : {
-                ...prev,
-                items: cached.items,
-                page: cached.page,
-                totalPages: cached.totalPages,
-                total: cached.total,
-                loaded: true,
-                error: null,
-              }
-        );
-      };
-      applyCached(getMemoryCachedMutualList<MutualRequest>(userId, tab));
-      void loadCachedMutualList<MutualRequest>(userId, tab).then(applyCached);
-    }
+    // Cache-first seeding removed — data loads fresh from the API on every
+    // tab switch / refresh. The OfflineBanner indicates connectivity.
 
     try {
       const result =
         tab === 'incoming'
-          ? await runDeduped(
-              `mutual:${userId}:${tab}:${page}:${PAGE_LIMIT}`,
-              () => getIncomingMutualRequests(page, PAGE_LIMIT)
-            )
-          : await runDeduped(
-              `mutual:${userId}:${tab}:${page}:${PAGE_LIMIT}`,
-              () => getOutgoingMutualRequests(page, PAGE_LIMIT)
-            );
+          ? await getIncomingMutualRequests(page, PAGE_LIMIT)
+          : await getOutgoingMutualRequests(page, PAGE_LIMIT);
       if (seq !== loadSeqRefs.current[tab]) return;
 
       setIsOffline(false);
-      if (page === 1 && mode !== 'more' && userId) {
-        void saveCachedMutualList<MutualRequest>(userId, tab, {
-          items: result.items,
-          page: result.pagination.page,
-          totalPages: result.pagination.totalPages,
-          total: result.pagination.total,
-        });
-      }
       setState((prev) => {
         const keyOf = (item: MutualRequest) => item.requestId;
         return {
@@ -526,43 +450,14 @@ export default function MutualScreen() {
       }));
 
       if (page === 1 && userId) {
-        const applyCached = (cached: CachedListPage<MutualFriend> | null) => {
-          if (!cached || cached.items.length === 0) return;
-          if (seq !== loadSeqRefs.current.all) return;
-          setAllMutual((prev) =>
-            prev.items.length > 0
-              ? prev
-              : {
-                  ...prev,
-                  items: cached.items,
-                  page: cached.page,
-                  totalPages: cached.totalPages,
-                  total: cached.total,
-                  loaded: true,
-                  error: null,
-                }
-          );
-        };
-        applyCached(getMemoryCachedMutualList<MutualFriend>(userId, 'all'));
-        void loadCachedMutualList<MutualFriend>(userId, 'all').then(applyCached);
+        // Cache-first seeding removed — data loads fresh from the API.
       }
 
       try {
-        const result = await runDeduped(
-          `mutual:${userId}:all:${page}:${PAGE_LIMIT}`,
-          () => getMutualFriends(page, PAGE_LIMIT)
-        );
+        const result = await getMutualFriends(page, PAGE_LIMIT);
         if (seq !== loadSeqRefs.current.all) return;
 
         setIsOffline(false);
-        if (page === 1 && mode !== 'more' && userId) {
-          void saveCachedMutualList<MutualFriend>(userId, 'all', {
-            items: result.items,
-            page: result.pagination.page,
-            totalPages: result.pagination.totalPages,
-            total: result.pagination.total,
-          });
-        }
         setAllMutual((prev) => {
           const keyOf = (item: MutualFriend) => item.user.id;
           return {
@@ -605,6 +500,45 @@ export default function MutualScreen() {
     [loadAllMutual, loadTab]
   );
 
+  // Socket connection for online/offline detection and auto-retry on reconnect.
+  // Placed here so loadActiveTab is in scope.
+  useEffect(() => {
+    if (!userId) return;
+    let mounted = true;
+    const sumUnread = (list: Chat[]) =>
+      list
+        .filter((c) => !c.archived)
+        .reduce((sum, c) => sum + (c.unreadCount || 0), 0);
+    void loadCachedConversations(userId).then((list) => {
+      if (mounted) setNavUnreadTotal(sumUnread(list));
+    });
+    let activeSocket: Awaited<ReturnType<typeof connectMobileSocket>> = null;
+    const onConnect = () => {
+      if (mounted) {
+        setNavOnline(true);
+        setIsOffline(false);
+        void loadActiveTab(activeTab, 1, 'refresh');
+      }
+    };
+    const onDisconnect = () => {
+      if (mounted) setNavOnline(false);
+    };
+    void connectMobileSocket().then((sock) => {
+      if (!sock || !mounted) return;
+      activeSocket = sock;
+      setNavOnline(sock.connected);
+      sock.on('connect', onConnect);
+      sock.on('disconnect', onDisconnect);
+    });
+    return () => {
+      mounted = false;
+      if (activeSocket) {
+        activeSocket.off('connect', onConnect);
+        activeSocket.off('disconnect', onDisconnect);
+      }
+    };
+  }, [userId, loadActiveTab, activeTab]);
+
   const activeState: ListState<MutualRequest> | ListState<MutualFriend> =
     activeTab === 'incoming'
       ? incoming
@@ -644,14 +578,13 @@ export default function MutualScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      void loadActiveTab(activeTabRef.current, 1, 'refresh');
-    }, [loadActiveTab])
+      void loadActiveTab(activeTab, 1, 'refresh');
+    }, [loadActiveTab, activeTab])
   );
 
   const handleTabPress = useCallback(
     (tab: TabKey) => {
       setActiveTab(tab);
-      activeTabRef.current = tab;
       void loadActiveTab(tab, 1, 'refresh');
     },
     [loadActiveTab]
@@ -670,7 +603,7 @@ export default function MutualScreen() {
           setIsOffline(true);
           Alert.alert(
             'Mutual',
-            "You're currently offline. Please try again when you're back online."
+            'You are currently offline. Please try again when you are back online.'
           );
         } else {
           Alert.alert('Mutual', 'Something went wrong. Please try again.');
@@ -687,36 +620,18 @@ export default function MutualScreen() {
     [actingIds]
   );
 
-  // Keep the page-1 cache coherent after a successful mutation; the next
-  // focus/API refresh reconciles it with the server regardless.
-  const persistMutualCache = (tab: TabKey, state: ListState<MutualRequest>) => {
-    if (!userId) return;
-    void saveCachedMutualList<MutualRequest>(userId, tab, {
-      items: state.items,
-      page: state.page,
-      totalPages: state.totalPages,
-      total: state.total,
-    });
-  };
+  // Cache writes removed — mutations update UI optimistically and the next
+  // focus/API refresh reconciles with the server.
 
   const handleAccept = (request: MutualRequest) => {
     void withActing(request.requestId, async () => {
       await acceptMutualRequest(request.requestId);
       void refreshMutualUnreadCount();
-      const nextItems = incoming.items.filter(
-        (item) => item.requestId !== request.requestId
-      );
-      const nextTotal = Math.max(0, incoming.total - 1);
       setIncoming((prev) => ({
         ...prev,
         items: prev.items.filter((item) => item.requestId !== request.requestId),
         total: Math.max(0, prev.total - 1),
       }));
-      persistMutualCache('incoming', {
-        ...incoming,
-        items: nextItems,
-        total: nextTotal,
-      });
     });
   };
 
@@ -724,40 +639,22 @@ export default function MutualScreen() {
     void withActing(request.requestId, async () => {
       await rejectMutualRequest(request.requestId);
       void refreshMutualUnreadCount();
-      const nextItems = incoming.items.filter(
-        (item) => item.requestId !== request.requestId
-      );
-      const nextTotal = Math.max(0, incoming.total - 1);
       setIncoming((prev) => ({
         ...prev,
         items: prev.items.filter((item) => item.requestId !== request.requestId),
         total: Math.max(0, prev.total - 1),
       }));
-      persistMutualCache('incoming', {
-        ...incoming,
-        items: nextItems,
-        total: nextTotal,
-      });
     });
   };
 
   const handleCancel = (request: MutualRequest) => {
     void withActing(request.requestId, async () => {
       await cancelMutualRequest(request.requestId);
-      const nextItems = outgoing.items.filter(
-        (item) => item.requestId !== request.requestId
-      );
-      const nextTotal = Math.max(0, outgoing.total - 1);
       setOutgoing((prev) => ({
         ...prev,
         items: prev.items.filter((item) => item.requestId !== request.requestId),
         total: Math.max(0, prev.total - 1),
       }));
-      persistMutualCache('outgoing', {
-        ...outgoing,
-        items: nextItems,
-        total: nextTotal,
-      });
     });
   };
 
@@ -773,10 +670,6 @@ export default function MutualScreen() {
           onPress: () =>
             void withActing(friend.user.id, async () => {
               await unmutualUser(friend.user.id);
-              const nextItems = allMutual.items.filter(
-                (item) => item.user.id !== friend.user.id
-              );
-              const nextTotal = Math.max(0, allMutual.total - 1);
               setAllMutual((prev) => ({
                 ...prev,
                 items: prev.items.filter(
@@ -784,14 +677,6 @@ export default function MutualScreen() {
                 ),
                 total: Math.max(0, prev.total - 1),
               }));
-              if (userId) {
-                void saveCachedMutualList<MutualFriend>(userId, 'all', {
-                  items: nextItems,
-                  page: allMutual.page,
-                  totalPages: allMutual.totalPages,
-                  total: nextTotal,
-                });
-              }
             }),
         },
       ]
@@ -868,12 +753,12 @@ export default function MutualScreen() {
         return;
       }
       const order: TabKey[] = ['incoming', 'all', 'outgoing'];
-      const idx = order.indexOf(activeTabRef.current);
+      const idx = order.indexOf(activeTab);
       const nextIdx = info.direction === 'left' ? idx + 1 : idx - 1;
       if (nextIdx < 0 || nextIdx >= order.length) return;
       handleTabPress(order[nextIdx]);
     },
-    [handleSelectTab, handleTabPress]
+    [activeTab, handleSelectTab, handleTabPress]
   );
   const contentSwipeHandlers = useHorizontalSwipe(handleContentSwipe);
 

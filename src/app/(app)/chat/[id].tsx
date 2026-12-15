@@ -78,16 +78,9 @@ import {
 } from '@/services/api/messages.api';
 import { decryptMediaBytes, encryptMediaBytes } from '@/services/e2ee/media-crypto';
 import {
-  getMemoryCachedConversationDetail,
-  getMemoryCachedMessages,
   isNetworkError,
-  loadCachedConversationDetail,
-  loadCachedMessages,
   mergeMessages,
   registerCachedMediaFile,
-  runDeduped,
-  saveCachedConversationDetail,
-  saveCachedMessages,
   type CacheMediaKind,
 } from '@/services/cache/offline-cache';
 import {
@@ -204,25 +197,11 @@ export default function ChatRoomScreen() {
   } = useE2ee();
   const currentUserId = session?.user.id ?? '';
 
-  // Tier 1 (RAM) seeds for instant reopen; effects below then apply
-  // tier 2 (disk) and revalidate from the API in the background.
-  const memoryChatPreview = getMemoryCachedConversationDetail(
-    currentUserId,
-    conversationId
-  );
-  const memoryMessagesPreview = getMemoryCachedMessages(
-    currentUserId,
-    conversationId
-  );
-  const [chat, setChat] = useState<Chat | null>(memoryChatPreview);
-  // Instant cache-first seed: RAM tier synchronously, disk tier in the
-  // effect below, API revalidation in the background. Optimistic temps
-  // are never seeded from cache (they only live in-memory while sending).
-  const memoryMessagesSeed = (memoryMessagesPreview ?? []).filter(
-    (m) => !isOptimisticMessageId(m.id)
-  );
-  const [messages, setMessages] = useState<Message[]>(memoryMessagesSeed);
-  const [loading, setLoading] = useState(!(memoryMessagesSeed.length > 0));
+  // Cache reads removed — messages load fresh from the API on open and
+  // via socket reconnect. The OfflineBanner indicates connectivity.
+  const [chat, setChat] = useState<Chat | null>(null);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [loading, setLoading] = useState(true);
   // Older-message pagination (scroll-up only). The initial load fetches
   // the latest page; older pages load on demand via loadOlderMessages.
   // `loading` above only drives the empty-state indicator — the message
@@ -451,7 +430,6 @@ export default function ChatRoomScreen() {
         const next = prev.map((m) =>
           byId.has(m.id) ? { ...m, expiresAt: byId.get(m.id) as string } : m
         );
-        void saveCachedMessages(currentUserId, conversationId, next);
         return next;
       });
     },
@@ -511,47 +489,15 @@ export default function ChatRoomScreen() {
     hasOlderRef.current = false;
     setLoading(true);
     setError(null);
-    const [cachedChat, cachedMessages] = await Promise.all([
-      loadCachedConversationDetail(currentUserId, conversationId),
-      loadCachedMessages(currentUserId, conversationId),
-    ]);
-    if (cachedChat) setChat(cachedChat);
-    if (cachedMessages.length > 0) {
-      // Union with what is already on screen (memory seed, socket
-      // arrivals, optimistic sends) instead of replacing it.
-      setMessages((prev) => mergeMessages(prev, cachedMessages));
-      setLoading(false);
-      // Cached messages that previously failed decryption (e.g. group
-      // sender key not yet distributed) must not stay broken forever:
-      // retry them now that keys may be available, then merge + persist
-      // any that succeed. Plaintext cache hits make this cheap.
-      const failedCached = cachedMessages.filter((m) => m.decryptionError);
-      if (failedCached.length > 0) {
-        void decryptMessages(failedCached)
-          .then((retried) => {
-            const usable = retried.filter((m) => !m.isKeyDistribution);
-            setMessages((prev) => {
-              const next = mergeMessages(prev, usable);
-              void saveCachedMessages(currentUserId, conversationId, next);
-              return next;
-            });
-          })
-          .catch(() => {});
-      }
-    }
 
     try {
       const [conv, msgRes] = await Promise.all([
-        runDeduped(`conversation:${conversationId}`, () =>
-          getConversation(conversationId)
-        ),
-        runDeduped(`messages:${conversationId}:1:50`, () =>
-          getMessages(conversationId, { page: 1, limit: 50 })
-        ),
+        getConversation(conversationId),
+        getMessages(conversationId, { page: 1, limit: 50 }),
       ]);
       // Progressive rendering: merge each message as its decryption
       // completes instead of blanking the page until the slowest item
-      // finishes. The final awaited merge below remains authoritative.
+      // finishes.
       const decryptedItems = (
         await decryptMessages(msgRes.items, (m) => {
           if (m.isKeyDistribution) return;
@@ -564,33 +510,24 @@ export default function ChatRoomScreen() {
         ? msgRes.pagination.totalPages > 1
         : msgRes.items.length >= 50;
       setChat(conv);
-      // Merge against current state, not just the cache snapshot, so
-      // messages that arrived (socket) or were sent (optimistic) while
-      // the request was in flight are preserved and deduped by
-      // id/clientKey. The union also means an incomplete response can
-      // never overwrite cached messages with a shorter list.
+      // Merge against current state so messages that arrived (socket) or
+      // were sent (optimistic) while the request was in flight are
+      // preserved and deduped by id/clientKey.
       setMessages((prev) => {
         const merged = mergeMessages(
-          mergeMessages(
-            pruneServerDeletedMessages(prev, decryptedItems),
-            pruneServerDeletedMessages(cachedMessages, decryptedItems)
-          ),
+          pruneServerDeletedMessages(prev, decryptedItems),
           decryptedItems
         );
-        void saveCachedMessages(currentUserId, conversationId, merged);
         return merged;
       });
       setIsOffline(false);
-      void saveCachedConversationDetail(currentUserId, conv);
       if (conv.unreadCount > 0) {
         markReadAndApplyExpirations();
       }
     } catch (err) {
-      if (cachedMessages.length > 0 || cachedChat || isNetworkError(err)) {
+      if (isNetworkError(err)) {
         setIsOffline(true);
-        if (cachedMessages.length === 0 && !cachedChat) {
-          setError(err instanceof Error ? err.message : 'Failed to load conversation');
-        }
+        setError(null);
       } else {
         setError(err instanceof Error ? err.message : 'Failed to load conversation');
       }
@@ -621,36 +558,24 @@ export default function ChatRoomScreen() {
   useEffect(() => {
     if (!conversationId) return;
     let active = true;
-    let cachedMessagesSnapshot: Message[] = [];
-    let hasCachedChat = false;
 
-    void Promise.all([
-      loadCachedConversationDetail(currentUserId, conversationId),
-      loadCachedMessages(currentUserId, conversationId),
-    ]).then(([cachedChat, cachedMsgs]) => {
-      if (!active) return;
-      cachedMessagesSnapshot = cachedMsgs;
-      hasCachedChat = Boolean(cachedChat);
-      if (cachedChat) setChat(cachedChat);
-      if (cachedMsgs.length > 0) {
-        // Disk tier applying over the RAM seed / early socket arrivals:
-        // union-merge (deduped by id/clientKey) rather than replace.
-        setMessages((prev) => mergeMessages(prev, cachedMsgs));
-        setLoading(false);
-      }
-    });
+    void getConversation(conversationId)
+      .then((conv) => {
+        if (!active) return;
+        setChat(conv);
+        if (conv.unreadCount > 0) {
+          markReadAndApplyExpirations();
+        }
+      })
+      .catch(() => {});
 
-    void Promise.all([
-      runDeduped(`conversation:${conversationId}`, () =>
-        getConversation(conversationId)
-      ),
-      runDeduped(`messages:${conversationId}:1:50`, () =>
-        getMessages(conversationId, { page: 1, limit: 50 })
-      ),
-    ])
-      .then(async ([conv, msgRes]) => {
-        // Progressive: show each message as decryption completes;
-        // first item also resolves the loading indicator.
+    void getMessages(conversationId, { page: 1, limit: 50 })
+      .then(async (msgRes) => {
+        if (!active) return;
+        olderPageRef.current = 1;
+        hasOlderRef.current = msgRes.pagination?.totalPages
+          ? msgRes.pagination.totalPages > 1
+          : msgRes.items.length >= 50;
         const decryptedItems = (
           await decryptMessages(msgRes.items, (m) => {
             if (!active || m.isKeyDistribution) return;
@@ -659,44 +584,18 @@ export default function ChatRoomScreen() {
           })
         ).filter((m) => !m.isKeyDistribution);
         if (!active) return;
-        olderPageRef.current = 1;
-        hasOlderRef.current = msgRes.pagination?.totalPages
-          ? msgRes.pagination.totalPages > 1
-          : msgRes.items.length >= 50;
-        setChat(conv);
-        // Background revalidation merge: union fresh page with the disk
-        // snapshot AND whatever is currently displayed (RAM seed,
-        // socket arrivals, optimistic sends) — deduped by id/clientKey,
-        // sorted, cached. Never replaces the list wholesale, so scroll
-        // position and in-flight optimistic messages are preserved.
-        setMessages((prev) => {
-          const merged = mergeMessages(
-            mergeMessages(
-              pruneServerDeletedMessages(prev, decryptedItems),
-              pruneServerDeletedMessages(cachedMessagesSnapshot, decryptedItems)
-            ),
-            decryptedItems
-          );
-          void saveCachedMessages(currentUserId, conversationId, merged);
-          return merged;
-        });
+        setMessages(decryptedItems);
         setIsOffline(false);
         setError(null);
-        void saveCachedConversationDetail(currentUserId, conv);
-        if (conv.unreadCount > 0) {
-          markReadAndApplyExpirations();
-        }
       })
       .catch((err) => {
         if (!active) return;
-        if (cachedMessagesSnapshot.length > 0 || hasCachedChat || isNetworkError(err)) {
+        if (isNetworkError(err)) {
           setIsOffline(true);
-          if (cachedMessagesSnapshot.length > 0 || hasCachedChat) {
-            setError(null);
-            return;
-          }
+          setError(null);
+        } else {
+          setError(err instanceof Error ? err.message : 'Failed to load conversation');
         }
-        setError(err instanceof Error ? err.message : 'Failed to load conversation');
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -719,7 +618,6 @@ export default function ChatRoomScreen() {
           if (!active || decrypted.isKeyDistribution) return;
           setMessages((prev) => {
             const next = mergeIncomingMessage(prev, decrypted);
-            void saveCachedMessages(currentUserId, conversationId, next);
             return next;
           });
         });
@@ -736,7 +634,6 @@ export default function ChatRoomScreen() {
           if (!active || decrypted.isKeyDistribution) return;
           setMessages((prev) => {
             const next = mergeMessages(prev, [decrypted]);
-            void saveCachedMessages(currentUserId, conversationId, next);
             return next;
           });
         });
@@ -750,7 +647,6 @@ export default function ChatRoomScreen() {
             ? { ...m, content: '', deletedAt: payload.deletedAt ?? new Date().toISOString() }
             : m
         );
-        void saveCachedMessages(currentUserId, conversationId, next);
         return next;
       });
     };
@@ -761,9 +657,6 @@ export default function ChatRoomScreen() {
       if (expiredIds.size === 0) return;
       setMessages((prev) => {
         const next = prev.filter((m) => !expiredIds.has(m.id));
-        if (next.length !== prev.length) {
-          void saveCachedMessages(currentUserId, conversationId, next);
-        }
         return next;
       });
     };
@@ -813,7 +706,6 @@ export default function ChatRoomScreen() {
           ...prev,
           disappearingTtlSeconds: payload.disappearingTtlSeconds,
         };
-        void saveCachedConversationDetail(currentUserId, next);
         return next;
       });
     };
@@ -1140,7 +1032,6 @@ export default function ChatRoomScreen() {
       setReplyingTo(null);
       setMessages((prev) => {
         const next = mergeMessages(prev, [sent]);
-        void saveCachedMessages(currentUserId, conversationId, next);
         return next;
       });
       scrollToLatestMessage(true);
@@ -1357,7 +1248,6 @@ export default function ChatRoomScreen() {
     setMessages((prev) => {
       const withoutTemp = prev.filter((m) => m.id !== tempId);
       const next = mergeMessages(withoutTemp, [sent]);
-      void saveCachedMessages(currentUserId, conversationId, next);
       return next;
     });
   };
@@ -1394,7 +1284,6 @@ export default function ChatRoomScreen() {
           const next = prev.map((m) =>
             m.id === updated.id ? { ...m, ...updated, content: updated.content || trimmed } : m
           );
-          void saveCachedMessages(currentUserId, conversationId, next);
           return next;
         });
       } catch (err) {
@@ -1515,7 +1404,6 @@ export default function ChatRoomScreen() {
                 const next = prev.map((m) =>
                   m.id === msg.id ? { ...m, isPinned: updated.isPinned ?? !msg.isPinned } : m
                 );
-                void saveCachedMessages(currentUserId, conversationId, next);
                 return next;
               });
             })
@@ -1671,10 +1559,6 @@ export default function ChatRoomScreen() {
           ? { ...prev, disappearingTtlSeconds: data.disappearingTtlSeconds }
           : prev
       );
-      void saveCachedConversationDetail(currentUserId, {
-        ...chat,
-        disappearingTtlSeconds: data.disappearingTtlSeconds,
-      });
       setDisappearingOpen(false);
       setCustomTtlOpen(false);
     } catch (err) {
@@ -1766,10 +1650,7 @@ export default function ChatRoomScreen() {
     loadingOlderRef.current = true;
     setLoadingOlder(true);
     try {
-      const res = await runDeduped(
-        `messages:${conversationId}:${nextPage}:50`,
-        () => getMessages(conversationId, { page: nextPage, limit: 50 })
-      );
+      const res = await getMessages(conversationId, { page: nextPage, limit: 50 });
       // Progressive prepend: merge older items as they decrypt.
       const decrypted = (
         await decryptMessages(res.items, (m) => {
