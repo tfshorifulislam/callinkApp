@@ -1,4 +1,4 @@
-import { memo, useState, useCallback } from "react";
+import { memo, useState, useCallback, useMemo } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
 type ExpandableTextProps = {
@@ -30,15 +30,35 @@ const ExpandableText = memo(function ExpandableText({
 }: ExpandableTextProps) {
   const [expanded, setExpanded] = useState(false);
   const [showSeeMore, setShowSeeMore] = useState(false);
+  const [truncatedText, setTruncatedText] = useState<string>("");
 
-  // Measure the full text without truncation to detect overflow
+  // Full text including author name for measurement
+  const fullText = useMemo(() => {
+    const prefix = authorName ? `${authorName} ` : "";
+    return prefix + (text ?? "");
+  }, [authorName, text]);
+
+  // Measure full text layout at the container width to detect overflow and
+  // extract the text that fits in maxLines, reserving room for " See more".
   const handleMeasureLayout = useCallback(
-    (e: { nativeEvent: { lines: readonly { text: string }[] } }) => {
-      if (e.nativeEvent.lines.length > maxLines) {
+    (e: { nativeEvent: { lines: readonly { text: string; width: number }[] } }) => {
+      const lines = e.nativeEvent.lines;
+      if (lines.length > maxLines) {
         setShowSeeMore(true);
+        // Text from the first maxLines lines
+        let visible = lines.slice(0, maxLines).map((line) => line.text).join("");
+        // Reserve space on the last line so " See more" fits without wrapping
+        const reserve = SEE_MORE_TEXT.length + 2;
+        if (visible.length > reserve) {
+          visible = visible.slice(0, visible.length - reserve);
+        }
+        setTruncatedText(visible);
+      } else {
+        setShowSeeMore(false);
+        setTruncatedText(fullText);
       }
     },
-    [maxLines]
+    [maxLines, fullText]
   );
 
   const handlePress = () => {
@@ -49,68 +69,10 @@ const ExpandableText = memo(function ExpandableText({
 
   if (!text?.trim()) return null;
 
-  return (
-    <View style={styles.container}>
-      {/* Hidden text for measurement - no numberOfLines limit */}
-      <Text
-        onTextLayout={handleMeasureLayout}
-        style={[
-          styles.measureText,
-          { color: theme?.text },
-          textStyle,
-        ]}
-      >
-        {authorName && (
-          <Text style={authorStyle}>{authorName} </Text>
-        )}
-        {text}
-      </Text>
-
-      {/* Visible text - includes See more/less inline */}
-      {showSeeMore ? (
-        <Text
-          numberOfLines={expanded ? undefined : maxLines}
-          ellipsizeMode="tail"
-          style={[
-            styles.visibleText,
-            { color: theme?.text },
-            textStyle,
-          ]}
-        >
-          {authorName && (
-            <Text style={authorStyle}>{authorName} </Text>
-          )}
-          {expanded ? (
-            <>
-              {text}
-              <Text
-                style={[
-                  styles.seeMoreInline,
-                  { color: theme?.textSecondary },
-                  seeMoreStyle,
-                ]}
-                onPress={handlePress}
-              >
-                {SEE_LESS_TEXT}
-              </Text>
-            </>
-          ) : (
-            <>
-              {text}
-              <Text
-                style={[
-                  styles.seeMoreInline,
-                  { color: theme?.textSecondary },
-                  seeMoreStyle,
-                ]}
-                onPress={handlePress}
-              >
-                {SEE_MORE_TEXT}
-              </Text>
-            </>
-          )}
-        </Text>
-      ) : (
+  // Expanded: show the complete caption with "See less"
+  if (expanded) {
+    return (
+      <View style={styles.container}>
         <Text
           style={[
             styles.visibleText,
@@ -122,28 +84,85 @@ const ExpandableText = memo(function ExpandableText({
             <Text style={authorStyle}>{authorName} </Text>
           )}
           {text}
+          <Text
+            style={[
+              styles.seeMoreInline,
+              { color: theme?.textSecondary },
+              seeMoreStyle,
+            ]}
+            onPress={handlePress}
+          >
+            {SEE_LESS_TEXT}
+          </Text>
         </Text>
-      )}
+      </View>
+    );
+  }
+
+  const authorPrefix = authorName ? `${authorName} ` : "";
+  const captionOnly = truncatedText.slice(authorPrefix.length);
+
+  return (
+    <View style={styles.container}>
+      {/* Hidden measurement text - captures full layout, never rendered visibly */}
+      <Text
+        onTextLayout={handleMeasureLayout}
+        style={[
+          styles.measureText,
+          { color: theme?.text },
+          textStyle,
+        ]}
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+      >
+        {authorName && (
+          <Text style={authorStyle}>{authorName} </Text>
+        )}
+        {text}
+      </Text>
+
+      {/* Visible text - hard-capped to maxLines so the full caption never shows */}
+      <Text
+        numberOfLines={maxLines}
+        style={[
+          styles.visibleText,
+          { color: theme?.text },
+          textStyle,
+        ]}
+      >
+        {authorName && (
+          <Text style={authorStyle}>{authorName} </Text>
+        )}
+        {!showSeeMore ? text : captionOnly}
+        {showSeeMore && (
+          <Text
+            style={[
+              styles.seeMoreInline,
+              { color: theme?.textSecondary },
+              seeMoreStyle,
+            ]}
+            onPress={handlePress}
+          >
+            {SEE_MORE_TEXT}
+          </Text>
+        )}
+      </Text>
     </View>
   );
 });
 
 const styles = StyleSheet.create({
   container: {
-    // Container for both measure and visible text
+    position: "relative",
   },
   measureText: {
-    // Hidden but measurable
     opacity: 0,
     position: "absolute",
     top: 0,
     left: 0,
     right: 0,
-    height: 0,
   },
-  visibleText: {
-    // Actual visible text
-  },
+  visibleText: {},
   seeMoreInline: {
     fontSize: 13,
     fontWeight: "600",
