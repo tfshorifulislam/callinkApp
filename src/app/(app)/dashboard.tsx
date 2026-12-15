@@ -36,6 +36,52 @@ function formatPeriodDay(iso: string): string {
   });
 }
 
+/**
+ * Computes the fixed monthly insight cycle boundaries in Asia/Dhaka time.
+ * Cycle: 13th of one month through the 12th of the following month.
+ * If today is before the 13th, we are in the cycle that started last month's 13th.
+ * The date range stays fixed for the entire cycle and resets on the 13th.
+ */
+function getMonthlyCycleBounds(): { from: string; to: string } {
+  const dhaka = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Dhaka",
+    year: "numeric",
+    month: "2-digit",
+    day: "numeric",
+  });
+  const parts = dhaka.formatToParts(new Date());
+  const get = (type: string) =>
+    parseInt(parts.find((p) => p.type === type)!.value, 10);
+  const year = get("year");
+  const month = get("month");
+  const day = get("day");
+
+  let startYear: number;
+  let startMonth: number;
+  let endYear: number;
+  let endMonth: number;
+
+  if (day >= 13) {
+    // Current cycle: 13th of this month → 12th of next month
+    startYear = year;
+    startMonth = month;
+    endYear = month === 12 ? year + 1 : year;
+    endMonth = month === 12 ? 1 : month + 1;
+  } else {
+    // Current cycle: 13th of last month → 12th of this month
+    startYear = month === 1 ? year - 1 : year;
+    startMonth = month === 1 ? 12 : month - 1;
+    endYear = year;
+    endMonth = month;
+  }
+
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return {
+    from: `${String(startYear).padStart(4, "0")}-${pad(startMonth)}-13`,
+    to: `${String(endYear).padStart(4, "0")}-${pad(endMonth)}-12`,
+  };
+}
+
 export default function DashboardScreen() {
   const router = useRouter();
   const theme = useTheme();
@@ -46,7 +92,8 @@ export default function DashboardScreen() {
 
   const load = useCallback(async () => {
     try {
-      const data = await getDashboardInsights();
+      const { from, to } = getMonthlyCycleBounds();
+      const data = await getDashboardInsights({ from, to });
       setInsights(data);
       setError(null);
     } catch {
