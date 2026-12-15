@@ -2,11 +2,13 @@ import { Image } from "expo-image";
 import { useRouter } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import {
+  Bell,
   EllipsisVertical,
   ExternalLink,
   Heart,
   MessageSquareMore,
-  UsersRound,
+  Search,
+  User,
 } from "lucide-react-native";
 import {
   memo,
@@ -2492,15 +2494,7 @@ const REPORT_REASONS = [
                 hitSlop={8}
                 onPress={() => setSearchOpen(true)}
               >
-                <SymbolView
-                  name={{
-                    ios: "magnifyingglass",
-                    android: "search",
-                    web: "search",
-                  }}
-                  size={22}
-                  tintColor={theme.text}
-                />
+                <Search size={22} color={theme.text} />
               </Pressable>
             ) : null}
             <Pressable
@@ -2514,7 +2508,7 @@ const REPORT_REASONS = [
               onPress={() => router.push("/mutual")}
             >
               <View style={styles.notificationBadgeWrap}>
-                <UsersRound size={22} color={theme.text} />
+                <User size={22} color={theme.text} />
                 {mutualUnreadCount > 0 ? (
                   <View
                     style={[
@@ -2548,15 +2542,7 @@ const REPORT_REASONS = [
               onPress={() => router.push("/notifications")}
             >
               <View style={styles.notificationBadgeWrap}>
-                <SymbolView
-                  name={{
-                    ios: "bell.fill",
-                    android: "notifications",
-                    web: "notifications",
-                  }}
-                  size={22}
-                  tintColor={theme.text}
-                />
+                <Bell size={22} color={theme.text} />
                 {unreadNotificationCount > 0 ? (
                   <View
                     style={[

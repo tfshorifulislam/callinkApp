@@ -949,8 +949,8 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: "row",
     gap: 8,
-    minHeight: 42,
-    paddingVertical: 10,
+    minHeight: 38,
+    paddingVertical: 8,
     justifyContent: "center",
   },
   actionButtonText: {
