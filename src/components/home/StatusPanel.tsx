@@ -288,34 +288,10 @@ const PostFriendshipButton = memo(function PostFriendshipButton({
   }
 
   if (status === "mutual") {
-    return (
-      <Pressable
-        accessibilityLabel={`Unmutual ${authorName ?? "author"}`}
-        accessibilityRole="button"
-        hitSlop={6}
-        accessibilityState={{ disabled: acting }}
-        disabled={acting}
-        onPress={() => onPress(authorId)}
-        style={[
-          styles.friendshipButton,
-          {
-            backgroundColor: theme.backgroundElement,
-            borderColor: theme.border,
-            opacity: acting ? 0.7 : 1,
-          },
-        ]}
-      >
-        <Text
-          style={[
-            styles.friendshipButtonText,
-            styles.friendshipButtonDimText,
-            { color: theme.textSecondary },
-          ]}
-        >
-          Unmutual
-        </Text>
-      </Pressable>
-    );
+    // Unmutual moved to the post options menu; render nothing here so the
+    // Mutual / Cancel Request buttons below are unaffected and no button
+    // area is reserved for a removed control.
+    return null;
   }
 
   if (status === "pending_outgoing") {
@@ -1544,6 +1520,35 @@ function StatusPanelInner({
     }
   }, [applyPostFriendshipEntry, currentUserId, items, seedMutualUsage]);
 
+  // Shared error reporter for the Mutual / Cancel Request / Unmutual flows.
+  const notifyError = useCallback(
+    (
+      title: string,
+      err: unknown,
+      fallback: string,
+      rateLimitAware = false,
+    ) => {
+      let message = fallback;
+      const status = err instanceof ApiError ? err.status : undefined;
+      if (status === 429 && rateLimitAware) {
+        const usage = currentUserId
+          ? mutualSendUsageRef.current.get(currentUserId)
+          : undefined;
+        message = getFriendshipRateLimitMessage(err, usage) ?? fallback;
+      } else if (status === 429) {
+        message = fallback;
+      } else if (
+        err instanceof Error &&
+        err.message &&
+        !/Request failed \(\d+\)/.test(err.message)
+      ) {
+        message = err.message;
+      }
+      Alert.alert(title, message);
+    },
+    [currentUserId],
+  );
+
   const handlePostFriendshipPress = useCallback(
     (authorId: string) => {
       if (!authorId || authorId === currentUserId) return;
@@ -1565,32 +1570,6 @@ function StatusPanelInner({
           next.delete(authorId);
           return next;
         });
-      };
-      const notifyError = (
-        title: string,
-        err: unknown,
-        fallback: string,
-        rateLimitAware = false,
-      ) => {
-        let message = fallback;
-        const status = err instanceof ApiError ? err.status : undefined;
-        if (status === 429 && rateLimitAware) {
-          // Friendly hourly/weekly limit message (never the raw status
-          // or a generic "Request failed (429)" failure).
-          const usage = currentUserId
-            ? mutualSendUsageRef.current.get(currentUserId)
-            : undefined;
-          message = getFriendshipRateLimitMessage(err, usage) ?? fallback;
-        } else if (status === 429) {
-          message = fallback;
-        } else if (
-          err instanceof Error &&
-          err.message &&
-          !/Request failed \(\d+\)/.test(err.message)
-        ) {
-          message = err.message;
-        }
-        Alert.alert(title, message);
       };
 
       void (async () => {
@@ -1766,6 +1745,7 @@ function StatusPanelInner({
       applyPostFriendshipEntry,
       bumpFriendshipSeq,
       currentUserId,
+      notifyError,
       recordMutualSendSuccess,
     ],
   );
@@ -2104,6 +2084,76 @@ const REPORT_REASONS = [
       );
     },
     [closeMenu],
+  );
+
+  // Unmutual moved from the visible post button into the options menu.
+  // Reuses the same API (unmutualUser), optimistic update, and error
+  // handling as the existing Mutual flow, behind a confirmation dialog.
+  const handleUnmutual = useCallback(
+    (authorId: string, authorName: string | null | undefined) => {
+      if (!authorId || authorId === currentUserId) return;
+      if (friendshipActingRef.current.has(authorId)) return;
+      const currentEntry = friendshipByUserRef.current.get(authorId);
+      if (!currentEntry || currentEntry.status !== "mutual") return;
+
+      friendshipActingRef.current.add(authorId);
+      setFriendshipActingIds((prev) => new Set(prev).add(authorId));
+      const clearActing = () => {
+        friendshipActingRef.current.delete(authorId);
+        setFriendshipActingIds((prev) => {
+          const next = new Set(prev);
+          next.delete(authorId);
+          return next;
+        });
+      };
+
+      closeMenu();
+      Alert.alert(
+        "Unmutual",
+        `Remove ${authorName ?? "this user"} from your Mutual connections?`,
+        [
+          { text: "Cancel", style: "cancel", onPress: clearActing },
+          {
+            text: "Unmutual",
+            style: "destructive",
+            onPress: () => {
+              void (async () => {
+                try {
+                  bumpFriendshipSeq(authorId);
+                  applyPostFriendshipEntry(authorId, {
+                    status: "none",
+                    requestId: null,
+                  });
+                  try {
+                    await unmutualUser(authorId);
+                    applyPostFriendshipEntry(authorId, {
+                      status: "none",
+                      requestId: null,
+                    });
+                  } catch (err) {
+                    applyPostFriendshipEntry(authorId, currentEntry);
+                    notifyError(
+                      "Unmutual",
+                      err,
+                      "Could not unmutual. Please try again.",
+                    );
+                  }
+                } finally {
+                  clearActing();
+                }
+              })();
+            },
+          },
+        ]
+      );
+    },
+    [
+      applyPostFriendshipEntry,
+      bumpFriendshipSeq,
+      closeMenu,
+      currentUserId,
+      notifyError,
+    ],
   );
 
   // No post-level report endpoint exists; reuse the existing user report
@@ -2578,10 +2628,17 @@ const REPORT_REASONS = [
   // Anchor the options menu to the ellipsis button that opened it, clamped
   // inside the window so it never renders off-screen or clipped. The menu
   // has two items for the owner's own posts (Hide Post / Delete Post)
-  // and three for everyone else's (Hide Post / Report / Hide User).
+  // and three (or four with Unmutual) for everyone else's
+  // (Hide Post / Unmutual / Report / Hide User).
   const menuIsOwn =
     menuTarget !== null && menuTarget.userId === currentUserId;
-  const menuVisibleHeight = (menuIsOwn ? 2 : 3) * MENU_HEIGHT;
+  const hasUnmutual =
+    !menuIsOwn &&
+    menuTarget !== null &&
+    friendshipByUser[menuTarget.userId]?.status === "mutual";
+  const menuVisibleHeight = (
+    menuIsOwn ? 2 : 3 + (hasUnmutual ? 1 : 0)
+  ) * MENU_HEIGHT;
   const effectiveAnchor = menuAnchor ?? {
     x: windowWidth,
     y: MENU_MARGIN + 56,
@@ -2732,6 +2789,23 @@ const REPORT_REASONS = [
                   </Pressable>
                 ) : (
                   <>
+                    {friendshipByUser[menuTarget.userId]?.status === "mutual" && (
+                      <Pressable
+                        onPress={() =>
+                          handleUnmutual(
+                            menuTarget.userId,
+                            menuTarget.author?.name,
+                          )
+                        }
+                        style={styles.menuItem}
+                      >
+                        <Text
+                          style={[styles.menuItemText, { color: theme.text }]}
+                        >
+                          Unmutual
+                        </Text>
+                      </Pressable>
+                    )}
                     <Pressable
                       onPress={() => handleReportPost(menuTarget)}
                       style={styles.menuItem}

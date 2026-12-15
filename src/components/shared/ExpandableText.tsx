@@ -15,8 +15,8 @@ type ExpandableTextProps = {
   onToggleExpand?: (expanded: boolean) => void;
 };
 
-const SEE_MORE_TEXT = " See more";
-const SEE_LESS_TEXT = " See less";
+const SEE_MORE_TEXT = "See more";
+const SEE_LESS_TEXT = "See less";
 
 const ExpandableText = memo(function ExpandableText({
   text,
@@ -67,9 +67,19 @@ const ExpandableText = memo(function ExpandableText({
     onToggleExpand?.(nextExpanded);
   };
 
+  // Match the caption's left padding so "See more"/"See less" start at the
+  // same horizontal position as the caption's first character.
+  const captionPaddingLeft = useMemo(() => {
+    const style = textStyle as
+      | { paddingHorizontal?: number; paddingLeft?: number }
+      | undefined;
+    if (!style) return 0;
+    return style.paddingLeft ?? style.paddingHorizontal ?? 0;
+  }, [textStyle]);
+
   if (!text?.trim()) return null;
 
-  // Expanded: show the complete caption with "See less"
+  // Expanded: show the complete caption with "See less" on its own line below
   if (expanded) {
     return (
       <View style={styles.container}>
@@ -84,16 +94,19 @@ const ExpandableText = memo(function ExpandableText({
             <Text style={authorStyle}>{authorName} </Text>
           )}
           {text}
-          <Text
-            style={[
-              styles.seeMoreInline,
-              { color: theme?.textSecondary },
-              seeMoreStyle,
-            ]}
-            onPress={handlePress}
-          >
-            {SEE_LESS_TEXT}
-          </Text>
+        </Text>
+
+        <Text
+          style={[
+            styles.seeMoreInline,
+            styles.seeMoreBelow,
+            { paddingLeft: captionPaddingLeft },
+            { color: theme?.textSecondary },
+            seeMoreStyle,
+          ]}
+          onPress={handlePress}
+        >
+          {SEE_LESS_TEXT}
         </Text>
       </View>
     );
@@ -134,19 +147,23 @@ const ExpandableText = memo(function ExpandableText({
           <Text style={authorStyle}>{authorName} </Text>
         )}
         {!showSeeMore ? text : captionOnly}
-        {showSeeMore && (
-          <Text
-            style={[
-              styles.seeMoreInline,
-              { color: theme?.textSecondary },
-              seeMoreStyle,
-            ]}
-            onPress={handlePress}
-          >
-            {SEE_MORE_TEXT}
-          </Text>
-        )}
       </Text>
+
+      {/* See more on its own line below the caption */}
+      {showSeeMore && (
+        <Text
+          style={[
+            styles.seeMoreInline,
+            styles.seeMoreBelow,
+            { paddingLeft: captionPaddingLeft },
+            { color: theme?.textSecondary },
+            seeMoreStyle,
+          ]}
+          onPress={handlePress}
+        >
+          {SEE_MORE_TEXT}
+        </Text>
+      )}
     </View>
   );
 });
@@ -166,6 +183,10 @@ const styles = StyleSheet.create({
   seeMoreInline: {
     fontSize: 13,
     fontWeight: "600",
+  },
+  seeMoreBelow: {
+    marginTop: 2,
+    paddingBottom: 4,
   },
 });
 
