@@ -104,7 +104,6 @@ type ReelsPanelProps = {
   chats: Chat[];
   isPaneActive: boolean;
   onOpenAuthorProfile?: (author: StatusAuthor) => void;
-  refreshKey?: number;
 };
 
 type ReelItemProps = {
@@ -324,7 +323,6 @@ export function ReelsPanel({
   chats,
   isPaneActive,
   onOpenAuthorProfile,
-  refreshKey,
 }: ReelsPanelProps) {
   const theme = useTheme();
   const reelsScrollHandler = useNavBarScrollHandler("reels");
@@ -492,14 +490,6 @@ export function ReelsPanel({
     let cancelled = false;
     void (async () => {
       try {
-        // Reset pagination state on refresh (reselect-to-refresh)
-        cursorRef.current = { nextCursor: null, hasMore: true };
-        seenIdsRef.current = new Set();
-        setItems([]);
-        setActiveIndex(0);
-        setLoading(true);
-        setError(null);
-
         const res = await fetchFeedPage(null);
         if (cancelled) return;
         applyPage(res, "initial");
@@ -512,7 +502,7 @@ export function ReelsPanel({
     return () => {
       cancelled = true;
     };
-  }, [applyPage, fetchFeedPage, refreshKey]);
+  }, [applyPage, fetchFeedPage]);
 
   const handleEndReached = useCallback(() => {
     if (!cursorRef.current.hasMore) return;

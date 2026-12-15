@@ -122,7 +122,6 @@ export default function HomeScreen() {
   const [menuChat, setMenuChat] = useState<Chat | null>(null);
   const [writePostOpen, setWritePostOpen] = useState(false);
   const [statusRefreshKey, setStatusRefreshKey] = useState(0);
-  const [reelsRefreshKey, setReelsRefreshKey] = useState(0);
 
   const seenMessageIdsRef = useRef<Set<string>>(new Set());
 
@@ -314,20 +313,9 @@ export default function HomeScreen() {
     (tab: HomeBottomTab) => {
       setViewingUser(null);
       if (tab !== "status") disarmExitToast();
-      // Reselecting the active tab reloads its content instead of
-      // changing navigation. Clicking a different tab navigates normally.
-      if (tab === activeTab && !viewingUser) {
-        if (tab === "reels") {
-          setReelsRefreshKey((prev) => prev + 1);
-        } else {
-          // status or profile: both use statusRefreshKey
-          setStatusRefreshKey((prev) => prev + 1);
-        }
-      } else {
-        setActiveTab(tab);
-      }
+      setActiveTab(tab);
     },
-    [activeTab, disarmExitToast, viewingUser],
+    [disarmExitToast],
   );
 
   // Horizontal page swipes: Status ⇄ Reels ⇄ Messages ⇄ Profile.
@@ -894,7 +882,6 @@ export default function HomeScreen() {
               chats={chats}
               isPaneActive={!viewingUser && activeTab === "reels"}
               onOpenAuthorProfile={openViewedProfile}
-              refreshKey={reelsRefreshKey}
             />
           </View>
         ) : null}
