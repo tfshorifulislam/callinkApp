@@ -315,7 +315,7 @@ export function ReelsPanel({
   const theme = useTheme();
   const reelsScrollHandler = useNavBarScrollHandler("reels");
   const { height: windowHeight, width: windowWidth } = useWindowDimensions();
-  const [paneHeight, setPaneHeight] = useState(windowHeight);
+  const [paneHeight, setPaneHeight] = useState(() => Math.round(windowHeight));
   const itemHeight = paneHeight;
 
   const [items, setItems] = useState<StatusItem[]>([]);
@@ -926,8 +926,8 @@ export function ReelsPanel({
     <View
       style={[styles.container, { backgroundColor: "#000000" }]}
       onLayout={(event) => {
-        const h = event.nativeEvent.layout.height;
-        if (h > 0 && Math.abs(h - paneHeight) > 2) setPaneHeight(h);
+        const h = Math.round(event.nativeEvent.layout.height);
+        if (h > 0 && h !== paneHeight) setPaneHeight(h);
       }}
     >
       {loading && items.length === 0 ? (
@@ -950,10 +950,10 @@ export function ReelsPanel({
           keyExtractor={reelKeyExtractor}
           renderItem={renderReelItem}
           getItemLayout={getItemLayout}
-          pagingEnabled
           snapToInterval={itemHeight}
           snapToAlignment="start"
           decelerationRate="fast"
+          disableIntervalMomentum
           showsVerticalScrollIndicator={false}
           initialNumToRender={3}
           windowSize={3}
