@@ -14,7 +14,12 @@ import { Brand } from "@/constants/brand";
 import { useTheme } from "@/hooks/use-theme";
 import { useNotifications } from "@/providers/notifications-provider";
 import { createConversation } from "@/services/api/conversations.api";
-import { getFriendshipRateLimitMessage } from "@/services/api/friendship-rate-limit";
+import {
+  getFriendshipRateLimitMessage,
+  MUTUAL_WEEKLY_APPROACHING_MESSAGE,
+  recordMutualSendSuccessForUser,
+  seedMutualUsageFromResponse,
+} from "@/services/api/friendship-rate-limit";
 import {
   acceptMutualRequest,
   cancelMutualRequest,
@@ -27,10 +32,13 @@ import { ApiError } from "@/services/api/client";
 import { getPublicStatuses } from "@/services/api/statuses.api";
 import { getMyProfile } from "@/services/api/users.api";
 import {
+  getFriendshipPairVersion,
   getMemoryCachedProfile,
   loadCachedProfile,
   runDeduped,
   saveCachedProfile,
+  subscribeFriendshipUpdates,
+  upsertCachedFriendshipStatus,
 } from "@/services/cache/offline-cache";
 import type { Chat, PublicUser, StatusAuthor, UserProfile } from "@/types/chat";
 import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
@@ -209,33 +217,82 @@ function ProfilePanelInner({
   useEffect(() => {
     if (isOwnProfile || !viewedUserId || !currentUserId) return;
     let cancelled = false;
+    const versionAtStart = getFriendshipPairVersion(
+      currentUserId,
+      viewedUserId
+    );
     void runDeduped(`friendship:profile:${relKey}`, () =>
       getFriendshipStatus(viewedUserId)
     )
       .then((entry) => {
-        if (!cancelled) setRelState({ key: relKey, entry });
+        if (
+          cancelled ||
+          getFriendshipPairVersion(currentUserId, viewedUserId) !==
+            versionAtStart
+        ) {
+          return;
+        }
+        setRelState({ key: relKey, entry });
+        seedMutualUsageFromResponse(currentUserId, entry.rateLimit);
+        upsertCachedFriendshipStatus(
+          currentUserId,
+          viewedUserId,
+          { status: entry.status, requestId: entry.requestId },
+          { authoritative: false }
+        );
       })
       .catch(() => {
-        // Mirror the per-post button: a failed status falls back to the
-        // neutral "none" (Mutual) state instead of spinning forever.
-        if (!cancelled) {
-          setRelState({
-            key: relKey,
-            entry: {
-              status: "none",
-              isMutual: false,
-              requestId: null,
-            },
-          });
+        if (
+          cancelled ||
+          getFriendshipPairVersion(currentUserId, viewedUserId) !==
+            versionAtStart
+        ) {
+          return;
         }
+        setRelState({
+          key: relKey,
+          entry: {
+            status: "none",
+            isMutual: false,
+            requestId: null,
+          },
+        });
       });
+    const unsubscribe = subscribeFriendshipUpdates(
+      currentUserId,
+      (targetUserId, entry) => {
+        if (targetUserId !== viewedUserId || relActingRef.current) return;
+        const normalizedStatus =
+          entry.status === "mutual" ||
+          entry.status === "pending_outgoing" ||
+          entry.status === "pending_incoming"
+            ? entry.status
+            : "none";
+        setRelState({
+          key: relKey,
+          entry: {
+            status: normalizedStatus,
+            isMutual: normalizedStatus === "mutual",
+            requestId: entry.requestId,
+          },
+        });
+      }
+    );
     return () => {
       cancelled = true;
+      unsubscribe();
     };
   }, [isOwnProfile, viewedUserId, currentUserId, relKey]);
 
-  const applyRelationship = (entry: FriendshipStatus) =>
+  const applyRelationship = (entry: FriendshipStatus) => {
     setRelState({ key: relKey, entry });
+    upsertCachedFriendshipStatus(
+      currentUserId,
+      viewedUserId,
+      { status: entry.status, requestId: entry.requestId },
+      { authoritative: true }
+    );
+  };
 
   const handleRelationshipPress = () => {
     const entry = relEntry;
@@ -274,40 +331,32 @@ function ProfilePanelInner({
     };
 
     if (prior.status === "mutual") {
-      // Confirmation preserved; the optimistic flip happens only after
-      // the user confirms.
-      beginActing();
       Alert.alert(
         "Unmutual",
         `Remove ${name} from your Mutual connections?`,
         [
-          { text: "Cancel", style: "cancel", onPress: clearActing },
+          { text: "Cancel", style: "cancel" },
           {
             text: "Unmutual",
             style: "destructive",
             onPress: () => {
+              if (relActingRef.current) return;
+              beginActing();
               void (async () => {
                 try {
+                  await unmutualUser(viewedUserId);
                   applyRelationship({
                     status: "none",
                     isMutual: false,
                     requestId: null,
                   });
-                  try {
-                    await unmutualUser(viewedUserId);
-                    applyRelationship({
-                      status: "none",
-                      isMutual: false,
-                      requestId: null,
-                    });
-                  } catch (err) {
-                    applyRelationship(prior);
-                    notifyError(
-                      "Unmutual",
-                      err,
-                      "Could not unmutual. Please try again."
-                    );
-                  }
+                } catch (err) {
+                  applyRelationship(prior);
+                  notifyError(
+                    "Unmutual",
+                    err,
+                    "Could not unmutual. Please try again."
+                  );
                 } finally {
                   clearActing();
                 }
@@ -319,16 +368,12 @@ function ProfilePanelInner({
       return;
     }
 
-    // Synchronous in-flight guard set before any await; the optimistic
-    // label below changes immediately and the network call runs behind it.
     beginActing();
     void (async () => {
       try {
         if (prior.status === "pending_outgoing") {
           let requestId = prior.requestId;
           if (!requestId) {
-            // Fallback only: obtain the exact id (or learn the request no
-            // longer exists) instead of cancelling the wrong request.
             try {
               const fresh = await getFriendshipStatus(viewedUserId);
               if (fresh.status !== "pending_outgoing") {
@@ -353,25 +398,15 @@ function ProfilePanelInner({
               return;
             }
           }
-          const cancelRequestId: string = requestId;
-          applyRelationship({
-            status: "none",
-            isMutual: false,
-            requestId: null,
-          });
           try {
-            await cancelMutualRequest(cancelRequestId);
+            await cancelMutualRequest(requestId);
             applyRelationship({
               status: "none",
               isMutual: false,
               requestId: null,
             });
           } catch (err) {
-            applyRelationship({
-              status: "pending_outgoing",
-              isMutual: false,
-              requestId: cancelRequestId,
-            });
+            applyRelationship(prior);
             notifyError(
               "Cancel Request",
               err,
@@ -395,7 +430,7 @@ function ProfilePanelInner({
               notifyError(
                 "Mutual",
                 err,
-                "Could not send mutual request. Please try again."
+                "Could not accept mutual request. Please try again."
               );
               return;
             }
@@ -403,19 +438,13 @@ function ProfilePanelInner({
               notifyError(
                 "Mutual",
                 null,
-                "Could not send mutual request. Please try again."
+                "Could not accept mutual request. Please try again."
               );
               return;
             }
           }
-          const acceptRequestId: string = requestId;
-          applyRelationship({
-            status: "mutual",
-            isMutual: true,
-            requestId: null,
-          });
           try {
-            await acceptMutualRequest(acceptRequestId);
+            await acceptMutualRequest(requestId);
             applyRelationship({
               status: "mutual",
               isMutual: true,
@@ -426,23 +455,18 @@ function ProfilePanelInner({
             notifyError(
               "Mutual",
               err,
-              "Could not send mutual request. Please try again."
+              "Could not accept mutual request. Please try again."
             );
           }
           return;
         }
 
-        // "none": flip to Cancel Request immediately (the request id is
-        // stored from the send response when it lands), then reconcile
-        // with the backend result. No status refetch.
-        applyRelationship({
-          status: "pending_outgoing",
-          isMutual: false,
-          requestId: null,
-        });
         try {
           const result = await sendMutualRequest(viewedUserId);
           applyRelationship(result);
+          if (recordMutualSendSuccessForUser(currentUserId, result.rateLimit)) {
+            Alert.alert("Mutual", MUTUAL_WEEKLY_APPROACHING_MESSAGE);
+          }
         } catch (err) {
           applyRelationship(prior);
           notifyError(
@@ -474,7 +498,7 @@ function ProfilePanelInner({
             : "mutual";
   const relLabel =
     relKind === "cancel"
-      ? "Cancel Request"
+      ? "Requested"
       : relKind === "unmutual"
         ? "Unmutual"
         : relKind === "accept"
@@ -651,21 +675,23 @@ function ProfilePanelInner({
                 !relDisabled && pressed && styles.pressed,
               ]}
             >
-              {relKind === "loading" ? (
-                <ActivityIndicator size="small" color={theme.textSecondary} />
+              {relKind === "loading" || relActing ? (
+                <ActivityIndicator size="small" color={relForeground} />
               ) : (
-                <SymbolView
-                  name={relIconName}
-                  size={16}
-                  tintColor={relForeground}
-                />
+                <>
+                  <SymbolView
+                    name={relIconName}
+                    size={16}
+                    tintColor={relForeground}
+                  />
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.actionButtonText, { color: relForeground }]}
+                  >
+                    {relLabel}
+                  </Text>
+                </>
               )}
-              <Text
-                numberOfLines={1}
-                style={[styles.actionButtonText, { color: relForeground }]}
-              >
-                {relLabel}
-              </Text>
             </Pressable>
           )}
           {isOwnProfile ? (

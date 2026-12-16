@@ -46,6 +46,7 @@ import {
   getMemoryCachedConversations,
   loadCachedConversations,
   isNetworkError,
+  upsertCachedFriendshipStatus,
 } from '@/services/cache/offline-cache';
 
 const PAGE_LIMIT = 20;
@@ -590,9 +591,12 @@ export default function MutualScreen() {
     [loadActiveTab]
   );
 
+  const actingRef = useRef<Set<string>>(new Set());
+
   const withActing = useCallback(
     async (id: string, task: () => Promise<void>): Promise<boolean> => {
-      if (actingIds.has(id)) return false;
+      if (actingRef.current.has(id)) return false;
+      actingRef.current.add(id);
       setActingIds((prev) => new Set(prev).add(id));
       try {
         await task();
@@ -620,6 +624,7 @@ export default function MutualScreen() {
         }
         return false;
       } finally {
+        actingRef.current.delete(id);
         setActingIds((prev) => {
           const next = new Set(prev);
           next.delete(id);
@@ -627,7 +632,7 @@ export default function MutualScreen() {
         });
       }
     },
-    [actingIds]
+    []
   );
 
   // Cache writes removed — mutations update UI optimistically and the next
@@ -636,6 +641,12 @@ export default function MutualScreen() {
   const handleAccept = (request: MutualRequest) => {
     void withActing(request.requestId, async () => {
       await acceptMutualRequest(request.requestId);
+      upsertCachedFriendshipStatus(
+        userId,
+        request.user.id,
+        { status: 'mutual', requestId: null },
+        { authoritative: true }
+      );
       void refreshMutualUnreadCount();
       setIncoming((prev) => ({
         ...prev,
@@ -648,6 +659,12 @@ export default function MutualScreen() {
   const handleReject = (request: MutualRequest) => {
     void withActing(request.requestId, async () => {
       await rejectMutualRequest(request.requestId);
+      upsertCachedFriendshipStatus(
+        userId,
+        request.user.id,
+        { status: 'none', requestId: null },
+        { authoritative: true }
+      );
       void refreshMutualUnreadCount();
       setIncoming((prev) => ({
         ...prev,
@@ -660,6 +677,12 @@ export default function MutualScreen() {
   const handleCancel = (request: MutualRequest) => {
     void withActing(request.requestId, async () => {
       await cancelMutualRequest(request.requestId);
+      upsertCachedFriendshipStatus(
+        userId,
+        request.user.id,
+        { status: 'none', requestId: null },
+        { authoritative: true }
+      );
       setOutgoing((prev) => ({
         ...prev,
         items: prev.items.filter((item) => item.requestId !== request.requestId),
@@ -680,6 +703,12 @@ export default function MutualScreen() {
           onPress: () =>
             void withActing(friend.user.id, async () => {
               await unmutualUser(friend.user.id);
+              upsertCachedFriendshipStatus(
+                userId,
+                friend.user.id,
+                { status: 'none', requestId: null },
+                { authoritative: true }
+              );
               setAllMutual((prev) => ({
                 ...prev,
                 items: prev.items.filter(

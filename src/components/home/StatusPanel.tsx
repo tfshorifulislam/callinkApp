@@ -41,27 +41,16 @@ import { OfflineBanner } from "@/components/shared/OfflineBanner";
 import { StatusVideoPlayer } from "@/components/shared/video/StatusVideoPlayer";
 import { ExpandableText } from "@/components/shared/ExpandableText";
 import { Brand } from "@/constants/brand";
+import {
+  usePostFriendships,
+  type PostFriendshipStatus,
+} from "@/hooks/use-post-friendships";
 import { useTheme } from "@/hooks/use-theme";
 import { useNavBarScrollHandler } from "@/components/shared/navigation/NavBarVisibility";
 import { useMutualUnread } from "@/providers/mutual-unread-provider";
 import { useNotifications } from "@/providers/notifications-provider";
 import { recordAdClick, recordAdImpression } from "@/services/api/ads.api";
-import { ApiError } from "@/services/api/client";
 import { getPersonalizedFeed, hideFeedPost } from "@/services/api/feed.api";
-import {
-  acceptMutualRequest,
-  cancelMutualRequest,
-  getApproachingMutualLimitWarnings,
-  getFriendshipRateLimitMessage,
-  getFriendshipStatus,
-  MUTUAL_WEEKLY_APPROACHING_MESSAGE,
-  sendMutualRequest,
-  unmutualUser,
-  usageFromRateLimitSummary,
-  type FriendshipStatusKind,
-  type MutualRateLimitSummary,
-  type MutualSendUsage,
-} from "@/services/api/friendships.api";
 import {
   deleteStatus,
   getActiveDaySummary,
@@ -76,21 +65,17 @@ import {
   cacheMediaFile,
   getCachedMediaUri,
   getMemoryCachedFeed,
-  getMemoryCachedFriendshipStatuses,
   getMemoryCachedJson,
   getMemoryCachedProfile,
   isNetworkError,
   loadCachedFeed,
-  loadCachedFriendshipStatuses,
   loadCachedProfile,
   loadViewedDayIds,
   runDeduped,
   saveCachedFeed,
-  saveCachedFriendshipStatuses,
   saveViewedDayIds,
   setCachedMediaInUse,
   setMemoryCachedJson,
-  type CachedFriendshipStatuses,
 } from "@/services/cache/offline-cache";
 import { getSocket, SOCKET_EVENTS } from "@/services/socket";
 import type { Chat, PublicUser, StatusAuthor, StatusItem } from "@/types/chat";
@@ -121,30 +106,7 @@ type MenuAnchorNode = {
   ) => void;
 };
 
-/**
- * Per-author friendship state for the post-header Mutual button.
- * `"error"` means the status load failed (button falls back to "Mutual"
- * and the load is retried on the next feed change); `undefined` in the
- * cache map means the status has not loaded yet.
- */
-type PostFriendshipStatus = FriendshipStatusKind | "error";
-
-type PostFriendshipEntry = {
-  status: PostFriendshipStatus;
-  /**
-   * Outgoing request id (from the send or status response) used by
-   * "Cancel Request", or the incoming request id used to accept an
-   * incoming request. Null when the backend payload carried none.
-   */
-  requestId: string | null;
-};
-
 type ThemeColors = ReturnType<typeof useTheme>;
-
-/** Local Mutual-send counters for one user, with once-only warnings. */
-type MutualUsageState = MutualSendUsage & {
-  weeklyWarned: boolean;
-};
 
 const MENU_WIDTH = 190;
 const MENU_HEIGHT = 52;
@@ -270,10 +232,6 @@ const PostFriendshipButton = memo(function PostFriendshipButton({
   onPress,
 }: PostFriendshipButtonProps) {
   if (status === undefined) {
-    // Status still loading in the background: reserve the exact button
-    // area (same dimensions, so the header never shifts) but render it
-    // completely empty — no spinner, skeleton, pill, or placeholder
-    // button until the real status arrives.
     return (
       <View
         style={[
@@ -287,69 +245,62 @@ const PostFriendshipButton = memo(function PostFriendshipButton({
     );
   }
 
-  if (status === "mutual") {
-    // Unmutual moved to the post options menu; render nothing here so the
-    // Mutual / Cancel Request buttons below are unaffected and no button
-    // area is reserved for a removed control.
+  if (status === "mutual" && !acting) {
     return null;
   }
 
-  if (status === "pending_outgoing") {
-    return (
-      <Pressable
-        accessibilityLabel={`Cancel mutual request to ${authorName ?? "author"}`}
-        accessibilityRole="button"
-        hitSlop={6}
-        accessibilityState={{ disabled: acting }}
-        disabled={acting}
-        onPress={() => onPress(authorId)}
-        style={[
-          styles.friendshipButton,
-          {
-            backgroundColor: theme.backgroundElement,
-            borderColor: theme.border,
-            opacity: acting ? 0.7 : 1,
-          },
-        ]}
-      >
-        <Text
-          style={[
-            styles.friendshipButtonText,
-            styles.friendshipButtonCancelText,
-            { color: theme.text },
-          ]}
-        >
-          Cancel Request
-        </Text>
-      </Pressable>
-    );
-  }
+  const isRequested = status === "pending_outgoing";
+  const isIncoming = status === "pending_incoming";
+  const isPrimary = !isRequested && status !== "mutual";
+  const label = isRequested ? "Requested" : isIncoming ? "Accept" : "Mutual";
 
   return (
     <Pressable
-      accessibilityLabel={`Mutual ${authorName ?? "author"}`}
+      accessibilityLabel={
+        isRequested
+          ? `Cancel mutual request to ${authorName ?? "author"}`
+          : isIncoming
+            ? `Accept mutual request from ${authorName ?? "author"}`
+            : `Mutual ${authorName ?? "author"}`
+      }
       accessibilityRole="button"
       hitSlop={6}
-      accessibilityState={{ disabled: acting }}
+      accessibilityState={{ disabled: acting, busy: acting }}
       disabled={acting}
       onPress={() => onPress(authorId)}
       style={[
         styles.friendshipButton,
-        {
-          backgroundColor: Brand.colors.primary,
-          borderColor: Brand.colors.primary,
-          opacity: acting ? 0.7 : 1,
-        },
+        isPrimary
+          ? {
+              backgroundColor: Brand.colors.primary,
+              borderColor: Brand.colors.primary,
+              opacity: acting ? 0.72 : 1,
+            }
+          : {
+              backgroundColor: theme.backgroundElement,
+              borderColor: theme.border,
+              opacity: acting ? 0.72 : 1,
+            },
       ]}
     >
-      <Text
-        style={[
-          styles.friendshipButtonText,
-          { color: Brand.colors.primaryForeground },
-        ]}
-      >
-        Mutual
-      </Text>
+      {acting ? (
+        <ActivityIndicator
+          size="small"
+          color={isPrimary ? Brand.colors.primaryForeground : theme.text}
+        />
+      ) : (
+        <Text
+          style={[
+            styles.friendshipButtonText,
+            !isPrimary && styles.friendshipButtonCancelText,
+            {
+              color: isPrimary ? Brand.colors.primaryForeground : theme.text,
+            },
+          ]}
+        >
+          {label}
+        </Text>
+      )}
     </Pressable>
   );
 });
@@ -907,14 +858,17 @@ function StatusPanelInner({
   const [ownOffline, setOwnOffline] = useState(false);
   const [localMedia, setLocalMedia] = useState<Record<string, string>>({});
   const [mediaChecked, setMediaChecked] = useState<Record<string, boolean>>({});
-  // Post-header Mutual button: friendship status + request id cached by
-  // author id so repeated posts by the same author share one status fetch.
-  const [friendshipByUser, setFriendshipByUser] = useState<
-    Record<string, PostFriendshipEntry>
-  >({});
-  const [friendshipActingIds, setFriendshipActingIds] = useState<
-    ReadonlySet<string>
-  >(new Set());
+  const authorIds = useMemo(() => items.map((item) => item.userId), [items]);
+  const {
+    friendshipByUser,
+    friendshipActingIds,
+    handleFriendshipPress: handlePostFriendshipPress,
+    requestUnmutual,
+  } = usePostFriendships({
+    currentUserId,
+    authorIds,
+    isActive: isPaneActive && isAppActive,
+  });
   const effectiveOffline = ownOffline || Boolean(isOfflineProp);
 
   const feedSeqRef = useRef(0);
@@ -923,10 +877,6 @@ function StatusPanelInner({
   const activeVideoKeyRef = useRef<string | null>(null);
   const pendingLocalMediaRef = useRef<Record<string, string>>({});
   const checkedMediaKeysRef = useRef<Set<string>>(new Set());
-  const pendingFriendshipsRef = useRef<Record<string, PostFriendshipEntry>>({});
-  const friendshipFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
-    null,
-  );
   const menuButtonRefs = useRef<Map<string, MenuAnchorNode>>(new Map());
   // Like-toggle bookkeeping (per post id, see handleToggleLike):
   const likeSeqRef = useRef<Map<string, number>>(new Map()); // latest tap sequence
@@ -938,15 +888,6 @@ function StatusPanelInner({
   const likeBaseRef = useRef<Map<string, { reacted: boolean; count: number }>>(
     new Map(),
   ); // pre-burst snapshot for rollback
-  // Friendship-button bookkeeping (per author id, see handlePostFriendshipPress):
-  const friendshipByUserRef = useRef<Map<string, PostFriendshipEntry>>(
-    new Map(),
-  ); // synchronous mirror of friendshipByUser for handlers/loads
-  const friendshipRequestedRef = useRef<Set<string>>(new Set()); // authors already fetched/in-flight
-  const friendshipActingRef = useRef<Set<string>>(new Set()); // sync duplicate-tap guard
-  const friendshipSeqRef = useRef<Map<string, number>>(new Map()); // bumped by user actions; stale status loads must not overwrite newer optimistic state
-  const mutualSendUsageRef = useRef<Map<string, MutualUsageState>>(new Map()); // per-user send counters for approaching-limit warnings
-  const friendshipCacheReadyRef = useRef(false); // true once the persistent friendship cache has been read (guards the persist effect below)
 
   // --- Sponsored-event tracking -------------------------------------------
   const hiddenFeedIdsRef = useRef<Set<string>>(new Set()); // posts hidden this session; in-flight responses must not resurrect them
@@ -979,10 +920,6 @@ function StatusPanelInner({
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
-      if (friendshipFlushTimerRef.current) {
-        clearTimeout(friendshipFlushTimerRef.current);
-        friendshipFlushTimerRef.current = null;
-      }
     };
   }, []);
 
@@ -1483,425 +1420,7 @@ function StatusPanelInner({
     });
   }, [items]);
 
-  const applyPostFriendshipEntry = useCallback(
-    (authorId: string, entry: PostFriendshipEntry) => {
-      friendshipByUserRef.current.set(authorId, entry);
-      setFriendshipByUser((prev) => {
-        const existing = prev[authorId];
-        return existing?.status === entry.status &&
-          existing?.requestId === entry.requestId
-          ? prev
-          : { ...prev, [authorId]: entry };
-      });
-    },
-    [],
-  );
 
-  const queueBackgroundFriendshipEntry = useCallback(
-    (authorId: string, entry: PostFriendshipEntry) => {
-      friendshipByUserRef.current.set(authorId, entry);
-      pendingFriendshipsRef.current[authorId] = entry;
-      if (friendshipFlushTimerRef.current) return;
-      friendshipFlushTimerRef.current = setTimeout(() => {
-        friendshipFlushTimerRef.current = null;
-        if (!isMountedRef.current) return;
-        const batch = pendingFriendshipsRef.current;
-        pendingFriendshipsRef.current = {};
-        const entries = Object.entries(batch);
-        if (entries.length === 0) return;
-        setFriendshipByUser((prev) => {
-          let next: Record<string, PostFriendshipEntry> | null = null;
-          for (const [id, value] of entries) {
-            const existing = prev[id];
-            if (
-              existing?.status !== value.status ||
-              existing?.requestId !== value.requestId
-            ) {
-              if (!next) next = { ...prev };
-              next[id] = value;
-            }
-          }
-          return next ?? prev;
-        });
-      }, 60);
-    },
-    [],
-  );
-
-  const bumpFriendshipSeq = useCallback((authorId: string) => {
-    const next = (friendshipSeqRef.current.get(authorId) ?? 0) + 1;
-    friendshipSeqRef.current.set(authorId, next);
-    return next;
-  }, []);
-
-  // Cache-first friendship buttons: seed from RAM, then the persistent
-  // per-user record, without marking authors as fetched — the existing
-  // per-author status load below still revalidates every author in the
-  // background and its sequence guard protects optimistic actions.
-  useEffect(() => {
-    let active = true;
-    const seed = (record: CachedFriendshipStatuses | null) => {
-      if (record) {
-        for (const [authorId, entry] of Object.entries(record)) {
-          if (!authorId || authorId === currentUserId) continue;
-          if (friendshipByUserRef.current.has(authorId)) continue;
-          if (!entry || typeof entry.status !== "string") continue;
-          applyPostFriendshipEntry(authorId, {
-            status: entry.status as PostFriendshipStatus,
-            requestId:
-              typeof entry.requestId === "string" ? entry.requestId : null,
-          });
-        }
-      }
-      friendshipCacheReadyRef.current = true;
-    };
-    const memoryRecord = getMemoryCachedFriendshipStatuses(currentUserId);
-    if (memoryRecord) seed(memoryRecord);
-    void loadCachedFriendshipStatuses(currentUserId).then((record) => {
-      if (active) seed(record);
-    });
-    return () => {
-      active = false;
-    };
-  }, [applyPostFriendshipEntry, currentUserId]);
-
-  // Persist friendship entries (seeds, revalidations, optimistic actions)
-  // once the cache has been read, so the next mount renders buttons
-  // instantly. Errors from the background status load already fall back
-  // to a "Mutual" button without touching this record.
-  useEffect(() => {
-    if (!friendshipCacheReadyRef.current) return;
-    const timer = setTimeout(() => {
-      void saveCachedFriendshipStatuses(currentUserId, friendshipByUser);
-    }, 500);
-    return () => clearTimeout(timer);
-  }, [currentUserId, friendshipByUser]);
-
-  const getMutualUsageState = useCallback(
-    (userKey: string): MutualUsageState => {
-      const existing = mutualSendUsageRef.current.get(userKey);
-      if (existing) return existing;
-      const created: MutualUsageState = {
-        weeklyUsed: 0,
-        weeklyWarned: false,
-      };
-      mutualSendUsageRef.current.set(userKey, created);
-      return created;
-    },
-    [],
-  );
-
-  // Seed local counters from server remaining counts when a response
-  // carried them (authoritative over the local increment). Silent:
-  // warnings fire only after a successful send, never on feed load.
-  const seedMutualUsage = useCallback(
-    (summary: MutualRateLimitSummary | undefined) => {
-      if (!currentUserId || !summary) return;
-      const seeded = usageFromRateLimitSummary(summary);
-      if (seeded.weeklyUsed === undefined) return;
-      const prev = getMutualUsageState(currentUserId);
-      mutualSendUsageRef.current.set(currentUserId, {
-        ...prev,
-        weeklyUsed: seeded.weeklyUsed ?? prev.weeklyUsed,
-      });
-    },
-    [currentUserId, getMutualUsageState],
-  );
-
-  // Count one successful Mutual send for the current user and warn once
-  // when a threshold is first crossed (25/30 weekly).
-  const recordMutualSendSuccess = useCallback(
-    (summary: MutualRateLimitSummary | undefined) => {
-      if (!currentUserId) return;
-      const prev = getMutualUsageState(currentUserId);
-      const seeded = usageFromRateLimitSummary(summary);
-      const weeklyUsed = seeded.weeklyUsed ?? prev.weeklyUsed + 1;
-      const approaching = getApproachingMutualLimitWarnings({
-        weeklyUsed,
-      });
-      const newWeeklyWarning = approaching.weekly && !prev.weeklyWarned;
-      mutualSendUsageRef.current.set(currentUserId, {
-        weeklyUsed,
-        weeklyWarned: prev.weeklyWarned || approaching.weekly,
-      });
-      if (newWeeklyWarning) {
-        Alert.alert("Mutual", MUTUAL_WEEKLY_APPROACHING_MESSAGE);
-      }
-    },
-    [currentUserId, getMutualUsageState],
-  );
-
-  // Load each author's friendship status once (cached by author id in
-  // friendshipByUser, so repeat posts by the same author never refetch).
-  // Fetches run in the background and never block scrolling or playback,
-  // and a fetch never overwrites a newer optimistic/action state: the
-  // per-author sequence is captured before fetching and checked on return.
-  useEffect(() => {
-    if (items.length === 0) return;
-    for (const item of items) {
-      const authorId = item.userId;
-      if (!authorId || authorId === currentUserId) continue;
-      if (friendshipRequestedRef.current.has(authorId)) continue;
-      // Mark synchronously before fetching so re-renders, StrictMode
-      // double-effects and pagination cannot duplicate the request.
-      friendshipRequestedRef.current.add(authorId);
-      const seqAtLoadStart = friendshipSeqRef.current.get(authorId) ?? 0;
-      void getFriendshipStatus(authorId)
-        .then((result) => {
-          if (
-            (friendshipSeqRef.current.get(authorId) ?? 0) !== seqAtLoadStart
-          ) {
-            return;
-          }
-          queueBackgroundFriendshipEntry(authorId, {
-            status: result.status,
-            requestId: result.requestId,
-          });
-          seedMutualUsage(result.rateLimit);
-        })
-        .catch(() => {
-          if (
-            (friendshipSeqRef.current.get(authorId) ?? 0) !== seqAtLoadStart
-          ) {
-            return;
-          }
-          // No per-author alert (it would spam the feed): fall back to
-          // "Mutual" and allow the load to retry on the next feed change.
-          friendshipRequestedRef.current.delete(authorId);
-          queueBackgroundFriendshipEntry(authorId, {
-            status: "error",
-            requestId: null,
-          });
-        });
-    }
-  }, [currentUserId, items, queueBackgroundFriendshipEntry, seedMutualUsage]);
-
-  // Shared error reporter for the Mutual / Cancel Request / Unmutual flows.
-  const notifyError = useCallback(
-    (
-      title: string,
-      err: unknown,
-      fallback: string,
-      rateLimitAware = false,
-    ) => {
-      let message = fallback;
-      const status = err instanceof ApiError ? err.status : undefined;
-      if (status === 429 && rateLimitAware) {
-        message = getFriendshipRateLimitMessage(err) ?? fallback;
-      } else if (status === 429) {
-        message = fallback;
-      } else if (
-        err instanceof Error &&
-        err.message &&
-        !/Request failed \(\d+\)/.test(err.message)
-      ) {
-        message = err.message;
-      }
-      Alert.alert(title, message);
-    },
-    [currentUserId],
-  );
-
-  const handlePostFriendshipPress = useCallback(
-    (authorId: string) => {
-      if (!authorId || authorId === currentUserId) return;
-      if (friendshipActingRef.current.has(authorId)) return;
-      const currentEntry = friendshipByUserRef.current.get(authorId);
-      // Status not loaded yet (fetch in flight): no-op, never send blind.
-      if (!currentEntry) return;
-      const current = currentEntry.status;
-
-      // Synchronous in-flight guard: set before any await so a second tap
-      // in the same tick is ignored. The network call runs in the
-      // background; the optimistic label below changes immediately.
-      friendshipActingRef.current.add(authorId);
-      setFriendshipActingIds((prev) => new Set(prev).add(authorId));
-      const clearActing = () => {
-        friendshipActingRef.current.delete(authorId);
-        setFriendshipActingIds((prev) => {
-          const next = new Set(prev);
-          next.delete(authorId);
-          return next;
-        });
-      };
-
-      void (async () => {
-        try {
-          if (current === "mutual") {
-            bumpFriendshipSeq(authorId);
-            applyPostFriendshipEntry(authorId, {
-              status: "none",
-              requestId: null,
-            });
-            try {
-              await unmutualUser(authorId);
-              applyPostFriendshipEntry(authorId, {
-                status: "none",
-                requestId: null,
-              });
-            } catch (err) {
-              applyPostFriendshipEntry(authorId, currentEntry);
-              notifyError(
-                "Unmutual",
-                err,
-                "Could not unmutual. Please try again.",
-              );
-            }
-            return;
-          }
-
-          if (current === "pending_outgoing") {
-            let requestId = currentEntry.requestId;
-            if (!requestId) {
-              // Fallback only: the send/status payload carried no request
-              // id. Fetch the status once to obtain the exact id (or to
-              // learn the request no longer exists) instead of cancelling
-              // the wrong — or no — request.
-              try {
-                const fresh = await getFriendshipStatus(authorId);
-                if (fresh.status !== "pending_outgoing") {
-                  applyPostFriendshipEntry(authorId, {
-                    status: fresh.status,
-                    requestId: fresh.requestId,
-                  });
-                  return;
-                }
-                requestId = fresh.requestId;
-              } catch (err) {
-                notifyError(
-                  "Cancel Request",
-                  err,
-                  "Could not cancel request. Please try again.",
-                );
-                return;
-              }
-              if (!requestId) {
-                notifyError(
-                  "Cancel Request",
-                  null,
-                  "Could not cancel request. Please try again.",
-                );
-                return;
-              }
-            }
-            const cancelRequestId: string = requestId;
-            bumpFriendshipSeq(authorId);
-            applyPostFriendshipEntry(authorId, {
-              status: "none",
-              requestId: null,
-            });
-            try {
-              await cancelMutualRequest(cancelRequestId);
-              applyPostFriendshipEntry(authorId, {
-                status: "none",
-                requestId: null,
-              });
-            } catch (err) {
-              applyPostFriendshipEntry(authorId, {
-                status: "pending_outgoing",
-                requestId: cancelRequestId,
-              });
-              notifyError(
-                "Cancel Request",
-                err,
-                "Could not cancel request. Please try again.",
-              );
-            }
-            return;
-          }
-
-          if (current === "pending_incoming") {
-            // The author already asked the viewer: tapping Mutual accepts
-            // that request instead of sending a duplicate outgoing one.
-            let requestId = currentEntry.requestId;
-            if (!requestId) {
-              try {
-                const fresh = await getFriendshipStatus(authorId);
-                if (fresh.status !== "pending_incoming") {
-                  applyPostFriendshipEntry(authorId, {
-                    status: fresh.status,
-                    requestId: fresh.requestId,
-                  });
-                  return;
-                }
-                requestId = fresh.requestId;
-              } catch (err) {
-                notifyError(
-                  "Mutual",
-                  err,
-                  "Could not send mutual request. Please try again.",
-                );
-                return;
-              }
-              if (!requestId) {
-                notifyError(
-                  "Mutual",
-                  null,
-                  "Could not send mutual request. Please try again.",
-                );
-                return;
-              }
-            }
-            const acceptRequestId: string = requestId;
-            bumpFriendshipSeq(authorId);
-            applyPostFriendshipEntry(authorId, {
-              status: "mutual",
-              requestId: null,
-            });
-            try {
-              await acceptMutualRequest(acceptRequestId);
-              applyPostFriendshipEntry(authorId, {
-                status: "mutual",
-                requestId: null,
-              });
-            } catch (err) {
-              applyPostFriendshipEntry(authorId, currentEntry);
-              notifyError(
-                "Mutual",
-                err,
-                "Could not send mutual request. Please try again.",
-              );
-            }
-            return;
-          }
-
-          // "none" / "error": flip to Cancel Request immediately (the
-          // request id is stored from the send response when it lands),
-          // then reconcile with the backend result. No status refetch.
-          bumpFriendshipSeq(authorId);
-          applyPostFriendshipEntry(authorId, {
-            status: "pending_outgoing",
-            requestId: null,
-          });
-          try {
-            const result = await sendMutualRequest(authorId);
-            applyPostFriendshipEntry(authorId, {
-              status: result.status,
-              requestId: result.requestId,
-            });
-            recordMutualSendSuccess(result.rateLimit);
-          } catch (err) {
-            applyPostFriendshipEntry(authorId, currentEntry);
-            notifyError(
-              "Mutual",
-              err,
-              "Could not send mutual request. Please try again.",
-              true,
-            );
-          }
-        } finally {
-          clearActing();
-        }
-      })();
-    },
-    [
-      applyPostFriendshipEntry,
-      bumpFriendshipSeq,
-      currentUserId,
-      notifyError,
-      recordMutualSendSuccess,
-    ],
-  );
 
   // Opens the dedicated search-results page for the selected user(s).
   const handleOpenUserPosts = (users: PublicUser[]) => {
@@ -2239,74 +1758,12 @@ const REPORT_REASONS = [
     [closeMenu],
   );
 
-  // Unmutual moved from the visible post button into the options menu.
-  // Reuses the same API (unmutualUser), optimistic update, and error
-  // handling as the existing Mutual flow, behind a confirmation dialog.
   const handleUnmutual = useCallback(
     (authorId: string, authorName: string | null | undefined) => {
-      if (!authorId || authorId === currentUserId) return;
-      if (friendshipActingRef.current.has(authorId)) return;
-      const currentEntry = friendshipByUserRef.current.get(authorId);
-      if (!currentEntry || currentEntry.status !== "mutual") return;
-
-      friendshipActingRef.current.add(authorId);
-      setFriendshipActingIds((prev) => new Set(prev).add(authorId));
-      const clearActing = () => {
-        friendshipActingRef.current.delete(authorId);
-        setFriendshipActingIds((prev) => {
-          const next = new Set(prev);
-          next.delete(authorId);
-          return next;
-        });
-      };
-
       closeMenu();
-      Alert.alert(
-        "Unmutual",
-        `Remove ${authorName ?? "this user"} from your Mutual connections?`,
-        [
-          { text: "Cancel", style: "cancel", onPress: clearActing },
-          {
-            text: "Unmutual",
-            style: "destructive",
-            onPress: () => {
-              void (async () => {
-                try {
-                  bumpFriendshipSeq(authorId);
-                  applyPostFriendshipEntry(authorId, {
-                    status: "none",
-                    requestId: null,
-                  });
-                  try {
-                    await unmutualUser(authorId);
-                    applyPostFriendshipEntry(authorId, {
-                      status: "none",
-                      requestId: null,
-                    });
-                  } catch (err) {
-                    applyPostFriendshipEntry(authorId, currentEntry);
-                    notifyError(
-                      "Unmutual",
-                      err,
-                      "Could not unmutual. Please try again.",
-                    );
-                  }
-                } finally {
-                  clearActing();
-                }
-              })();
-            },
-          },
-        ]
-      );
+      requestUnmutual(authorId, authorName);
     },
-    [
-      applyPostFriendshipEntry,
-      bumpFriendshipSeq,
-      closeMenu,
-      currentUserId,
-      notifyError,
-    ],
+    [closeMenu, requestUnmutual],
   );
 
   // No post-level report endpoint exists; reuse the existing user report
@@ -2974,6 +2431,7 @@ const REPORT_REASONS = [
                   <>
                     {friendshipByUser[menuTarget.userId]?.status === "mutual" && (
                       <Pressable
+                        disabled={friendshipActingIds.has(menuTarget.userId)}
                         onPress={() =>
                           handleUnmutual(
                             menuTarget.userId,
@@ -2983,7 +2441,17 @@ const REPORT_REASONS = [
                         style={styles.menuItem}
                       >
                         <Text
-                          style={[styles.menuItemText, { color: theme.text }]}
+                          style={[
+                            styles.menuItemText,
+                            {
+                              color: theme.text,
+                              opacity: friendshipActingIds.has(
+                                menuTarget.userId,
+                              )
+                                ? 0.5
+                                : 1,
+                            },
+                          ]}
                         >
                           Unmutual
                         </Text>

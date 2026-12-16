@@ -674,13 +674,114 @@ export type CachedFriendshipEntry = {
 
 export type CachedFriendshipStatuses = Record<string, CachedFriendshipEntry>;
 
+type FriendshipUpdateListener = (
+  targetUserId: string,
+  entry: CachedFriendshipEntry
+) => void;
+
+const friendshipListenersByUser = new Map<
+  string,
+  Set<FriendshipUpdateListener>
+>();
+const friendshipServerVersions = new Map<string, number>();
+const friendshipWriteTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function friendshipPairKey(userId: string, targetUserId: string): string {
+  return `${userId}:${targetUserId}`;
+}
+
+export function getFriendshipPairVersion(
+  userId: string,
+  targetUserId: string
+): number {
+  if (!userId || !targetUserId) return 0;
+  return (
+    friendshipServerVersions.get(friendshipPairKey(userId, targetUserId)) ?? 0
+  );
+}
+
+export function subscribeFriendshipUpdates(
+  userId: string,
+  listener: FriendshipUpdateListener
+): () => void {
+  if (!userId) return () => {};
+  let set = friendshipListenersByUser.get(userId);
+  if (!set) {
+    set = new Set();
+    friendshipListenersByUser.set(userId, set);
+  }
+  set.add(listener);
+  return () => {
+    const current = friendshipListenersByUser.get(userId);
+    if (!current) return;
+    current.delete(listener);
+    if (current.size === 0) friendshipListenersByUser.delete(userId);
+  };
+}
+
+function scheduleFriendshipCacheWrite(
+  userId: string,
+  statuses: CachedFriendshipStatuses
+): void {
+  const existingTimer = friendshipWriteTimers.get(userId);
+  if (existingTimer) clearTimeout(existingTimer);
+  const timer = setTimeout(() => {
+    friendshipWriteTimers.delete(userId);
+    void writeJson(`friendships_${sanitizeKey(userId)}.json`, statuses);
+  }, 350);
+  friendshipWriteTimers.set(userId, timer);
+}
+
+export function upsertCachedFriendshipStatus(
+  userId: string,
+  targetUserId: string,
+  entry: CachedFriendshipEntry,
+  options?: { authoritative?: boolean }
+): void {
+  if (!userId || !targetUserId || userId === targetUserId) return;
+  const authoritative = options?.authoritative !== false;
+  if (authoritative) {
+    const pKey = friendshipPairKey(userId, targetUserId);
+    friendshipServerVersions.set(
+      pKey,
+      (friendshipServerVersions.get(pKey) ?? 0) + 1
+    );
+  }
+  const existing = getMemoryCachedFriendshipStatuses(userId) ?? {};
+  const prev = existing[targetUserId];
+  if (
+    !authoritative &&
+    prev?.status === entry.status &&
+    prev?.requestId === entry.requestId
+  ) {
+    return;
+  }
+  const next: CachedFriendshipStatuses = {
+    ...existing,
+    [targetUserId]: entry,
+  };
+  setMemoryCachedJson(memoryKey('friendships', userId), next);
+  scheduleFriendshipCacheWrite(userId, next);
+
+  if (authoritative) {
+    const listeners = friendshipListenersByUser.get(userId);
+    if (listeners) {
+      for (const listener of listeners) {
+        listener(targetUserId, entry);
+      }
+    }
+  }
+}
+
 export async function saveCachedFriendshipStatuses(
   userId: string,
   statuses: CachedFriendshipStatuses
 ): Promise<void> {
   if (!userId || !statuses || typeof statuses !== 'object') return;
-  setMemoryCachedJson(memoryKey('friendships', userId), statuses);
-  await writeJson(`friendships_${sanitizeKey(userId)}.json`, statuses);
+  const existing = getMemoryCachedFriendshipStatuses(userId) ?? {};
+  const merged = { ...existing, ...statuses };
+  setMemoryCachedJson(memoryKey('friendships', userId), merged);
+  await writeJson(`friendships_${sanitizeKey(userId)}.json`, merged);
 }
 
 export async function loadCachedFriendshipStatuses(
@@ -695,8 +796,12 @@ export async function loadCachedFriendshipStatuses(
     `friendships_${sanitizeKey(userId)}.json`
   );
   if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
-  setMemoryCachedJson(memoryKey('friendships', userId), data);
-  return data;
+  const inFlightMemory = getMemoryCachedJson<CachedFriendshipStatuses>(
+    memoryKey('friendships', userId)
+  );
+  const merged = inFlightMemory ? { ...data, ...inFlightMemory } : data;
+  setMemoryCachedJson(memoryKey('friendships', userId), merged);
+  return merged;
 }
 
 /** Synchronous RAM-only read for instant first render (null on RAM miss). */

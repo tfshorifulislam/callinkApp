@@ -10,6 +10,8 @@ export {
   getFriendshipRateLimitMessage,
   resolveFriendshipRateLimitInfo,
   usageFromRateLimitSummary,
+  seedMutualUsageFromResponse,
+  recordMutualSendSuccessForUser,
   MUTUAL_WEEKLY_LIMIT,
   MUTUAL_WEEKLY_WARNING_THRESHOLD,
   MUTUAL_WEEKLY_LIMIT_MESSAGE,

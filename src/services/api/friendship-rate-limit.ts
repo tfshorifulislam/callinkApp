@@ -93,16 +93,24 @@ function isMutualWeeklyLimitError(err: unknown): boolean {
   if (!error || error.status !== 429) return false;
 
   const message = typeof error.message === 'string' ? error.message : '';
+  const normalizedMessage = message.trim().replace(/[.!?]+$/, '');
   const code = typeof error.code === 'string' ? error.code : '';
 
-  if (message === 'Weekly mutual request limit reached') return true;
-  if (code && /mutual|weekly/i.test(code)) return true;
+  if (normalizedMessage === MUTUAL_WEEKLY_LIMIT_MESSAGE) return true;
+  if (
+    code &&
+    /(?:mutual.*weekly|weekly.*mutual|mutual.*limit)/i.test(code)
+  ) {
+    return true;
+  }
 
   const headers =
     error.rateLimit && typeof error.rateLimit === 'object'
       ? error.rateLimit
       : undefined;
-  if (headers && headers.limit === MUTUAL_WEEKLY_LIMIT) return true;
+  if (headers?.weekly && headers.weekly.limit === MUTUAL_WEEKLY_LIMIT) {
+    return true;
+  }
 
   return false;
 }
@@ -190,12 +198,79 @@ export function getFriendshipRateLimitMessage(
   if (!info) return null;
 
   const error = asRecord(err);
-  const backendMessage =
-    error && typeof error.message === 'string'
-      ? error.message
+  const rawBackendMessage =
+    error && typeof error.message === 'string' && error.message.trim().length > 0
+      ? error.message.trim()
       : MUTUAL_WEEKLY_LIMIT_MESSAGE;
+  const punctuatedMessage = /[.!?]$/.test(rawBackendMessage)
+    ? rawBackendMessage
+    : `${rawBackendMessage}.`;
 
   return info.retryAfterSeconds
-    ? `${backendMessage} You can try again ${formatRetryAfter(info.retryAfterSeconds)}.`
-    : backendMessage;
+    ? `${punctuatedMessage} You can try again ${formatRetryAfter(info.retryAfterSeconds)}.`
+    : rawBackendMessage;
+}
+
+const sharedUsageByUser = new Map<string, { weeklyUsed: number; weeklyWarned: boolean }>();
+
+function getSharedUsage(userId: string) {
+  let entry = sharedUsageByUser.get(userId);
+  if (!entry) {
+    entry = { weeklyUsed: 0, weeklyWarned: false };
+    sharedUsageByUser.set(userId, entry);
+  }
+  return entry;
+}
+
+export function seedMutualUsageFromResponse(
+  userId: string,
+  summary: MutualRateLimitSummary | undefined
+): void {
+  if (!userId || !summary) return;
+  const seeded = usageFromRateLimitSummary(summary);
+  if (seeded.weeklyUsed === undefined) return;
+  const entry = getSharedUsage(userId);
+  entry.weeklyUsed = seeded.weeklyUsed;
+  if (seeded.weeklyUsed < MUTUAL_WEEKLY_WARNING_THRESHOLD) {
+    entry.weeklyWarned = false;
+  }
+}
+
+/**
+ * Records one successful outgoing Mutual request for `userId` and returns
+ * true when the 25-request non-blocking warning should be shown.
+ */
+export function recordMutualSendSuccessForUser(
+  userId: string,
+  summary: MutualRateLimitSummary | undefined
+): boolean {
+  if (!userId) return false;
+  const entry = getSharedUsage(userId);
+  const seeded = usageFromRateLimitSummary(summary);
+  const weeklyUsed = seeded.weeklyUsed ?? entry.weeklyUsed + 1;
+  const approaching = getApproachingMutualLimitWarnings({ weeklyUsed });
+  const shouldWarn = approaching.weekly && !entry.weeklyWarned;
+  entry.weeklyUsed = weeklyUsed;
+  if (approaching.weekly) {
+    entry.weeklyWarned = true;
+  } else if (seeded.weeklyUsed !== undefined) {
+    entry.weeklyWarned = false;
+  }
+  return shouldWarn;
+}
+
+export function getMutualUsageSnapshot(userId: string): {
+  weeklyUsed: number;
+  weeklyWarned: boolean;
+} {
+  const entry = sharedUsageByUser.get(userId);
+  return entry ? { ...entry } : { weeklyUsed: 0, weeklyWarned: false };
+}
+
+export function resetMutualUsageTracking(userId?: string): void {
+  if (userId) {
+    sharedUsageByUser.delete(userId);
+  } else {
+    sharedUsageByUser.clear();
+  }
 }

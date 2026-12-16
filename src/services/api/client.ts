@@ -201,14 +201,17 @@ export async function apiRequest<T>(
       let retryAfterSeconds: number | undefined;
       const retryAfter = response.headers.get('retry-after');
       if (retryAfter) {
-        const parsedSeconds = parseInt(retryAfter, 10);
-        if (!Number.isNaN(parsedSeconds)) {
-          retryAfterSeconds = parsedSeconds;
+        const trimmed = retryAfter.trim();
+        if (/^\d+$/.test(trimmed)) {
+          const parsedSeconds = Number(trimmed);
+          if (Number.isFinite(parsedSeconds) && parsedSeconds >= 0) {
+            retryAfterSeconds = parsedSeconds;
+          }
         } else {
-          // Retry-After can be an HTTP-date; fall back to parsing it as a date.
-          const retryDate = new Date(retryAfter);
-          if (!isNaN(retryDate.getTime())) {
-            retryAfterSeconds = Math.max(0, Math.floor((retryDate.getTime() - Date.now()) / 1000));
+          // Retry-After can be an HTTP-date (or ISO date); fall back to parsing it as a date.
+          const retryTimestamp = Date.parse(trimmed);
+          if (Number.isFinite(retryTimestamp)) {
+            retryAfterSeconds = Math.max(0, Math.ceil((retryTimestamp - Date.now()) / 1000));
           }
         }
       }

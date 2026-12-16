@@ -3,24 +3,26 @@ import { Alert } from "react-native";
 
 import { ApiError } from "@/services/api/client";
 import {
+  getFriendshipRateLimitMessage,
+  MUTUAL_WEEKLY_APPROACHING_MESSAGE,
+  recordMutualSendSuccessForUser,
+  seedMutualUsageFromResponse,
+} from "@/services/api/friendship-rate-limit";
+import {
   acceptMutualRequest,
   cancelMutualRequest,
-  getApproachingMutualLimitWarnings,
-  getFriendshipRateLimitMessage,
   getFriendshipStatus,
-  MUTUAL_WEEKLY_APPROACHING_MESSAGE,
   sendMutualRequest,
   unmutualUser,
-  usageFromRateLimitSummary,
   type FriendshipStatusKind,
-  type MutualRateLimitSummary,
-  type MutualSendUsage,
 } from "@/services/api/friendships.api";
 import {
+  getFriendshipPairVersion,
   getMemoryCachedFriendshipStatuses,
   loadCachedFriendshipStatuses,
   runDeduped,
-  saveCachedFriendshipStatuses,
+  subscribeFriendshipUpdates,
+  upsertCachedFriendshipStatus,
   type CachedFriendshipStatuses,
 } from "@/services/cache/offline-cache";
 
@@ -31,10 +33,6 @@ export type PostFriendshipEntry = {
   requestId: string | null;
 };
 
-type MutualUsageState = MutualSendUsage & {
-  weeklyWarned: boolean;
-};
-
 type UsePostFriendshipsParams = {
   currentUserId: string;
   authorIds: readonly string[];
@@ -43,8 +41,9 @@ type UsePostFriendshipsParams = {
 };
 
 /**
- * Shared author friendship state, caching, rate-limit warnings, and request
- * mutations (send, cancel, accept, unmutual) for feed items.
+ * Shared author friendship state, cross-screen cache synchronization,
+ * shared weekly usage warnings, and server-confirmed request mutations
+ * (send, cancel, accept, unmutual) for feed items.
  */
 export function usePostFriendships({
   currentUserId,
@@ -66,10 +65,9 @@ export function usePostFriendships({
   const friendshipRequestedRef = useRef<Set<string>>(new Set());
   const friendshipActingRef = useRef<Set<string>>(new Set());
   const friendshipSeqRef = useRef<Map<string, number>>(new Map());
-  const mutualSendUsageRef = useRef<Map<string, MutualUsageState>>(new Map());
-  const friendshipCacheReadyRef = useRef(false);
   const pendingEntriesRef = useRef<Record<string, PostFriendshipEntry>>({});
   const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prevIsActiveRef = useRef(isActive);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -145,55 +143,6 @@ export function usePostFriendships({
     });
   }, []);
 
-  const getMutualUsageState = useCallback(
-    (userKey: string): MutualUsageState => {
-      const existing = mutualSendUsageRef.current.get(userKey);
-      if (existing) return existing;
-      const created: MutualUsageState = {
-        weeklyUsed: 0,
-        weeklyWarned: false,
-      };
-      mutualSendUsageRef.current.set(userKey, created);
-      return created;
-    },
-    [],
-  );
-
-  const seedMutualUsage = useCallback(
-    (summary: MutualRateLimitSummary | undefined) => {
-      if (!currentUserId || !summary) return;
-      const seeded = usageFromRateLimitSummary(summary);
-      if (seeded.weeklyUsed === undefined) return;
-      const prev = getMutualUsageState(currentUserId);
-      mutualSendUsageRef.current.set(currentUserId, {
-        ...prev,
-        weeklyUsed: seeded.weeklyUsed ?? prev.weeklyUsed,
-      });
-    },
-    [currentUserId, getMutualUsageState],
-  );
-
-  const recordMutualSendSuccess = useCallback(
-    (summary: MutualRateLimitSummary | undefined) => {
-      if (!currentUserId) return;
-      const prev = getMutualUsageState(currentUserId);
-      const seeded = usageFromRateLimitSummary(summary);
-      const weeklyUsed = seeded.weeklyUsed ?? prev.weeklyUsed + 1;
-      const approaching = getApproachingMutualLimitWarnings({
-        weeklyUsed,
-      });
-      const newWeeklyWarning = approaching.weekly && !prev.weeklyWarned;
-      mutualSendUsageRef.current.set(currentUserId, {
-        weeklyUsed,
-        weeklyWarned: prev.weeklyWarned || approaching.weekly,
-      });
-      if (newWeeklyWarning) {
-        Alert.alert("Mutual", MUTUAL_WEEKLY_APPROACHING_MESSAGE);
-      }
-    },
-    [currentUserId, getMutualUsageState],
-  );
-
   const notifyError = useCallback(
     (
       title: string,
@@ -219,26 +168,49 @@ export function usePostFriendships({
     [],
   );
 
-  // Seed from shared RAM + disk friendship cache so known authors render immediately.
+  const syncFromMemoryCache = useCallback(() => {
+    if (!currentUserId) return;
+    const memoryRecord = getMemoryCachedFriendshipStatuses(currentUserId);
+    if (!memoryRecord) return;
+    for (const [authorId, entry] of Object.entries(memoryRecord)) {
+      if (!authorId || authorId === currentUserId) continue;
+      if (friendshipActingRef.current.has(authorId)) continue;
+      if (!entry || typeof entry.status !== "string") continue;
+      const nextEntry: PostFriendshipEntry = {
+        status: entry.status as PostFriendshipStatus,
+        requestId:
+          typeof entry.requestId === "string" ? entry.requestId : null,
+      };
+      const current = friendshipByUserRef.current.get(authorId);
+      if (
+        current?.status !== nextEntry.status ||
+        current?.requestId !== nextEntry.requestId
+      ) {
+        bumpSeq(authorId);
+        queueBackgroundEntry(authorId, nextEntry);
+      }
+    }
+  }, [bumpSeq, currentUserId, queueBackgroundEntry]);
+
+  // Seed from shared RAM + disk friendship cache without overwriting newer
+  // server-confirmed entries.
   useEffect(() => {
     let active = true;
     const seed = (record: CachedFriendshipStatuses | null) => {
-      if (record) {
-        for (const [authorId, entry] of Object.entries(record)) {
-          if (!authorId || authorId === currentUserId) continue;
-          if (friendshipByUserRef.current.has(authorId)) continue;
-          if (!entry || typeof entry.status !== "string") continue;
-          queueBackgroundEntry(authorId, {
-            status: entry.status as PostFriendshipStatus,
-            requestId:
-              typeof entry.requestId === "string" ? entry.requestId : null,
-          });
-        }
+      if (!record) return;
+      for (const [authorId, entry] of Object.entries(record)) {
+        if (!authorId || authorId === currentUserId) continue;
+        if (friendshipByUserRef.current.has(authorId)) continue;
+        if (getFriendshipPairVersion(currentUserId, authorId) > 0) continue;
+        if (!entry || typeof entry.status !== "string") continue;
+        queueBackgroundEntry(authorId, {
+          status: entry.status as PostFriendshipStatus,
+          requestId:
+            typeof entry.requestId === "string" ? entry.requestId : null,
+        });
       }
-      friendshipCacheReadyRef.current = true;
     };
-    const memoryRecord = getMemoryCachedFriendshipStatuses(currentUserId);
-    if (memoryRecord) seed(memoryRecord);
+    seed(getMemoryCachedFriendshipStatuses(currentUserId));
     void loadCachedFriendshipStatuses(currentUserId).then((record) => {
       if (active) seed(record);
     });
@@ -247,14 +219,28 @@ export function usePostFriendships({
     };
   }, [currentUserId, queueBackgroundEntry]);
 
-  // Persist updates back into the shared friendship cache (debounced).
+  // Subscribe to real-time cross-screen updates (ProfilePanel, Mutual screen,
+  // StatusPanel, ReelsPanel).
   useEffect(() => {
-    if (!friendshipCacheReadyRef.current) return;
-    const timer = setTimeout(() => {
-      void saveCachedFriendshipStatuses(currentUserId, friendshipByUser);
-    }, 500);
-    return () => clearTimeout(timer);
-  }, [currentUserId, friendshipByUser]);
+    return subscribeFriendshipUpdates(currentUserId, (targetUserId, entry) => {
+      if (!targetUserId || targetUserId === currentUserId) return;
+      if (friendshipActingRef.current.has(targetUserId)) return;
+      bumpSeq(targetUserId);
+      applyEntry(targetUserId, {
+        status: entry.status as PostFriendshipStatus,
+        requestId: entry.requestId,
+      });
+    });
+  }, [applyEntry, bumpSeq, currentUserId]);
+
+  // Sync from RAM cache whenever this pane becomes active (false -> true).
+  useEffect(() => {
+    const wasActive = prevIsActiveRef.current;
+    prevIsActiveRef.current = isActive;
+    if (!wasActive && isActive) {
+      syncFromMemoryCache();
+    }
+  }, [isActive, syncFromMemoryCache]);
 
   // Fetch friendship status once per unique author in the feed.
   useEffect(() => {
@@ -264,21 +250,32 @@ export function usePostFriendships({
       if (friendshipRequestedRef.current.has(authorId)) continue;
       friendshipRequestedRef.current.add(authorId);
       const seqAtStart = friendshipSeqRef.current.get(authorId) ?? 0;
+      const versionAtStart = getFriendshipPairVersion(currentUserId, authorId);
       void runDeduped(`friendship:status:${authorId}`, () =>
         getFriendshipStatus(authorId),
       )
         .then((result) => {
-          if ((friendshipSeqRef.current.get(authorId) ?? 0) !== seqAtStart) {
+          if (
+            (friendshipSeqRef.current.get(authorId) ?? 0) !== seqAtStart ||
+            getFriendshipPairVersion(currentUserId, authorId) !== versionAtStart
+          ) {
             return;
           }
-          queueBackgroundEntry(authorId, {
+          const nextEntry: PostFriendshipEntry = {
             status: result.status,
             requestId: result.requestId,
+          };
+          queueBackgroundEntry(authorId, nextEntry);
+          upsertCachedFriendshipStatus(currentUserId, authorId, nextEntry, {
+            authoritative: false,
           });
-          seedMutualUsage(result.rateLimit);
+          seedMutualUsageFromResponse(currentUserId, result.rateLimit);
         })
         .catch(() => {
-          if ((friendshipSeqRef.current.get(authorId) ?? 0) !== seqAtStart) {
+          if (
+            (friendshipSeqRef.current.get(authorId) ?? 0) !== seqAtStart ||
+            getFriendshipPairVersion(currentUserId, authorId) !== versionAtStart
+          ) {
             return;
           }
           friendshipRequestedRef.current.delete(authorId);
@@ -288,49 +285,62 @@ export function usePostFriendships({
           });
         });
     }
-  }, [authorIds, currentUserId, queueBackgroundEntry, seedMutualUsage]);
+  }, [authorIds, currentUserId, queueBackgroundEntry]);
 
-  // Keep the active creator synchronized when returning to the pane or switching to a Reel.
+  // Keep the active creator synchronized with the backend when returning to
+  // the pane or switching to a Reel.
   useEffect(() => {
     if (!isActive || !activeAuthorId || activeAuthorId === currentUserId) {
       return;
     }
-    const cached = getMemoryCachedFriendshipStatuses(currentUserId);
-    if (cached && cached[activeAuthorId]) {
-      const cachedEntry = cached[activeAuthorId];
-      if (
-        cachedEntry &&
-        typeof cachedEntry.status === "string" &&
-        !friendshipActingRef.current.has(activeAuthorId)
-      ) {
-        applyEntry(activeAuthorId, {
-          status: cachedEntry.status as PostFriendshipStatus,
-          requestId:
-            typeof cachedEntry.requestId === "string"
-              ? cachedEntry.requestId
-              : null,
-        });
-      }
-    }
     const seqAtStart = friendshipSeqRef.current.get(activeAuthorId) ?? 0;
+    const versionAtStart = getFriendshipPairVersion(
+      currentUserId,
+      activeAuthorId,
+    );
     void runDeduped(`friendship:status:${activeAuthorId}`, () =>
       getFriendshipStatus(activeAuthorId),
     )
       .then((result) => {
         if (
           (friendshipSeqRef.current.get(activeAuthorId) ?? 0) !== seqAtStart ||
+          getFriendshipPairVersion(currentUserId, activeAuthorId) !==
+            versionAtStart ||
           friendshipActingRef.current.has(activeAuthorId)
         ) {
           return;
         }
-        applyEntry(activeAuthorId, {
+        const nextEntry: PostFriendshipEntry = {
           status: result.status,
           requestId: result.requestId,
-        });
-        seedMutualUsage(result.rateLimit);
+        };
+        const current = friendshipByUserRef.current.get(activeAuthorId);
+        const changed =
+          current?.status !== nextEntry.status ||
+          current?.requestId !== nextEntry.requestId;
+        applyEntry(activeAuthorId, nextEntry);
+        if (changed) {
+          upsertCachedFriendshipStatus(
+            currentUserId,
+            activeAuthorId,
+            nextEntry,
+            { authoritative: true },
+          );
+        }
+        seedMutualUsageFromResponse(currentUserId, result.rateLimit);
       })
       .catch(() => undefined);
-  }, [activeAuthorId, applyEntry, currentUserId, isActive, seedMutualUsage]);
+  }, [activeAuthorId, applyEntry, currentUserId, isActive]);
+
+  const commitAuthoritativeEntry = useCallback(
+    (authorId: string, entry: PostFriendshipEntry) => {
+      applyEntry(authorId, entry);
+      upsertCachedFriendshipStatus(currentUserId, authorId, entry, {
+        authoritative: true,
+      });
+    },
+    [applyEntry, currentUserId],
+  );
 
   const handleFriendshipPress = useCallback(
     (authorId: string) => {
@@ -350,7 +360,7 @@ export function usePostFriendships({
               try {
                 const fresh = await getFriendshipStatus(authorId);
                 if (fresh.status !== "pending_outgoing") {
-                  applyEntry(authorId, {
+                  commitAuthoritativeEntry(authorId, {
                     status: fresh.status,
                     requestId: fresh.requestId,
                   });
@@ -377,7 +387,10 @@ export function usePostFriendships({
             bumpSeq(authorId);
             try {
               await cancelMutualRequest(requestId);
-              applyEntry(authorId, { status: "none", requestId: null });
+              commitAuthoritativeEntry(authorId, {
+                status: "none",
+                requestId: null,
+              });
             } catch (err) {
               notifyError(
                 "Cancel Request",
@@ -394,7 +407,7 @@ export function usePostFriendships({
               try {
                 const fresh = await getFriendshipStatus(authorId);
                 if (fresh.status !== "pending_incoming") {
-                  applyEntry(authorId, {
+                  commitAuthoritativeEntry(authorId, {
                     status: fresh.status,
                     requestId: fresh.requestId,
                   });
@@ -405,7 +418,7 @@ export function usePostFriendships({
                 notifyError(
                   "Mutual",
                   err,
-                  "Could not send mutual request. Please try again.",
+                  "Could not accept mutual request. Please try again.",
                 );
                 return;
               }
@@ -413,7 +426,7 @@ export function usePostFriendships({
                 notifyError(
                   "Mutual",
                   null,
-                  "Could not send mutual request. Please try again.",
+                  "Could not accept mutual request. Please try again.",
                 );
                 return;
               }
@@ -421,12 +434,15 @@ export function usePostFriendships({
             bumpSeq(authorId);
             try {
               await acceptMutualRequest(requestId);
-              applyEntry(authorId, { status: "mutual", requestId: null });
+              commitAuthoritativeEntry(authorId, {
+                status: "mutual",
+                requestId: null,
+              });
             } catch (err) {
               notifyError(
                 "Mutual",
                 err,
-                "Could not send mutual request. Please try again.",
+                "Could not accept mutual request. Please try again.",
               );
             }
             return;
@@ -435,11 +451,13 @@ export function usePostFriendships({
           bumpSeq(authorId);
           try {
             const result = await sendMutualRequest(authorId);
-            applyEntry(authorId, {
+            commitAuthoritativeEntry(authorId, {
               status: result.status,
               requestId: result.requestId,
             });
-            recordMutualSendSuccess(result.rateLimit);
+            if (recordMutualSendSuccessForUser(currentUserId, result.rateLimit)) {
+              Alert.alert("Mutual", MUTUAL_WEEKLY_APPROACHING_MESSAGE);
+            }
           } catch (err) {
             notifyError(
               "Mutual",
@@ -454,12 +472,11 @@ export function usePostFriendships({
       })();
     },
     [
-      applyEntry,
       bumpSeq,
       clearActing,
+      commitAuthoritativeEntry,
       currentUserId,
       notifyError,
-      recordMutualSendSuccess,
     ],
   );
 
@@ -486,9 +503,11 @@ export function usePostFriendships({
                 try {
                   bumpSeq(authorId);
                   await unmutualUser(authorId);
-                  applyEntry(authorId, { status: "none", requestId: null });
+                  commitAuthoritativeEntry(authorId, {
+                    status: "none",
+                    requestId: null,
+                  });
                 } catch (err) {
-                  applyEntry(authorId, currentEntry);
                   notifyError(
                     "Unmutual",
                     err,
@@ -503,7 +522,13 @@ export function usePostFriendships({
         ],
       );
     },
-    [applyEntry, bumpSeq, clearActing, currentUserId, notifyError],
+    [
+      bumpSeq,
+      clearActing,
+      commitAuthoritativeEntry,
+      currentUserId,
+      notifyError,
+    ],
   );
 
   return {
