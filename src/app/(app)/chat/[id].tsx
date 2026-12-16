@@ -9,7 +9,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import { File, Paths } from 'expo-file-system';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 import { SymbolView } from 'expo-symbols';
 import { EllipsisVertical } from 'lucide-react-native';
@@ -58,6 +58,7 @@ import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
 import { OfflineBanner } from '@/components/shared/OfflineBanner';
 import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
+import { useScreenshotProtection } from '@/modules/screenshot-protection';
 import { useAuth } from '@/providers/auth-provider';
 import { useCall } from '@/providers/call-provider';
 import { useE2ee } from '@/providers/e2ee-provider';
@@ -191,6 +192,8 @@ const messageKeyExtractor = (item: Message) => item.id;
 export default function ChatRoomScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const conversationId = typeof id === 'string' ? id : '';
+  const isScreenFocused = useIsFocused();
+  useScreenshotProtection(isScreenFocused);
   const theme = useTheme();
   const { session } = useAuth();
   const {
