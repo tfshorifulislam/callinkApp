@@ -47,20 +47,15 @@ import { ExpandableText } from "@/components/shared/ExpandableText";
 const PAGE_LIMIT = 10;
 const VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 60 };
 
-// Strict preload budget: at most two live players exist at any time —
-// the current reel plus the next one. Both are capped at
-// PRELOAD_BUFFER_SECONDS maximum forward buffer (the current video's
-// buffer is not raised after playback starts; streamed ranges only,
-// never a full-file download). The next reel additionally stays paused
-// until it becomes current. The third/distant reel never gets a player;
-// swiping to it mounts one on demand and shows the loading indicator
-// until it is ready. Repeated mid-playback stalls of the current reel
-// pause next-slot preloading for PRELOAD_PAUSE_MS (poor network), then
-// preloading resumes on its own.
+// Strict single-video playback: only the currently visible reel gets a live
+// player (and thus a native decoder), capped at
+// PRELOAD_BUFFER_SECONDS maximum forward buffer (streamed ranges only,
+// never a full-file download). Every other reel shows a loading placeholder
+// until it becomes the active item, so at most one decoder is ever
+// initialized and no video preloads or decodes in advance. When the pane is
+// hidden (tab switched away) no player mounts at all, releasing the active
+// video immediately.
 const PRELOAD_BUFFER_SECONDS = 10;
-const STALL_WINDOW_MS = 20000;
-const STALL_THRESHOLD = 2;
-const PRELOAD_PAUSE_MS = 30000;
 
 // Anchored options menu (mirrors StatusPanel's own-post menu geometry).
 const MENU_WIDTH = 190;
@@ -122,8 +117,6 @@ type ReelItemProps = {
   registerMenuButton: (id: string, node: MenuAnchorNode | null) => void;
   muted: boolean;
   onToggleMute: () => void;
-  /** Mid-playback stall of this reel (poor-network signal for preloading). */
-  onPlaybackStall: (itemId: string) => void;
 };
 
 const ReelItem = memo(function ReelItem({
@@ -140,7 +133,6 @@ const ReelItem = memo(function ReelItem({
   onHidePost,
   onOpenMenu,
   onToggleMute,
-  onPlaybackStall,
   registerMenuButton,
   muted,
 }: ReelItemProps) {
@@ -163,7 +155,6 @@ const ReelItem = memo(function ReelItem({
           autoplay
           isActive={isActive}
           forwardBufferSeconds={PRELOAD_BUFFER_SECONDS}
-          onPlaybackStall={() => onPlaybackStall(item.id)}
         />
       ) : videoUri ? (
         // Not an active preload slot (the third/distant reel, or the
@@ -327,8 +318,8 @@ export function ReelsPanel({
   const theme = useTheme();
   const reelsScrollHandler = useNavBarScrollHandler("reels");
   const { height: windowHeight, width: windowWidth } = useWindowDimensions();
-  const [paneHeight, setPaneHeight] = useState(0);
-  const itemHeight = paneHeight > 0 ? paneHeight : windowHeight;
+  const [paneHeight, setPaneHeight] = useState(windowHeight);
+  const itemHeight = paneHeight;
 
   const [items, setItems] = useState<StatusItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -336,14 +327,6 @@ export function ReelsPanel({
   const [error, setError] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const [videoMuted, setVideoMuted] = useState(true);
-  // Poor-network preload pause (see handlePlaybackStall): while true,
-  // only the current reel gets a player; next-slot preloading resumes
-  // automatically after PRELOAD_PAUSE_MS.
-  const [isPreloadPaused, setIsPreloadPaused] = useState(false);
-  const stallTimestampsRef = useRef<number[]>([]);
-  const preloadResumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
-    null,
-  );
   const [shareTarget, setShareTarget] = useState<StatusItem | null>(null);
   const [commentsTarget, setCommentsTarget] = useState<{
     postId: string;
@@ -837,44 +820,6 @@ export function ReelsPanel({
     setVideoMuted((prev) => !prev);
   }, []);
 
-  // Poor-network adaptation without a connectivity dependency: if the
-  // currently playing reel stalls repeatedly (mid-playback buffering),
-  // pause next-video preloading so background buffering cannot compete
-  // with playback; resume automatically after PRELOAD_PAUSE_MS. Stalls
-  // from non-active reels (e.g. a player unmounting mid-swipe) are
-  // ignored, as is initial-load buffering (never reported as a stall).
-  const handlePlaybackStall = useCallback(
-    (itemId: string) => {
-      if (itemsRef.current[activeIndex]?.id !== itemId) return;
-      const now = Date.now();
-      stallTimestampsRef.current = [
-        ...stallTimestampsRef.current.filter((t) => now - t < STALL_WINDOW_MS),
-        now,
-      ];
-      if (stallTimestampsRef.current.length < STALL_THRESHOLD) return;
-      stallTimestampsRef.current = [];
-      setIsPreloadPaused(true);
-      if (preloadResumeTimerRef.current) {
-        clearTimeout(preloadResumeTimerRef.current);
-      }
-      preloadResumeTimerRef.current = setTimeout(() => {
-        preloadResumeTimerRef.current = null;
-        setIsPreloadPaused(false);
-      }, PRELOAD_PAUSE_MS);
-    },
-    [activeIndex],
-  );
-
-  useEffect(
-    () => () => {
-      if (preloadResumeTimerRef.current) {
-        clearTimeout(preloadResumeTimerRef.current);
-        preloadResumeTimerRef.current = null;
-      }
-    },
-    [],
-  );
-
   const handleAuthorPress = useCallback(
     (author: StatusAuthor) => {
       onOpenAuthorProfile?.(author);
@@ -887,24 +832,19 @@ export function ReelsPanel({
       <ReelItem
         item={item}
         height={itemHeight}
+        // Strict single-video playback: only the currently visible reel may
+        // have a live player (and thus a native decoder). Every other reel
+        // shows a loading placeholder until it becomes the active item, so
+        // at most one decoder is ever initialized and no video preloads or
+        // decodes in advance. When the pane is hidden (tab switched away)
+        // no player mounts at all, releasing the active video immediately.
         isActive={
           isPaneActive &&
           isAppActive &&
           index === activeIndex &&
           commentsTarget === null
         }
-        // Strict slot budget: at most two live players — the current
-        // reel and the next one (paused, ≤10s forward buffer). The
-        // previous reel's player unmounts here once the swipe settles
-        // (releasing its native buffers), and the third/distant reel
-        // never preloads: it shows the loading placeholder until it
-        // becomes current/next. No slots at all while the pane is
-        // hidden, and next-slot preloading pauses on poor networks.
-        shouldMountPlayer={
-          isPaneActive &&
-          (index === activeIndex ||
-            (index === activeIndex + 1 && !isPreloadPaused))
-        }
+        shouldMountPlayer={isPaneActive && index === activeIndex}
         showSuggested={
           item.feedSource === "recommended" && item.userId !== currentUserId
         }
@@ -917,7 +857,6 @@ export function ReelsPanel({
         onOpenMenu={openMenu}
         onToggleMute={handleToggleMute}
         muted={videoMuted}
-        onPlaybackStall={handlePlaybackStall}
         registerMenuButton={registerMenuButton}
       />
     ),
@@ -926,14 +865,12 @@ export function ReelsPanel({
       isPaneActive,
       isAppActive,
       activeIndex,
-      isPreloadPaused,
       commentsTarget,
       currentUserId,
       handleToggleLike,
       handleOpenComments,
       handleShare,
       handleToggleMute,
-      handlePlaybackStall,
       handleAuthorPress,
       handleHideFeedPost,
       openMenu,
@@ -989,7 +926,10 @@ export function ReelsPanel({
   return (
     <View
       style={[styles.container, { backgroundColor: "#000000" }]}
-      onLayout={(event) => setPaneHeight(event.nativeEvent.layout.height)}
+      onLayout={(event) => {
+        const h = event.nativeEvent.layout.height;
+        if (h > 0 && Math.abs(h - paneHeight) > 2) setPaneHeight(h);
+      }}
     >
       {loading && items.length === 0 ? (
         <View style={styles.centered}>
