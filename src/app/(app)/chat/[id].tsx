@@ -12,6 +12,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { router, useLocalSearchParams } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 import { SymbolView } from 'expo-symbols';
+import { EllipsisVertical } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -33,6 +34,10 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { CallHistoryModal } from '@/components/message/chat/CallHistoryModal';
+import {
+  ChatOptionsModal,
+  type ChatOptionsAnchor,
+} from '@/components/message/chat/ChatOptionsModal';
 import {
   DISAPPEARING_MAX_SECONDS,
   DISAPPEARING_MIN_SECONDS,
@@ -274,6 +279,14 @@ export default function ChatRoomScreen() {
   const [forwardSending, setForwardSending] = useState(false);
   const [voiceUploading, setVoiceUploading] = useState(false);
   const [callHistoryOpen, setCallHistoryOpen] = useState(false);
+  const [chatOptionsOpen, setChatOptionsOpen] = useState(false);
+  const [chatOptionsAnchor, setChatOptionsAnchor] =
+    useState<ChatOptionsAnchor | null>(null);
+  const optionsBtnRef = useRef<{
+    measureInWindow: (
+      callback: (x: number, y: number, width: number, height: number) => void
+    ) => void;
+  } | null>(null);
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const [reportReason, setReportReason] = useState<string>(REPORT_REASONS[0]);
   const [reportDetails, setReportDetails] = useState('');
@@ -1656,26 +1669,77 @@ export default function ChatRoomScreen() {
     });
   };
 
+  const navigateToUserProfile = (target: {
+    id: string;
+    username?: string | null;
+    name?: string | null;
+    avatarUrl?: string | null;
+  }) => {
+    if (!target.id) return;
+    router.navigate({
+      pathname: '/',
+      params: {
+        homeTab: 'profile',
+        viewUserId: target.id,
+        viewUsername: target.username ?? '',
+        viewName: target.name ?? '',
+        viewAvatarUrl: target.avatarUrl ?? '',
+        viewUserAt: String(Date.now()),
+      },
+    } as never);
+  };
+
   const handleOpenProfile = async () => {
     if (!chat) return;
+    if (chat.type === 'private') {
+      const directPeerId = peerProfile?.id ?? chat.participant?.id;
+      if (directPeerId) {
+        navigateToUserProfile({
+          id: directPeerId,
+          username:
+            peerProfile?.username || chat.participant?.username || chat.username,
+          name: peerProfile?.name || chat.participant?.name || chat.name,
+          avatarUrl:
+            peerProfile?.avatarUrl ??
+            chat.participant?.avatarUrl ??
+            chat.avatar,
+        });
+        return;
+      }
+      const handle = chat.participant?.username || chat.username;
+      if (!handle) return;
+      try {
+        const user = await getPublicUser(handle);
+        setPeerProfile(user);
+        navigateToUserProfile(user);
+      } catch {
+        // Offline with no peer id cached yet; do not open an action modal.
+      }
+      return;
+    }
+
     setProfileModalOpen(true);
     setProfileLoading(true);
     try {
-      if (chat.type === 'private') {
-        const handle = chat.participant?.username || chat.username;
-        if (handle) {
-          const user = await getPublicUser(handle);
-          setPeerProfile(user);
-        }
-      } else {
-        const members = await getConversationParticipants(chat.id);
-        setGroupParticipants(members);
-      }
+      const members = await getConversationParticipants(chat.id);
+      setGroupParticipants(members);
     } catch {
-      // Fall back to cached chat header info if offline
+      // Fall back to cached group info if offline
     } finally {
       setProfileLoading(false);
     }
+  };
+
+  const handleOpenChatOptions = () => {
+    if (optionsBtnRef.current) {
+      optionsBtnRef.current.measureInWindow((x, y, width, height) => {
+        setChatOptionsAnchor({ x, y, width, height });
+        setChatOptionsOpen(true);
+      });
+      return;
+    }
+    setChatOptionsAnchor(null);
+    setChatOptionsOpen(true);
   };
 
   // Backend permissions: private chats — any participant; groups — only
@@ -2105,22 +2169,28 @@ export default function ChatRoomScreen() {
                 </Pressable>
               </>
             ) : null}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="View call history"
-              onPress={() => setCallHistoryOpen(true)}
-              hitSlop={6}
-              style={({ pressed }) => [
-                styles.callIconBtn,
-                { backgroundColor: theme.background },
-                pressed && { opacity: 0.7 },
-              ]}>
-              <SymbolView
-                name={{ ios: 'clock.arrow.circlepath', android: 'history', web: 'history' }}
-                size={18}
-                tintColor={theme.text}
-              />
-            </Pressable>
+            <View
+              ref={(node) => {
+                optionsBtnRef.current = node;
+              }}
+              collapsable={false}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Conversation options"
+                onPress={handleOpenChatOptions}
+                hitSlop={6}
+                style={({ pressed }) => [
+                  styles.callIconBtn,
+                  { backgroundColor: theme.background },
+                  pressed && { opacity: 0.7 },
+                ]}>
+                <EllipsisVertical
+                  size={19}
+                  color={theme.text}
+                  strokeWidth={2.2}
+                />
+              </Pressable>
+            </View>
           </View>
         ) : null}
       </View>
@@ -2518,7 +2588,7 @@ export default function ChatRoomScreen() {
       </KeyboardAvoidingView>
 
       <Modal
-        visible={profileModalOpen}
+        visible={profileModalOpen && chat?.type === 'group'}
         animationType="slide"
         transparent
         onRequestClose={() => setProfileModalOpen(false)}>
@@ -2536,7 +2606,7 @@ export default function ChatRoomScreen() {
             ]}>
             <View style={styles.profileTopBar}>
               <Text style={[styles.profileTitle, { color: theme.text }]}>
-                {chat?.type === 'group' ? 'Group Info' : 'User Profile'}
+                Group Info
               </Text>
               <Pressable onPress={() => setProfileModalOpen(false)} hitSlop={8}>
                 <SymbolView
@@ -2547,130 +2617,8 @@ export default function ChatRoomScreen() {
               </Pressable>
             </View>
 
-            {chat?.type === 'private' ? (
-              <ScrollView style={{ maxHeight: 340 }}>
-              <View style={styles.profileBody}>
-                <AvatarBadge
-                  uri={
-                    peerProfile?.avatarUrl ??
-                    chat.avatar ??
-                    chat.participant?.avatarUrl ??
-                    null
-                  }
-                  name={peerProfile?.name || chat.name}
-                  size={76}
-                  online={peerProfile?.online ?? chat.online}
-                />
-                <Text style={[styles.profileName, { color: theme.text }]}>
-                  {peerProfile?.name || chat.name}
-                </Text>
-                <Text style={[styles.profileHandle, { color: theme.textSecondary }]}>
-                  @{peerProfile?.username || chat.username}
-                </Text>
-                <Text style={[styles.profileStatus, { color: Brand.colors.primaryRing }]}>
-                  {peerProfile?.online ?? chat.online
-                    ? 'Online'
-                    : peerProfile?.lastSeen
-                      ? `Last seen ${new Date(peerProfile.lastSeen).toLocaleString()}`
-                      : 'Offline'}
-                </Text>
-                {profileLoading ? (
-                  <ActivityIndicator
-                    color={Brand.colors.primary}
-                    style={{ marginTop: 8 }}
-                  />
-                ) : peerProfile?.bio ? (
-                  <View
-                    style={[
-                      styles.bioBox,
-                      {
-                        backgroundColor: theme.backgroundElement,
-                        borderColor: theme.border,
-                      },
-                    ]}>
-                    <Text style={[styles.bioLabel, { color: theme.textSecondary }]}>
-                      Bio
-                    </Text>
-                    <Text style={[styles.bioText, { color: theme.text }]}>
-                      {peerProfile.bio}
-                    </Text>
-                  </View>
-                ) : null}
-
-                <View style={styles.profileActions}>
-                  {canStartCall ? (
-                    <>
-                      <Pressable
-                        onPress={() => {
-                          setProfileModalOpen(false);
-                          handleStartCall('audio');
-                        }}
-                        style={[
-                          styles.profileActionBtn,
-                          { backgroundColor: Brand.colors.primary },
-                        ]}>
-                        <Text style={styles.profileActionPrimaryText}>
-                          Audio Call
-                        </Text>
-                      </Pressable>
-                      <Pressable
-                        onPress={() => {
-                          setProfileModalOpen(false);
-                          handleStartCall('video');
-                        }}
-                        style={[
-                          styles.profileActionBtn,
-                          { backgroundColor: Brand.colors.primary },
-                        ]}>
-                        <Text style={styles.profileActionPrimaryText}>
-                          Video Call
-                        </Text>
-                      </Pressable>
-                    </>
-                  ) : null}
-                  <Pressable
-                    disabled={blockBusy}
-                    onPress={() => void handleToggleBlock()}
-                    style={[
-                      styles.profileActionBtn,
-                      {
-                        backgroundColor: theme.backgroundElement,
-                        borderColor: theme.border,
-                        borderWidth: 1,
-                      },
-                    ]}>
-                    <Text style={{ color: theme.error, fontWeight: '700', fontSize: 13 }}>
-                      {blockBusy
-                        ? 'Updating…'
-                        : peerProfile?.blockedByMe || chat.blockedBy === currentUserId
-                          ? 'Unblock'
-                          : 'Block'}
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => {
-                      setProfileModalOpen(false);
-                      setReportReason(REPORT_REASONS[0]);
-                      setReportDetails('');
-                      setReportModalOpen(true);
-                    }}
-                    style={[
-                      styles.profileActionBtn,
-                      {
-                        backgroundColor: theme.backgroundElement,
-                        borderColor: theme.border,
-                        borderWidth: 1,
-                      },
-                    ]}>
-                    <Text style={{ color: theme.error, fontWeight: '700', fontSize: 13 }}>
-                      Report
-                    </Text>
-                  </Pressable>
-                </View>
-              </View>
-              </ScrollView>
-            ) : chat?.type === 'group' ? (
-              <ScrollView style={{ maxHeight: 340 }}>
+            {chat?.type === 'group' ? (
+              <ScrollView style={{ maxHeight: 380 }}>
                 <View style={styles.profileBody}>
                   <AvatarBadge
                     uri={chat.avatar}
@@ -2698,9 +2646,19 @@ export default function ChatRoomScreen() {
                 ) : (
                   <View style={styles.memberList}>
                     {groupParticipants.map((member) => (
-                      <View
+                      <Pressable
                         key={member.id}
-                        style={[styles.memberRow, { borderTopColor: theme.border }]}>
+                        accessibilityRole="button"
+                        accessibilityLabel={`View ${member.name} profile`}
+                        onPress={() => {
+                          setProfileModalOpen(false);
+                          navigateToUserProfile(member);
+                        }}
+                        style={({ pressed }) => [
+                          styles.memberRow,
+                          { borderTopColor: theme.border },
+                          pressed && { opacity: 0.72 },
+                        ]}>
                         <AvatarBadge
                           uri={member.avatarUrl}
                           name={member.name}
@@ -2715,47 +2673,11 @@ export default function ChatRoomScreen() {
                             @{member.username} · {member.role}
                           </Text>
                         </View>
-                      </View>
+                      </Pressable>
                     ))}
                   </View>
                 )}
               </ScrollView>
-            ) : null}
-
-            {chat ? (
-              <Pressable
-                disabled={!canChangeDisappearing}
-                onPress={() => {
-                  setCustomTtlValue('');
-                  setCustomTtlUnit(3600);
-                  setCustomTtlOpen(isCustomDisappearingActive);
-                  setDisappearingOpen(true);
-                }}
-                style={[
-                  styles.disappearingSettingsRow,
-                  { borderTopColor: theme.border },
-                ]}>
-                <View style={styles.fileInfo}>
-                  <Text style={[styles.fileName, { color: theme.text }]}>
-                    Disappearing Messages
-                  </Text>
-                  <Text
-                    style={[styles.fileSub, { color: theme.textSecondary }]}>
-                    {chat.type === 'group' && !canChangeDisappearing
-                      ? `${formatDisappearingDuration(currentDisappearingTtl)} · Only admins can change`
-                      : formatDisappearingDuration(currentDisappearingTtl)}
-                  </Text>
-                </View>
-                <SymbolView
-                  name={{
-                    ios: 'chevron.right',
-                    android: 'chevron_right',
-                    web: 'chevron_right',
-                  }}
-                  size={18}
-                  tintColor={theme.textSecondary}
-                />
-              </Pressable>
             ) : null}
           </View>
         </View>
@@ -2895,6 +2817,40 @@ export default function ChatRoomScreen() {
         conversationId={conversationId}
         currentUserId={currentUserId}
         onClose={() => setCallHistoryOpen(false)}
+      />
+
+      <ChatOptionsModal
+        visible={chatOptionsOpen && Boolean(chat)}
+        anchor={chatOptionsAnchor}
+        isPrivateChat={chat?.type === 'private'}
+        canStartCall={canStartCall}
+        callBusy={anyCallBusy}
+        canChangeDisappearing={canChangeDisappearing}
+        disappearingSummary={formatDisappearingDuration(currentDisappearingTtl)}
+        disappearingActive={Boolean(
+          currentDisappearingTtl && currentDisappearingTtl > 0
+        )}
+        isBlockedByMe={Boolean(
+          peerProfile?.blockedByMe ?? (chat?.blockedBy === currentUserId)
+        )}
+        blockBusy={blockBusy}
+        hasReportTarget={Boolean(peerProfile?.id ?? chat?.participant?.id)}
+        onClose={() => setChatOptionsOpen(false)}
+        onOpenCallHistory={() => setCallHistoryOpen(true)}
+        onOpenDisappearing={() => {
+          setCustomTtlValue('');
+          setCustomTtlUnit(3600);
+          setCustomTtlOpen(isCustomDisappearingActive);
+          setDisappearingOpen(true);
+        }}
+        onStartVideoCall={() => handleStartCall('video')}
+        onStartAudioCall={() => handleStartCall('audio')}
+        onToggleBlock={() => void handleToggleBlock()}
+        onOpenReport={() => {
+          setReportReason(REPORT_REASONS[0]);
+          setReportDetails('');
+          setReportModalOpen(true);
+        }}
       />
 
       <Modal
@@ -3228,13 +3184,6 @@ const styles = StyleSheet.create({
     maxHeight: '85%',
     padding: 18,
   },
-  disappearingSettingsRow: {
-    alignItems: 'center',
-    borderTopWidth: StyleSheet.hairlineWidth,
-    flexDirection: 'row',
-    gap: 8,
-    paddingTop: 12,
-  },
   profileTopBar: {
     alignItems: 'center',
     flexDirection: 'row',
@@ -3248,24 +3197,8 @@ const styles = StyleSheet.create({
   },
   profileName: { fontSize: 20, fontWeight: '700', marginTop: 4 },
   profileHandle: { fontSize: 13, fontWeight: '500' },
-  profileStatus: { fontSize: 12, fontWeight: '600' },
-  bioBox: {
-    borderRadius: 12,
-    borderWidth: StyleSheet.hairlineWidth,
-    gap: 4,
-    marginTop: 8,
-    padding: 12,
-    width: '100%',
-  },
   bioLabel: { fontSize: 11, fontWeight: '700', textTransform: 'uppercase' },
   bioText: { fontSize: 13, lineHeight: 19 },
-  profileActions: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    justifyContent: 'center',
-    marginTop: 12,
-  },
   profileActionBtn: {
     borderRadius: 12,
     paddingHorizontal: 14,

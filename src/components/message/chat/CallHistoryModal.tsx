@@ -1,4 +1,14 @@
-import { SymbolView } from 'expo-symbols';
+import {
+  ArrowDownLeft,
+  ArrowUpRight,
+  History,
+  Phone,
+  PhoneIncoming,
+  PhoneMissed,
+  PhoneOutgoing,
+  Video,
+  X,
+} from 'lucide-react-native';
 import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -10,6 +20,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
@@ -55,6 +66,38 @@ function formatCallStatus(status: CallRecord['status']): string {
   }
 }
 
+function formatCallTimestamp(raw: string | null | undefined): string {
+  if (!raw) return 'Unknown time';
+  const date = new Date(raw);
+  if (Number.isNaN(date.getTime())) return 'Unknown time';
+
+  const now = new Date();
+  const startOfToday = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate()
+  ).getTime();
+  const startOfDate = new Date(
+    date.getFullYear(),
+    date.getMonth(),
+    date.getDate()
+  ).getTime();
+  const dayDiff = Math.round((startOfToday - startOfDate) / 86_400_000);
+  const timeLabel = date.toLocaleTimeString([], {
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+
+  if (dayDiff === 0) return `Today, ${timeLabel}`;
+  if (dayDiff === 1) return `Yesterday, ${timeLabel}`;
+  const dateLabel = date.toLocaleDateString([], {
+    month: 'short',
+    day: 'numeric',
+    year: date.getFullYear() !== now.getFullYear() ? 'numeric' : undefined,
+  });
+  return `${dateLabel}, ${timeLabel}`;
+}
+
 export function CallHistoryModal({
   visible,
   conversationId,
@@ -62,6 +105,7 @@ export function CallHistoryModal({
   onClose,
 }: CallHistoryModalProps) {
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const [items, setItems] = useState<CallRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -121,16 +165,47 @@ export function CallHistoryModal({
         <View
           style={[
             styles.card,
-            { backgroundColor: theme.card, borderColor: theme.border },
+            {
+              backgroundColor: theme.card,
+              borderColor: theme.border,
+              paddingBottom: Math.max(16, insets.bottom + 8),
+            },
           ]}>
+          <View style={styles.handleWrap}>
+            <View style={[styles.handle, { backgroundColor: theme.border }]} />
+          </View>
+
           <View style={styles.header}>
-            <Text style={[styles.title, { color: theme.text }]}>Call History</Text>
-            <Pressable onPress={onClose} hitSlop={8}>
-              <SymbolView
-                name={{ ios: 'xmark', android: 'close', web: 'close' }}
-                size={20}
-                tintColor={theme.textSecondary}
-              />
+            <View style={styles.headerLeft}>
+              <View
+                style={[
+                  styles.headerIconBadge,
+                  { backgroundColor: theme.backgroundElement },
+                ]}>
+                <History size={18} color={theme.text} strokeWidth={2.1} />
+              </View>
+              <View style={styles.headerTextCol}>
+                <Text style={[styles.title, { color: theme.text }]}>
+                  Call History
+                </Text>
+                <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
+                  {items.length > 0
+                    ? `${items.length} ${items.length === 1 ? 'call' : 'calls'} recorded`
+                    : 'Voice and video activity'}
+                </Text>
+              </View>
+            </View>
+            <Pressable
+              onPress={onClose}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Close"
+              style={({ pressed }) => [
+                styles.closeBtn,
+                { backgroundColor: theme.backgroundElement },
+                pressed && { opacity: 0.72 },
+              ]}>
+              <X size={18} color={theme.textSecondary} strokeWidth={2.2} />
             </Pressable>
           </View>
 
@@ -157,6 +232,7 @@ export function CallHistoryModal({
               maxToRenderPerBatch={6}
               removeClippedSubviews={Platform.OS === 'android'}
               contentContainerStyle={styles.list}
+              showsVerticalScrollIndicator={false}
               onEndReached={() => {
                 if (!loadingMore && page < totalPages) {
                   void fetchHistory(page + 1, true);
@@ -164,9 +240,26 @@ export function CallHistoryModal({
               }}
               onEndReachedThreshold={0.4}
               ListEmptyComponent={
-                <View style={styles.centered}>
-                  <Text style={{ color: theme.textSecondary, fontSize: 13 }}>
-                    No calls in this conversation yet.
+                <View style={styles.emptyState}>
+                  <View
+                    style={[
+                      styles.emptyIconCircle,
+                      {
+                        backgroundColor: theme.backgroundElement,
+                        borderColor: theme.border,
+                      },
+                    ]}>
+                    <Phone
+                      size={22}
+                      color={theme.textSecondary}
+                      strokeWidth={2}
+                    />
+                  </View>
+                  <Text style={[styles.emptyTitle, { color: theme.text }]}>
+                    No calls yet
+                  </Text>
+                  <Text style={[styles.emptySub, { color: theme.textSecondary }]}>
+                    Audio and video calls in this conversation will appear here.
                   </Text>
                 </View>
               }
@@ -198,10 +291,50 @@ export function CallHistoryModal({
               }
               renderItem={({ item }) => {
                 const isOutgoing = item.callerId === currentUserId;
+                const isVideo = item.callType === 'video';
                 const isMissedOrFailed =
                   item.status === 'missed' ||
                   item.status === 'rejected' ||
                   item.status === 'failed';
+                const isIncomingMissed = !isOutgoing && item.status === 'missed';
+                const isNeutralEnd =
+                  item.status === 'cancelled' || item.status === 'busy';
+
+                const iconTint = isMissedOrFailed
+                  ? theme.error
+                  : isNeutralEnd
+                    ? theme.textSecondary
+                    : Brand.colors.primaryRing;
+                const iconBg = isMissedOrFailed
+                  ? 'rgba(220, 38, 38, 0.12)'
+                  : isNeutralEnd
+                    ? theme.card
+                    : theme.brandSoft;
+
+                const statusText = formatCallStatus(item.status);
+                const statusColor = isMissedOrFailed
+                  ? theme.error
+                  : isNeutralEnd
+                    ? theme.textSecondary
+                    : Brand.colors.primaryRing;
+                const statusPillBg = isMissedOrFailed
+                  ? 'rgba(220, 38, 38, 0.10)'
+                  : isNeutralEnd
+                    ? theme.card
+                    : theme.brandSoft;
+
+                const DirectionIcon = isOutgoing ? ArrowUpRight : ArrowDownLeft;
+                const MediaIcon = isVideo ? Video : Phone;
+                const AudioMainIcon = isMissedOrFailed
+                  ? PhoneMissed
+                  : isOutgoing
+                    ? PhoneOutgoing
+                    : PhoneIncoming;
+
+                const callHeadline = isIncomingMissed
+                  ? `Missed ${isVideo ? 'Video' : 'Audio'} Call`
+                  : `${isOutgoing ? 'Outgoing' : 'Incoming'} ${isVideo ? 'Video' : 'Audio'} Call`;
+
                 const participantsLabel = item.isGroup
                   ? `${item.caller?.name || 'Member'} started group call`
                   : `${item.caller?.name || 'Unknown'} → ${item.receiver?.name || 'Unknown'}`;
@@ -219,28 +352,89 @@ export function CallHistoryModal({
                     <View
                       style={[
                         styles.iconWrap,
-                        { backgroundColor: theme.card },
+                        { backgroundColor: iconBg, borderColor: theme.border },
                       ]}>
-                      <SymbolView
-                        name={
-                          item.callType === 'video'
-                            ? { ios: 'video.fill', android: 'videocam', web: 'videocam' }
-                            : { ios: 'phone.fill', android: 'call', web: 'call' }
-                        }
-                        size={18}
-                        tintColor={
-                          isMissedOrFailed ? theme.error : Brand.colors.primaryRing
-                        }
-                      />
+                      {isVideo ? (
+                        <Video size={19} color={iconTint} strokeWidth={2.1} />
+                      ) : (
+                        <AudioMainIcon
+                          size={18}
+                          color={iconTint}
+                          strokeWidth={2.1}
+                        />
+                      )}
+                      {isVideo ? (
+                        <View
+                          style={[
+                            styles.dirCornerBadge,
+                            {
+                              backgroundColor: theme.card,
+                              borderColor: theme.border,
+                            },
+                          ]}>
+                          <DirectionIcon
+                            size={10}
+                            color={iconTint}
+                            strokeWidth={2.6}
+                          />
+                        </View>
+                      ) : null}
                     </View>
 
                     <View style={styles.info}>
                       <Text
                         numberOfLines={1}
-                        style={[styles.rowTitle, { color: theme.text }]}>
-                        {isOutgoing ? 'Outgoing' : 'Incoming'}{' '}
-                        {item.callType === 'video' ? 'Video' : 'Audio'} Call
+                        style={[
+                          styles.rowTitle,
+                          {
+                            color: isIncomingMissed ? theme.error : theme.text,
+                          },
+                        ]}>
+                        {callHeadline}
                       </Text>
+
+                      <View style={styles.metaTagsRow}>
+                        <View style={styles.inlineMeta}>
+                          <DirectionIcon
+                            size={11}
+                            color={
+                              isMissedOrFailed
+                                ? theme.error
+                                : theme.textSecondary
+                            }
+                            strokeWidth={2.3}
+                          />
+                          <Text
+                            style={[
+                              styles.metaTagText,
+                              { color: theme.textSecondary },
+                            ]}>
+                            {isOutgoing ? 'Outgoing' : 'Incoming'}
+                          </Text>
+                        </View>
+                        <Text
+                          style={[
+                            styles.metaDot,
+                            { color: theme.textSecondary },
+                          ]}>
+                          ·
+                        </Text>
+                        <View style={styles.inlineMeta}>
+                          <MediaIcon
+                            size={11}
+                            color={theme.textSecondary}
+                            strokeWidth={2.2}
+                          />
+                          <Text
+                            style={[
+                              styles.metaTagText,
+                              { color: theme.textSecondary },
+                            ]}>
+                            {isVideo ? 'Video' : 'Audio'}
+                          </Text>
+                        </View>
+                      </View>
+
                       <Text
                         numberOfLines={1}
                         style={[styles.rowSub, { color: theme.textSecondary }]}>
@@ -248,26 +442,38 @@ export function CallHistoryModal({
                       </Text>
                       <Text
                         numberOfLines={1}
-                        style={[styles.rowSub, { color: theme.textSecondary }]}>
-                        {timestamp
-                          ? new Date(timestamp).toLocaleString()
-                          : 'Unknown time'}
+                        style={[
+                          styles.timestampText,
+                          { color: theme.textSecondary },
+                        ]}>
+                        {formatCallTimestamp(timestamp)}
                       </Text>
                     </View>
 
                     <View style={styles.rightCol}>
-                      <Text
+                      <View
                         style={[
-                          styles.statusText,
+                          styles.statusPill,
                           {
-                            color: isMissedOrFailed
-                              ? theme.error
-                              : Brand.colors.primaryRing,
+                            backgroundColor: statusPillBg,
+                            borderColor: isNeutralEnd
+                              ? theme.border
+                              : 'transparent',
                           },
                         ]}>
-                        {formatCallStatus(item.status)}
-                      </Text>
-                      <Text style={[styles.durationText, { color: theme.textSecondary }]}>
+                        <Text
+                          style={[
+                            styles.statusText,
+                            { color: statusColor },
+                          ]}>
+                          {statusText}
+                        </Text>
+                      </View>
+                      <Text
+                        style={[
+                          styles.durationText,
+                          { color: theme.textSecondary },
+                        ]}>
                         {formatDuration(item.durationSeconds)}
                       </Text>
                     </View>
@@ -284,30 +490,137 @@ export function CallHistoryModal({
 
 const styles = StyleSheet.create({
   backdrop: {
-    backgroundColor: 'rgba(0,0,0,0.55)',
+    backgroundColor: 'rgba(0,0,0,0.52)',
     flex: 1,
     justifyContent: 'flex-end',
   },
   card: {
-    borderTopLeftRadius: 22,
-    borderTopRightRadius: 22,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
     borderWidth: 1,
-    maxHeight: '82%',
-    minHeight: 280,
-    padding: 16,
+    maxHeight: '84%',
+    minHeight: 300,
+    paddingHorizontal: 18,
+    paddingTop: 10,
+  },
+  centered: {
+    alignItems: 'center',
+    gap: 10,
+    justifyContent: 'center',
+    paddingVertical: 44,
+  },
+  closeBtn: {
+    alignItems: 'center',
+    borderRadius: 16,
+    height: 32,
+    justifyContent: 'center',
+    width: 32,
+  },
+  dirCornerBadge: {
+    alignItems: 'center',
+    borderRadius: 8,
+    borderWidth: 1,
+    bottom: -2,
+    height: 16,
+    justifyContent: 'center',
+    position: 'absolute',
+    right: -2,
+    width: 16,
+  },
+  durationText: {
+    fontSize: 11,
+    fontVariant: ['tabular-nums'],
+    fontWeight: '600',
+  },
+  emptyIconCircle: {
+    alignItems: 'center',
+    borderRadius: 26,
+    borderWidth: 1,
+    height: 52,
+    justifyContent: 'center',
+    marginBottom: 4,
+    width: 52,
+  },
+  emptyState: {
+    alignItems: 'center',
+    gap: 6,
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+    paddingVertical: 42,
+  },
+  emptySub: {
+    fontSize: 12,
+    lineHeight: 17,
+    textAlign: 'center',
+  },
+  emptyTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  footerError: { alignItems: 'center', gap: 8, paddingVertical: 12 },
+  footerErrorText: { fontSize: 12, textAlign: 'center' },
+  handle: {
+    borderRadius: 2,
+    height: 4,
+    width: 38,
+  },
+  handleWrap: {
+    alignItems: 'center',
+    paddingBottom: 6,
   },
   header: {
     alignItems: 'center',
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginBottom: 10,
+    marginBottom: 12,
   },
-  title: { fontSize: 18, fontWeight: '700' },
-  centered: {
+  headerIconBadge: {
     alignItems: 'center',
-    gap: 10,
+    borderRadius: 12,
+    height: 38,
     justifyContent: 'center',
-    paddingVertical: 40,
+    width: 38,
+  },
+  headerLeft: {
+    alignItems: 'center',
+    flex: 1,
+    flexDirection: 'row',
+    gap: 10,
+    minWidth: 0,
+  },
+  headerTextCol: {
+    flex: 1,
+    gap: 1,
+    minWidth: 0,
+  },
+  iconWrap: {
+    alignItems: 'center',
+    borderRadius: 22,
+    borderWidth: StyleSheet.hairlineWidth,
+    height: 44,
+    justifyContent: 'center',
+    position: 'relative',
+    width: 44,
+  },
+  info: { flex: 1, gap: 3, minWidth: 0 },
+  inlineMeta: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 3,
+  },
+  list: { gap: 8, paddingBottom: 12 },
+  metaDot: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  metaTagText: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  metaTagsRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 5,
   },
   retryBtn: {
     borderRadius: 999,
@@ -315,9 +628,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 8,
   },
-  footerError: { alignItems: 'center', gap: 8, paddingVertical: 12 },
-  footerErrorText: { fontSize: 12, textAlign: 'center' },
-  list: { gap: 8, paddingBottom: 16 },
+  rightCol: {
+    alignItems: 'flex-end',
+    gap: 5,
+    justifyContent: 'center',
+  },
   row: {
     alignItems: 'center',
     borderRadius: 14,
@@ -325,19 +640,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 12,
     paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingVertical: 11,
   },
-  iconWrap: {
-    alignItems: 'center',
-    borderRadius: 18,
-    height: 36,
-    justifyContent: 'center',
-    width: 36,
-  },
-  info: { flex: 1, gap: 2, minWidth: 0 },
+  rowSub: { fontSize: 11.5 },
   rowTitle: { fontSize: 14, fontWeight: '700' },
-  rowSub: { fontSize: 11 },
-  rightCol: { alignItems: 'flex-end', gap: 2 },
-  statusText: { fontSize: 12, fontWeight: '700' },
-  durationText: { fontSize: 11, fontWeight: '600' },
+  statusPill: {
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  statusText: { fontSize: 11, fontWeight: '700' },
+  subtitle: { fontSize: 12 },
+  timestampText: { fontSize: 11, opacity: 0.9 },
+  title: { fontSize: 17, fontWeight: '700' },
 });
