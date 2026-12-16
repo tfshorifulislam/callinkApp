@@ -32,12 +32,6 @@ const ExpandableText = memo(function ExpandableText({
   const [showSeeMore, setShowSeeMore] = useState(false);
   const [truncatedText, setTruncatedText] = useState<string>("");
 
-  // Full text including author name for measurement
-  const fullText = useMemo(() => {
-    const prefix = authorName ? `${authorName} ` : "";
-    return prefix + (text ?? "");
-  }, [authorName, text]);
-
   // Measure full text layout at the container width to detect overflow and
   // extract the text that fits in maxLines, reserving room for " See more".
   const handleMeasureLayout = useCallback(
@@ -57,13 +51,12 @@ const ExpandableText = memo(function ExpandableText({
         if (visible.length > reserve) {
           visible = visible.slice(0, visible.length - reserve);
         }
-        setTruncatedText(visible);
+        setTruncatedText((prev) => (prev === visible ? prev : visible));
       } else {
-        setShowSeeMore(false);
-        setTruncatedText(fullText);
+        setShowSeeMore((prev) => (prev ? false : prev));
       }
     },
-    [maxLines, fullText],
+    [maxLines],
   );
 
   const handlePress = () => {

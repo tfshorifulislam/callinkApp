@@ -48,6 +48,10 @@ type StatusVideoPlayerProps = {
    * to false (previews keep their fixed box).
    */
   dynamicAspectRatio?: boolean;
+  /** Optional known aspect ratio fallback before sourceLoad resolves. */
+  initialAspectRatio?: number | null;
+  /** Optional callback fired once the video's natural aspect ratio resolves. */
+  onAspectRatioResolved?: (aspectRatio: number) => void;
 };
 
 const CONTROLLER_HIDE_DELAY_MS = 3000;
@@ -177,6 +181,8 @@ export function StatusVideoPlayer({
   contentFit = "contain",
   forwardBufferSeconds = 60,
   dynamicAspectRatio = false,
+  initialAspectRatio = null,
+  onAspectRatioResolved,
   onPlaybackStall,
 }: StatusVideoPlayerProps) {
   const player = useVideoPlayer(uri, (instance) => {
@@ -243,8 +249,16 @@ export function StatusVideoPlayer({
     videoTrack && videoTrack.size.width > 0 && videoTrack.size.height > 0
       ? videoTrack.size.width / videoTrack.size.height
       : null;
+  useEffect(() => {
+    if (naturalAspectRatio && naturalAspectRatio > 0) {
+      onAspectRatioResolved?.(naturalAspectRatio);
+    }
+  }, [naturalAspectRatio, onAspectRatioResolved]);
   const wrapperAspectStyle = dynamicAspectRatio
-    ? { aspectRatio: naturalAspectRatio ?? 4 / 5, width: "100%" as const }
+    ? {
+        aspectRatio: naturalAspectRatio ?? initialAspectRatio ?? 4 / 5,
+        width: "100%" as const,
+      }
     : undefined;
 
   const [controlsVisible, setControlsVisible] = useState(false);

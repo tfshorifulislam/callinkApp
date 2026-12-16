@@ -79,6 +79,8 @@ export const AvatarBadge = memo(function AvatarBadge({
             backgroundColor: theme.backgroundElement,
           }}
           contentFit="cover"
+          cachePolicy="memory-disk"
+          recyclingKey={uri}
         />
       ) : (
         <View

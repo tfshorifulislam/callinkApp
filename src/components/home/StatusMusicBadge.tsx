@@ -1,6 +1,6 @@
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { SymbolView } from 'expo-symbols';
-import { useEffect } from 'react';
+import { memo, useCallback, useEffect } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Brand } from '@/constants/brand';
@@ -13,7 +13,7 @@ type StatusMusicBadgeProps = {
   onRemove?: () => void;
 };
 
-export function StatusMusicBadge({
+export const StatusMusicBadge = memo(function StatusMusicBadge({
   track,
   startSeconds,
   endSeconds,
@@ -28,7 +28,7 @@ export function StatusMusicBadge({
     }
   }, [endSeconds, player, startSeconds, status.currentTime, status.playing]);
 
-  const handleToggle = () => {
+  const handleToggle = useCallback(() => {
     if (status.playing) {
       player.pause();
       return;
@@ -38,7 +38,7 @@ export function StatusMusicBadge({
         ? startSeconds
         : status.currentTime;
     void player.seekTo(targetStart).then(() => player.play());
-  };
+  }, [endSeconds, player, startSeconds, status.currentTime, status.playing]);
 
   return (
     <View style={styles.pill}>
@@ -76,7 +76,7 @@ export function StatusMusicBadge({
       ) : null}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   pill: {

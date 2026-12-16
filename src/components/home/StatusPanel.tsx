@@ -26,7 +26,6 @@ import {
   AppState,
   FlatList,
   Modal,
-  Platform,
   Pressable,
   RefreshControl,
   StyleSheet,
@@ -104,6 +103,7 @@ import { StatusMusicBadge } from "./StatusMusicBadge";
 import { StatusUserSearchModal } from "./StatusUserSearchModal";
 
 const FEED_PAGE_SIZE = 20;
+const FEED_VIDEO_BUFFER_SECONDS = 15;
 
 function statusImageKey(statusId: string): string {
   return `status-image:${statusId}`;
@@ -423,6 +423,8 @@ type StatusPostCardProps = {
   remoteImageUrl?: string;
   mediaUnavailableOffline: boolean;
   isActiveVideo: boolean;
+  shouldMountVideo: boolean;
+  cachedVideoAspectRatio?: number;
   videoMuted: boolean;
   onAuthorPress: (author: StatusAuthor | undefined) => void;
   onHidePost: (post: StatusItem) => void;
@@ -433,6 +435,7 @@ type StatusPostCardProps = {
   onShare: (item: StatusItem) => void;
   onOpenComments: (item: StatusItem) => void;
   onToggleMute: () => void;
+  onVideoAspectRatio?: (postId: string, ratio: number) => void;
 };
 
 /**
@@ -452,6 +455,8 @@ export const StatusPostCard = memo(function StatusPostCard({
   remoteImageUrl,
   mediaUnavailableOffline,
   isActiveVideo,
+  shouldMountVideo,
+  cachedVideoAspectRatio,
   videoMuted,
   onAuthorPress,
   onHidePost,
@@ -462,7 +467,14 @@ export const StatusPostCard = memo(function StatusPostCard({
   onShare,
   onOpenComments,
   onToggleMute,
+  onVideoAspectRatio,
 }: StatusPostCardProps) {
+  const handleAspectRatioResolved = useCallback(
+    (ratio: number) => {
+      onVideoAspectRatio?.(item.id, ratio);
+    },
+    [item.id, onVideoAspectRatio],
+  );
   const reacted = Boolean(item.reactedByMe);
   const reactionCount = item.reactionCount ?? 0;
   const commentCount = item.commentCount ?? 0;
@@ -629,7 +641,7 @@ export const StatusPostCard = memo(function StatusPostCard({
       ) : item.type === "video" && item.videoUrl ? (
         mediaUnavailableOffline ? (
           unavailableMediaPlaceholder
-        ) : (
+        ) : shouldMountVideo ? (
           <View style={styles.videoMediaBox}>
             <StatusVideoPlayer
               uri={localVideoUri ?? remoteVideoUrl ?? item.videoUrl}
@@ -638,7 +650,10 @@ export const StatusPostCard = memo(function StatusPostCard({
               muted={videoMuted}
               isActive={isActiveVideo}
               contentFit="cover"
+              forwardBufferSeconds={FEED_VIDEO_BUFFER_SECONDS}
               dynamicAspectRatio
+              initialAspectRatio={cachedVideoAspectRatio ?? null}
+              onAspectRatioResolved={handleAspectRatioResolved}
             />
             <Pressable
               accessibilityLabel={videoMuted ? "Unmute video" : "Mute video"}
@@ -660,19 +675,23 @@ export const StatusPostCard = memo(function StatusPostCard({
               />
             </Pressable>
           </View>
+        ) : (
+          <View
+            style={[
+              styles.mediaBox,
+              cachedVideoAspectRatio
+                ? { aspectRatio: cachedVideoAspectRatio }
+                : null,
+            ]}
+          >
+            <View style={styles.videoPlaceholder}>
+              <ActivityIndicator color="#FFFFFF" />
+            </View>
+          </View>
         )
       ) : item.imageUrl ? (
         mediaUnavailableOffline ? (
           unavailableMediaPlaceholder
-        ) : localImageUri ? (
-          <View style={styles.mediaBox}>
-            <Image
-              source={{ uri: localImageUri }}
-              style={styles.mediaFill}
-              contentFit="cover"
-              recyclingKey={item.id}
-            />
-          </View>
         ) : remoteImageUrl && imageKey ? (
           <View style={styles.mediaBox}>
             <ManagedRemoteImage
@@ -682,8 +701,20 @@ export const StatusPostCard = memo(function StatusPostCard({
               expiresAt={
                 Number.isFinite(imageExpiresAt) ? imageExpiresAt : null
               }
+              preloadedLocalUri={localImageUri}
               style={styles.mediaFill}
               contentFit="cover"
+              recyclingKey={item.id}
+            />
+          </View>
+        ) : localImageUri ? (
+          <View style={styles.mediaBox}>
+            <Image
+              source={{ uri: localImageUri }}
+              style={styles.mediaFill}
+              contentFit="cover"
+              cachePolicy="memory-disk"
+              transition={0}
               recyclingKey={item.id}
             />
           </View>
@@ -831,16 +862,16 @@ function StatusPanelInner({
   // below then applies tier 2 (disk) and revalidates from the personalized
   // feed API. The legacy chronological statuses cache is intentionally not
   // read here — it was not personalized.
-  const memoryFeedPreview = isAuthorFilterMode
-    ? null
-    : getMemoryCachedFeed(currentUserId);
+  const [initialFeedPreview] = useState(() =>
+    isAuthorFilterMode ? null : getMemoryCachedFeed(currentUserId),
+  );
   const [items, setItems] = useState<StatusItem[]>(
-    memoryFeedPreview?.items ?? [],
+    initialFeedPreview?.items ?? [],
   );
   const [nextCursor, setNextCursor] = useState<string | null>(
-    memoryFeedPreview?.nextCursor ?? null,
+    initialFeedPreview?.nextCursor ?? null,
   );
-  const [hasMore, setHasMore] = useState(memoryFeedPreview?.hasMore ?? false);
+  const [hasMore, setHasMore] = useState(initialFeedPreview?.hasMore ?? false);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -859,8 +890,16 @@ function StatusPanelInner({
     focusCommentId?: string | null;
   } | null>(null);
   // Feed video playback: only the topmost visible video plays, muted by
-  // default; the mute preference is shared across all videos.
+  // default; the mute preference is shared across all videos. Only videos
+  // in or adjacent to the viewable window mount a native player.
   const [activeVideoId, setActiveVideoId] = useState<string | null>(null);
+  const [viewableRange, setViewableRange] = useState<{
+    min: number;
+    max: number;
+  }>({ min: 0, max: 2 });
+  const [videoAspectRatios, setVideoAspectRatios] = useState<
+    Record<string, number>
+  >({});
   const [videoMuted, setVideoMuted] = useState(true);
   const [isAppActive, setIsAppActive] = useState(
     AppState.currentState === "active",
@@ -879,9 +918,15 @@ function StatusPanelInner({
   const effectiveOffline = ownOffline || Boolean(isOfflineProp);
 
   const feedSeqRef = useRef(0);
+  const isMountedRef = useRef(true);
   const activeVideoIdRef = useRef<string | null>(null);
   const activeVideoKeyRef = useRef<string | null>(null);
   const pendingLocalMediaRef = useRef<Record<string, string>>({});
+  const checkedMediaKeysRef = useRef<Set<string>>(new Set());
+  const pendingFriendshipsRef = useRef<Record<string, PostFriendshipEntry>>({});
+  const friendshipFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
   const menuButtonRefs = useRef<Map<string, MenuAnchorNode>>(new Map());
   // Like-toggle bookkeeping (per post id, see handleToggleLike):
   const likeSeqRef = useRef<Map<string, number>>(new Map()); // latest tap sequence
@@ -930,6 +975,17 @@ function StatusPanelInner({
     void recordAdClick({ campaignId, postId: item.id }).catch(() => undefined);
   }, []);
 
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (friendshipFlushTimerRef.current) {
+        clearTimeout(friendshipFlushTimerRef.current);
+        friendshipFlushTimerRef.current = null;
+      }
+    };
+  }, []);
+
   // Pause videos while the app is backgrounded; resume if still visible.
   useEffect(() => {
     const sub = AppState.addEventListener("change", (state) =>
@@ -971,13 +1027,33 @@ function StatusPanelInner({
     ({
       viewableItems,
     }: {
-      viewableItems: { isViewable: boolean; item: StatusItem }[];
+      viewableItems: {
+        isViewable: boolean;
+        item: StatusItem;
+        index?: number | null;
+      }[];
     }) => {
+      let minIdx = Infinity;
+      let maxIdx = -1;
+      for (const entry of viewableItems) {
+        if (entry.isViewable && typeof entry.index === "number") {
+          if (entry.index < minIdx) minIdx = entry.index;
+          if (entry.index > maxIdx) maxIdx = entry.index;
+        }
+      }
+      if (maxIdx >= 0) {
+        setViewableRange((prev) =>
+          prev.min === minIdx && prev.max === maxIdx
+            ? prev
+            : { min: minIdx, max: maxIdx },
+        );
+      }
+
       const firstViewable = viewableItems.find((v) => v.isViewable);
       const topItem = firstViewable?.item as StatusItem | undefined;
       const nextActiveId = topItem?.type === "video" ? topItem.id : null;
       activeVideoIdRef.current = nextActiveId;
-      setActiveVideoId(nextActiveId);
+      setActiveVideoId((prev) => (prev === nextActiveId ? prev : nextActiveId));
 
       const nextVideoKey = nextActiveId ? statusVideoKey(nextActiveId) : null;
       if (activeVideoKeyRef.current !== nextVideoKey) {
@@ -1353,13 +1429,17 @@ function StatusPanelInner({
   // written to the feed cache.
   useEffect(() => {
     if (items.length === 0 || isAuthorFilterMode) return;
-    void saveCachedFeed(currentUserId, items, nextCursor, hasMore);
+    const timer = setTimeout(() => {
+      void saveCachedFeed(currentUserId, items, nextCursor, hasMore);
+    }, 400);
+    return () => clearTimeout(timer);
   }, [currentUserId, isAuthorFilterMode, items, nextCursor, hasMore]);
 
-  // Resolve which feed media files are already stored locally.
+  // Resolve which feed media files are already stored locally in one batch
+  // per newly added slice rather than re-running N separate state updates.
   useEffect(() => {
     if (items.length === 0) return;
-    let active = true;
+    const uncheckedKeys: string[] = [];
     for (const item of items) {
       const key =
         item.type === "video" && item.videoUrl
@@ -1367,23 +1447,41 @@ function StatusPanelInner({
           : item.type === "image" && item.imageUrl
             ? statusImageKey(item.id)
             : null;
-      if (!key || mediaChecked[key]) continue;
-      void getCachedMediaUri(key).then((uri) => {
-        if (!active) return;
-        setMediaChecked((prev) =>
-          prev[key] ? prev : { ...prev, [key]: true },
-        );
-        if (uri) {
-          setLocalMedia((prev) =>
-            prev[key] === uri ? prev : { ...prev, [key]: uri },
-          );
-        }
-      });
+      if (!key || checkedMediaKeysRef.current.has(key)) continue;
+      checkedMediaKeysRef.current.add(key);
+      uncheckedKeys.push(key);
     }
-    return () => {
-      active = false;
-    };
-  }, [items, mediaChecked]);
+    if (uncheckedKeys.length === 0) return;
+    void Promise.all(
+      uncheckedKeys.map(async (key) => ({
+        key,
+        uri: await getCachedMediaUri(key),
+      })),
+    ).then((results) => {
+      if (!isMountedRef.current) return;
+      setMediaChecked((prev) => {
+        const next = { ...prev };
+        let changed = false;
+        for (const { key } of results) {
+          if (!next[key]) {
+            next[key] = true;
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+      setLocalMedia((prev) => {
+        let next: Record<string, string> | null = null;
+        for (const { key, uri } of results) {
+          if (uri && prev[key] !== uri) {
+            if (!next) next = { ...prev };
+            next[key] = uri;
+          }
+        }
+        return next ?? prev;
+      });
+    });
+  }, [items]);
 
   const applyPostFriendshipEntry = useCallback(
     (authorId: string, entry: PostFriendshipEntry) => {
@@ -1395,6 +1493,37 @@ function StatusPanelInner({
           ? prev
           : { ...prev, [authorId]: entry };
       });
+    },
+    [],
+  );
+
+  const queueBackgroundFriendshipEntry = useCallback(
+    (authorId: string, entry: PostFriendshipEntry) => {
+      friendshipByUserRef.current.set(authorId, entry);
+      pendingFriendshipsRef.current[authorId] = entry;
+      if (friendshipFlushTimerRef.current) return;
+      friendshipFlushTimerRef.current = setTimeout(() => {
+        friendshipFlushTimerRef.current = null;
+        if (!isMountedRef.current) return;
+        const batch = pendingFriendshipsRef.current;
+        pendingFriendshipsRef.current = {};
+        const entries = Object.entries(batch);
+        if (entries.length === 0) return;
+        setFriendshipByUser((prev) => {
+          let next: Record<string, PostFriendshipEntry> | null = null;
+          for (const [id, value] of entries) {
+            const existing = prev[id];
+            if (
+              existing?.status !== value.status ||
+              existing?.requestId !== value.requestId
+            ) {
+              if (!next) next = { ...prev };
+              next[id] = value;
+            }
+          }
+          return next ?? prev;
+        });
+      }, 60);
     },
     [],
   );
@@ -1442,7 +1571,10 @@ function StatusPanelInner({
   // to a "Mutual" button without touching this record.
   useEffect(() => {
     if (!friendshipCacheReadyRef.current) return;
-    void saveCachedFriendshipStatuses(currentUserId, friendshipByUser);
+    const timer = setTimeout(() => {
+      void saveCachedFriendshipStatuses(currentUserId, friendshipByUser);
+    }, 500);
+    return () => clearTimeout(timer);
   }, [currentUserId, friendshipByUser]);
 
   const getMutualUsageState = useCallback(
@@ -1521,7 +1653,7 @@ function StatusPanelInner({
           ) {
             return;
           }
-          applyPostFriendshipEntry(authorId, {
+          queueBackgroundFriendshipEntry(authorId, {
             status: result.status,
             requestId: result.requestId,
           });
@@ -1536,13 +1668,13 @@ function StatusPanelInner({
           // No per-author alert (it would spam the feed): fall back to
           // "Mutual" and allow the load to retry on the next feed change.
           friendshipRequestedRef.current.delete(authorId);
-          applyPostFriendshipEntry(authorId, {
+          queueBackgroundFriendshipEntry(authorId, {
             status: "error",
             requestId: null,
           });
         });
     }
-  }, [applyPostFriendshipEntry, currentUserId, items, seedMutualUsage]);
+  }, [currentUserId, items, queueBackgroundFriendshipEntry, seedMutualUsage]);
 
   // Shared error reporter for the Mutual / Cancel Request / Unmutual flows.
   const notifyError = useCallback(
@@ -2282,6 +2414,11 @@ const REPORT_REASONS = [
   const toggleVideoMute = useCallback(() => {
     setVideoMuted((m) => !m);
   }, []);
+  const handleVideoAspectRatio = useCallback((postId: string, ratio: number) => {
+    setVideoAspectRatios((prev) =>
+      prev[postId] === ratio ? prev : { ...prev, [postId]: ratio },
+    );
+  }, []);
   const registerMenuButton = useCallback(
     (id: string, node: MenuAnchorNode | null) => {
       if (node) menuButtonRefs.current.set(id, node);
@@ -2291,10 +2428,10 @@ const REPORT_REASONS = [
   );
 
   const renderPostItem = useCallback(
-    ({ item }: { item: StatusItem }) => {
+    ({ item, index }: { item: StatusItem; index: number }) => {
       const authorId = item.userId;
-      const videoKey =
-        item.type === "video" && item.videoUrl ? statusVideoKey(item.id) : null;
+      const isVideo = item.type === "video" && Boolean(item.videoUrl);
+      const videoKey = isVideo ? statusVideoKey(item.id) : null;
       const imageKey =
         item.type === "image" && item.imageUrl ? statusImageKey(item.id) : null;
       const localVideoUri = videoKey ? localMedia[videoKey] : undefined;
@@ -2307,6 +2444,11 @@ const REPORT_REASONS = [
           (imageKey !== null &&
             Boolean(mediaChecked[imageKey]) &&
             !localImageUri));
+      const shouldMountVideo =
+        isVideo &&
+        isPaneActive &&
+        index >= viewableRange.min - 1 &&
+        index <= viewableRange.max + 1;
       return (
         <StatusPostCard
           item={item}
@@ -2324,6 +2466,10 @@ const REPORT_REASONS = [
           }
           mediaUnavailableOffline={mediaUnavailableOffline}
           isActiveVideo={isAppActive && activeVideoId === item.id}
+          shouldMountVideo={shouldMountVideo}
+          cachedVideoAspectRatio={
+            isVideo ? videoAspectRatios[item.id] : undefined
+          }
           videoMuted={videoMuted}
           onAuthorPress={handleAuthorPress}
           onHidePost={handleHideFeedPostStable}
@@ -2334,6 +2480,7 @@ const REPORT_REASONS = [
           onShare={setShareTarget}
           onOpenComments={handleOpenComments}
           onToggleMute={toggleVideoMute}
+          onVideoAspectRatio={handleVideoAspectRatio}
         />
       );
     },
@@ -2345,8 +2492,11 @@ const REPORT_REASONS = [
       effectiveOffline,
       localMedia,
       mediaChecked,
+      isPaneActive,
       isAppActive,
       activeVideoId,
+      viewableRange,
+      videoAspectRatios,
       videoMuted,
       handleAuthorPress,
       handleHideFeedPostStable,
@@ -2356,6 +2506,7 @@ const REPORT_REASONS = [
       handleToggleLike,
       handleOpenComments,
       toggleVideoMute,
+      handleVideoAspectRatio,
     ],
   );
 
@@ -2458,10 +2609,13 @@ const REPORT_REASONS = [
         : [],
     [showDayStrip, isAuthorFilterMode, items, currentUserId],
   );
-  const dayGroups =
-    showDayStrip && !isAuthorFilterMode
-      ? (daySummaryGroups ?? feedDayGroups)
-      : [];
+  const dayGroups = useMemo(
+    () =>
+      showDayStrip && !isAuthorFilterMode
+        ? (daySummaryGroups ?? feedDayGroups)
+        : [],
+    [showDayStrip, isAuthorFilterMode, daySummaryGroups, feedDayGroups],
+  );
 
   const handleDayViewed = useCallback(
     (dayId: string) => {
@@ -2667,25 +2821,48 @@ const REPORT_REASONS = [
     Math.max(MENU_MARGIN, windowHeight - menuVisibleHeight - MENU_MARGIN),
   );
 
-  const dayStripElement = showDayStrip ? (
-    <DayStoryStrip
-      currentUserId={currentUserId}
-      myName={myDayProfile.name}
-      myAvatarUrl={myDayProfile.avatarUrl}
-      groups={dayGroups}
-      viewedIds={viewedDayIds}
-      onCreateDay={() => setDayComposerOpen(true)}
-      onOpenDay={(authorId) => setDayViewerAuthorId(authorId)}
-    />
-  ) : null;
+  const handleOpenCreateDay = useCallback(() => setDayComposerOpen(true), []);
+  const handleOpenDay = useCallback(
+    (authorId: string) => setDayViewerAuthorId(authorId),
+    [],
+  );
 
-  const listHeader = showDayStrip ? (
-    <>
-      {listHeaderComponent ?? feedHeader}
-      {dayStripElement}
-    </>
-  ) : (
-    (listHeaderComponent ?? feedHeader)
+  const dayStripElement = useMemo(
+    () =>
+      showDayStrip ? (
+        <DayStoryStrip
+          currentUserId={currentUserId}
+          myName={myDayProfile.name}
+          myAvatarUrl={myDayProfile.avatarUrl}
+          groups={dayGroups}
+          viewedIds={viewedDayIds}
+          onCreateDay={handleOpenCreateDay}
+          onOpenDay={handleOpenDay}
+        />
+      ) : null,
+    [
+      showDayStrip,
+      currentUserId,
+      myDayProfile.name,
+      myDayProfile.avatarUrl,
+      dayGroups,
+      viewedDayIds,
+      handleOpenCreateDay,
+      handleOpenDay,
+    ],
+  );
+
+  const listHeader = useMemo(
+    () =>
+      showDayStrip ? (
+        <>
+          {listHeaderComponent ?? feedHeader}
+          {dayStripElement}
+        </>
+      ) : (
+        (listHeaderComponent ?? feedHeader)
+      ),
+    [showDayStrip, listHeaderComponent, feedHeader, dayStripElement],
   );
 
   return (
@@ -2724,17 +2901,18 @@ const REPORT_REASONS = [
           keyExtractor={statusKeyExtractor}
           contentContainerStyle={
             listHeaderComponent
-              ? [styles.feedContent, styles.feedContentNoTopPadding]
+              ? styles.feedContentNoTopPadding
               : styles.feedContent
           }
-          initialNumToRender={4}
-          windowSize={7}
-          maxToRenderPerBatch={6}
-          removeClippedSubviews={Platform.OS === "android"}
+          initialNumToRender={3}
+          windowSize={5}
+          maxToRenderPerBatch={2}
+          updateCellsBatchingPeriod={50}
+          removeClippedSubviews={false}
           viewabilityConfig={FEED_VIEWABILITY_CONFIG}
           onViewableItemsChanged={handleViewableItemsChanged}
           onEndReached={handleEndReached}
-          onEndReachedThreshold={0.4}
+          onEndReachedThreshold={1.5}
           onScroll={navScrollHandler}
           scrollEventThrottle={16}
           refreshControl={feedRefreshControl}
@@ -2940,6 +3118,7 @@ const styles = StyleSheet.create({
   // dropping the feed's 8px here keeps the spacing above it unchanged.
   feedContentNoTopPadding: {
     paddingTop: 0,
+    paddingBottom: 24,
   },
 
   feedHeader: {

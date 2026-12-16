@@ -17,6 +17,7 @@ type ManagedRemoteImageProps = {
   contentFit?: "cover" | "contain" | "fill";
   recyclingKey?: string;
   expiresAt?: number | null;
+  preloadedLocalUri?: string | null;
 };
 
 /**
@@ -34,10 +35,12 @@ export const ManagedRemoteImage = memo(function ManagedRemoteImage({
   contentFit = "cover",
   recyclingKey,
   expiresAt,
+  preloadedLocalUri,
 }: ManagedRemoteImageProps) {
   const [localUri, setLocalUri] = useState<string | null>(null);
 
   useEffect(() => {
+    if (preloadedLocalUri) return;
     let active = true;
     void getCachedMediaUri(cacheKey).then((uri) => {
       if (!active) return;
@@ -64,14 +67,15 @@ export const ManagedRemoteImage = memo(function ManagedRemoteImage({
     // headers are stable auth values for a given render cycle; the URL and
     // key identify the media being managed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cacheKey, scope, url, expiresAt]);
+  }, [cacheKey, scope, url, expiresAt, preloadedLocalUri]);
 
+  const effectiveLocalUri = preloadedLocalUri ?? localUri;
   const source = useMemo(
     () => ({
-      uri: localUri ?? url,
-      headers: localUri ? undefined : headers,
+      uri: effectiveLocalUri ?? url,
+      headers: effectiveLocalUri ? undefined : headers,
     }),
-    [localUri, url, headers]
+    [effectiveLocalUri, url, headers]
   );
 
   return (
@@ -79,6 +83,8 @@ export const ManagedRemoteImage = memo(function ManagedRemoteImage({
       source={source}
       style={style}
       contentFit={contentFit}
+      cachePolicy="memory-disk"
+      transition={0}
       recyclingKey={recyclingKey ?? cacheKey}
     />
   );
