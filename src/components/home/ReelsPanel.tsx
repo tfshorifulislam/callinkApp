@@ -12,6 +12,7 @@ import {
   AppState,
   FlatList,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -21,7 +22,6 @@ import {
 
 import { Brand } from "@/constants/brand";
 import { useTheme } from "@/hooks/use-theme";
-import { useNavBarScrollHandler } from "@/components/shared/navigation/NavBarVisibility";
 import { recordAdClick, recordAdImpression } from "@/services/api/ads.api";
 import {
   getPersonalizedFeed,
@@ -44,7 +44,6 @@ import { StatusVideoPlayer } from "@/components/shared/video/StatusVideoPlayer";
 import { ExpandableText } from "@/components/shared/ExpandableText";
 
 const PAGE_LIMIT = 10;
-const VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 60 };
 
 // Bounded video player pool (max 3 initialized players): the current reel
 // plus its immediate previous and next neighbors. Only the current reel
@@ -77,12 +76,6 @@ const REPORT_REASONS = [
   "Scam or fraud",
   "Other",
 ] as const;
-
-type ViewTokenLike = {
-  item: unknown;
-  index: number | null | undefined;
-  isViewable: boolean;
-};
 
 const reelKeyExtractor = (item: StatusItem) => item.id;
 
@@ -313,9 +306,11 @@ export function ReelsPanel({
   onOpenAuthorProfile,
 }: ReelsPanelProps) {
   const theme = useTheme();
-  const reelsScrollHandler = useNavBarScrollHandler("reels");
   const { height: windowHeight, width: windowWidth } = useWindowDimensions();
-  const [paneHeight, setPaneHeight] = useState(() => Math.round(windowHeight));
+  const flatListRef = useRef<FlatList<StatusItem> | null>(null);
+  const isDraggingRef = useRef(false);
+  const [paneHeight, setPaneHeight] = useState(0);
+  const prevPaneHeightRef = useRef(0);
   const itemHeight = paneHeight;
 
   const [items, setItems] = useState<StatusItem[]>([]);
@@ -323,6 +318,7 @@ export function ReelsPanel({
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
+  const activeIndexRef = useRef(0);
   const [videoMuted, setVideoMuted] = useState(true);
   const [shareTarget, setShareTarget] = useState<StatusItem | null>(null);
   const [commentsTarget, setCommentsTarget] = useState<{
@@ -395,6 +391,26 @@ export function ReelsPanel({
   useEffect(() => {
     itemsRef.current = items;
   }, [items]);
+
+  useEffect(() => {
+    activeIndexRef.current = activeIndex;
+  }, [activeIndex]);
+
+  useEffect(() => {
+    const prev = prevPaneHeightRef.current;
+    prevPaneHeightRef.current = paneHeight;
+    if (
+      prev > 0 &&
+      paneHeight > 0 &&
+      Math.abs(paneHeight - prev) > 0.01 &&
+      !isDraggingRef.current
+    ) {
+      flatListRef.current?.scrollToOffset({
+        offset: activeIndexRef.current * paneHeight,
+        animated: false,
+      });
+    }
+  }, [paneHeight]);
 
   useEffect(() => {
     const sub = AppState.addEventListener("change", (next) => {
@@ -489,23 +505,59 @@ export function ReelsPanel({
     void loadPage("more");
   }, [loadPage]);
 
-  const handleViewableItemsChanged = useCallback(
-    ({
-      changed,
-    }: {
-      viewableItems: ViewTokenLike[];
-      changed: ViewTokenLike[];
-    }) => {
-      const visible = changed.find((entry) => entry.isViewable);
-      if (visible && typeof visible.index === "number") {
-        setActiveIndex(visible.index);
-        const item = itemsRef.current[visible.index];
-        if (item?.feedSource === "sponsored") {
-          recordAdImpressionOnce(item);
-        }
+  const syncSettledPage = useCallback(
+    (offsetY: number) => {
+      if (itemHeight <= 0 || itemsRef.current.length === 0) return;
+      const nextIndex = Math.max(
+        0,
+        Math.min(
+          itemsRef.current.length - 1,
+          Math.round(offsetY / itemHeight),
+        ),
+      );
+      setActiveIndex((prev) => (prev === nextIndex ? prev : nextIndex));
+      const item = itemsRef.current[nextIndex];
+      if (item?.feedSource === "sponsored") {
+        recordAdImpressionOnce(item);
       }
     },
-    [recordAdImpressionOnce],
+    [itemHeight, recordAdImpressionOnce],
+  );
+
+  const handleScrollBeginDrag = useCallback(() => {
+    isDraggingRef.current = true;
+  }, []);
+
+  const handleScrollEndDrag = useCallback(
+    (event: {
+      nativeEvent: {
+        contentOffset: { y: number };
+        targetContentOffset?: { y: number };
+      };
+    }) => {
+      isDraggingRef.current = false;
+      // On iOS, if the user stops dragging at an exact page boundary without
+      // momentum (willDecelerate === false), onMomentumScrollEnd does not fire.
+      if (
+        Platform.OS === "ios" &&
+        event.nativeEvent.targetContentOffset &&
+        Math.abs(
+          event.nativeEvent.contentOffset.y -
+            event.nativeEvent.targetContentOffset.y,
+        ) < 0.5
+      ) {
+        syncSettledPage(event.nativeEvent.targetContentOffset.y);
+      }
+    },
+    [syncSettledPage],
+  );
+
+  const handleMomentumScrollEnd = useCallback(
+    (event: { nativeEvent: { contentOffset: { y: number } } }) => {
+      if (isDraggingRef.current) return;
+      syncSettledPage(event.nativeEvent.contentOffset.y);
+    },
+    [syncSettledPage],
   );
 
   // Hides a reel: optimistic removal, then POST /feed/:postId/hide,
@@ -887,11 +939,14 @@ export function ReelsPanel({
     [itemHeight],
   );
 
-  const listFooter = loadingMore ? (
-    <View style={styles.footerLoading}>
-      <ActivityIndicator color={Brand.colors.primary} />
-    </View>
-  ) : undefined;
+  const handleContainerLayout = useCallback(
+    (event: { nativeEvent: { layout: { height: number } } }) => {
+      const h = event.nativeEvent.layout.height;
+      if (h <= 0) return;
+      setPaneHeight((prev) => (Math.abs(h - prev) > 0.01 ? h : prev));
+    },
+    [],
+  );
 
   // Anchor the options menu to the 3-dot button that opened it, clamped
   // inside the window (same math as StatusPanel).
@@ -925,12 +980,9 @@ export function ReelsPanel({
   return (
     <View
       style={[styles.container, { backgroundColor: "#000000" }]}
-      onLayout={(event) => {
-        const h = Math.round(event.nativeEvent.layout.height);
-        if (h > 0 && h !== paneHeight) setPaneHeight(h);
-      }}
+      onLayout={handleContainerLayout}
     >
-      {loading && items.length === 0 ? (
+      {(loading && items.length === 0) || itemHeight <= 0 ? (
         <View style={styles.centered}>
           <ActivityIndicator color={Brand.colors.primary} />
         </View>
@@ -946,28 +998,28 @@ export function ReelsPanel({
         </View>
       ) : (
         <FlatList
+          ref={flatListRef}
+          style={styles.container}
           data={items}
+          extraData={activeIndex}
           keyExtractor={reelKeyExtractor}
           renderItem={renderReelItem}
           getItemLayout={getItemLayout}
-          snapToInterval={itemHeight}
-          snapToAlignment="start"
-          decelerationRate="fast"
-          disableIntervalMomentum
+          pagingEnabled
+          bounces={false}
+          overScrollMode="never"
           showsVerticalScrollIndicator={false}
           initialNumToRender={3}
-          windowSize={3}
+          windowSize={5}
           maxToRenderPerBatch={3}
           removeClippedSubviews={false}
-          onViewableItemsChanged={handleViewableItemsChanged}
-          viewabilityConfig={VIEWABILITY_CONFIG}
-          onScroll={reelsScrollHandler}
-          scrollEventThrottle={16}
+          onScrollBeginDrag={handleScrollBeginDrag}
+          onScrollEndDrag={handleScrollEndDrag}
+          onMomentumScrollEnd={handleMomentumScrollEnd}
           onEndReached={handleEndReached}
-          onEndReachedThreshold={0.6}
-          ListFooterComponent={listFooter}
+          onEndReachedThreshold={2}
           ListEmptyComponent={
-            <View style={styles.centeredFill}>
+            <View style={[styles.centeredFill, { height: itemHeight }]}>
               <Text style={[styles.emptyTitle, { color: "#FFFFFF" }]}>
                 No videos yet
               </Text>
@@ -978,6 +1030,12 @@ export function ReelsPanel({
           }
         />
       )}
+
+      {loadingMore && items.length > 0 && activeIndex >= items.length - 1 ? (
+        <View pointerEvents="none" style={styles.footerOverlay}>
+          <ActivityIndicator color={Brand.colors.primary} />
+        </View>
+      ) : null}
 
       {/* Ellipsis options: Repost / Hide Post / Delete Post (owner only);
           Report / Hide User preserved for other users' reels. */}
@@ -1164,7 +1222,13 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     marginTop: 2,
   },
-  footerLoading: { paddingVertical: 16 },
+  footerOverlay: {
+    alignItems: "center",
+    bottom: 12,
+    left: 0,
+    position: "absolute",
+    right: 0,
+  },
   suggestedRow: {
     alignItems: "center",
     flexDirection: "row",
