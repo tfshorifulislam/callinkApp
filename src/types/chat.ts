@@ -27,10 +27,17 @@ export type UserPrivacySettings = {
   previewText: boolean;
 };
 
+export type PostEditQuota = {
+  limit: number;
+  used: number;
+  remaining: number;
+};
+
 export type UserProfile = PublicUser & {
   email: string;
   createdAt: string;
   settings?: UserPrivacySettings;
+  postEditQuota?: PostEditQuota;
 };
 
 export type ConversationRole = 'admin' | 'member';
@@ -91,6 +98,28 @@ export type Chat = {
 export type MessageStatus = 'sending' | 'sent' | 'delivered' | 'read';
 export type MessageContentType = 'text' | 'image' | 'file' | 'voice' | 'system';
 
+export type MessageReplyPreview = {
+  id: string;
+  senderId: string;
+  senderName: string | null;
+  messageType: MessageContentType;
+  content: string;
+  isEncrypted?: boolean;
+  attachment?: {
+    id: string;
+    fileName: string;
+    mimeType: string;
+    byteSize: number;
+  } | null;
+  voice?: {
+    id: string;
+    durationMs: number;
+    mimeType: string;
+  } | null;
+  deletedAt: string | null;
+  isUnavailable?: boolean;
+};
+
 export type MessageReactionSummary = {
   emoji: string;
   count: number;
@@ -128,6 +157,7 @@ export type Message = {
   conversationId: string;
   senderId: string;
   replyToId: string | null;
+  replyTo?: MessageReplyPreview | null;
   content: string;
   messageType: MessageContentType;
   isEncrypted?: boolean;

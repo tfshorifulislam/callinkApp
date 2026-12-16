@@ -12,7 +12,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { router, useLocalSearchParams } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -40,10 +40,15 @@ import {
   DisappearingMessagesModal,
   formatDisappearingDuration,
 } from '@/components/message/disappearing/DisappearingMessagesModal';
+import { MessageActionModal } from '@/components/message/message-item/MessageActionModal';
 import {
   MessageBubble,
   formatBytes,
 } from '@/components/message/message-item/MessageBubble';
+import {
+  applyOptimisticReaction,
+  resolveReplyContext,
+} from '@/components/message/message-item/message-helpers';
 import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
 import { OfflineBanner } from '@/components/shared/OfflineBanner';
 import { Brand } from '@/constants/brand';
@@ -101,7 +106,13 @@ import {
   dismissPresentedNotificationsForConversation,
   setActivePushConversationId,
 } from '@/services/notifications/push-notifications';
-import type { Chat, ConversationParticipant, Message, PublicUser } from '@/types/chat';
+import type {
+  Chat,
+  ConversationParticipant,
+  Message,
+  MessageReactionSummary,
+  PublicUser,
+} from '@/types/chat';
 
 type PendingAttachment = {
   uri: string;
@@ -249,6 +260,14 @@ export default function ChatRoomScreen() {
   const [customTtlValue, setCustomTtlValue] = useState('');
   const [customTtlUnit, setCustomTtlUnit] = useState(3600);
   const [editingMessage, setEditingMessage] = useState<Message | null>(null);
+  const [actionMenuTarget, setActionMenuTarget] = useState<Message | null>(null);
+  const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const messagesRef = useRef<Message[]>([]);
+  const reactionSeqRef = useRef<Map<string, number>>(new Map());
+  const reactionPendingRef = useRef<Map<string, number>>(new Map());
+  const reactionChainRef = useRef<Map<string, Promise<void>>>(new Map());
+  const reactionBaseRef = useRef<Map<string, MessageReactionSummary[]>>(new Map());
   const [forwardTarget, setForwardTarget] = useState<Message | null>(null);
   const [forwardChats, setForwardChats] = useState<Chat[]>([]);
   const [forwardSelectedIds, setForwardSelectedIds] = useState<string[]>([]);
@@ -297,11 +316,50 @@ export default function ChatRoomScreen() {
     scrollToLatestTimersRef.current.push(retry);
   }, []);
   useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+
+  useEffect(() => {
     const timers = scrollToLatestTimersRef.current;
     return () => {
       for (const t of timers) clearTimeout(t);
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
     };
   }, []);
+
+  const messagesById = useMemo(
+    () => new Map(messages.map((m) => [m.id, m])),
+    [messages]
+  );
+
+  const participantNamesById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of groupParticipants) {
+      if (p.id && p.name) map.set(p.id, p.name);
+    }
+    return map;
+  }, [groupParticipants]);
+
+  const resolveSenderName = useCallback(
+    (senderId: string | null | undefined, fallbackName?: string | null): string => {
+      if (senderId && senderId === currentUserId) return 'You';
+      if (senderId) {
+        const groupName = participantNamesById.get(senderId);
+        if (groupName) return groupName;
+      }
+      if (chat?.type === 'private') {
+        return (
+          peerProfile?.name ||
+          chat.name ||
+          chat.participant?.name ||
+          fallbackName ||
+          'User'
+        );
+      }
+      return fallbackName || 'Member';
+    },
+    [currentUserId, participantNamesById, chat, peerProfile?.name]
+  );
   const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const markOptimisticFailed = (tempId: string) => {
@@ -510,6 +568,11 @@ export default function ChatRoomScreen() {
         ? msgRes.pagination.totalPages > 1
         : msgRes.items.length >= 50;
       setChat(conv);
+      if (conv.type === 'group') {
+        void getConversationParticipants(conversationId)
+          .then((members) => setGroupParticipants(members))
+          .catch(() => {});
+      }
       // Merge against current state so messages that arrived (socket) or
       // were sent (optimistic) while the request was in flight are
       // preserved and deduped by id/clientKey.
@@ -563,6 +626,13 @@ export default function ChatRoomScreen() {
       .then((conv) => {
         if (!active) return;
         setChat(conv);
+        if (conv.type === 'group') {
+          void getConversationParticipants(conversationId)
+            .then((members) => {
+              if (active) setGroupParticipants(members);
+            })
+            .catch(() => {});
+        }
         if (conv.unreadCount > 0) {
           markReadAndApplyExpirations();
         }
@@ -696,6 +766,26 @@ export default function ChatRoomScreen() {
       }
     };
 
+    const handleReactionUpdated = (payload: {
+      messageId: string;
+      conversationId: string;
+      reactions: { emoji: string; count: number; userIds: string[] }[];
+    }) => {
+      if (payload.conversationId !== conversationId || !payload.messageId) return;
+      if ((reactionPendingRef.current.get(payload.messageId) ?? 0) > 0) return;
+      const normalized: MessageReactionSummary[] = (payload.reactions ?? []).map((r) => ({
+        emoji: r.emoji,
+        count: Number(r.count || 0),
+        userIds: Array.isArray(r.userIds) ? r.userIds : [],
+        reactedByMe: Array.isArray(r.userIds) && r.userIds.includes(currentUserId),
+      }));
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === payload.messageId ? { ...m, reactions: normalized } : m
+        )
+      );
+    };
+
     const handleDisappearingUpdated = (
       payload: ConversationDisappearingUpdatedPayload
     ) => {
@@ -742,6 +832,7 @@ export default function ChatRoomScreen() {
       sock.on(SOCKET_EVENTS.MESSAGE_EXPIRED, handleExpired);
       sock.on(SOCKET_EVENTS.CONVERSATION_READ, handleConversationRead);
       sock.on(SOCKET_EVENTS.MESSAGE_STATUS, handleMessageStatus);
+      sock.on(SOCKET_EVENTS.MESSAGE_REACTION_UPDATED, handleReactionUpdated);
       sock.on(
         SOCKET_EVENTS.CONVERSATION_DISAPPEARING_UPDATED,
         handleDisappearingUpdated
@@ -773,6 +864,7 @@ export default function ChatRoomScreen() {
         activeSocket.off(SOCKET_EVENTS.MESSAGE_EXPIRED, handleExpired);
         activeSocket.off(SOCKET_EVENTS.CONVERSATION_READ, handleConversationRead);
         activeSocket.off(SOCKET_EVENTS.MESSAGE_STATUS, handleMessageStatus);
+        activeSocket.off(SOCKET_EVENTS.MESSAGE_REACTION_UPDATED, handleReactionUpdated);
         activeSocket.off(
           SOCKET_EVENTS.CONVERSATION_DISAPPEARING_UPDATED,
           handleDisappearingUpdated
@@ -1317,6 +1409,33 @@ export default function ChatRoomScreen() {
       conversationId,
       senderId: currentUserId,
       replyToId: ctx.replyToId ?? null,
+      replyTo: replyingTo
+        ? {
+            id: replyingTo.id,
+            senderId: replyingTo.senderId,
+            senderName: resolveSenderName(replyingTo.senderId),
+            messageType: replyingTo.messageType,
+            content: replyingTo.content,
+            isEncrypted: replyingTo.isEncrypted,
+            attachment: replyingTo.attachment
+              ? {
+                  id: replyingTo.attachment.id,
+                  fileName: replyingTo.attachment.fileName,
+                  mimeType: replyingTo.attachment.mimeType,
+                  byteSize: replyingTo.attachment.byteSize,
+                }
+              : null,
+            voice: replyingTo.voice
+              ? {
+                  id: replyingTo.voice.id,
+                  durationMs: replyingTo.voice.durationMs,
+                  mimeType: replyingTo.voice.mimeType,
+                }
+              : null,
+            deletedAt: replyingTo.deletedAt,
+            isUnavailable: Boolean(replyingTo.deletedAt),
+          }
+        : null,
       content: trimmed,
       messageType: attachmentToSend
         ? attachmentToSend.isImage
@@ -1370,6 +1489,127 @@ export default function ChatRoomScreen() {
     }
   };
 
+  const handleReactToMessage = useCallback(
+    (msg: Message, emoji: string) => {
+      if (msg.deletedAt || isOptimisticMessageId(msg.id)) return;
+      const id = msg.id;
+      const seq = (reactionSeqRef.current.get(id) ?? 0) + 1;
+      reactionSeqRef.current.set(id, seq);
+
+      const pendingCount = (reactionPendingRef.current.get(id) ?? 0) + 1;
+      reactionPendingRef.current.set(id, pendingCount);
+
+      if (pendingCount === 1) {
+        reactionBaseRef.current.set(id, msg.reactions ?? []);
+      }
+
+      // Immediate optimistic update (single reaction per user matching server).
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === id
+            ? {
+                ...m,
+                reactions: applyOptimisticReaction(
+                  m.reactions,
+                  emoji,
+                  currentUserId
+                ),
+              }
+            : m
+        )
+      );
+
+      const prior = reactionChainRef.current.get(id) ?? Promise.resolve();
+      const run = prior.then(async () => {
+        try {
+          const res = await toggleMessageReaction(id, emoji);
+          reactionBaseRef.current.set(id, res.reactions);
+          if (reactionSeqRef.current.get(id) === seq) {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === id ? { ...m, reactions: res.reactions } : m
+              )
+            );
+          }
+        } catch (err) {
+          if (reactionSeqRef.current.get(id) === seq) {
+            const base = reactionBaseRef.current.get(id) ?? [];
+            setMessages((prev) =>
+              prev.map((m) => (m.id === id ? { ...m, reactions: base } : m))
+            );
+            Alert.alert(
+              'Reaction failed',
+              err instanceof Error ? err.message : 'Could not update reaction.'
+            );
+          }
+        } finally {
+          const remaining = (reactionPendingRef.current.get(id) ?? 1) - 1;
+          if (remaining <= 0) {
+            reactionPendingRef.current.delete(id);
+            reactionBaseRef.current.delete(id);
+          } else {
+            reactionPendingRef.current.set(id, remaining);
+          }
+          if (reactionChainRef.current.get(id) === run) {
+            reactionChainRef.current.delete(id);
+          }
+        }
+      });
+      reactionChainRef.current.set(id, run);
+    },
+    [currentUserId]
+  );
+
+  const handleTogglePinAction = (msg: Message) => {
+    void pinMessage(msg.id, !msg.isPinned)
+      .then((updated) => {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === msg.id ? { ...m, isPinned: updated.isPinned ?? !msg.isPinned } : m
+          )
+        );
+      })
+      .catch(() => {});
+  };
+
+  const handleForwardAction = (msg: Message) => {
+    setForwardTarget(msg);
+    setForwardSelectedIds([]);
+    void listConversations({ page: 1, limit: 50 })
+      .then((res) => setForwardChats(res.items))
+      .catch(() => {});
+  };
+
+  const handleToggleStarAction = (msg: Message) => {
+    const op = msg.isStarred ? unstarMessage(msg.id) : starMessage(msg.id);
+    void op
+      .then(() => {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === msg.id ? { ...m, isStarred: !msg.isStarred } : m
+          )
+        );
+      })
+      .catch(() => {});
+  };
+
+  const handleEditAction = (msg: Message) => {
+    setReplyingTo(null);
+    setPendingAttachment(null);
+    setEditingMessage(msg);
+    setDraft(msg.content);
+  };
+
+  const handleDeleteAction = (msg: Message) => {
+    void deleteMessage(msg.id)
+      .then((deleted) => {
+        setMessages((prev) =>
+          prev.map((m) => (m.id === deleted.id ? deleted : m))
+        );
+      })
+      .catch(() => {});
+  };
+
   const handleMessageLongPress = (msg: Message) => {
     if (msg.deletedAt) return;
     if (isOptimisticMessageId(msg.id)) {
@@ -1378,92 +1618,7 @@ export default function ChatRoomScreen() {
       }
       return;
     }
-    const isMine = msg.senderId === currentUserId;
-    const buttons: Parameters<typeof Alert.alert>[2] = [
-      { text: 'Reply', onPress: () => setReplyingTo(msg) },
-      {
-        text: 'React ❤️',
-        onPress: () => {
-          void toggleMessageReaction(msg.id, '❤️')
-            .then((res) => {
-              setMessages((prev) =>
-                prev.map((m) =>
-                  m.id === res.messageId ? { ...m, reactions: res.reactions } : m
-                )
-              );
-            })
-            .catch(() => {});
-        },
-      },
-      {
-        text: msg.isPinned ? 'Unpin' : 'Pin',
-        onPress: () => {
-          void pinMessage(msg.id, !msg.isPinned)
-            .then((updated) => {
-              setMessages((prev) => {
-                const next = prev.map((m) =>
-                  m.id === msg.id ? { ...m, isPinned: updated.isPinned ?? !msg.isPinned } : m
-                );
-                return next;
-              });
-            })
-            .catch(() => {});
-        },
-      },
-      {
-        text: 'Forward',
-        onPress: () => {
-          setForwardTarget(msg);
-          setForwardSelectedIds([]);
-          void listConversations({ page: 1, limit: 50 })
-            .then((res) => setForwardChats(res.items))
-            .catch(() => {});
-        },
-      },
-      {
-        text: msg.isStarred ? 'Unstar' : 'Star',
-        onPress: () => {
-          const op = msg.isStarred ? unstarMessage(msg.id) : starMessage(msg.id);
-          void op
-            .then(() => {
-              setMessages((prev) =>
-                prev.map((m) =>
-                  m.id === msg.id ? { ...m, isStarred: !msg.isStarred } : m
-                )
-              );
-            })
-            .catch(() => {});
-        },
-      },
-    ];
-    if (isMine && msg.messageType === 'text' && !msg.isEncrypted && msg.content) {
-      buttons.push({
-        text: 'Edit',
-        onPress: () => {
-          setReplyingTo(null);
-          setPendingAttachment(null);
-          setEditingMessage(msg);
-          setDraft(msg.content);
-        },
-      });
-    }
-    if (isMine) {
-      buttons.push({
-        text: 'Delete',
-        style: 'destructive',
-        onPress: () => {
-          void deleteMessage(msg.id)
-            .then((deleted) => {
-              setMessages((prev) =>
-                prev.map((m) => (m.id === deleted.id ? deleted : m))
-              );
-            })
-            .catch(() => {});
-        },
-      });
-    }
-    buttons.push({ text: 'Cancel', style: 'cancel' });
-    Alert.alert('Message actions', undefined, buttons);
+    setActionMenuTarget(msg);
   };
 
   const isPendingIncoming =
@@ -1637,13 +1792,13 @@ export default function ChatRoomScreen() {
     []
   );
 
-  const loadOlderMessages = useCallback(async () => {
+  const loadOlderMessages = useCallback(async (): Promise<boolean> => {
     if (
       !conversationId ||
       loadingOlderRef.current ||
       !hasOlderRef.current
     ) {
-      return;
+      return false;
     }
     const generation = loadGenerationRef.current;
     const nextPage = olderPageRef.current + 1;
@@ -1661,7 +1816,7 @@ export default function ChatRoomScreen() {
       ).filter((m) => !m.isKeyDistribution);
       // Conversation switched (or a fresh initial load restarted)
       // while this page was in flight: discard the stale response.
-      if (generation !== loadGenerationRef.current) return;
+      if (generation !== loadGenerationRef.current) return false;
       olderPageRef.current = nextPage;
       hasOlderRef.current =
         decrypted.length > 0 &&
@@ -1674,13 +1829,110 @@ export default function ChatRoomScreen() {
         // the disk cache (it stores the latest window only).
         setMessages((prev) => mergeMessages(prev, decrypted));
       }
+      return decrypted.length > 0;
     } catch {
       // Keep hasOlderRef set so a later scroll-up can retry this page.
+      return false;
     } finally {
       loadingOlderRef.current = false;
       setLoadingOlder(false);
     }
   }, [conversationId, decryptMessages]);
+
+  const triggerMessageHighlight = useCallback((messageId: string) => {
+    if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    setHighlightedMessageId(messageId);
+    highlightTimerRef.current = setTimeout(() => {
+      highlightTimerRef.current = null;
+      setHighlightedMessageId((cur) => (cur === messageId ? null : cur));
+    }, 1600);
+  }, []);
+
+  const scrollToMessageIndex = useCallback(
+    (index: number, targetId: string) => {
+      isNearBottomRef.current = false;
+      programmaticScrollUntilRef.current = Date.now() + 1200;
+      requestAnimationFrame(() => {
+        listRef.current?.scrollToIndex({
+          index,
+          animated: true,
+          viewPosition: 0.4,
+        });
+      });
+      triggerMessageHighlight(targetId);
+    },
+    [triggerMessageHighlight]
+  );
+
+  const handlePressReplyPreview = useCallback(
+    (targetId: string) => {
+      if (!targetId) return;
+      const currentList = messagesRef.current;
+      const existingIndex = currentList.findIndex((m) => m.id === targetId);
+      if (existingIndex >= 0) {
+        if (currentList[existingIndex]?.deletedAt) {
+          Alert.alert('Reply', 'Original message unavailable');
+          return;
+        }
+        scrollToMessageIndex(existingIndex, targetId);
+        return;
+      }
+
+      if (!hasOlderRef.current) {
+        Alert.alert('Reply', 'Original message unavailable');
+        return;
+      }
+
+      const startGen = loadGenerationRef.current;
+      void (async () => {
+        let attempts = 0;
+        let foundIdx = -1;
+        while (
+          attempts < 12 &&
+          hasOlderRef.current &&
+          loadGenerationRef.current === startGen
+        ) {
+          attempts += 1;
+          const loaded = await loadOlderMessages();
+          if (loadGenerationRef.current !== startGen || !loaded) break;
+          foundIdx = messagesRef.current.findIndex((m) => m.id === targetId);
+          if (foundIdx >= 0) break;
+        }
+        if (foundIdx >= 0) {
+          if (messagesRef.current[foundIdx]?.deletedAt) {
+            Alert.alert('Reply', 'Original message unavailable');
+            return;
+          }
+          setTimeout(() => {
+            if (loadGenerationRef.current !== startGen) return;
+            const liveIdx = messagesRef.current.findIndex((m) => m.id === targetId);
+            if (liveIdx >= 0) scrollToMessageIndex(liveIdx, targetId);
+          }, 80);
+        } else {
+          Alert.alert('Reply', 'Original message unavailable');
+        }
+      })();
+    },
+    [loadOlderMessages, scrollToMessageIndex]
+  );
+
+  const handlePressReplyPreviewRef = useRef(handlePressReplyPreview);
+  useEffect(() => {
+    handlePressReplyPreviewRef.current = handlePressReplyPreview;
+  });
+  const handlePressReplyPreviewStable = useCallback(
+    (targetId: string) => handlePressReplyPreviewRef.current(targetId),
+    []
+  );
+
+  const handleReactToMessageRef = useRef(handleReactToMessage);
+  useEffect(() => {
+    handleReactToMessageRef.current = handleReactToMessage;
+  });
+  const handleReactToMessageStable = useCallback(
+    (msg: Message, emoji: string) => handleReactToMessageRef.current(msg, emoji),
+    []
+  );
 
   const handleScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -1712,27 +1964,48 @@ export default function ChatRoomScreen() {
   }, []);
 
   const renderMessageItem = useCallback(
-    ({ item }: { item: Message }) => (
-      <MessageBubble
-        item={item}
-        theme={theme}
-        isMine={item.senderId === currentUserId}
-        optimisticPercent={optimisticProgress[item.id]}
-        isOptimisticFailed={failedOptimisticIds.has(item.id)}
-        isDownloading={downloadingId === item.attachment?.id}
-        authToken={getApiAccessToken()}
-        onLongPress={handleMessageLongPressStable}
-        onOpenAttachment={handleOpenAttachmentStable}
-        onRetryOptimistic={handleRetryOptimisticStable}
-      />
-    ),
+    ({ item }: { item: Message }) => {
+      const replyOriginal = item.replyToId
+        ? messagesById.get(item.replyToId) ?? null
+        : null;
+      const replySenderName = item.replyToId
+        ? resolveSenderName(
+            replyOriginal?.senderId ?? item.replyTo?.senderId,
+            item.replyTo?.senderName
+          )
+        : undefined;
+      return (
+        <MessageBubble
+          item={item}
+          theme={theme}
+          isMine={item.senderId === currentUserId}
+          replyOriginal={replyOriginal}
+          replySenderName={replySenderName}
+          isHighlighted={highlightedMessageId === item.id}
+          optimisticPercent={optimisticProgress[item.id]}
+          isOptimisticFailed={failedOptimisticIds.has(item.id)}
+          isDownloading={downloadingId === item.attachment?.id}
+          authToken={getApiAccessToken()}
+          onLongPress={handleMessageLongPressStable}
+          onPressReply={handlePressReplyPreviewStable}
+          onPressReaction={handleReactToMessageStable}
+          onOpenAttachment={handleOpenAttachmentStable}
+          onRetryOptimistic={handleRetryOptimisticStable}
+        />
+      );
+    },
     [
       theme,
       currentUserId,
+      messagesById,
+      resolveSenderName,
+      highlightedMessageId,
       optimisticProgress,
       failedOptimisticIds,
       downloadingId,
       handleMessageLongPressStable,
+      handlePressReplyPreviewStable,
+      handleReactToMessageStable,
       handleOpenAttachmentStable,
       handleRetryOptimisticStable,
     ]
@@ -1926,6 +2199,19 @@ export default function ChatRoomScreen() {
             removeClippedSubviews={Platform.OS === 'android'}
             onContentSizeChange={handleContentSizeChange}
             onScroll={handleScroll}
+            onScrollToIndexFailed={(info) => {
+              const offset = info.averageItemLength * info.index;
+              isNearBottomRef.current = false;
+              programmaticScrollUntilRef.current = Date.now() + 900;
+              listRef.current?.scrollToOffset({ offset, animated: false });
+              setTimeout(() => {
+                listRef.current?.scrollToIndex({
+                  index: info.index,
+                  animated: true,
+                  viewPosition: 0.4,
+                });
+              }, 100);
+            }}
             scrollEventThrottle={16}
             maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
             ListHeaderComponent={
@@ -1975,22 +2261,42 @@ export default function ChatRoomScreen() {
             </Pressable>
           </View>
         ) : replyingTo ? (
-          <View
-            style={[
-              styles.replyBar,
-              { backgroundColor: theme.backgroundElement, borderTopColor: theme.border },
-            ]}>
-            <Text numberOfLines={1} style={[styles.replyText, { color: theme.textSecondary }]}>
-              Replying to: {replyingTo.content || '[Media]'}
-            </Text>
-            <Pressable onPress={() => setReplyingTo(null)} hitSlop={8}>
-              <SymbolView
-                name={{ ios: 'xmark', android: 'close', web: 'close' }}
-                size={16}
-                tintColor={theme.textSecondary}
-              />
-            </Pressable>
-          </View>
+          (() => {
+            const replyPreview = resolveReplyContext({
+              replyToId: replyingTo.id,
+              localOriginal: replyingTo,
+              serverPreview: null,
+              resolveSenderName,
+            });
+            return (
+              <View
+                style={[
+                  styles.replyBar,
+                  { backgroundColor: theme.backgroundElement, borderTopColor: theme.border },
+                ]}>
+                <View style={styles.replyBarAccent} />
+                <View style={styles.replyBarContent}>
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.replyBarSender, { color: Brand.colors.primaryRing }]}>
+                    Replying to {replyPreview.senderName}
+                  </Text>
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.replyText, { color: theme.textSecondary }]}>
+                    {replyPreview.previewText}
+                  </Text>
+                </View>
+                <Pressable onPress={() => setReplyingTo(null)} hitSlop={8}>
+                  <SymbolView
+                    name={{ ios: 'xmark', android: 'close', web: 'close' }}
+                    size={16}
+                    tintColor={theme.textSecondary}
+                  />
+                </Pressable>
+              </View>
+            );
+          })()
         ) : null}
 
         {pendingAttachment ? (
@@ -2722,6 +3028,24 @@ export default function ChatRoomScreen() {
         </View>
         </KeyboardAvoidingView>
       </Modal>
+
+      <MessageActionModal
+        visible={Boolean(actionMenuTarget)}
+        message={actionMenuTarget}
+        isMine={Boolean(actionMenuTarget && actionMenuTarget.senderId === currentUserId)}
+        currentUserId={currentUserId}
+        onClose={() => setActionMenuTarget(null)}
+        onSelectEmoji={handleReactToMessage}
+        onReply={(msg) => {
+          setEditingMessage(null);
+          setReplyingTo(msg);
+        }}
+        onTogglePin={handleTogglePinAction}
+        onForward={handleForwardAction}
+        onToggleStar={handleToggleStarAction}
+        onEdit={handleEditAction}
+        onDelete={handleDeleteAction}
+      />
     </SafeAreaView>
   );
 }
@@ -2787,11 +3111,27 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderTopWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
+    gap: 10,
     justifyContent: 'space-between',
     paddingHorizontal: 14,
-    paddingVertical: 6,
+    paddingVertical: 8,
   },
-  replyText: { flex: 1, fontSize: 12 },
+  replyBarAccent: {
+    alignSelf: 'stretch',
+    backgroundColor: Brand.colors.primaryRing,
+    borderRadius: 2,
+    width: 3,
+  },
+  replyBarContent: {
+    flex: 1,
+    gap: 1,
+    minWidth: 0,
+  },
+  replyBarSender: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  replyText: { fontSize: 12 },
   composer: {
     alignItems: 'flex-end',
     borderTopWidth: StyleSheet.hairlineWidth,

@@ -38,10 +38,16 @@ import {
   toggleStatusReaction,
 } from "@/services/api/statuses.api";
 import { blockUser, reportUser } from "@/services/api/users.api";
-import { runDeduped } from "@/services/cache/offline-cache";
+import {
+  getStatusEditEpoch,
+  reconcileStatusEdits,
+  runDeduped,
+  subscribeStatusEdits,
+} from "@/services/cache/offline-cache";
 import type { Chat, StatusAuthor, StatusItem } from "@/types/chat";
 import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
 import { VerifiedSeal } from "@/components/shared/VerifiedSeal";
+import { EditPostModal } from "./EditPostModal";
 import { ShareStatusModal } from "./ShareStatusModal";
 import { PostCommentsModal } from "./PostCommentsModal";
 import { StatusVideoPlayer } from "@/components/shared/video/StatusVideoPlayer";
@@ -463,6 +469,7 @@ export function ReelsPanel({
 
   // Options menu (mirrors StatusPanel): anchored to the tapped 3-dot button.
   const [menuTarget, setMenuTarget] = useState<StatusItem | null>(null);
+  const [editTarget, setEditTarget] = useState<StatusItem | null>(null);
   const [menuAnchor, setMenuAnchor] = useState<{
     x: number;
     y: number;
@@ -572,10 +579,17 @@ export function ReelsPanel({
         setLoadingMore(true);
       }
       try {
+        const editEpochAtStart = getStatusEditEpoch();
         const res = await fetchFeedPage(
           mode === "initial" ? null : cursorRef.current.nextCursor,
         );
-        applyPage(res, mode);
+        applyPage(
+          {
+            ...res,
+            items: reconcileStatusEdits(res.items, editEpochAtStart),
+          },
+          mode,
+        );
       } catch {
         if (mode === "initial") setError("You are currently offline");
       } finally {
@@ -591,11 +605,18 @@ export function ReelsPanel({
 
   useEffect(() => {
     let cancelled = false;
+    const editEpochAtStart = getStatusEditEpoch();
     void (async () => {
       try {
         const res = await fetchFeedPage(null);
         if (cancelled) return;
-        applyPage(res, "initial");
+        applyPage(
+          {
+            ...res,
+            items: reconcileStatusEdits(res.items, editEpochAtStart),
+          },
+          "initial",
+        );
       } catch {
         if (!cancelled) setError("You are currently offline");
       } finally {
@@ -606,6 +627,18 @@ export function ReelsPanel({
       cancelled = true;
     };
   }, [applyPage, fetchFeedPage]);
+
+  useEffect(() => {
+    return subscribeStatusEdits((edited) => {
+      setItems((prev) =>
+        prev.map((s) =>
+          s.id === edited.id
+            ? { ...s, textContent: edited.textContent ?? null }
+            : s,
+        ),
+      );
+    });
+  }, []);
 
   const handleEndReached = useCallback(() => {
     if (!cursorRef.current.hasMore) return;
@@ -847,6 +880,14 @@ export function ReelsPanel({
     [closeMenu, handleHideFeedPost],
   );
 
+  const handleEditReel = useCallback(
+    (item: StatusItem) => {
+      closeMenu();
+      setEditTarget(item);
+    },
+    [closeMenu],
+  );
+
   // Same confirmation + copy as StatusPanel.confirmDelete.
   const confirmDelete = useCallback(
     (item: StatusItem) => {
@@ -1009,7 +1050,8 @@ export function ReelsPanel({
           isPaneActive &&
           isAppActive &&
           index === activeIndex &&
-          commentsTarget === null
+          commentsTarget === null &&
+          editTarget === null
         }
         shouldMountPlayer={
           isPaneActive && Math.abs(index - activeIndex) <= 1
@@ -1036,6 +1078,7 @@ export function ReelsPanel({
       isAppActive,
       activeIndex,
       commentsTarget,
+      editTarget,
       currentUserId,
       friendshipByUser,
       friendshipActingIds,
@@ -1072,16 +1115,19 @@ export function ReelsPanel({
 
   // Anchor the options menu to the 3-dot button that opened it, clamped
   // inside the window (same math as StatusPanel).
-  const menuIsOwn = menuTarget !== null && menuTarget.userId === currentUserId;
+  const menuIsOwn =
+    menuTarget !== null &&
+    Boolean(currentUserId) &&
+    menuTarget.userId === currentUserId;
   const menuHasUnmutual =
     !menuIsOwn &&
     menuTarget !== null &&
     friendshipByUser[menuTarget.userId]?.status === "mutual";
   const menuUnmutualActing =
     menuTarget !== null && friendshipActingIds.has(menuTarget.userId);
-  // Owner: Hide Post / Delete Post. Others: Hide Post / (Unmutual) / Report / Hide User.
+  // Owner: Hide Post / Edit Post / Delete Post. Others: Hide Post / (Unmutual) / Report / Hide User.
   const menuHeight =
-    (menuIsOwn ? 2 : 3 + (menuHasUnmutual ? 1 : 0)) * MENU_ITEM_HEIGHT;
+    (menuIsOwn ? 3 : 3 + (menuHasUnmutual ? 1 : 0)) * MENU_ITEM_HEIGHT;
   const effectiveAnchor = menuAnchor ?? {
     x: windowWidth,
     y: MENU_MARGIN + 56,
@@ -1165,7 +1211,7 @@ export function ReelsPanel({
         </View>
       ) : null}
 
-      {/* Ellipsis options: Repost / Hide Post / Delete Post (owner only);
+      {/* Ellipsis options: Hide Post / Edit Post / Delete Post (owner only);
           Report / Hide User preserved for other users' reels. */}
       <Modal
         visible={Boolean(menuTarget)}
@@ -1203,16 +1249,28 @@ export function ReelsPanel({
                   </Text>
                 </Pressable>
                 {menuIsOwn ? (
-                  <Pressable
-                    onPress={() => confirmDelete(menuTarget)}
-                    style={styles.menuItem}
-                  >
-                    <Text
-                      style={[styles.menuItemDanger, { color: theme.error }]}
+                  <>
+                    <Pressable
+                      onPress={() => handleEditReel(menuTarget)}
+                      style={styles.menuItem}
                     >
-                      Delete Post
-                    </Text>
-                  </Pressable>
+                      <Text
+                        style={[styles.menuItemText, { color: theme.text }]}
+                      >
+                        Edit Post
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => confirmDelete(menuTarget)}
+                      style={styles.menuItem}
+                    >
+                      <Text
+                        style={[styles.menuItemDanger, { color: theme.error }]}
+                      >
+                        Delete Post
+                      </Text>
+                    </Pressable>
+                  </>
                 ) : (
                   <>
                     {menuHasUnmutual ? (
@@ -1284,6 +1342,13 @@ export function ReelsPanel({
         onClose={() => setCommentsTarget(null)}
         onCommentCountChange={handleCommentCountChange}
         onAuthorPress={handleAuthorPress}
+      />
+
+      <EditPostModal
+        visible={editTarget !== null}
+        post={editTarget}
+        currentUserId={currentUserId}
+        onClose={() => setEditTarget(null)}
       />
     </View>
   );

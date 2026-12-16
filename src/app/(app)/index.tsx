@@ -57,9 +57,11 @@ import { markConversationRead } from "@/services/api/messages.api";
 import { getMyProfile, getPublicUser } from "@/services/api/users.api";
 import {
   getMemoryCachedProfile,
+  getPostEditQuotaVersion,
   getProfileCacheVersion,
   isNetworkError,
   saveCachedProfile,
+  setPostEditQuota,
   subscribeProfileUpdates,
 } from "@/services/cache/offline-cache";
 import {
@@ -445,21 +447,26 @@ export default function HomeScreen() {
 
       try {
         const profileVersionAtStart = getProfileCacheVersion(currentUserId);
+        const quotaVersionAtStart = getPostEditQuotaVersion(currentUserId);
         const [convRes, myProf] = await Promise.all([
           listConversations({ page: 1, limit: 50 }),
           getMyProfile().catch(() => null),
         ]);
         setChats(convRes.items);
         setIsOffline(false);
-        if (
-          myProf &&
-          currentUserId &&
-          getProfileCacheVersion(currentUserId) === profileVersionAtStart
-        ) {
-          void saveCachedProfile(currentUserId, myProf, {
-            authoritative: false,
-          });
-          setProfile(myProf);
+        if (myProf && currentUserId) {
+          if (myProf.postEditQuota) {
+            setPostEditQuota(currentUserId, myProf.postEditQuota, {
+              authoritative: false,
+              expectedVersion: quotaVersionAtStart,
+            });
+          }
+          if (getProfileCacheVersion(currentUserId) === profileVersionAtStart) {
+            void saveCachedProfile(currentUserId, myProf, {
+              authoritative: false,
+            });
+            setProfile(myProf);
+          }
         }
         setChatsError(null);
       } catch (err) {
@@ -503,9 +510,16 @@ export default function HomeScreen() {
       });
 
     const profileVersionAtStart = getProfileCacheVersion(currentUserId);
+    const quotaVersionAtStart = getPostEditQuotaVersion(currentUserId);
     void getMyProfile()
       .then((myProf) => {
         if (!active || !myProf || !currentUserId) return;
+        if (myProf.postEditQuota) {
+          setPostEditQuota(currentUserId, myProf.postEditQuota, {
+            authoritative: false,
+            expectedVersion: quotaVersionAtStart,
+          });
+        }
         if (getProfileCacheVersion(currentUserId) !== profileVersionAtStart) {
           return;
         }

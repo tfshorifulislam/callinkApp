@@ -3,7 +3,14 @@ import { Platform } from 'react-native';
 
 import { ApiError } from '@/services/api/client';
 import type { AppNotification } from '@/services/api/notifications.api';
-import type { Chat, Message, PublicUser, StatusItem, UserProfile } from '@/types/chat';
+import type {
+  Chat,
+  Message,
+  PostEditQuota,
+  PublicUser,
+  StatusItem,
+  UserProfile,
+} from '@/types/chat';
 
 const CACHE_DIR_NAME = 'callink_offline_cache';
 const MAX_CACHED_CONVERSATIONS = 50;
@@ -51,12 +58,17 @@ export function setMemoryCachedJson(key: string, value: unknown): void {
 export function clearAllMemoryCaches(): void {
   memoryCache.clear();
   profileCacheVersions.clear();
+  postEditQuotaByUser.clear();
+  postEditQuotaVersions.clear();
+  editedStatusesById.clear();
 }
 
 /** Drops every RAM entry owned by `userId` (other users' entries remain). */
 export function clearMemoryCacheForUser(userId: string): void {
   if (!userId) return;
   profileCacheVersions.delete(userId);
+  postEditQuotaByUser.delete(userId);
+  postEditQuotaVersions.delete(userId);
   const segment = sanitizeKey(userId);
   for (const key of Array.from(memoryCache.keys())) {
     if (key.includes(segment)) memoryCache.delete(key);
@@ -1672,4 +1684,160 @@ export async function saveViewedDayIds(
   );
   setMemoryCachedJson(memoryKey('day_viewed', userId), deduped);
   await writeJson(viewedDayFileName(userId), deduped);
+}
+
+// ---------------------------------------------------------------------------
+// Cross-screen post caption edit sync & daily edit-allowance store.
+// Edited captions broadcast synchronously to mounted Status, Reels, and
+// Profile feeds, update feed/statuses caches on RAM + disk, and override
+// stale in-flight feed fetches that began before the edit committed.
+// ---------------------------------------------------------------------------
+
+type EditedStatusRecord = {
+  textContent: string | null;
+  epoch: number;
+};
+
+type StatusEditListener = (updated: StatusItem) => void;
+
+let statusEditEpoch = 0;
+const editedStatusesById = new Map<string, EditedStatusRecord>();
+const statusEditListeners = new Set<StatusEditListener>();
+
+export function getStatusEditEpoch(): number {
+  return statusEditEpoch;
+}
+
+export function subscribeStatusEdits(listener: StatusEditListener): () => void {
+  statusEditListeners.add(listener);
+  return () => {
+    statusEditListeners.delete(listener);
+  };
+}
+
+/** Reconciles any post in `items` edited after `fetchStartedEpoch`. */
+export function reconcileStatusEdits(
+  items: StatusItem[],
+  fetchStartedEpoch = 0
+): StatusItem[] {
+  if (editedStatusesById.size === 0 || items.length === 0) return items;
+  let changed = false;
+  const next = items.map((item) => {
+    const record = editedStatusesById.get(item.id);
+    if (!record || record.epoch <= fetchStartedEpoch) return item;
+    if (item.textContent === record.textContent) return item;
+    changed = true;
+    return { ...item, textContent: record.textContent };
+  });
+  return changed ? next : items;
+}
+
+export async function notifyStatusEdited(
+  userId: string,
+  updated: StatusItem
+): Promise<void> {
+  if (!updated?.id) return;
+  statusEditEpoch += 1;
+  editedStatusesById.set(updated.id, {
+    textContent: updated.textContent ?? null,
+    epoch: statusEditEpoch,
+  });
+
+  for (const listener of statusEditListeners) {
+    listener(updated);
+  }
+
+  if (!userId) return;
+
+  const cachedFeed = await loadCachedFeed(userId);
+  if (cachedFeed && cachedFeed.items.some((item) => item.id === updated.id)) {
+    await saveCachedFeed(
+      userId,
+      cachedFeed.items.map((item) =>
+        item.id === updated.id
+          ? { ...item, textContent: updated.textContent ?? null }
+          : item
+      ),
+      cachedFeed.nextCursor,
+      cachedFeed.hasMore
+    );
+  }
+
+  const cachedStatuses = await loadCachedStatuses(userId);
+  if (
+    cachedStatuses &&
+    cachedStatuses.items.some((item) => item.id === updated.id)
+  ) {
+    await saveCachedStatuses(
+      userId,
+      cachedStatuses.items.map((item) =>
+        item.id === updated.id
+          ? { ...item, textContent: updated.textContent ?? null }
+          : item
+      ),
+      cachedStatuses.page,
+      cachedStatuses.totalPages
+    );
+  }
+}
+
+type PostEditQuotaListener = (quota: PostEditQuota | null) => void;
+const postEditQuotaByUser = new Map<string, PostEditQuota>();
+const postEditQuotaVersions = new Map<string, number>();
+const postEditQuotaListeners = new Map<string, Set<PostEditQuotaListener>>();
+
+export function getPostEditQuotaVersion(userId: string): number {
+  if (!userId) return 0;
+  return postEditQuotaVersions.get(userId) ?? 0;
+}
+
+export function getMemoryPostEditQuota(userId: string): PostEditQuota | null {
+  if (!userId) return null;
+  return postEditQuotaByUser.get(userId) ?? null;
+}
+
+export function subscribePostEditQuota(
+  userId: string,
+  listener: PostEditQuotaListener
+): () => void {
+  if (!userId) return () => {};
+  let set = postEditQuotaListeners.get(userId);
+  if (!set) {
+    set = new Set();
+    postEditQuotaListeners.set(userId, set);
+  }
+  set.add(listener);
+  return () => {
+    const current = postEditQuotaListeners.get(userId);
+    if (!current) return;
+    current.delete(listener);
+    if (current.size === 0) postEditQuotaListeners.delete(userId);
+  };
+}
+
+export function setPostEditQuota(
+  userId: string,
+  quota: PostEditQuota,
+  options?: { authoritative?: boolean; expectedVersion?: number }
+): void {
+  if (!userId) return;
+  if (
+    options?.expectedVersion !== undefined &&
+    getPostEditQuotaVersion(userId) !== options.expectedVersion
+  ) {
+    return;
+  }
+  if (options?.authoritative !== false) {
+    postEditQuotaVersions.set(
+      userId,
+      (postEditQuotaVersions.get(userId) ?? 0) + 1
+    );
+  }
+  postEditQuotaByUser.set(userId, quota);
+  const listeners = postEditQuotaListeners.get(userId);
+  if (listeners) {
+    for (const listener of listeners) {
+      listener(quota);
+    }
+  }
 }

@@ -34,10 +34,12 @@ import { getMyProfile } from "@/services/api/users.api";
 import {
   getFriendshipPairVersion,
   getMemoryCachedProfile,
+  getPostEditQuotaVersion,
   getProfileCacheVersion,
   loadCachedProfile,
   runDeduped,
   saveCachedProfile,
+  setPostEditQuota,
   subscribeFriendshipUpdates,
   subscribeProfileUpdates,
   upsertCachedFriendshipStatus,
@@ -182,6 +184,7 @@ function ProfilePanelInner({
     if (!isOwnProfile || !currentUserId) return;
     let cancelled = false;
     const versionAtStart = getProfileCacheVersion(currentUserId);
+    const quotaVersionAtStart = getPostEditQuotaVersion(currentUserId);
 
     void loadCachedProfile(currentUserId).then((cached) => {
       if (
@@ -197,10 +200,14 @@ function ProfilePanelInner({
 
     void runDeduped(`profile:me:${currentUserId}`, () => getMyProfile())
       .then((fresh) => {
-        if (
-          cancelled ||
-          getProfileCacheVersion(currentUserId) !== versionAtStart
-        ) {
+        if (cancelled) return;
+        if (fresh.postEditQuota) {
+          setPostEditQuota(currentUserId, fresh.postEditQuota, {
+            authoritative: false,
+            expectedVersion: quotaVersionAtStart,
+          });
+        }
+        if (getProfileCacheVersion(currentUserId) !== versionAtStart) {
           return;
         }
         void saveCachedProfile(currentUserId, fresh, { authoritative: false });

@@ -67,21 +67,25 @@ import {
   getMemoryCachedFeed,
   getMemoryCachedJson,
   getMemoryCachedProfile,
+  getStatusEditEpoch,
   isNetworkError,
   loadCachedFeed,
   loadCachedProfile,
   loadViewedDayIds,
+  reconcileStatusEdits,
   runDeduped,
   saveCachedFeed,
   saveViewedDayIds,
   setCachedMediaInUse,
   setMemoryCachedJson,
+  subscribeStatusEdits,
 } from "@/services/cache/offline-cache";
 import { getSocket, SOCKET_EVENTS } from "@/services/socket";
 import type { Chat, PublicUser, StatusAuthor, StatusItem } from "@/types/chat";
 import { DayComposerModal } from "./DayComposerModal";
 import { buildDayGroups, DayStoryStrip, type DayGroup } from "./DayStoryStrip";
 import { DayStoryViewer } from "./DayStoryViewer";
+import { EditPostModal } from "./EditPostModal";
 import { PostCommentsModal } from "./PostCommentsModal";
 import { ShareStatusModal } from "./ShareStatusModal";
 import { StatusMusicBadge } from "./StatusMusicBadge";
@@ -828,6 +832,7 @@ function StatusPanelInner({
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [menuTarget, setMenuTarget] = useState<StatusItem | null>(null);
+  const [editTarget, setEditTarget] = useState<StatusItem | null>(null);
   const [menuAnchor, setMenuAnchor] = useState<{
     x: number;
     y: number;
@@ -1137,6 +1142,7 @@ function StatusPanelInner({
   const fetchStatuses = useCallback(
     async (isRefresh = false) => {
       const seq = ++feedSeqRef.current;
+      const editEpochAtStart = getStatusEditEpoch();
       if (isRefresh) setRefreshing(true);
       else setLoading(true);
       setError(null);
@@ -1155,7 +1161,10 @@ function StatusPanelInner({
           setItems(
             dedupeStatuses(
               withoutHiddenFeedPosts(
-                sortByCreatedDesc(results.flatMap((r) => r.items)),
+                reconcileStatusEdits(
+                  sortByCreatedDesc(results.flatMap((r) => r.items)),
+                  editEpochAtStart,
+                ),
               ),
             ),
           );
@@ -1167,7 +1176,13 @@ function StatusPanelInner({
         );
         if (seq !== feedSeqRef.current) return;
         setOwnOffline(false);
-        setItems(dedupeStatuses(withoutHiddenFeedPosts(res.items)));
+        setItems(
+          dedupeStatuses(
+            withoutHiddenFeedPosts(
+              reconcileStatusEdits(res.items, editEpochAtStart),
+            ),
+          ),
+        );
         setNextCursor(res.nextCursor);
         setHasMore(res.hasMore);
       } catch (err) {
@@ -1184,7 +1199,7 @@ function StatusPanelInner({
           const cached = await loadCachedFeed(currentUserId);
           if (cached && cached.items.length > 0) {
             if (seq !== feedSeqRef.current) return;
-            setItems(withoutHiddenFeedPosts(cached.items));
+            setItems(withoutHiddenFeedPosts(reconcileStatusEdits(cached.items)));
             setNextCursor(cached.nextCursor);
             setHasMore(cached.hasMore);
             setError(null);
@@ -1216,6 +1231,7 @@ function StatusPanelInner({
     if (!isAuthorFilterMode) return;
     let active = true;
     const seq = ++feedSeqRef.current;
+    const editEpochAtStart = getStatusEditEpoch();
     const userIds = authorFilterKey.split(",").filter(Boolean);
     void fetchAuthorPosts(userIds, () => 1)
       .then((results) => {
@@ -1230,7 +1246,10 @@ function StatusPanelInner({
         setItems(
           dedupeStatuses(
             withoutHiddenFeedPosts(
-              sortByCreatedDesc(results.flatMap((r) => r.items)),
+              reconcileStatusEdits(
+                sortByCreatedDesc(results.flatMap((r) => r.items)),
+                editEpochAtStart,
+              ),
             ),
           ),
         );
@@ -1263,6 +1282,7 @@ function StatusPanelInner({
     let active = true;
     let fetched = false;
     const seq = ++feedSeqRef.current;
+    const editEpochAtStart = getStatusEditEpoch();
 
     // Show previously fetched personalized posts immediately, then
     // replace them when the network fetch succeeds.
@@ -1276,7 +1296,7 @@ function StatusPanelInner({
       ) {
         return;
       }
-      setItems(withoutHiddenFeedPosts(cached.items));
+      setItems(withoutHiddenFeedPosts(reconcileStatusEdits(cached.items)));
       setNextCursor(cached.nextCursor);
       setHasMore(cached.hasMore);
       setLoading(false);
@@ -1289,7 +1309,13 @@ function StatusPanelInner({
         fetched = true;
         if (!active || seq !== feedSeqRef.current) return;
         setOwnOffline(false);
-        setItems(dedupeStatuses(withoutHiddenFeedPosts(res.items)));
+        setItems(
+          dedupeStatuses(
+            withoutHiddenFeedPosts(
+              reconcileStatusEdits(res.items, editEpochAtStart),
+            ),
+          ),
+        );
         setNextCursor(res.nextCursor);
         setHasMore(res.hasMore);
       })
@@ -1301,7 +1327,7 @@ function StatusPanelInner({
           const cached = await loadCachedFeed(currentUserId);
           if (!active || seq !== feedSeqRef.current) return;
           if (cached && cached.items.length > 0) {
-            setItems(withoutHiddenFeedPosts(cached.items));
+            setItems(withoutHiddenFeedPosts(reconcileStatusEdits(cached.items)));
             setNextCursor(cached.nextCursor);
             setHasMore(cached.hasMore);
             setError(null);
@@ -1332,14 +1358,16 @@ function StatusPanelInner({
     const focus = focusStatus;
     if (!focus?.id || isAuthorFilterMode) return;
     let active = true;
+    const editEpochAtStart = getStatusEditEpoch();
     void runDeduped(`status:focus:${focus.id}:${focus.nonce}`, () =>
       getStatusById(focus.id),
     )
       .then((post) => {
         if (!active || !post?.id) return;
+        const reconciled = reconcileStatusEdits([post], editEpochAtStart)[0] ?? post;
         setOwnOffline(false);
         setItems((prev) =>
-          dedupeStatuses([post, ...withoutHiddenFeedPosts(prev)]),
+          dedupeStatuses([reconciled, ...withoutHiddenFeedPosts(prev)]),
         );
         if (focus.commentId) {
           setCommentsTarget({
@@ -1501,6 +1529,7 @@ function StatusPanelInner({
       });
       if (moreUserIds.length === 0) return;
       const seq = feedSeqRef.current;
+      const editEpochAtStart = getStatusEditEpoch();
       setLoadingMore(true);
       try {
         const results = await fetchAuthorPosts(
@@ -1516,7 +1545,10 @@ function StatusPanelInner({
         }
         const batch = dedupeStatuses(
           withoutHiddenFeedPosts(
-            sortByCreatedDesc(results.flatMap((r) => r.items)),
+            reconcileStatusEdits(
+              sortByCreatedDesc(results.flatMap((r) => r.items)),
+              editEpochAtStart,
+            ),
           ),
         );
         setItems((prev) => {
@@ -1533,6 +1565,7 @@ function StatusPanelInner({
     }
     if (!hasMore || !nextCursor) return;
     const seq = feedSeqRef.current;
+    const editEpochAtStart = getStatusEditEpoch();
     const cursor = nextCursor;
     setLoadingMore(true);
     try {
@@ -1541,7 +1574,11 @@ function StatusPanelInner({
         () => getPersonalizedFeed({ cursor, limit: FEED_PAGE_SIZE }),
       );
       if (seq !== feedSeqRef.current) return;
-      const nextItems = dedupeStatuses(withoutHiddenFeedPosts(res.items));
+      const nextItems = dedupeStatuses(
+        withoutHiddenFeedPosts(
+          reconcileStatusEdits(res.items, editEpochAtStart),
+        ),
+      );
       setItems((prev) => {
         const seen = new Set(prev.map((s) => s.id));
         return [...prev, ...nextItems.filter((s) => !seen.has(s.id))];
@@ -1726,6 +1763,14 @@ const REPORT_REASONS = [
   "Scam or fraud",
   "Other",
 ] as const;
+
+  const handleEditPost = useCallback(
+    (item: StatusItem) => {
+      closeMenu();
+      setEditTarget(item);
+    },
+    [closeMenu],
+  );
 
   const confirmDelete = useCallback(
     (item: StatusItem) => {
@@ -2003,13 +2048,14 @@ const REPORT_REASONS = [
 
   const refreshDaySummary = useCallback(async () => {
     if (!showDayStrip || !currentUserId) return;
+    const editEpochAtStart = getStatusEditEpoch();
     try {
       const summary = await runDeduped(`day-summary:${currentUserId}`, () =>
         getActiveDaySummary(),
       );
       const groups: DayGroup[] = summary.map((g) => ({
         author: g.author,
-        days: g.days,
+        days: reconcileStatusEdits(g.days, editEpochAtStart) as DayGroup["days"],
       }));
       setDaySummaryGroups(groups);
       setMemoryCachedJson(`day_summary:${currentUserId}`, groups);
@@ -2058,6 +2104,39 @@ const REPORT_REASONS = [
     }, 0);
     return () => clearTimeout(timer);
   }, [showDayStrip, currentUserId, refreshDaySummary]);
+
+  // Cross-screen live caption edit sync (Status, Reels, Profile, and Day strip).
+  useEffect(() => {
+    return subscribeStatusEdits((edited) => {
+      setItems((prev) =>
+        prev.map((s) =>
+          s.id === edited.id
+            ? { ...s, textContent: edited.textContent ?? null }
+            : s,
+        ),
+      );
+      setDaySummaryGroups((prev) => {
+        if (!prev) return prev;
+        let touched = false;
+        const next = prev.map((group) => {
+          if (!group.days.some((d) => d.id === edited.id)) return group;
+          touched = true;
+          return {
+            ...group,
+            days: group.days.map((d) =>
+              d.id === edited.id
+                ? { ...d, textContent: edited.textContent ?? null }
+                : d,
+            ),
+          };
+        });
+        if (touched && currentUserId) {
+          setMemoryCachedJson(`day_summary:${currentUserId}`, next);
+        }
+        return touched ? next : prev;
+      });
+    });
+  }, [currentUserId]);
 
   const feedDayGroups = useMemo(
     () =>
@@ -2243,17 +2322,19 @@ const REPORT_REASONS = [
 
   // Anchor the options menu to the ellipsis button that opened it, clamped
   // inside the window so it never renders off-screen or clipped. The menu
-  // has two items for the owner's own posts (Hide Post / Delete Post)
+  // has three items for the owner's own posts (Hide Post / Edit Post / Delete Post)
   // and three (or four with Unmutual) for everyone else's
   // (Hide Post / Unmutual / Report / Hide User).
   const menuIsOwn =
-    menuTarget !== null && menuTarget.userId === currentUserId;
+    menuTarget !== null &&
+    Boolean(currentUserId) &&
+    menuTarget.userId === currentUserId;
   const hasUnmutual =
     !menuIsOwn &&
     menuTarget !== null &&
     friendshipByUser[menuTarget.userId]?.status === "mutual";
   const menuVisibleHeight = (
-    menuIsOwn ? 2 : 3 + (hasUnmutual ? 1 : 0)
+    menuIsOwn ? 3 : 3 + (hasUnmutual ? 1 : 0)
   ) * MENU_HEIGHT;
   const effectiveAnchor = menuAnchor ?? {
     x: windowWidth,
@@ -2380,7 +2461,7 @@ const REPORT_REASONS = [
         />
       )}
 
-      {/* Post options: Hide Post / Delete Post (owner only); Report / Hide User (others) */}
+      {/* Post options: Hide Post / Edit Post / Delete Post (owner only); Report / Hide User (others) */}
       <Modal
         visible={Boolean(menuTarget)}
         animationType="fade"
@@ -2417,16 +2498,28 @@ const REPORT_REASONS = [
                   </Text>
                 </Pressable>
                 {menuIsOwn ? (
-                  <Pressable
-                    onPress={() => confirmDelete(menuTarget)}
-                    style={styles.menuItem}
-                  >
-                    <Text
-                      style={[styles.menuItemDanger, { color: theme.error }]}
+                  <>
+                    <Pressable
+                      onPress={() => handleEditPost(menuTarget)}
+                      style={styles.menuItem}
                     >
-                      Delete Post
-                    </Text>
-                  </Pressable>
+                      <Text
+                        style={[styles.menuItemText, { color: theme.text }]}
+                      >
+                        Edit Post
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => confirmDelete(menuTarget)}
+                      style={styles.menuItem}
+                    >
+                      <Text
+                        style={[styles.menuItemDanger, { color: theme.error }]}
+                      >
+                        Delete Post
+                      </Text>
+                    </Pressable>
+                  </>
                 ) : (
                   <>
                     {friendshipByUser[menuTarget.userId]?.status === "mutual" && (
@@ -2500,6 +2593,13 @@ const REPORT_REASONS = [
         onClose={() => setCommentsTarget(null)}
         onCommentCountChange={handleCommentCountChange}
         onAuthorPress={handleAuthorPress}
+      />
+
+      <EditPostModal
+        visible={Boolean(editTarget)}
+        post={editTarget}
+        currentUserId={currentUserId}
+        onClose={() => setEditTarget(null)}
       />
 
       <StatusUserSearchModal

@@ -29,6 +29,7 @@ export const SOCKET_EVENTS = {
   MESSAGE_DELETED: 'message:deleted',
   MESSAGE_EXPIRED: 'message:expired',
   MESSAGE_STATUS: 'message:status',
+  MESSAGE_REACTION_UPDATED: 'message:reaction:updated',
   CONVERSATION_DISAPPEARING_UPDATED: 'conversation:disappearing_updated',
   NOTIFICATION_NEW: 'notification:new',
   FRIENDSHIP_REQUEST_NEW: 'friendship:request_new',

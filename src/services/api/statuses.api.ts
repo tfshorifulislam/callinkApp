@@ -1,6 +1,7 @@
 import { API_BASE_URL } from '@/constants/api';
 import type {
   PaginatedStatuses,
+  PostEditQuota,
   StatusAuthor,
   StatusItem,
 } from '@/types/chat';
@@ -215,6 +216,19 @@ export async function deleteStatus(statusId: string): Promise<void> {
     `/statuses/${encodeURIComponent(statusId)}`,
     { method: 'DELETE' }
   );
+}
+
+export async function editStatusCaption(
+  statusId: string,
+  caption: string | null
+): Promise<{ status: StatusItem; editQuota: PostEditQuota }> {
+  const response = await apiRequest<
+    DataResponse<{ status: StatusItem; editQuota: PostEditQuota }>
+  >(`/statuses/${encodeURIComponent(statusId)}`, {
+    method: 'PATCH',
+    body: { caption },
+  });
+  return response.data;
 }
 
 export type DaySummaryDay = StatusItem & { viewedByMe: boolean };

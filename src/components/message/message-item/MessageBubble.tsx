@@ -18,6 +18,7 @@ import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
 import { resolveAttachmentUrl } from '@/services/api/messages.api';
 import type { Message } from '@/types/chat';
+import { resolveReplyContext } from './message-helpers';
 
 export function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return '0 B';
@@ -36,11 +37,16 @@ export type MessageBubbleProps = {
   item: Message;
   theme: ChatThemeColors;
   isMine: boolean;
+  replyOriginal?: Message | null;
+  replySenderName?: string;
+  isHighlighted?: boolean;
   optimisticPercent?: number;
   isOptimisticFailed: boolean;
   isDownloading: boolean;
   authToken: string | null;
   onLongPress: (msg: Message) => void;
+  onPressReply?: (replyToId: string) => void;
+  onPressReaction?: (msg: Message, emoji: string) => void;
   onOpenAttachment: (
     attachment: NonNullable<Message['attachment']>,
     e2eeMedia?: Message['e2eeMedia']
@@ -57,15 +63,29 @@ export const MessageBubble = memo(function MessageBubble({
   item,
   theme,
   isMine,
+  replyOriginal,
+  replySenderName,
+  isHighlighted,
   optimisticPercent,
   isOptimisticFailed,
   isDownloading,
   authToken,
   onLongPress,
+  onPressReply,
+  onPressReaction,
   onOpenAttachment,
   onRetryOptimistic,
 }: MessageBubbleProps) {
   const isDeleted = Boolean(item.deletedAt);
+  const replyContext =
+    !isDeleted && item.replyToId
+      ? resolveReplyContext({
+          replyToId: item.replyToId,
+          localOriginal: replyOriginal,
+          serverPreview: item.replyTo,
+          resolveSenderName: () => replySenderName || 'User',
+        })
+      : null;
   const attachment = !isDeleted ? item.attachment : null;
   const attachmentUrl = attachment
     ? resolveAttachmentUrl(attachment.url)
@@ -93,10 +113,73 @@ export const MessageBubble = memo(function MessageBubble({
         styles.bubble,
         {
           alignSelf: isMine ? 'flex-end' : 'flex-start',
-          backgroundColor: isMine ? theme.bubbleOut : theme.bubbleIn,
-          borderColor: theme.border,
+          backgroundColor: isHighlighted
+            ? isMine
+              ? theme.brandSoft
+              : theme.backgroundSelected
+            : isMine
+              ? theme.bubbleOut
+              : theme.bubbleIn,
+          borderColor: isHighlighted ? Brand.colors.primary : theme.border,
+          borderWidth: isHighlighted ? 1.5 : StyleSheet.hairlineWidth,
         },
       ]}>
+      {replyContext && item.replyToId ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={
+            replyContext.isUnavailable
+              ? 'Original message unavailable'
+              : `Reply to ${replyContext.senderName}: ${replyContext.previewText}`
+          }
+          onPress={() => onPressReply?.(item.replyToId!)}
+          onLongPress={() => onLongPress(item)}
+          style={({ pressed }) => [
+            styles.replyQuote,
+            {
+              backgroundColor: isMine
+                ? 'rgba(0, 0, 0, 0.08)'
+                : theme.backgroundElement,
+              opacity: pressed ? 0.78 : 1,
+            },
+          ]}>
+          <View
+            style={[
+              styles.replyAccentBar,
+              {
+                backgroundColor: replyContext.isUnavailable
+                  ? theme.textSecondary
+                  : Brand.colors.primaryRing,
+              },
+            ]}
+          />
+          <View style={styles.replyQuoteBody}>
+            {!replyContext.isUnavailable ? (
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.replyQuoteSender,
+                  { color: Brand.colors.primaryRing },
+                ]}>
+                {replyContext.senderName}
+              </Text>
+            ) : null}
+            <Text
+              numberOfLines={2}
+              style={[
+                styles.replyQuoteText,
+                {
+                  color: replyContext.isUnavailable
+                    ? theme.textSecondary
+                    : theme.text,
+                  fontStyle: replyContext.isUnavailable ? 'italic' : 'normal',
+                },
+              ]}>
+              {replyContext.previewText}
+            </Text>
+          </View>
+        </Pressable>
+      ) : null}
       {attachment ? (
         <View style={styles.optimisticMediaWrap}>
           {isLocalAttachment && attachment.mimeType.startsWith('image/') ? (
@@ -266,16 +349,46 @@ export const MessageBubble = memo(function MessageBubble({
                 : item.content || `[${item.messageType}]`}
         </Text>
       ) : null}
+      {!isDeleted && item.reactions && item.reactions.length > 0 ? (
+        <View style={styles.reactionsRow}>
+          {item.reactions.map((r) => (
+            <Pressable
+              key={r.emoji}
+              accessibilityRole="button"
+              accessibilityLabel={`${r.emoji} ${r.count}${r.reactedByMe ? ', selected' : ''}`}
+              hitSlop={4}
+              onPress={() => onPressReaction?.(item, r.emoji)}
+              onLongPress={() => onLongPress(item)}
+              style={({ pressed }) => [
+                styles.reactionChip,
+                {
+                  backgroundColor: r.reactedByMe
+                    ? theme.brandSoft
+                    : theme.backgroundElement,
+                  borderColor: r.reactedByMe
+                    ? Brand.colors.primaryRing
+                    : theme.border,
+                  opacity: pressed ? 0.75 : 1,
+                },
+              ]}>
+              <Text style={styles.reactionEmoji}>{r.emoji}</Text>
+              <Text
+                style={[
+                  styles.reactionCount,
+                  {
+                    color: r.reactedByMe ? theme.text : theme.textSecondary,
+                  },
+                ]}>
+                {r.count}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
       <View style={styles.bubbleMeta}>
         {item.isPinned ? (
           <Text style={[styles.msgTime, { color: Brand.colors.primaryRing }]}>
             Pinned
-          </Text>
-        ) : null}
-        {item.reactions && item.reactions.length > 0 ? (
-          <Text
-            style={[styles.reactionTag, { color: theme.textSecondary }]}>
-            {item.reactions.map((r) => `${r.emoji} ${r.count}`).join(' ')}
           </Text>
         ) : null}
         {isMine && isOptimisticFailed ? (
@@ -383,7 +496,48 @@ const styles = StyleSheet.create({
   optimisticMediaWrap: {
     position: 'relative',
   },
-  reactionTag: { fontSize: 11 },
+  reactionsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 5,
+    marginTop: 2,
+  },
+  reactionChip: {
+    alignItems: 'center',
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row',
+    gap: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  reactionEmoji: { fontSize: 13 },
+  reactionCount: { fontSize: 11, fontWeight: '700' },
+  replyAccentBar: {
+    borderRadius: 2,
+    width: 3,
+  },
+  replyQuote: {
+    borderRadius: 10,
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 2,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+  },
+  replyQuoteBody: {
+    flexShrink: 1,
+    gap: 1,
+    minWidth: 0,
+  },
+  replyQuoteSender: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  replyQuoteText: {
+    fontSize: 12,
+    lineHeight: 16,
+  },
   uploadRetryBtn: {
     alignItems: 'center',
     backgroundColor: 'rgba(0,0,0,0.55)',
