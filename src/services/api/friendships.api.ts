@@ -10,13 +10,9 @@ export {
   getFriendshipRateLimitMessage,
   resolveFriendshipRateLimitInfo,
   usageFromRateLimitSummary,
-  MUTUAL_HOURLY_LIMIT,
   MUTUAL_WEEKLY_LIMIT,
-  MUTUAL_HOURLY_WARNING_THRESHOLD,
   MUTUAL_WEEKLY_WARNING_THRESHOLD,
-  MUTUAL_HOURLY_LIMIT_MESSAGE,
   MUTUAL_WEEKLY_LIMIT_MESSAGE,
-  MUTUAL_HOURLY_APPROACHING_MESSAGE,
   MUTUAL_WEEKLY_APPROACHING_MESSAGE,
   type MutualRateLimitSummary,
   type MutualSendUsage,
@@ -70,7 +66,7 @@ export type FriendshipStatus = {
   requestId: string | null;
   /**
    * Remaining Mutual-request counts when the response carried usable
-   * rate-limit headers for the hourly/weekly limiter.
+   * rate-limit headers for the weekly limiter.
    */
   rateLimit?: MutualRateLimitSummary;
 };

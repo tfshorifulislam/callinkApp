@@ -12,7 +12,6 @@ import {
   AppState,
   FlatList,
   Modal,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -47,14 +46,12 @@ import { ExpandableText } from "@/components/shared/ExpandableText";
 const PAGE_LIMIT = 10;
 const VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 60 };
 
-// Strict single-video playback: only the currently visible reel gets a live
-// player (and thus a native decoder), capped at
-// PRELOAD_BUFFER_SECONDS maximum forward buffer (streamed ranges only,
-// never a full-file download). Every other reel shows a loading placeholder
-// until it becomes the active item, so at most one decoder is ever
-// initialized and no video preloads or decodes in advance. When the pane is
-// hidden (tab switched away) no player mounts at all, releasing the active
-// video immediately.
+// Bounded video player pool (max 3 initialized players): the current reel
+// plus its immediate previous and next neighbors. Only the current reel
+// plays with audio (`isActive`); the neighbors stay mounted with their
+// players paused and buffered, so forward (10→11) and backward (10→9)
+// swaps reuse an already-prepared player instead of mounting one from
+// scratch. Reels outside this window have no player and no decoder.
 const PRELOAD_BUFFER_SECONDS = 10;
 
 // Anchored options menu (mirrors StatusPanel's own-post menu geometry).
@@ -832,19 +829,21 @@ export function ReelsPanel({
       <ReelItem
         item={item}
         height={itemHeight}
-        // Strict single-video playback: only the currently visible reel may
-        // have a live player (and thus a native decoder). Every other reel
-        // shows a loading placeholder until it becomes the active item, so
-        // at most one decoder is ever initialized and no video preloads or
-        // decodes in advance. When the pane is hidden (tab switched away)
-        // no player mounts at all, releasing the active video immediately.
+        // Bounded player pool: mount players for the current reel and its
+        // immediate neighbors (±1) so forward and backward swaps reuse an
+        // already-initialized player instead of mounting one from scratch.
+        // Only the active reel plays (`isActive`); neighbors stay paused.
+        // At most 3 players are ever initialized, and reels outside the
+        // window show a placeholder until they enter it.
         isActive={
           isPaneActive &&
           isAppActive &&
           index === activeIndex &&
           commentsTarget === null
         }
-        shouldMountPlayer={isPaneActive && index === activeIndex}
+        shouldMountPlayer={
+          isPaneActive && Math.abs(index - activeIndex) <= 1
+        }
         showSuggested={
           item.feedSource === "recommended" && item.userId !== currentUserId
         }
@@ -956,10 +955,10 @@ export function ReelsPanel({
           snapToAlignment="start"
           decelerationRate="fast"
           showsVerticalScrollIndicator={false}
-          initialNumToRender={2}
-          windowSize={2}
-          maxToRenderPerBatch={2}
-          removeClippedSubviews={Platform.OS === "android"}
+          initialNumToRender={3}
+          windowSize={3}
+          maxToRenderPerBatch={3}
+          removeClippedSubviews={false}
           onViewableItemsChanged={handleViewableItemsChanged}
           viewabilityConfig={VIEWABILITY_CONFIG}
           onScroll={reelsScrollHandler}

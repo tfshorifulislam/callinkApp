@@ -19,12 +19,12 @@ export type RateLimitWindowInfo = {
 };
 
 /**
- * Rate-limit headers observed on a response. `hourly`/`weekly` are only
+ * Rate-limit headers observed on a response. The `weekly` field is only
  * set when the server sends dedicated per-window header sets; otherwise
  * the standard single set lands in the top-level fields.
  */
 export type ResponseRateLimitInfo = RateLimitWindowInfo & {
-  hourly?: RateLimitWindowInfo;
+  /** Dedicated Mutual weekly window headers, when the server sends them. */
   weekly?: RateLimitWindowInfo;
 };
 
@@ -65,13 +65,6 @@ export function parseResponseRateLimitHeaders(
   headers: Headers
 ): ResponseRateLimitInfo {
   const primary = parseWindowHeaders(headers, ['ratelimit-', 'x-ratelimit-']);
-  const hourly = parseWindowHeaders(headers, [
-    'x-mutual-hourly-ratelimit-',
-    'x-mutual-request-hourly-ratelimit-',
-    'x-hourly-ratelimit-',
-    'ratelimit-hourly-',
-    'x-ratelimit-hourly-',
-  ]);
   const weekly = parseWindowHeaders(headers, [
     'x-mutual-weekly-ratelimit-',
     'x-mutual-request-weekly-ratelimit-',
@@ -83,7 +76,6 @@ export function parseResponseRateLimitHeaders(
     limit: primary?.limit,
     remaining: primary?.remaining,
     resetSeconds: primary?.resetSeconds,
-    hourly,
     weekly,
   };
 }

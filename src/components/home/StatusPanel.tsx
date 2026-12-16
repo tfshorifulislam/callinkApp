@@ -55,7 +55,6 @@ import {
   getApproachingMutualLimitWarnings,
   getFriendshipRateLimitMessage,
   getFriendshipStatus,
-  MUTUAL_HOURLY_APPROACHING_MESSAGE,
   MUTUAL_WEEKLY_APPROACHING_MESSAGE,
   sendMutualRequest,
   unmutualUser,
@@ -144,7 +143,6 @@ type ThemeColors = ReturnType<typeof useTheme>;
 
 /** Local Mutual-send counters for one user, with once-only warnings. */
 type MutualUsageState = MutualSendUsage & {
-  hourlyWarned: boolean;
   weeklyWarned: boolean;
 };
 
@@ -1452,9 +1450,7 @@ function StatusPanelInner({
       const existing = mutualSendUsageRef.current.get(userKey);
       if (existing) return existing;
       const created: MutualUsageState = {
-        hourlyUsed: 0,
         weeklyUsed: 0,
-        hourlyWarned: false,
         weeklyWarned: false,
       };
       mutualSendUsageRef.current.set(userKey, created);
@@ -1470,13 +1466,10 @@ function StatusPanelInner({
     (summary: MutualRateLimitSummary | undefined) => {
       if (!currentUserId || !summary) return;
       const seeded = usageFromRateLimitSummary(summary);
-      if (seeded.hourlyUsed === undefined && seeded.weeklyUsed === undefined) {
-        return;
-      }
+      if (seeded.weeklyUsed === undefined) return;
       const prev = getMutualUsageState(currentUserId);
       mutualSendUsageRef.current.set(currentUserId, {
         ...prev,
-        hourlyUsed: seeded.hourlyUsed ?? prev.hourlyUsed,
         weeklyUsed: seeded.weeklyUsed ?? prev.weeklyUsed,
       });
     },
@@ -1484,30 +1477,23 @@ function StatusPanelInner({
   );
 
   // Count one successful Mutual send for the current user and warn once
-  // when a threshold is first crossed (25/30 hourly, 60/70 weekly).
+  // when a threshold is first crossed (25/30 weekly).
   const recordMutualSendSuccess = useCallback(
     (summary: MutualRateLimitSummary | undefined) => {
       if (!currentUserId) return;
       const prev = getMutualUsageState(currentUserId);
       const seeded = usageFromRateLimitSummary(summary);
-      const hourlyUsed = seeded.hourlyUsed ?? prev.hourlyUsed + 1;
       const weeklyUsed = seeded.weeklyUsed ?? prev.weeklyUsed + 1;
       const approaching = getApproachingMutualLimitWarnings({
-        hourlyUsed,
         weeklyUsed,
       });
-      const newHourlyWarning = approaching.hourly && !prev.hourlyWarned;
       const newWeeklyWarning = approaching.weekly && !prev.weeklyWarned;
       mutualSendUsageRef.current.set(currentUserId, {
-        hourlyUsed,
         weeklyUsed,
-        hourlyWarned: prev.hourlyWarned || approaching.hourly,
         weeklyWarned: prev.weeklyWarned || approaching.weekly,
       });
       if (newWeeklyWarning) {
         Alert.alert("Mutual", MUTUAL_WEEKLY_APPROACHING_MESSAGE);
-      } else if (newHourlyWarning) {
-        Alert.alert("Mutual", MUTUAL_HOURLY_APPROACHING_MESSAGE);
       }
     },
     [currentUserId, getMutualUsageState],
@@ -1569,10 +1555,7 @@ function StatusPanelInner({
       let message = fallback;
       const status = err instanceof ApiError ? err.status : undefined;
       if (status === 429 && rateLimitAware) {
-        const usage = currentUserId
-          ? mutualSendUsageRef.current.get(currentUserId)
-          : undefined;
-        message = getFriendshipRateLimitMessage(err, usage) ?? fallback;
+        message = getFriendshipRateLimitMessage(err) ?? fallback;
       } else if (status === 429) {
         message = fallback;
       } else if (

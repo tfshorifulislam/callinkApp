@@ -605,6 +605,16 @@ export default function MutualScreen() {
             'Mutual',
             'You are currently offline. Please try again when you are back online.'
           );
+        } else if (
+          err instanceof Error &&
+          err.message &&
+          !/Request failed \(\d+\)/.test(err.message)
+        ) {
+          // Surface the backend's exact error message (e.g.
+          // "Weekly mutual request limit reached") using the existing
+          // Alert.alert pattern, mirroring notifyError in ProfilePanel/
+          // StatusPanel.
+          Alert.alert('Mutual', err.message);
         } else {
           Alert.alert('Mutual', 'Something went wrong. Please try again.');
         }

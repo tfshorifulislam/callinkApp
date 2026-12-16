@@ -1,69 +1,52 @@
 /**
  * Pure Mutual-request rate-limit helpers (no imports, no side effects).
  *
- * Server limits (unchanged, per authenticated user):
- * - 30 Mutual requests per hour
- * - 70 Mutual requests per 7 days
+ * Server limits (per authenticated user):
+ * - 30 outgoing Mutual requests per rolling 7-day period
  *
- * The backend signals a limit hit with HTTP 429; the window (hourly vs
- * weekly) is resolved from, in order: dedicated hourly/weekly rate-limit
- * headers, the standard rate-limit header set (matched by its limit
- * value), the error code/message text, and finally the locally tracked
- * send usage. When the backend exposes no usable signal the hourly
- * window is assumed, as it is the stricter limit reached first.
+ * Cancelled requests still count within the rolling 7-day period.
+ * The backend is authoritative for enforcement; this module only reads
+ * backend-provided signals and never blocks valid requests client-side.
+ *
+ * The backend signals a Mutual weekly limit hit with HTTP 429 and the
+ * dedicated message "Weekly mutual request limit reached". Unrelated
+ * API rate limits (also 429) are distinguished and not treated as
+ * Mutual limit errors.
  */
 
-export const MUTUAL_HOURLY_LIMIT = 30;
-export const MUTUAL_WEEKLY_LIMIT = 70;
-export const MUTUAL_HOURLY_WARNING_THRESHOLD = 25;
-export const MUTUAL_WEEKLY_WARNING_THRESHOLD = 60;
+export const MUTUAL_WEEKLY_LIMIT = 30;
+export const MUTUAL_WEEKLY_WARNING_THRESHOLD = 25;
 
-export const MUTUAL_HOURLY_LIMIT_MESSAGE =
-  'Your hourly Mutual request limit has been reached. Please try again later.';
 export const MUTUAL_WEEKLY_LIMIT_MESSAGE =
-  "You've reached your weekly Mutual request limit. Please try again later.";
-export const MUTUAL_HOURLY_APPROACHING_MESSAGE =
-  "You're approaching your hourly Mutual request limit.";
+  'Weekly mutual request limit reached';
 export const MUTUAL_WEEKLY_APPROACHING_MESSAGE =
   "You're approaching your weekly Mutual request limit.";
 
-export type MutualRateLimitWindow = 'hourly' | 'weekly';
-
-export type MutualRateLimitWindowInfo = {
-  limit?: number;
-  remaining?: number;
-  /** Seconds until the window resets. */
-  resetSeconds?: number;
-};
-
-/** Header-derived rate-limit snapshot attached by the API client. */
 export type MutualRateLimitHeaders = {
   limit?: number;
   remaining?: number;
   resetSeconds?: number;
-  hourly?: MutualRateLimitWindowInfo;
-  weekly?: MutualRateLimitWindowInfo;
+  /** Dedicated Mutual weekly window headers, when the server sends them. */
+  weekly?: {
+    limit?: number;
+    remaining?: number;
+    resetSeconds?: number;
+  };
 };
 
 /** Remaining-count summary carried on friendship API results. */
 export type MutualRateLimitSummary = {
-  hourlyLimit: number;
   weeklyLimit: number;
-  hourlyRemaining?: number;
   weeklyRemaining?: number;
 };
 
 export type MutualSendUsage = {
-  hourlyUsed: number;
   weeklyUsed: number;
 };
 
 export type FriendshipRateLimitInfo = {
-  window: MutualRateLimitWindow;
   retryAfterSeconds?: number;
-  hourlyRemaining?: number;
   weeklyRemaining?: number;
-  hourlyLimit: number;
   weeklyLimit: number;
 };
 
@@ -102,45 +85,51 @@ export function formatRetryAfter(seconds: number): string {
 }
 
 /**
+ * Is this a 429 error that the backend attributes specifically to the
+ * Mutual weekly request limit (as opposed to some unrelated API limiter)?
+ */
+function isMutualWeeklyLimitError(err: unknown): boolean {
+  const error = asRecord(err);
+  if (!error || error.status !== 429) return false;
+
+  const message = typeof error.message === 'string' ? error.message : '';
+  const code = typeof error.code === 'string' ? error.code : '';
+
+  if (message === 'Weekly mutual request limit reached') return true;
+  if (code && /mutual|weekly/i.test(code)) return true;
+
+  const headers =
+    error.rateLimit && typeof error.rateLimit === 'object'
+      ? error.rateLimit
+      : undefined;
+  if (headers && headers.limit === MUTUAL_WEEKLY_LIMIT) return true;
+
+  return false;
+}
+
+/**
  * Convert a raw header snapshot into the summary carried by friendship
  * API results. Only headers that describe the Mutual-request limiter
- * (limit 30/70, or dedicated hourly/weekly sets) are surfaced; unrelated
- * limiter headers (e.g. a global API limiter) are ignored.
+ * (limit 30) are surfaced; unrelated limiter headers are ignored.
  */
 export function summarizeMutualRateLimit(
   headers: MutualRateLimitHeaders | null | undefined
 ): MutualRateLimitSummary | undefined {
   if (!headers) return undefined;
 
-  let hourlyRemaining = headers.hourly?.remaining;
-  let weeklyRemaining = headers.weekly?.remaining;
-  const hourlyLimit = headers.hourly?.limit ?? MUTUAL_HOURLY_LIMIT;
-  const weeklyLimit = headers.weekly?.limit ?? MUTUAL_WEEKLY_LIMIT;
+  // Prefer dedicated Mutual weekly headers when the server sends them;
+  // otherwise fall back to the top-level (standard) rate-limit fields.
+  const weeklyLimit = headers.weekly?.limit ?? headers.limit;
+  const weeklyRemaining = headers.weekly?.remaining ?? headers.remaining;
 
-  if (headers.hourly === undefined && headers.weekly === undefined) {
-    if (headers.limit === MUTUAL_HOURLY_LIMIT) {
-      hourlyRemaining = headers.remaining;
-    } else if (headers.limit === MUTUAL_WEEKLY_LIMIT) {
-      weeklyRemaining = headers.remaining;
-    } else if (
-      headers.limit === undefined &&
-      headers.remaining !== undefined &&
-      headers.resetSeconds !== undefined &&
-      headers.resetSeconds > 86400
-    ) {
-      // No limit value, but a reset more than a day out can only be the
-      // weekly window.
-      weeklyRemaining = headers.remaining;
-    }
-  }
-
-  if (hourlyRemaining === undefined && weeklyRemaining === undefined) {
+  if (weeklyLimit !== undefined && weeklyLimit !== MUTUAL_WEEKLY_LIMIT) {
     return undefined;
   }
+
+  if (weeklyRemaining === undefined) return undefined;
+
   return {
-    hourlyLimit,
-    weeklyLimit,
-    hourlyRemaining,
+    weeklyLimit: weeklyLimit ?? MUTUAL_WEEKLY_LIMIT,
     weeklyRemaining,
   };
 }
@@ -150,71 +139,31 @@ export function usageFromRateLimitSummary(
   summary: MutualRateLimitSummary | undefined
 ): Partial<MutualSendUsage> {
   const usage: Partial<MutualSendUsage> = {};
-  if (summary?.hourlyRemaining !== undefined) {
-    usage.hourlyUsed = Math.max(
-      0,
-      summary.hourlyLimit - summary.hourlyRemaining
-    );
-  }
   if (summary?.weeklyRemaining !== undefined) {
-    usage.weeklyUsed = Math.max(
-      0,
-      summary.weeklyLimit - summary.weeklyRemaining
-    );
+    usage.weeklyUsed = Math.max(0, summary.weeklyLimit - summary.weeklyRemaining);
   }
   return usage;
 }
 
 export function getApproachingMutualLimitWarnings(
   usage: MutualSendUsage
-): { hourly: boolean; weekly: boolean } {
+): { weekly: boolean } {
   return {
-    hourly: usage.hourlyUsed >= MUTUAL_HOURLY_WARNING_THRESHOLD,
     weekly: usage.weeklyUsed >= MUTUAL_WEEKLY_WARNING_THRESHOLD,
   };
 }
 
-function windowFromText(...texts: string[]): MutualRateLimitWindow | null {
-  const joined = texts.join(' ').toLowerCase();
-  if (joined.includes('week') || joined.includes('7 day')) return 'weekly';
-  if (joined.includes('hour')) return 'hourly';
-  return null;
-}
-
-function windowFromHeaders(
-  headers: MutualRateLimitHeaders | undefined | null
-): MutualRateLimitWindow | null {
-  if (!headers) return null;
-  if (headers.weekly?.remaining === 0) return 'weekly';
-  if (headers.hourly?.remaining === 0) return 'hourly';
-  if (headers.limit === MUTUAL_WEEKLY_LIMIT) return 'weekly';
-  if (headers.limit === MUTUAL_HOURLY_LIMIT) return 'hourly';
-  if (
-    headers.limit === undefined &&
-    headers.remaining === 0 &&
-    headers.resetSeconds !== undefined &&
-    headers.resetSeconds > 86400
-  ) {
-    return 'weekly';
-  }
-  return null;
-}
-
 /**
  * Resolve rate-limit info for a failed friendship request, or null when
- * the error is not a 429. `usage` (locally tracked sends for the current
- * user) is only a fallback for picking the window when the server
- * response carries no usable signal.
+ * the error is not a Mutual weekly limit 429. Unrelated API rate limits
+ * return null so callers can fall back to their own messages.
  */
 export function resolveFriendshipRateLimitInfo(
-  err: unknown,
-  usage?: MutualSendUsage
+  err: unknown
 ): FriendshipRateLimitInfo | null {
-  const error = asRecord(err);
-  if (!error || error.status !== 429) return null;
+  if (!isMutualWeeklyLimitError(err)) return null;
 
-  const code = typeof error.code === 'string' ? error.code : '';
-  const message = typeof error.message === 'string' ? error.message : '';
+  const error = asRecord(err)!;
   const headers =
     error.rateLimit && typeof error.rateLimit === 'object'
       ? error.rateLimit
@@ -222,47 +171,31 @@ export function resolveFriendshipRateLimitInfo(
 
   const summary = summarizeMutualRateLimit(headers);
 
-  let windowKind =
-    windowFromHeaders(headers) ?? windowFromText(code, message);
-  if (!windowKind && usage) {
-    if (usage.weeklyUsed >= MUTUAL_WEEKLY_LIMIT) {
-      windowKind = 'weekly';
-    } else if (usage.hourlyUsed >= MUTUAL_HOURLY_LIMIT) {
-      windowKind = 'hourly';
-    } else if (usage.weeklyUsed > usage.hourlyUsed) {
-      windowKind = 'weekly';
-    } else {
-      windowKind = 'hourly';
-    }
-  }
-  if (!windowKind) windowKind = 'hourly';
-
   return {
-    window: windowKind,
     retryAfterSeconds: positiveSeconds(error.retryAfterSeconds),
-    hourlyRemaining: summary?.hourlyRemaining,
     weeklyRemaining: summary?.weeklyRemaining,
-    hourlyLimit: summary?.hourlyLimit ?? MUTUAL_HOURLY_LIMIT,
     weeklyLimit: summary?.weeklyLimit ?? MUTUAL_WEEKLY_LIMIT,
   };
 }
 
 /**
- * Friendly limit-reached message for a 429 friendship error (with a
+ * Friendly limit-reached message for a Mutual weekly limit 429 (with a
  * retry hint appended when the server provided Retry-After), or null
- * when the error is not a rate-limit failure.
+ * when the error is not a Mutual rate-limit failure.
  */
 export function getFriendshipRateLimitMessage(
-  err: unknown,
-  usage?: MutualSendUsage
+  err: unknown
 ): string | null {
-  const info = resolveFriendshipRateLimitInfo(err, usage);
+  const info = resolveFriendshipRateLimitInfo(err);
   if (!info) return null;
-  const base =
-    info.window === 'weekly'
-      ? MUTUAL_WEEKLY_LIMIT_MESSAGE
-      : MUTUAL_HOURLY_LIMIT_MESSAGE;
+
+  const error = asRecord(err);
+  const backendMessage =
+    error && typeof error.message === 'string'
+      ? error.message
+      : MUTUAL_WEEKLY_LIMIT_MESSAGE;
+
   return info.retryAfterSeconds
-    ? `${base} You can try again ${formatRetryAfter(info.retryAfterSeconds)}.`
-    : base;
+    ? `${backendMessage} You can try again ${formatRetryAfter(info.retryAfterSeconds)}.`
+    : backendMessage;
 }
