@@ -5,7 +5,7 @@ import {
   Heart,
   MessageSquareMore,
 } from "lucide-react-native";
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -21,6 +21,10 @@ import {
 } from "react-native";
 
 import { Brand } from "@/constants/brand";
+import {
+  usePostFriendships,
+  type PostFriendshipStatus,
+} from "@/hooks/use-post-friendships";
 import { useTheme } from "@/hooks/use-theme";
 import { recordAdClick, recordAdImpression } from "@/services/api/ads.api";
 import {
@@ -94,6 +98,9 @@ type ReelsPanelProps = {
 type ReelItemProps = {
   item: StatusItem;
   height: number;
+  isMine: boolean;
+  postFriendshipStatus: PostFriendshipStatus | undefined;
+  postFriendshipActing: boolean;
   isActive: boolean;
   shouldMountPlayer: boolean;
   showSuggested: boolean;
@@ -102,6 +109,7 @@ type ReelItemProps = {
   onComment: (item: StatusItem) => void;
   onShare: (item: StatusItem) => void;
   onAuthorPress: (author: StatusAuthor) => void;
+  onFriendshipPress: (authorId: string) => void;
   onHidePost: (item: StatusItem) => void;
   onOpenMenu: (item: StatusItem) => void;
   registerMenuButton: (id: string, node: MenuAnchorNode | null) => void;
@@ -109,9 +117,82 @@ type ReelItemProps = {
   onToggleMute: () => void;
 };
 
+const ReelFriendshipButton = memo(function ReelFriendshipButton({
+  authorId,
+  authorName,
+  status,
+  acting,
+  onPress,
+}: {
+  authorId: string;
+  authorName: string;
+  status: PostFriendshipStatus | undefined;
+  acting: boolean;
+  onPress: (authorId: string) => void;
+}) {
+  if (status === undefined) return null;
+  if (status === "mutual" && !acting) return null;
+
+  const isRequested = status === "pending_outgoing";
+  const isIncoming = status === "pending_incoming";
+  const isPrimary = !isRequested && status !== "mutual";
+  const label = isRequested ? "Requested" : isIncoming ? "Accept" : "Mutual";
+
+  return (
+    <Pressable
+      accessibilityLabel={
+        isRequested
+          ? `Cancel mutual request to ${authorName}`
+          : isIncoming
+            ? `Accept mutual request from ${authorName}`
+            : `Send mutual request to ${authorName}`
+      }
+      accessibilityRole="button"
+      accessibilityState={{ disabled: acting, busy: acting }}
+      disabled={acting}
+      hitSlop={6}
+      onPress={() => onPress(authorId)}
+      style={({ pressed }) => [
+        styles.friendshipButton,
+        isPrimary
+          ? {
+              backgroundColor: Brand.colors.primary,
+              borderColor: Brand.colors.primary,
+            }
+          : {
+              backgroundColor: "rgba(15, 23, 42, 0.72)",
+              borderColor: "rgba(255, 255, 255, 0.45)",
+            },
+        (pressed || acting) && styles.friendshipButtonDimmed,
+      ]}
+    >
+      {acting ? (
+        <ActivityIndicator
+          size="small"
+          color={isPrimary ? Brand.colors.primaryForeground : "#FFFFFF"}
+        />
+      ) : (
+        <Text
+          style={[
+            styles.friendshipButtonText,
+            {
+              color: isPrimary ? Brand.colors.primaryForeground : "#FFFFFF",
+            },
+          ]}
+        >
+          {label}
+        </Text>
+      )}
+    </Pressable>
+  );
+});
+
 const ReelItem = memo(function ReelItem({
   item,
   height,
+  isMine,
+  postFriendshipStatus,
+  postFriendshipActing,
   isActive,
   shouldMountPlayer,
   showSuggested,
@@ -120,6 +201,7 @@ const ReelItem = memo(function ReelItem({
   onComment,
   onShare,
   onAuthorPress,
+  onFriendshipPress,
   onHidePost,
   onOpenMenu,
   onToggleMute,
@@ -163,23 +245,34 @@ const ReelItem = memo(function ReelItem({
       )}
 
       <View style={styles.bottomInfo}>
-        <Pressable
-          accessibilityLabel={`View profile of ${item.author.name}`}
-          accessibilityRole="button"
-          hitSlop={4}
-          onPress={() => onAuthorPress(item.author)}
-          style={styles.authorRow}
-        >
-          <AvatarBadge
-            uri={item.author.avatarUrl}
-            name={item.author.name}
-            size={40}
-          />
-          <Text numberOfLines={1} style={styles.authorName}>
-            {item.author.name}
-          </Text>
-          {item.author.isVerified ? <VerifiedSeal size={16} /> : null}
-        </Pressable>
+        <View style={styles.authorRow}>
+          <Pressable
+            accessibilityLabel={`View profile of ${item.author.name}`}
+            accessibilityRole="button"
+            hitSlop={4}
+            onPress={() => onAuthorPress(item.author)}
+            style={styles.authorIdentity}
+          >
+            <AvatarBadge
+              uri={item.author.avatarUrl}
+              name={item.author.name}
+              size={40}
+            />
+            <Text numberOfLines={1} style={styles.authorName}>
+              {item.author.name}
+            </Text>
+            {item.author.isVerified ? <VerifiedSeal size={16} /> : null}
+          </Pressable>
+          {!isMine ? (
+            <ReelFriendshipButton
+              authorId={item.userId}
+              authorName={item.author.name}
+              status={postFriendshipStatus}
+              acting={postFriendshipActing}
+              onPress={onFriendshipPress}
+            />
+          ) : null}
+        </View>
         {showSponsored ? (
           <View style={styles.suggestedRow}>
             <Text style={styles.suggestedLabel}>Sponsored</Text>
@@ -246,7 +339,7 @@ const ReelItem = memo(function ReelItem({
             <Heart size={26} color="#FFFFFF" />
           )}
           {reactionCount > 0 ? (
-            <Text style={styles.actionCount}>{formatCount(reactionCount)}</Text>
+            <Text style={styles.actionCount}>{reactionCount}</Text>
           ) : null}
         </Pressable>
 
@@ -328,6 +421,20 @@ export function ReelsPanel({
   const [isAppActive, setIsAppActive] = useState(
     () => AppState.currentState === "active",
   );
+
+  const authorIds = useMemo(() => items.map((item) => item.userId), [items]);
+  const activeAuthorId = items[activeIndex]?.userId ?? null;
+  const {
+    friendshipByUser,
+    friendshipActingIds,
+    handleFriendshipPress,
+    requestUnmutual,
+  } = usePostFriendships({
+    currentUserId,
+    authorIds,
+    activeAuthorId,
+    isActive: isPaneActive && isAppActive,
+  });
 
   // Same personalized feed as Status (cursor pagination, hide), with
   // the backend video-only filter so Reels receives only video posts.
@@ -845,6 +952,14 @@ export function ReelsPanel({
     [closeMenu, removeReelsWhere],
   );
 
+  const handleUnmutualFromMenu = useCallback(
+    (item: StatusItem) => {
+      closeMenu();
+      requestUnmutual(item.userId, item.author.name);
+    },
+    [closeMenu, requestUnmutual],
+  );
+
   // Comments reuse the Status post comment system (PostCommentsModal):
   // the target post's comments open in the shared modal, and the modal's
   // authoritative count is synced back onto the reel item.
@@ -881,6 +996,9 @@ export function ReelsPanel({
       <ReelItem
         item={item}
         height={itemHeight}
+        isMine={item.userId === currentUserId}
+        postFriendshipStatus={friendshipByUser[item.userId]?.status}
+        postFriendshipActing={friendshipActingIds.has(item.userId)}
         // Bounded player pool: mount players for the current reel and its
         // immediate neighbors (±1) so forward and backward swaps reuse an
         // already-initialized player instead of mounting one from scratch.
@@ -904,6 +1022,7 @@ export function ReelsPanel({
         onComment={handleOpenComments}
         onShare={handleShare}
         onAuthorPress={handleAuthorPress}
+        onFriendshipPress={handleFriendshipPress}
         onHidePost={handleHideFeedPost}
         onOpenMenu={openMenu}
         onToggleMute={handleToggleMute}
@@ -918,11 +1037,14 @@ export function ReelsPanel({
       activeIndex,
       commentsTarget,
       currentUserId,
+      friendshipByUser,
+      friendshipActingIds,
       handleToggleLike,
       handleOpenComments,
       handleShare,
       handleToggleMute,
       handleAuthorPress,
+      handleFriendshipPress,
       handleHideFeedPost,
       openMenu,
       registerMenuButton,
@@ -951,9 +1073,15 @@ export function ReelsPanel({
   // Anchor the options menu to the 3-dot button that opened it, clamped
   // inside the window (same math as StatusPanel).
   const menuIsOwn = menuTarget !== null && menuTarget.userId === currentUserId;
-  // Owner: Repost / Hide Post / Delete Post. Others: Repost / Hide Post
-  // plus the existing Report / Hide User actions (preserved).
-  const menuHeight = (menuIsOwn ? 3 : 4) * MENU_ITEM_HEIGHT;
+  const menuHasUnmutual =
+    !menuIsOwn &&
+    menuTarget !== null &&
+    friendshipByUser[menuTarget.userId]?.status === "mutual";
+  const menuUnmutualActing =
+    menuTarget !== null && friendshipActingIds.has(menuTarget.userId);
+  // Owner: Hide Post / Delete Post. Others: Hide Post / (Unmutual) / Report / Hide User.
+  const menuHeight =
+    (menuIsOwn ? 2 : 3 + (menuHasUnmutual ? 1 : 0)) * MENU_ITEM_HEIGHT;
   const effectiveAnchor = menuAnchor ?? {
     x: windowWidth,
     y: MENU_MARGIN + 56,
@@ -1087,6 +1215,33 @@ export function ReelsPanel({
                   </Pressable>
                 ) : (
                   <>
+                    {menuHasUnmutual ? (
+                      <Pressable
+                        disabled={menuUnmutualActing}
+                        onPress={() => handleUnmutualFromMenu(menuTarget)}
+                        style={styles.menuItem}
+                      >
+                        <View style={styles.menuItemRow}>
+                          <Text
+                            style={[
+                              styles.menuItemText,
+                              {
+                                color: theme.text,
+                                opacity: menuUnmutualActing ? 0.5 : 1,
+                              },
+                            ]}
+                          >
+                            Unmutual
+                          </Text>
+                          {menuUnmutualActing ? (
+                            <ActivityIndicator
+                              size="small"
+                              color={theme.textSecondary}
+                            />
+                          ) : null}
+                        </View>
+                      </Pressable>
+                    ) : null}
                     <Pressable
                       onPress={() => handleReportReel(menuTarget)}
                       style={styles.menuItem}
@@ -1169,6 +1324,31 @@ const styles = StyleSheet.create({
     alignItems: "center",
     flexDirection: "row",
     gap: 10,
+  },
+  authorIdentity: {
+    alignItems: "center",
+    flexDirection: "row",
+    flexShrink: 1,
+    gap: 10,
+    minWidth: 0,
+  },
+  friendshipButton: {
+    alignItems: "center",
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    flexShrink: 0,
+    justifyContent: "center",
+    minHeight: 28,
+    minWidth: 70,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+  },
+  friendshipButtonDimmed: {
+    opacity: 0.72,
+  },
+  friendshipButtonText: {
+    fontSize: 12,
+    fontWeight: "700",
   },
   authorName: {
     ...textShadow,
@@ -1277,6 +1457,11 @@ const styles = StyleSheet.create({
   menuItem: {
     paddingHorizontal: 16,
     paddingVertical: 14,
+  },
+  menuItemRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    justifyContent: "space-between",
   },
   menuItemText: {
     fontSize: 15,
