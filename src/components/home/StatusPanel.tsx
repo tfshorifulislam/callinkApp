@@ -403,6 +403,14 @@ type StatusPanelProps = {
    * nonce so repeat taps re-apply. Feed mode only.
    */
   focusStatus?: { id: string; nonce: string; commentId?: string } | null;
+  /**
+   * Home shell only: whether the Status pane is the focused/visible tab.
+   * When false (tab switched away or another user's profile shown over it),
+   * all Status videos are paused. Defaults to true for standalone usages
+   * (pushed search-results page, embedded Profile feed) where the panel
+   * is the screen's own content.
+   */
+  isPaneActive?: boolean;
 };
 
 type StatusPostCardProps = {
@@ -797,6 +805,7 @@ function StatusPanelInner({
   onOpenAuthorProfile,
   focusStatus,
   navBarSourceId = "status",
+  isPaneActive = true,
 }: StatusPanelProps) {
   const theme = useTheme();
   const router = useRouter();
@@ -930,6 +939,35 @@ function StatusPanelInner({
     );
     return () => sub.remove();
   }, []);
+
+  // Navigation focus/blur for the Status pane: tab screens stay mounted
+  // (display:'none') so unmounting cannot be relied on. When the pane loses
+  // focus, clear the active video so every StatusVideoPlayer pauses and no
+  // background audio/decoding continues. When focus returns, do NOT
+  // auto-resume; normal viewability autoplay rules apply.
+  const paneTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (paneTimerRef.current) {
+      clearTimeout(paneTimerRef.current);
+      paneTimerRef.current = null;
+    }
+    if (!isPaneActive) {
+      // Defer one tick so the state update is not issued synchronously
+      // inside the effect body (which React discourages). One tick is
+      // effectively immediate for stopping playback.
+      paneTimerRef.current = setTimeout(() => {
+        paneTimerRef.current = null;
+        setActiveVideoId(null);
+        activeVideoIdRef.current = null;
+      }, 0);
+    }
+    return () => {
+      if (paneTimerRef.current) {
+        clearTimeout(paneTimerRef.current);
+        paneTimerRef.current = null;
+      }
+    };
+  }, [isPaneActive]);
 
   const handleViewableItemsChanged = useCallback(
     ({

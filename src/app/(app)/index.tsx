@@ -865,6 +865,7 @@ export default function HomeScreen() {
               isOffline={isOffline}
               focusStatus={focusStatus}
               showDayStrip
+              isPaneActive={!viewingUser && activeTab === "status"}
               onOpenAuthorProfile={openViewedProfile}
             />
           </View>
