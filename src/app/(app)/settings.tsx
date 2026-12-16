@@ -1,7 +1,7 @@
 import * as ImagePicker from 'expo-image-picker';
 import { SymbolView } from 'expo-symbols';
 import { useRouter } from 'expo-router';
-import { useCallback, useEffect, useState, type ComponentProps, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -32,6 +32,9 @@ import {
   MAX_SHARED_CACHE_BYTES,
   clearAllAppCaches,
   getCacheDiagnostics,
+  getMemoryCachedProfile,
+  getProfileCacheVersion,
+  saveCachedProfile,
 } from '@/services/cache/offline-cache';
 import {
   getRingtoneMode,
@@ -43,6 +46,8 @@ import type {
   UserPrivacySettings,
   UserProfile,
 } from '@/types/chat';
+
+const BIO_MAX_LENGTH = 200;
 
 function formatSafetyNumber(raw: string): string {
   const digits = raw.replace(/\s+/g, '');
@@ -103,9 +108,12 @@ export default function SettingsScreen() {
     computeSafetyNumber,
   } = useE2ee();
 
-  // Own profile — loads fresh from the API on mount (no cache). The
-  // Settings page does not cache profile data.
-  const [profile, setProfile] = useState<UserProfile | null>(null);
+  // Own profile — seeded from RAM cache when available, refreshed from
+  // the API on mount, and synced back to the shared cache on updates.
+  const [profile, setProfile] = useState<UserProfile | null>(() =>
+    userId ? getMemoryCachedProfile(userId) : null
+  );
+  const bioDirtyRef = useRef(false);
 
   const goBack = useCallback(() => {
     router.back();
@@ -113,6 +121,9 @@ export default function SettingsScreen() {
 
   const handleProfileUpdated = (next: UserProfile) => {
     setProfile(next);
+    if (userId) {
+      void saveCachedProfile(userId, next);
+    }
     updateSessionUser({
       name: next.name,
       avatarUrl: next.avatarUrl ?? undefined,
@@ -238,10 +249,20 @@ export default function SettingsScreen() {
       .catch(() => {});
     if (!userId) return;
     let cancelled = false;
+    const versionAtStart = getProfileCacheVersion(userId);
     void getMyProfile()
       .then((next) => {
         if (cancelled) return;
+        if (userId && getProfileCacheVersion(userId) !== versionAtStart) {
+          return;
+        }
         setProfile(next);
+        if (userId) {
+          void saveCachedProfile(userId, next, { authoritative: false });
+        }
+        if (!bioDirtyRef.current) {
+          setBio(next.bio || '');
+        }
       })
       .catch(() => {});
     return () => {
@@ -390,15 +411,36 @@ export default function SettingsScreen() {
     ]);
   };
 
+  const handleBioChange = (text: string) => {
+    bioDirtyRef.current = true;
+    setBio(
+      text.length > BIO_MAX_LENGTH && text.length >= bio.length
+        ? text.slice(0, BIO_MAX_LENGTH)
+        : text
+    );
+  };
+
   const handleSaveProfile = async () => {
-    if (!name.trim() || !username.trim() || saving) return;
+    const trimmedName = name.trim();
+    const trimmedUsername = username.trim().replace(/^@+/, '');
+    const trimmedBio = bio.trim();
+    if (!trimmedName || !trimmedUsername || saving) return;
+    if (trimmedBio.length > BIO_MAX_LENGTH) {
+      Alert.alert(
+        'Invalid bio',
+        `Bio must be ${BIO_MAX_LENGTH} characters or less.`
+      );
+      return;
+    }
     setSaving(true);
     try {
       const updated = await updateMyProfile({
-        name: name.trim(),
-        username: username.trim().replace(/^@+/, ''),
-        bio: bio.trim(),
+        name: trimmedName,
+        username: trimmedUsername,
+        bio: trimmedBio,
       });
+      bioDirtyRef.current = false;
+      setBio(updated.bio || '');
       handleProfileUpdated(updated);
       Alert.alert('Saved', 'Your profile has been updated.');
     } catch (err) {
@@ -576,20 +618,39 @@ export default function SettingsScreen() {
                 },
               ]}
             />
-            <TextInput
-              value={bio}
-              onChangeText={setBio}
-              placeholder="Bio"
-              placeholderTextColor={theme.textSecondary}
-              style={[
-                styles.input,
-                {
-                  backgroundColor: theme.backgroundElement,
-                  borderColor: theme.border,
-                  color: theme.text,
-                },
-              ]}
-            />
+            <View style={styles.bioFieldWrap}>
+              <TextInput
+                value={bio}
+                onChangeText={handleBioChange}
+                placeholder="Bio"
+                placeholderTextColor={theme.textSecondary}
+                multiline
+                maxLength={BIO_MAX_LENGTH}
+                textAlignVertical="top"
+                accessibilityLabel="Bio"
+                style={[
+                  styles.input,
+                  styles.bioInput,
+                  {
+                    backgroundColor: theme.backgroundElement,
+                    borderColor: theme.border,
+                    color: theme.text,
+                  },
+                ]}
+              />
+              <Text
+                style={[
+                  styles.bioCounter,
+                  {
+                    color:
+                      bio.length > BIO_MAX_LENGTH
+                        ? theme.error
+                        : theme.textSecondary,
+                  },
+                ]}>
+                {bio.length}/{BIO_MAX_LENGTH}
+              </Text>
+            </View>
             <Pressable
               disabled={saving}
               onPress={() => void handleSaveProfile()}
@@ -1029,6 +1090,19 @@ const styles = StyleSheet.create({
     fontSize: 14,
     height: 42,
     paddingHorizontal: 12,
+  },
+  bioFieldWrap: {
+    gap: 4,
+  },
+  bioInput: {
+    height: undefined,
+    minHeight: 88,
+    paddingBottom: 10,
+    paddingTop: 10,
+  },
+  bioCounter: {
+    alignSelf: 'flex-end',
+    fontSize: 12,
   },
   saveBtn: {
     alignItems: 'center',

@@ -180,7 +180,11 @@ export async function apiRequest<T>(
       ? ((await response.json()) as {
           message?: string;
           code?: string;
-          error?: { message?: string; code?: string } | string;
+          error?: {
+            message?: string;
+            code?: string;
+            details?: { path?: string; message?: string }[];
+          } | string;
         })
       : null;
 
@@ -191,9 +195,12 @@ export async function apiRequest<T>(
       payload?.error && typeof payload.error === 'object'
         ? payload.error
         : undefined;
+    const validationDetailMessage = nestedError?.details?.[0]?.message;
     const errorMessage =
       payload?.message ??
-      nestedError?.message ??
+      (nestedError?.message === 'Invalid request data' && validationDetailMessage
+        ? validationDetailMessage
+        : nestedError?.message) ??
       (typeof payload?.error === 'string' ? payload.error : undefined);
     const errorCode = payload?.code ?? nestedError?.code;
 

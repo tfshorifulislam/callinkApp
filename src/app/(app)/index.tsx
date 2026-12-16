@@ -55,7 +55,13 @@ import {
 } from "@/services/api/conversations.api";
 import { markConversationRead } from "@/services/api/messages.api";
 import { getMyProfile, getPublicUser } from "@/services/api/users.api";
-import { isNetworkError } from "@/services/cache/offline-cache";
+import {
+  getMemoryCachedProfile,
+  getProfileCacheVersion,
+  isNetworkError,
+  saveCachedProfile,
+  subscribeProfileUpdates,
+} from "@/services/cache/offline-cache";
 import {
   getActivePushConversationId,
   syncAppBadgeCount,
@@ -104,7 +110,9 @@ export default function HomeScreen() {
   const [refreshingChats, setRefreshingChats] = useState(false);
   const [chatsError, setChatsError] = useState<string | null>(null);
 
-  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [profile, setProfile] = useState<UserProfile | null>(() =>
+    currentUserId ? getMemoryCachedProfile(currentUserId) : null
+  );
   // Another user's profile shown in place of the active tab pane (bottom
   // bar stays visible). Kept fully separate from `profile` above so
   // viewing someone else never overwrites the viewer's own profile data.
@@ -361,12 +369,25 @@ export default function HomeScreen() {
     [currentUserId],
   );
 
+  const currentUserIdRef = useRef(currentUserId);
+  useEffect(() => {
+    currentUserIdRef.current = currentUserId;
+    if (!currentUserId) return;
+    return subscribeProfileUpdates(currentUserId, setProfile);
+  }, [currentUserId]);
+
   // Focus-scoped: while Notifications/Mutual (or any pushed screen) covers
   // this screen, this handler is removed and theirs takes over.
   // Returning from pushed screens (e.g. the Settings page, which writes
   // the RAM/disk profile cache): resync own profile state from cache.
   useFocusEffect(
     useCallback(() => {
+      if (currentUserIdRef.current) {
+        const cachedProfile = getMemoryCachedProfile(currentUserIdRef.current);
+        if (cachedProfile) {
+          setProfile((prev) => (prev === cachedProfile ? prev : cachedProfile));
+        }
+      }
       const sub = BackHandler.addEventListener("hardwareBackPress", () => {
         if (anyModalOpenRef.current) return false;
         if (viewingUserRef.current) {
@@ -423,13 +444,21 @@ export default function HomeScreen() {
       setChatsError(null);
 
       try {
+        const profileVersionAtStart = getProfileCacheVersion(currentUserId);
         const [convRes, myProf] = await Promise.all([
           listConversations({ page: 1, limit: 50 }),
           getMyProfile().catch(() => null),
         ]);
         setChats(convRes.items);
         setIsOffline(false);
-        if (myProf) {
+        if (
+          myProf &&
+          currentUserId &&
+          getProfileCacheVersion(currentUserId) === profileVersionAtStart
+        ) {
+          void saveCachedProfile(currentUserId, myProf, {
+            authoritative: false,
+          });
           setProfile(myProf);
         }
         setChatsError(null);
@@ -473,10 +502,17 @@ export default function HomeScreen() {
         }
       });
 
+    const profileVersionAtStart = getProfileCacheVersion(currentUserId);
     void getMyProfile()
       .then((myProf) => {
-        if (!active) return;
-        if (myProf) setProfile(myProf);
+        if (!active || !myProf || !currentUserId) return;
+        if (getProfileCacheVersion(currentUserId) !== profileVersionAtStart) {
+          return;
+        }
+        void saveCachedProfile(currentUserId, myProf, {
+          authoritative: false,
+        });
+        setProfile(myProf);
       })
       .catch(() => {});
 
@@ -792,8 +828,16 @@ export default function HomeScreen() {
     [searchQuery, effectiveFilter, theme]
   );
 
-  const displayName = profile?.name || session?.user.name || "QMeet User";
-  const displayAvatar = profile?.avatarUrl ?? session?.user.avatarUrl ?? null;
+  const activeOwnProfile =
+    profile && profile.id === currentUserId
+      ? profile
+      : currentUserId
+        ? getMemoryCachedProfile(currentUserId)
+        : null;
+  const displayName =
+    activeOwnProfile?.name || session?.user.name || "QMeet User";
+  const displayAvatar =
+    activeOwnProfile?.avatarUrl ?? session?.user.avatarUrl ?? null;
   const viewedProfile =
     viewingUser && viewedProfileState.id === viewingUser.id
       ? viewedProfileState.profile
@@ -842,6 +886,7 @@ export default function HomeScreen() {
             name={viewedProfile?.name ?? viewingUser.name}
             username={viewedProfile?.username ?? viewingUser.username}
             avatarUrl={viewedProfile?.avatarUrl ?? viewingUser.avatarUrl}
+            bio={viewedProfile?.bio}
             mutualCount={viewedProfile?.mutualCount}
             isVerified={viewedProfile?.isVerified ?? viewingUser.isVerified}
             chats={chats}
@@ -1122,10 +1167,11 @@ export default function HomeScreen() {
               viewedUserId={currentUserId}
               isOwnProfile
               name={displayName}
-              username={profile?.username ?? ""}
+              username={activeOwnProfile?.username ?? ""}
               avatarUrl={displayAvatar}
-              mutualCount={profile?.mutualCount}
-              isVerified={profile?.isVerified}
+              bio={activeOwnProfile?.bio}
+              mutualCount={activeOwnProfile?.mutualCount}
+              isVerified={activeOwnProfile?.isVerified}
               chats={chats}
               isOffline={isOffline}
               refreshKey={statusRefreshKey}

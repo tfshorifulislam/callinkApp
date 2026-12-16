@@ -50,11 +50,13 @@ export function setMemoryCachedJson(key: string, value: unknown): void {
 
 export function clearAllMemoryCaches(): void {
   memoryCache.clear();
+  profileCacheVersions.clear();
 }
 
 /** Drops every RAM entry owned by `userId` (other users' entries remain). */
 export function clearMemoryCacheForUser(userId: string): void {
   if (!userId) return;
+  profileCacheVersions.delete(userId);
   const segment = sanitizeKey(userId);
   for (const key of Array.from(memoryCache.keys())) {
     if (key.includes(segment)) memoryCache.delete(key);
@@ -534,12 +536,55 @@ export function getMemoryCachedContacts(
   return getMemoryCachedJson<PublicUser[]>(memoryKey('contacts', userId));
 }
 
+type ProfileUpdateListener = (profile: UserProfile) => void;
+const profileListenersByUser = new Map<string, Set<ProfileUpdateListener>>();
+const profileCacheVersions = new Map<string, number>();
+
+/** Monotonic version per user bumped on authoritative profile saves. */
+export function getProfileCacheVersion(userId: string): number {
+  if (!userId) return 0;
+  return profileCacheVersions.get(userId) ?? 0;
+}
+
+/** Subscribes a mounted screen/panel to live own-profile cache writes. */
+export function subscribeProfileUpdates(
+  userId: string,
+  listener: ProfileUpdateListener
+): () => void {
+  if (!userId) return () => {};
+  let set = profileListenersByUser.get(userId);
+  if (!set) {
+    set = new Set();
+    profileListenersByUser.set(userId, set);
+  }
+  set.add(listener);
+  return () => {
+    const current = profileListenersByUser.get(userId);
+    if (!current) return;
+    current.delete(listener);
+    if (current.size === 0) profileListenersByUser.delete(userId);
+  };
+}
+
 export async function saveCachedProfile(
   userId: string,
-  profile: UserProfile
+  profile: UserProfile,
+  options?: { authoritative?: boolean }
 ): Promise<void> {
   if (!userId || !profile?.id) return;
+  if (options?.authoritative !== false) {
+    profileCacheVersions.set(
+      userId,
+      (profileCacheVersions.get(userId) ?? 0) + 1
+    );
+  }
   setMemoryCachedJson(memoryKey('profile', userId), profile);
+  const listeners = profileListenersByUser.get(userId);
+  if (listeners) {
+    for (const listener of listeners) {
+      listener(profile);
+    }
+  }
   await writeJson(`profile_${sanitizeKey(userId)}.json`, profile);
 }
 

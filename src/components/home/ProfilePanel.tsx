@@ -34,10 +34,12 @@ import { getMyProfile } from "@/services/api/users.api";
 import {
   getFriendshipPairVersion,
   getMemoryCachedProfile,
+  getProfileCacheVersion,
   loadCachedProfile,
   runDeduped,
   saveCachedProfile,
   subscribeFriendshipUpdates,
+  subscribeProfileUpdates,
   upsertCachedFriendshipStatus,
 } from "@/services/cache/offline-cache";
 import type { Chat, PublicUser, StatusAuthor, UserProfile } from "@/types/chat";
@@ -54,6 +56,7 @@ type ProfilePanelProps = {
   name: string;
   username: string;
   avatarUrl: string | null;
+  bio?: string;
   /** Profile owner's accepted-Mutual total from the owner's profile
    * response (`GET /users/me` for own, `GET /users/:username` for
    * others). Undefined while the profile hasn't loaded yet. */
@@ -79,6 +82,7 @@ function ProfilePanelInner({
   name,
   username,
   avatarUrl,
+  bio,
   mutualCount,
   isVerified,
   chats,
@@ -112,6 +116,8 @@ function ProfilePanelInner({
     false;
   const shownAvatarUrl =
     avatarUrl ?? (isOwnProfile ? ownCachedProfile?.avatarUrl ?? null : null);
+  const shownBio =
+    (bio ?? (isOwnProfile ? ownCachedProfile?.bio : undefined)) ?? "";
   // Owner-specific Mutual total, from the profile owner's profile
   // response — the same flow as the Posts count (which is fetched for
   // viewedUserId). Index passes it from the owner's loaded profile
@@ -175,9 +181,14 @@ function ProfilePanelInner({
   useEffect(() => {
     if (!isOwnProfile || !currentUserId) return;
     let cancelled = false;
+    const versionAtStart = getProfileCacheVersion(currentUserId);
 
     void loadCachedProfile(currentUserId).then((cached) => {
-      if (!cancelled && cached) {
+      if (
+        !cancelled &&
+        cached &&
+        getProfileCacheVersion(currentUserId) === versionAtStart
+      ) {
         // Disk fills in only if RAM had nothing (RAM is never older
         // than disk, since every save/load populates it).
         setOwnCachedProfile((prev) => prev ?? cached);
@@ -186,8 +197,13 @@ function ProfilePanelInner({
 
     void runDeduped(`profile:me:${currentUserId}`, () => getMyProfile())
       .then((fresh) => {
-        if (cancelled) return;
-        void saveCachedProfile(currentUserId, fresh);
+        if (
+          cancelled ||
+          getProfileCacheVersion(currentUserId) !== versionAtStart
+        ) {
+          return;
+        }
+        void saveCachedProfile(currentUserId, fresh, { authoritative: false });
         setOwnCachedProfile(fresh);
       })
       .catch(() => {
@@ -195,8 +211,13 @@ function ProfilePanelInner({
         // failed/incomplete response and never show the raw error.
       });
 
+    const unsubscribe = subscribeProfileUpdates(currentUserId, (updated) => {
+      if (!cancelled) setOwnCachedProfile(updated);
+    });
+
     return () => {
       cancelled = true;
+      unsubscribe();
     };
   }, [isOwnProfile, currentUserId, refreshKey]);
 
@@ -631,6 +652,12 @@ function ProfilePanelInner({
           </View>
         </View>
 
+        {shownBio.trim().length > 0 ? (
+          <Text style={[styles.bioText, { color: theme.text }]}>
+            {shownBio.trim()}
+          </Text>
+        ) : null}
+
         <View style={styles.buttonsRow}>
           {isOwnProfile ? (
             <Pressable
@@ -964,6 +991,11 @@ const styles = StyleSheet.create({
   },
   statLabel: {
     fontSize: 12,
+  },
+  bioText: {
+    fontSize: 14,
+    lineHeight: 20,
+    textAlign: "left",
   },
   buttonsRow: {
     flexDirection: "row",
