@@ -14,6 +14,7 @@ import {
   Modal,
   Platform,
   Pressable,
+  RefreshControl,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -28,10 +29,11 @@ import {
 import { useTheme } from "@/hooks/use-theme";
 import { recordAdClick, recordAdImpression } from "@/services/api/ads.api";
 import {
+  createFeedRefreshSeed,
   getPersonalizedFeed,
   hideFeedPost,
-  type PersonalizedFeedPage,
 } from "@/services/api/feed.api";
+import { FeedSessionController } from "@/services/api/feed-session";
 import {
   deleteStatus,
   resolveStatusMediaUrl,
@@ -40,8 +42,8 @@ import {
 import { blockUser, reportUser } from "@/services/api/users.api";
 import {
   getStatusEditEpoch,
+  isNetworkError,
   reconcileStatusEdits,
-  runDeduped,
   subscribeStatusEdits,
 } from "@/services/cache/offline-cache";
 import type { Chat, StatusAuthor, StatusItem } from "@/types/chat";
@@ -52,6 +54,7 @@ import { ShareStatusModal } from "./ShareStatusModal";
 import { PostCommentsModal } from "./PostCommentsModal";
 import { StatusVideoPlayer } from "@/components/shared/video/StatusVideoPlayer";
 import { ExpandableText } from "@/components/shared/ExpandableText";
+import { appendReelItems, ReelsFeedCoordinator } from "./reels-refresh";
 
 const PAGE_LIMIT = 10;
 
@@ -414,8 +417,10 @@ export function ReelsPanel({
 
   const [items, setItems] = useState<StatusItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const activeIndexRef = useRef(0);
   const [videoMuted, setVideoMuted] = useState(true);
@@ -446,14 +451,14 @@ export function ReelsPanel({
   // the backend video-only filter so Reels receives only video posts.
   // Ranking/categories (mutual/recommended/public) are entirely
   // backend-owned.
-  const cursorRef = useRef<{ nextCursor: string | null; hasMore: boolean }>({
-    nextCursor: null,
-    hasMore: true,
-  });
-  const loadingMoreRef = useRef(false);
-  const seenIdsRef = useRef<Set<string>>(new Set());
   const hiddenIdsRef = useRef<Set<string>>(new Set()); // hidden this session; in-flight responses must not resurrect them
   const itemsRef = useRef<StatusItem[]>([]);
+  // Keep an isolated FeedSessionController for Reels so refresh sessions,
+  // pagination cursors, and stale response rejection never leak across panes.
+  const feedSessionRef = useRef(new FeedSessionController());
+  const mountedRef = useRef(true);
+  const pendingScrollResetRef = useRef(false);
+  const coordinatorRef = useRef<ReelsFeedCoordinator<StatusItem> | null>(null);
 
   // Love serialization (mirrors StatusPanel): per-post request chain so
   // rapid taps cannot race; latest tap wins, rollback only on its failure.
@@ -533,100 +538,92 @@ export function ReelsPanel({
     return () => sub.remove();
   }, []);
 
-  const applyPage = useCallback(
-    (res: PersonalizedFeedPage, mode: "initial" | "more") => {
-      cursorRef.current = {
-        nextCursor: res.nextCursor,
-        hasMore: res.hasMore,
-      };
-      if (mode === "initial") seenIdsRef.current = new Set();
-      const additions: StatusItem[] = [];
-      for (const candidate of res.items) {
-        // Backend filters to videos; keep a defensive check so a stale
-        // deployment that ignores `type` can never render an image reel.
-        if (candidate.type !== "video" || !candidate.videoUrl) continue;
-        if (seenIdsRef.current.has(candidate.id)) continue;
-        if (hiddenIdsRef.current.has(candidate.id)) continue;
-        seenIdsRef.current.add(candidate.id);
-        additions.push(candidate);
-      }
-      setItems((prev) =>
-        mode === "initial" ? additions : [...prev, ...additions],
-      );
-      if (mode === "initial") setActiveIndex(0);
-      setError(null);
-    },
-    [],
-  );
+  const getCoordinator = useCallback(() => {
+    if (!coordinatorRef.current) {
+      coordinatorRef.current = new ReelsFeedCoordinator<StatusItem>({
+        session: feedSessionRef.current,
+        createSeed: createFeedRefreshSeed,
+        fetchPage: ({ cursor, seed }) =>
+          getPersonalizedFeed({
+            cursor: cursor ?? undefined,
+            limit: PAGE_LIMIT,
+            type: "video",
+            seed,
+          }),
+        hiddenIds: hiddenIdsRef.current,
+        getCurrentItems: () => itemsRef.current,
+        isNetworkError,
+        isMounted: () => mountedRef.current,
+        reconcileItems: reconcileStatusEdits,
+        getEditEpoch: getStatusEditEpoch,
+      });
+    }
+    return coordinatorRef.current;
+  }, []);
 
-  const fetchFeedPage = useCallback(
-    (cursor: string | null) =>
-      runDeduped(`reels:feed:${cursor ?? "first"}:${PAGE_LIMIT}`, () =>
-        getPersonalizedFeed({
-          cursor: cursor ?? undefined,
-          limit: PAGE_LIMIT,
-          type: "video",
-        }),
-      ),
-    [],
-  );
-
-  const loadPage = useCallback(
-    async (mode: "initial" | "more") => {
-      if (mode === "more") {
-        if (loadingMoreRef.current || !cursorRef.current.hasMore) return;
-        loadingMoreRef.current = true;
-        setLoadingMore(true);
-      }
-      try {
-        const editEpochAtStart = getStatusEditEpoch();
-        const res = await fetchFeedPage(
-          mode === "initial" ? null : cursorRef.current.nextCursor,
-        );
-        applyPage(
-          {
-            ...res,
-            items: reconcileStatusEdits(res.items, editEpochAtStart),
-          },
-          mode,
-        );
-      } catch {
-        if (mode === "initial") setError("You are currently offline");
-      } finally {
-        if (mode === "more") {
-          loadingMoreRef.current = false;
-          setLoadingMore(false);
-        }
-        setLoading(false);
-      }
+  const runFirstPageLoad = useCallback(
+    async (mode: "initial" | "refresh") => {
+      await getCoordinator().loadFirstPage(mode, {
+        onStart: (startedMode) => {
+          if (startedMode === "refresh") {
+            setRefreshing(true);
+            setLoadingMore(false);
+            setRefreshError(null);
+          } else {
+            setLoading(true);
+            setLoadingMore(false);
+            setError(null);
+            setRefreshError(null);
+          }
+        },
+        onCommit: ({ items: nextItems, shouldResetScroll }) => {
+          pendingScrollResetRef.current = shouldResetScroll;
+          activeIndexRef.current = 0;
+          setItems(nextItems);
+          setActiveIndex(0);
+          setError(null);
+          setRefreshError(null);
+        },
+        onError: ({ message, hasExistingItems }) => {
+          if (hasExistingItems) {
+            setRefreshError(message);
+          } else {
+            setError(message);
+          }
+        },
+        onFinish: () => {
+          setLoading(false);
+          setRefreshing(false);
+        },
+      });
     },
-    [applyPage, fetchFeedPage],
+    [getCoordinator],
   );
 
   useEffect(() => {
+    mountedRef.current = true;
     let cancelled = false;
-    const editEpochAtStart = getStatusEditEpoch();
-    void (async () => {
-      try {
-        const res = await fetchFeedPage(null);
-        if (cancelled) return;
-        applyPage(
-          {
-            ...res,
-            items: reconcileStatusEdits(res.items, editEpochAtStart),
-          },
-          "initial",
-        );
-      } catch {
-        if (!cancelled) setError("You are currently offline");
-      } finally {
-        if (!cancelled) setLoading(false);
+    void Promise.resolve().then(() => {
+      if (!cancelled && mountedRef.current) {
+        void runFirstPageLoad("initial");
       }
-    })();
+    });
     return () => {
       cancelled = true;
+      mountedRef.current = false;
     };
-  }, [applyPage, fetchFeedPage]);
+  }, [runFirstPageLoad]);
+
+  // After a first-page load or pull-to-refresh commits new items, jump the
+  // FlatList back to offset 0 cleanly so scroll position, activeIndex (0),
+  // and the single playing StatusVideoPlayer remain synchronized.
+  useEffect(() => {
+    if (!pendingScrollResetRef.current) return;
+    pendingScrollResetRef.current = false;
+    if (items.length > 0 && itemHeight > 0) {
+      flatListRef.current?.scrollToOffset({ offset: 0, animated: false });
+    }
+  }, [items, itemHeight]);
 
   useEffect(() => {
     return subscribeStatusEdits((edited) => {
@@ -640,10 +637,42 @@ export function ReelsPanel({
     });
   }, []);
 
+  const handleRefresh = useCallback(() => {
+    void runFirstPageLoad("refresh");
+  }, [runFirstPageLoad]);
+
+  const handleRetry = useCallback(() => {
+    void runFirstPageLoad(itemsRef.current.length > 0 ? "refresh" : "initial");
+  }, [runFirstPageLoad]);
+
   const handleEndReached = useCallback(() => {
-    if (!cursorRef.current.hasMore) return;
-    void loadPage("more");
-  }, [loadPage]);
+    void getCoordinator().loadMore({
+      onStart: () => {
+        setLoadingMore(true);
+      },
+      onCommit: ({ additions }) => {
+        if (additions.length === 0) return;
+        setItems(
+          (prev) =>
+            appendReelItems(
+              prev,
+              additions,
+              new Set(),
+              hiddenIdsRef.current,
+            ).items,
+        );
+        setRefreshError(null);
+      },
+      onError: ({ message, isOffline }) => {
+        if (isOffline) {
+          setRefreshError(message);
+        }
+      },
+      onFinish: () => {
+        setLoadingMore(false);
+      },
+    });
+  }, [getCoordinator]);
 
   const syncSettledPage = useCallback(
     (offsetY: number) => {
@@ -1151,6 +1180,18 @@ export function ReelsPanel({
     Math.max(MENU_MARGIN, windowHeight - menuHeight - MENU_MARGIN),
   );
 
+  const reelsRefreshControl = useMemo(
+    () => (
+      <RefreshControl
+        refreshing={refreshing}
+        onRefresh={handleRefresh}
+        tintColor="#FFFFFF"
+        colors={[Brand.colors.primary]}
+      />
+    ),
+    [refreshing, handleRefresh],
+  );
+
   return (
     <View
       style={[styles.container, { backgroundColor: "#000000" }]}
@@ -1159,16 +1200,6 @@ export function ReelsPanel({
       {(loading && items.length === 0) || itemHeight <= 0 ? (
         <View style={styles.centered}>
           <ActivityIndicator color={Brand.colors.primary} />
-        </View>
-      ) : error && items.length === 0 ? (
-        <View style={styles.centered}>
-          <Text style={[styles.emptyTitle, { color: "#FFFFFF" }]}>{error}</Text>
-          <Pressable
-            onPress={() => void loadPage("initial")}
-            style={[styles.retryButton, { borderColor: theme.border }]}
-          >
-            <Text style={[styles.retryText, { color: "#FFFFFF" }]}>Retry</Text>
-          </Pressable>
         </View>
       ) : (
         <FlatList
@@ -1180,9 +1211,12 @@ export function ReelsPanel({
           renderItem={renderReelItem}
           getItemLayout={getItemLayout}
           pagingEnabled
-          bounces={false}
+          // iOS RefreshControl requires top bounce to trigger at offset 0.
+          bounces={Platform.OS === "ios"}
+          alwaysBounceVertical={Platform.OS === "ios"}
           overScrollMode="never"
           showsVerticalScrollIndicator={false}
+          refreshControl={reelsRefreshControl}
           initialNumToRender={3}
           windowSize={5}
           maxToRenderPerBatch={3}
@@ -1193,17 +1227,59 @@ export function ReelsPanel({
           onEndReached={handleEndReached}
           onEndReachedThreshold={2}
           ListEmptyComponent={
-            <View style={[styles.centeredFill, { height: itemHeight }]}>
-              <Text style={[styles.emptyTitle, { color: "#FFFFFF" }]}>
-                No videos yet
-              </Text>
-              <Text style={[styles.emptySub, { color: "#CBD5E1" }]}>
-                Videos posted on QMeet will appear here.
-              </Text>
-            </View>
+            error ? (
+              <View style={[styles.centeredFill, { height: itemHeight }]}>
+                <Text style={[styles.emptyTitle, { color: "#FFFFFF" }]}>
+                  {error}
+                </Text>
+                <Pressable
+                  onPress={handleRetry}
+                  style={[styles.retryButton, { borderColor: theme.border }]}
+                >
+                  <Text style={[styles.retryText, { color: "#FFFFFF" }]}>
+                    Retry
+                  </Text>
+                </Pressable>
+              </View>
+            ) : (
+              <View style={[styles.centeredFill, { height: itemHeight }]}>
+                <Text style={[styles.emptyTitle, { color: "#FFFFFF" }]}>
+                  No videos yet
+                </Text>
+                <Text style={[styles.emptySub, { color: "#CBD5E1" }]}>
+                  Videos posted on QMeet will appear here.
+                </Text>
+              </View>
+            )
           }
         />
       )}
+
+      {refreshError && items.length > 0 ? (
+        <View style={styles.refreshErrorOverlay} pointerEvents="box-none">
+          <View style={styles.refreshErrorPill}>
+            <Text style={styles.refreshErrorText}>{refreshError}</Text>
+            <Pressable
+              accessibilityLabel="Retry refreshing reels"
+              accessibilityRole="button"
+              hitSlop={8}
+              onPress={handleRetry}
+              style={styles.refreshErrorAction}
+            >
+              <Text style={styles.refreshErrorActionText}>Retry</Text>
+            </Pressable>
+            <Pressable
+              accessibilityLabel="Dismiss refresh error"
+              accessibilityRole="button"
+              hitSlop={8}
+              onPress={() => setRefreshError(null)}
+              style={styles.refreshErrorAction}
+            >
+              <Text style={styles.refreshErrorDismissText}>Dismiss</Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
 
       {loadingMore && items.length > 0 && activeIndex >= items.length - 1 ? (
         <View pointerEvents="none" style={styles.footerOverlay}>
@@ -1503,6 +1579,45 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   retryText: { fontSize: 13, fontWeight: "600" },
+  refreshErrorOverlay: {
+    alignItems: "center",
+    left: 16,
+    position: "absolute",
+    right: 16,
+    top: 14,
+    zIndex: 50,
+  },
+  refreshErrorPill: {
+    alignItems: "center",
+    backgroundColor: "rgba(15, 23, 42, 0.9)",
+    borderColor: "rgba(255, 255, 255, 0.2)",
+    borderRadius: 999,
+    borderWidth: 1,
+    flexDirection: "row",
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+  },
+  refreshErrorText: {
+    color: "#FFFFFF",
+    flexShrink: 1,
+    fontSize: 13,
+    fontWeight: "600",
+  },
+  refreshErrorAction: {
+    paddingHorizontal: 4,
+    paddingVertical: 2,
+  },
+  refreshErrorActionText: {
+    color: Brand.colors.primary,
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  refreshErrorDismissText: {
+    color: "#CBD5E1",
+    fontSize: 12,
+    fontWeight: "600",
+  },
   menuBackdrop: {
     backgroundColor: "rgba(0,0,0,0.35)",
     flex: 1,

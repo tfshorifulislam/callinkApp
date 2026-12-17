@@ -1,0 +1,44 @@
+-- Merging decision tree log ---
+manifest
+ADDED from C:\c\modules\incoming-call\android\src\main\AndroidManifest.xml:1:1-18:12
+INJECTED from C:\c\modules\incoming-call\android\src\main\AndroidManifest.xml:1:1-18:12
+	package
+		INJECTED from C:\c\modules\incoming-call\android\src\main\AndroidManifest.xml
+	xmlns:android
+		ADDED from C:\c\modules\incoming-call\android\src\main\AndroidManifest.xml:1:11-69
+application
+ADDED from C:\c\modules\incoming-call\android\src\main\AndroidManifest.xml:2:3-17:17
+activity#expo.modules.incomingcall.IncomingCallActivity
+ADDED from C:\c\modules\incoming-call\android\src\main\AndroidManifest.xml:3:5-12:60
+	android:screenOrientation
+		ADDED from C:\c\modules\incoming-call\android\src\main\AndroidManifest.xml:8:7-43
+	android:turnScreenOn
+		ADDED from C:\c\modules\incoming-call\android\src\main\AndroidManifest.xml:10:7-34
+	android:excludeFromRecents
+		ADDED from C:\c\modules\incoming-call\android\src\main\AndroidManifest.xml:6:7-40
+	android:showWhenLocked
+		ADDED from C:\c\modules\incoming-call\android\src\main\AndroidManifest.xml:9:7-36
+	android:launchMode
+		ADDED from C:\c\modules\incoming-call\android\src\main\AndroidManifest.xml:7:7-37
+	android:exported
+		ADDED from C:\c\modules\incoming-call\android\src\main\AndroidManifest.xml:5:7-31
+	android:theme
+		ADDED from C:\c\modules\incoming-call\android\src\main\AndroidManifest.xml:12:7-57
+	android:taskAffinity
+		ADDED from C:\c\modules\incoming-call\android\src\main\AndroidManifest.xml:11:7-30
+	android:name
+		ADDED from C:\c\modules\incoming-call\android\src\main\AndroidManifest.xml:4:7-43
+receiver#expo.modules.incomingcall.IncomingCallActionReceiver
+ADDED from C:\c\modules\incoming-call\android\src\main\AndroidManifest.xml:14:5-16:34
+	android:exported
+		ADDED from C:\c\modules\incoming-call\android\src\main\AndroidManifest.xml:16:7-31
+	android:name
+		ADDED from C:\c\modules\incoming-call\android\src\main\AndroidManifest.xml:15:7-49
+uses-sdk
+INJECTED from C:\c\modules\incoming-call\android\src\main\AndroidManifest.xml reason: use-sdk injection requested
+INJECTED from C:\c\modules\incoming-call\android\src\main\AndroidManifest.xml
+INJECTED from C:\c\modules\incoming-call\android\src\main\AndroidManifest.xml
+	android:targetSdkVersion
+		INJECTED from C:\c\modules\incoming-call\android\src\main\AndroidManifest.xml
+	android:minSdkVersion
+		INJECTED from C:\c\modules\incoming-call\android\src\main\AndroidManifest.xml

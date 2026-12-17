@@ -76,6 +76,7 @@
       "@config-plugins/react-native-webrtc",
       "./plugins/with-livekit-android.js",
       "./plugins/with-notifee-android.js",
+      "./plugins/with-incoming-call-android.js",
       "./plugins/with-workmanager-r8-rules.js",
       "./plugins/with-app-size-optimizations.js",
       "expo-status-bar"

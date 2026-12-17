@@ -28,7 +28,11 @@ import {
 } from 'react-native';
 
 import { useAuth } from '@/providers/auth-provider';
-import { getActiveCall, getActiveGroupCalls } from '@/services/api/calls.api';
+import {
+  getActiveCall,
+  getActiveGroupCalls,
+  rejectCallViaApi,
+} from '@/services/api/calls.api';
 import {
   startIncomingCallRingtone,
   startOutgoingCallTone,
@@ -47,6 +51,8 @@ import {
   startActiveCallForegroundNotification,
   stopActiveCallForegroundNotification,
   subscribeNativeCallEvents,
+  syncNativeCallRuntimeConfig,
+  type NativeCallIncomingPayload,
 } from '@/services/calls/native-call-service';
 import {
   dismissPresentedCallNotifications,
@@ -224,6 +230,9 @@ export function CallProvider({ children }: PropsWithChildren) {
   const [durationSeconds, setDurationSeconds] = useState(0);
   const [endReason, setEndReason] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [isAppActive, setIsAppActive] = useState(
+    () => AppState.currentState === 'active'
+  );
 
   const [groupCallUiState, setGroupCallUiState] =
     useState<GroupCallUiState>('idle');
@@ -248,6 +257,7 @@ export function CallProvider({ children }: PropsWithChildren) {
   const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const frontCameraRef = useRef(true);
   const handledCallNotifIdsRef = useRef<Set<string>>(new Set());
+  const acceptingCallIdRef = useRef<string | null>(null);
   // Distinguishes the group-call initiator (plays the outgoing tone while
   // waiting for participants) from a joiner (no outgoing tone). Set only
   // by startGroupCall/joinGroupCall.
@@ -263,13 +273,14 @@ export function CallProvider({ children }: PropsWithChildren) {
 
   useEffect(() => {
     const shouldRing =
-      callState === 'ringing' || groupCallUiState === 'ringing';
+      (callState === 'ringing' || groupCallUiState === 'ringing') &&
+      (Platform.OS !== 'android' || isAppActive);
     if (shouldRing) {
       void startIncomingCallRingtone();
     } else {
       void stopIncomingCallRingtone();
     }
-  }, [callState, groupCallUiState]);
+  }, [callState, groupCallUiState, isAppActive]);
 
   // Outgoing ringback tone: 1-to-1 while 'calling' (recipient has not
   // answered yet), group only for the initiator while 'connecting'
@@ -347,6 +358,7 @@ export function CallProvider({ children }: PropsWithChildren) {
 
   const resetToIdle = useCallback(() => {
     clearTimers();
+    acceptingCallIdRef.current = null;
     setCallState('idle');
     setActiveCall(null);
     setPeer(null);
@@ -362,6 +374,7 @@ export function CallProvider({ children }: PropsWithChildren) {
 
   const finishCall = useCallback(
     async (reasonText: string, errorMessage: string | null = null) => {
+      acceptingCallIdRef.current = null;
       await cleanupMedia();
       if (resetTimerRef.current) {
         clearTimeout(resetTimerRef.current);
@@ -519,6 +532,7 @@ export function CallProvider({ children }: PropsWithChildren) {
 
       const onIncoming = (payload: CallIncomingPayload) => {
         if (!payload?.call?.id) return;
+        if (activeCallRef.current?.id === payload.call.id) return;
         if (callStateRef.current !== 'idle') {
           void emitCallBusy(payload.call.id);
           return;
@@ -536,7 +550,10 @@ export function CallProvider({ children }: PropsWithChildren) {
         if (AppState.currentState !== 'active') {
           void displayFullScreenIncomingCall({
             callId: payload.call.id,
+            conversationId: payload.call.conversationId,
+            callerId: payload.caller?.id ?? payload.call.callerId,
             callerName: payload.caller?.name || 'QMeet User',
+            callerUsername: payload.caller?.username ?? null,
             callerAvatarUrl: payload.caller?.avatarUrl,
             callType: payload.call.callType,
           });
@@ -627,9 +644,13 @@ export function CallProvider({ children }: PropsWithChildren) {
           if (AppState.currentState !== 'active') {
             void displayFullScreenIncomingCall({
               callId: payload.summary.id,
+              conversationId: payload.summary.conversationId,
+              callerId: payload.caller?.id ?? payload.summary.callerId,
               callerName: payload.caller?.name || 'Group Call',
+              callerUsername: payload.caller?.username ?? null,
               callerAvatarUrl: payload.caller?.avatarUrl,
               callType: payload.summary.callType,
+              isGroup: true,
             });
           }
         }
@@ -758,7 +779,10 @@ export function CallProvider({ children }: PropsWithChildren) {
   const acceptCall = useCallback(async () => {
     const call = activeCallRef.current;
     if (!call || callStateRef.current !== 'ringing') return;
+    if (acceptingCallIdRef.current === call.id) return;
+    acceptingCallIdRef.current = call.id;
     void stopIncomingCallRingtone();
+    void dismissIncomingCallNotification(call.id);
 
     const granted = await requestCallPermissions(call.callType);
     if (!granted) {
@@ -776,7 +800,13 @@ export function CallProvider({ children }: PropsWithChildren) {
     await connectMobileSocket();
     const ack = await emitCallAccept(call.id);
     if (!ack.ok || !ack.data) {
-      await finishCall('Call failed', ack.error || 'Could not accept call.');
+      const isEndedError = /not found|ended|no longer ringing|cancelled/i.test(
+        ack.error ?? ''
+      );
+      await finishCall(
+        isEndedError ? 'Call ended' : 'Call failed',
+        isEndedError ? null : ack.error || 'Could not accept call.'
+      );
       return;
     }
 
@@ -858,14 +888,34 @@ export function CallProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     if (!isAuthenticated || !currentUserId) return;
 
+    void syncNativeCallRuntimeConfig({});
     const initTimer = setTimeout(() => {
       void syncActiveIncomingCall();
     }, 0);
 
     const appStateSub = AppState.addEventListener('change', (nextState) => {
-      if (nextState === 'active') {
+      const active = nextState === 'active';
+      setIsAppActive(active);
+      if (active) {
+        void dismissIncomingCallNotification(activeCallRef.current?.id ?? null);
         void connectMobileSocket();
         void syncActiveIncomingCall();
+      } else if (
+        Platform.OS === 'android' &&
+        callStateRef.current === 'ringing' &&
+        activeCallRef.current
+      ) {
+        const call = activeCallRef.current;
+        const caller = peerRef.current;
+        void displayFullScreenIncomingCall({
+          callId: call.id,
+          conversationId: call.conversationId,
+          callerId: caller?.id ?? call.callerId,
+          callerName: caller?.name || 'QMeet User',
+          callerUsername: caller?.username ?? null,
+          callerAvatarUrl: caller?.avatarUrl ?? null,
+          callType: call.callType,
+        });
       }
     });
 
@@ -891,10 +941,16 @@ export function CallProvider({ children }: PropsWithChildren) {
       handledCallNotifIdsRef.current.add(dedupeKey);
 
       void Notifications.dismissNotificationAsync(notifId).catch(() => {});
+      void dismissIncomingCallNotification(parsed.callId);
 
       if (parsed.actionIdentifier === 'decline') {
-        await connectMobileSocket();
-        await emitCallReject(parsed.callId);
+        if (getSocket()?.connected) {
+          await emitCallReject(parsed.callId);
+        } else {
+          await rejectCallViaApi(parsed.callId).catch(() =>
+            connectMobileSocket().then(() => emitCallReject(parsed.callId))
+          );
+        }
         if (activeCallRef.current?.id === parsed.callId) {
           await finishCall('Call declined');
         }
@@ -957,7 +1013,14 @@ export function CallProvider({ children }: PropsWithChildren) {
       resetToIdle();
       return;
     }
-    void emitCallReject(call.id);
+    void dismissIncomingCallNotification(call.id);
+    if (getSocket()?.connected) {
+      void emitCallReject(call.id);
+    } else {
+      void rejectCallViaApi(call.id).catch(() =>
+        connectMobileSocket().then(() => emitCallReject(call.id))
+      );
+    }
     await finishCall('Call declined');
   }, [finishCall, resetToIdle]);
 
@@ -1247,22 +1310,161 @@ export function CallProvider({ children }: PropsWithChildren) {
     setDurationSeconds(0);
   }, [cleanupMedia]);
 
+  const acceptFromNative = useCallback(
+    async (callId: string, payload?: NativeCallIncomingPayload) => {
+      void stopIncomingCallRingtone();
+      void dismissIncomingCallNotification(callId);
+
+      if (
+        activeCallRef.current?.id === callId &&
+        callStateRef.current === 'ringing'
+      ) {
+        await acceptCall();
+        return;
+      }
+      if (acceptingCallIdRef.current === callId) return;
+      if (payload?.isGroup) {
+        await joinGroupCall({ callId });
+        return;
+      }
+      if (
+        callStateRef.current !== 'idle' &&
+        activeCallRef.current?.id !== callId
+      ) {
+        return;
+      }
+
+      const callType: CallType =
+        payload?.callType === 'video' ? 'video' : 'audio';
+      const optimisticCall: CallRecord = {
+        id: callId,
+        conversationId: payload?.conversationId ?? '',
+        callerId: payload?.callerId ?? '',
+        receiverId: currentUserId ?? '',
+        callType,
+        status: 'ringing',
+        roomName: null,
+        startedAt: null,
+        answeredAt: null,
+        endedAt: null,
+        durationSeconds: 0,
+        endReason: null,
+        createdAt: new Date().toISOString(),
+        caller: payload
+          ? {
+              id: payload.callerId,
+              name: payload.callerName,
+              username: payload.callerUsername,
+              avatarUrl: payload.callerAvatarUrl,
+            }
+          : undefined,
+      };
+
+      clearTimers();
+      acceptingCallIdRef.current = callId;
+      activeCallRef.current = optimisticCall;
+      callStateRef.current = 'connecting';
+      setActiveCall(optimisticCall);
+      setPeer(
+        optimisticCall.caller ?? {
+          id: optimisticCall.callerId,
+          name: 'QMeet User',
+          username: null,
+          avatarUrl: null,
+        }
+      );
+      setCallType(callType);
+      setCallState('connecting');
+      setIsMuted(false);
+      setIsVideoEnabled(callType === 'video');
+      setIsSpeakerOn(callType === 'video');
+      setError(null);
+      setEndReason(null);
+
+      const granted = await requestCallPermissions(callType);
+      if (!granted) {
+        void rejectCallViaApi(callId).catch(() => {});
+        await finishCall(
+          'Permission required',
+          callType === 'video'
+            ? 'Microphone and camera permissions are required for video calls.'
+            : 'Microphone permission is required for audio calls.'
+        );
+        return;
+      }
+
+      await connectMobileSocket();
+      const ack = await emitCallAccept(callId);
+      if (!ack.ok || !ack.data) {
+        const isEndedError =
+          /not found|ended|no longer ringing|cancelled/i.test(ack.error ?? '');
+        await finishCall(
+          isEndedError ? 'Call ended' : 'Call failed',
+          isEndedError ? null : ack.error || 'Could not accept call.'
+        );
+        return;
+      }
+
+      setActiveCall(ack.data.call);
+      await connectToLiveKit(
+        ack.data.livekitUrl,
+        ack.data.token,
+        ack.data.call.callType,
+        ack.data.call.id
+      );
+    },
+    [
+      acceptCall,
+      clearTimers,
+      connectToLiveKit,
+      currentUserId,
+      finishCall,
+      joinGroupCall,
+    ]
+  );
+
   useEffect(() => {
     if (!isAuthenticated) return;
     registerAndroidForegroundCallService();
     return subscribeNativeCallEvents({
-      onAccept: (callId) => {
-        if (activeCallRef.current?.id === callId) {
-          void acceptCall();
-        } else if (groupCallSummaryRef.current?.id === callId) {
-          void joinGroupCall({ callId });
-        } else {
-          void syncActiveIncomingCall().then(() => {
-            if (activeCallRef.current?.id === callId) {
-              void acceptCall();
-            }
-          });
-        }
+      onIncoming: (payload) => {
+        if (payload.isGroup || callStateRef.current !== 'idle') return;
+        if (activeCallRef.current?.id === payload.callId) return;
+        const incomingCall: CallRecord = {
+          id: payload.callId,
+          conversationId: payload.conversationId,
+          callerId: payload.callerId,
+          receiverId: currentUserId ?? '',
+          callType: payload.callType,
+          status: 'ringing',
+          roomName: null,
+          startedAt: null,
+          answeredAt: null,
+          endedAt: null,
+          durationSeconds: 0,
+          endReason: null,
+          createdAt: new Date().toISOString(),
+          caller: {
+            id: payload.callerId,
+            name: payload.callerName,
+            username: payload.callerUsername,
+            avatarUrl: payload.callerAvatarUrl,
+          },
+        };
+        clearTimers();
+        setActiveCall(incomingCall);
+        setPeer(incomingCall.caller ?? null);
+        setCallType(payload.callType);
+        setCallState('ringing');
+        setIsMuted(false);
+        setIsVideoEnabled(payload.callType === 'video');
+        setIsSpeakerOn(payload.callType === 'video');
+        setError(null);
+        setEndReason(null);
+        void connectMobileSocket().then(() => emitCallRinging(payload.callId));
+      },
+      onAccept: (callId, payload) => {
+        void acceptFromNative(callId, payload);
       },
       onDecline: (callId) => {
         if (activeCallRef.current?.id === callId) {
@@ -1270,7 +1472,18 @@ export function CallProvider({ children }: PropsWithChildren) {
         } else if (groupCallSummaryRef.current?.id === callId) {
           declineIncomingGroupCall();
         } else {
-          void connectMobileSocket().then(() => emitCallReject(callId));
+          void rejectCallViaApi(callId).catch(() =>
+            connectMobileSocket().then(() => emitCallReject(callId))
+          );
+        }
+      },
+      onEnded: (callId, reason) => {
+        if (
+          activeCallRef.current?.id === callId &&
+          (callStateRef.current === 'ringing' ||
+            callStateRef.current === 'connecting')
+        ) {
+          void finishCall(reason === 'missed' ? 'No answer' : 'Call cancelled');
         }
       },
       onEndCall: () => {
@@ -1282,14 +1495,15 @@ export function CallProvider({ children }: PropsWithChildren) {
       },
     });
   }, [
-    acceptCall,
+    acceptFromNative,
+    clearTimers,
+    currentUserId,
     declineIncomingGroupCall,
     endCall,
+    finishCall,
     isAuthenticated,
-    joinGroupCall,
     leaveGroupCall,
     rejectCall,
-    syncActiveIncomingCall,
   ]);
 
   const value = useMemo<CallContextValue>(

@@ -68,6 +68,10 @@ import {
   getActivePushConversationId,
   syncAppBadgeCount,
 } from "@/services/notifications/push-notifications";
+import {
+  canUseFullScreenIntent,
+  openFullScreenIntentSettings,
+} from "@/services/calls/native-call-service";
 import { connectMobileSocket, SOCKET_EVENTS } from "@/services/socket";
 import type {
   Chat,
@@ -84,6 +88,10 @@ type DmFilter = "all" | "unread" | "groups" | "favorites";
  * Profile. */
 const MAIN_PAGE_ORDER = ["status", "reels", "chat", "profile"] as const;
 type MainPageKey = (typeof MAIN_PAGE_ORDER)[number];
+const IS_ANDROID_14_PLUS =
+  Platform.OS === "android" &&
+  typeof Platform.Version === "number" &&
+  Platform.Version >= 34;
 
 /** Another user's profile being viewed in the home shell (post author tap). */
 type ViewingUser = {
@@ -132,6 +140,29 @@ export default function HomeScreen() {
   const [menuChat, setMenuChat] = useState<Chat | null>(null);
   const [writePostOpen, setWritePostOpen] = useState(false);
   const [statusRefreshKey, setStatusRefreshKey] = useState(0);
+  const [fullScreenCallAllowed, setFullScreenCallAllowed] = useState(true);
+  const [fullScreenPromptDismissed, setFullScreenPromptDismissed] =
+    useState(false);
+
+  useEffect(() => {
+    if (!IS_ANDROID_14_PLUS || !currentUserId) return;
+    let active = true;
+    const syncFsiStatus = () => {
+      void canUseFullScreenIntent()
+        .then((allowed) => {
+          if (active) setFullScreenCallAllowed(allowed);
+        })
+        .catch(() => {});
+    };
+    syncFsiStatus();
+    const sub = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "active") syncFsiStatus();
+    });
+    return () => {
+      active = false;
+      sub.remove();
+    };
+  }, [currentUserId]);
 
   const seenMessageIdsRef = useRef<Set<string>>(new Set());
 
@@ -882,6 +913,52 @@ export default function HomeScreen() {
       style={[styles.screen, { backgroundColor: theme.background }]}
       edges={["top", "bottom"]}
     >
+      {IS_ANDROID_14_PLUS &&
+      !fullScreenCallAllowed &&
+      !fullScreenPromptDismissed ? (
+        <View
+          style={[
+            styles.fsiBanner,
+            {
+              backgroundColor: theme.backgroundElement,
+              borderColor: theme.border,
+            },
+          ]}
+        >
+          <Text style={[styles.fsiBannerText, { color: theme.text }]}>
+            Enable full-screen incoming calls so calls appear over your lock screen.
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Enable full-screen incoming calls"
+            onPress={() => void openFullScreenIntentSettings()}
+            style={[
+              styles.fsiEnableBtn,
+              { backgroundColor: Brand.colors.primary },
+            ]}
+          >
+            <Text
+              style={{
+                color: Brand.colors.primaryForeground,
+                fontSize: 12,
+                fontWeight: "700",
+              }}
+            >
+              Enable
+            </Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss full-screen call prompt"
+            onPress={() => setFullScreenPromptDismissed(true)}
+            hitSlop={8}
+          >
+            <Text style={{ color: theme.textSecondary, fontSize: 12, fontWeight: "600" }}>
+              Dismiss
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
       {/* Main content area (passive horizontal page-swipe tracking) */}
       <View
         style={[styles.mainPane, { backgroundColor: theme.background }]}
@@ -1489,6 +1566,20 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
   },
   offlineText: { fontSize: 12, fontWeight: "600" },
+  fsiBanner: {
+    alignItems: "center",
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    flexDirection: "row",
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  fsiBannerText: { flex: 1, fontSize: 12, fontWeight: "600" },
+  fsiEnableBtn: {
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
   exitToastWrap: {
     alignItems: "center",
     left: 0,

@@ -1,0 +1,21 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.qmeet.modules'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.incomingcall"
+  defaultConfig {
+    consumerProguardFiles 'proguard-rules.pro'
+  }
+}
+
+dependencies {
+  implementation "androidx.core:core-ktx:1.17.0"
+  implementation "androidx.appcompat:appcompat:1.7.0"
+  implementation "androidx.lifecycle:lifecycle-process:2.9.3"
+  implementation "com.facebook.react:react-android"
+}

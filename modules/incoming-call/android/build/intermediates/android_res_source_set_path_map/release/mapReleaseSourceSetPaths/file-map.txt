@@ -1,0 +1,9 @@
+expo.modules.incomingcall.incoming-call-pngs-0 C:\c\modules\incoming-call\android\build\generated\res\pngs\release
+expo.modules.incomingcall.incoming-call-updated_navigation_xml-1 C:\c\modules\incoming-call\android\build\generated\updated_navigation_xml\release
+expo.modules.incomingcall.incoming-call-mergeReleaseResources-2 C:\c\modules\incoming-call\android\build\intermediates\incremental\release\mergeReleaseResources\merged.dir
+expo.modules.incomingcall.incoming-call-mergeReleaseResources-3 C:\c\modules\incoming-call\android\build\intermediates\incremental\release\mergeReleaseResources\stripped.dir
+expo.modules.incomingcall.incoming-call-release-4 C:\c\modules\incoming-call\android\build\intermediates\merged_res\release\mergeReleaseResources
+expo.modules.incomingcall.incoming-call-release-5 C:\c\modules\incoming-call\android\build\intermediates\packaged_res\release\packageReleaseResources
+expo.modules.incomingcall.incoming-call-main-6 C:\c\modules\incoming-call\android\src\main\res
+expo.modules.incomingcall.incoming-call-release-7 C:\c\modules\incoming-call\android\src\release\res
+gradleHome-0 C:\Users\MSI\.gradle

@@ -5,6 +5,8 @@ import { useCallback, useEffect, useRef, useState, type ComponentProps, type Rea
 import {
   ActivityIndicator,
   Alert,
+  AppState,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -41,6 +43,11 @@ import {
   setRingtoneMode as persistRingtoneMode,
   type RingtoneMode,
 } from '@/services/calls/call-ringtone';
+import {
+  canUseFullScreenIntent,
+  openFullScreenIntentSettings,
+  syncNativeCallRuntimeConfig,
+} from '@/services/calls/native-call-service';
 import type {
   PublicUser,
   UserPrivacySettings,
@@ -48,6 +55,10 @@ import type {
 } from '@/types/chat';
 
 const BIO_MAX_LENGTH = 200;
+const IS_ANDROID_14_PLUS =
+  Platform.OS === 'android' &&
+  typeof Platform.Version === 'number' &&
+  Platform.Version >= 34;
 
 function formatSafetyNumber(raw: string): string {
   const digits = raw.replace(/\s+/g, '');
@@ -148,16 +159,40 @@ export default function SettingsScreen() {
   // ringtone service; Normal respects silent mode, Loud plays at
   // full volume through it and vibrates).
   const [ringtoneMode, setRingtoneModeState] = useState<RingtoneMode>('normal');
+  const [fullScreenCallAllowed, setFullScreenCallAllowed] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
     void getRingtoneMode()
       .then((mode) => {
-        if (!cancelled) setRingtoneModeState(mode);
+        if (!cancelled) {
+          setRingtoneModeState(mode);
+          void syncNativeCallRuntimeConfig({ ringtoneMode: mode });
+        }
       })
       .catch(() => {});
     return () => {
       cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!IS_ANDROID_14_PLUS) return;
+    let active = true;
+    const checkFsi = () => {
+      void canUseFullScreenIntent()
+        .then((allowed) => {
+          if (active) setFullScreenCallAllowed(allowed);
+        })
+        .catch(() => {});
+    };
+    checkFsi();
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') checkFsi();
+    });
+    return () => {
+      active = false;
+      sub.remove();
     };
   }, []);
   const [pickedAvatar, setPickedAvatar] = useState<{
@@ -734,7 +769,7 @@ export default function SettingsScreen() {
             <View
               style={[
                 styles.switchRow,
-                styles.switchRowLast,
+                !IS_ANDROID_14_PLUS && styles.switchRowLast,
                 { borderColor: theme.border },
               ]}>
               <Text style={[styles.switchLabel, { color: theme.text }]}>
@@ -756,6 +791,7 @@ export default function SettingsScreen() {
                       onPress={() => {
                         setRingtoneModeState(mode);
                         persistRingtoneMode(mode);
+                        void syncNativeCallRuntimeConfig({ ringtoneMode: mode });
                       }}
                       style={[
                         styles.themePill,
@@ -780,6 +816,46 @@ export default function SettingsScreen() {
                 })}
               </View>
             </View>
+            {IS_ANDROID_14_PLUS ? (
+              <View
+                style={[
+                  styles.switchRow,
+                  styles.switchRowLast,
+                  { borderColor: theme.border },
+                ]}>
+                <View style={styles.deviceInfo}>
+                  <Text style={[styles.switchLabel, { color: theme.text }]}>
+                    Full-screen incoming calls
+                  </Text>
+                  <Text style={{ color: theme.textSecondary, fontSize: 11 }}>
+                    Allow incoming calls to appear over your lock screen
+                  </Text>
+                </View>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Manage full-screen incoming call permission"
+                  onPress={() => void openFullScreenIntentSettings()}
+                  style={[
+                    styles.themePill,
+                    {
+                      backgroundColor: fullScreenCallAllowed
+                        ? theme.backgroundElement
+                        : Brand.colors.primary,
+                    },
+                  ]}>
+                  <Text
+                    style={{
+                      color: fullScreenCallAllowed
+                        ? theme.text
+                        : Brand.colors.primaryForeground,
+                      fontSize: 12,
+                      fontWeight: '700',
+                    }}>
+                    {fullScreenCallAllowed ? 'Allowed' : 'Enable'}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
 
           </View>
 

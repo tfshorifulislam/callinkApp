@@ -45,3 +45,20 @@ export async function listConversationCalls(
     pagination: response.pagination,
   };
 }
+
+export async function rejectCallViaApi(callId: string): Promise<{
+  data: CallRecord | null;
+  alreadyEnded: boolean;
+}> {
+  const response = await apiRequest<{
+    success: boolean;
+    data: CallRecord | null;
+    alreadyEnded?: boolean;
+  }>(`/calls/${encodeURIComponent(callId)}/reject`, {
+    method: 'POST',
+  });
+  return {
+    data: response.data ?? null,
+    alreadyEnded: Boolean(response.alreadyEnded),
+  };
+}
