@@ -1,8 +1,15 @@
 const BASE64_CHARS =
   'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
-export function arrayBufferToBase64(buffer: ArrayBuffer): string {
-  const bytes = new Uint8Array(buffer);
+function toUint8View(data: ArrayBuffer | ArrayBufferView): Uint8Array {
+  if (data instanceof ArrayBuffer) {
+    return new Uint8Array(data);
+  }
+  return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+}
+
+export function arrayBufferToBase64(data: ArrayBuffer | ArrayBufferView): string {
+  const bytes = toUint8View(data);
   let out = '';
   for (let i = 0; i < bytes.length; i += 3) {
     const b0 = bytes[i];
@@ -68,6 +75,6 @@ export function utf8ToArrayBuffer(text: string): ArrayBuffer {
   return new TextEncoder().encode(text).buffer as ArrayBuffer;
 }
 
-export function arrayBufferToUtf8(buffer: ArrayBuffer): string {
-  return new TextDecoder().decode(new Uint8Array(buffer));
+export function arrayBufferToUtf8(data: ArrayBuffer | ArrayBufferView): string {
+  return new TextDecoder().decode(toUint8View(data));
 }

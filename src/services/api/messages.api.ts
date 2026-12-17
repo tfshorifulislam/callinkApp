@@ -281,7 +281,9 @@ export async function uploadEncryptedMessageAttachment(
     Paths.cache,
     `enc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.bin`
   );
-  tempFile.write(ciphertextBytes);
+  // Expo SDK 58 File.write() is async: await completion so fetch(tempFile.uri)
+  // never reads an incomplete or empty ciphertext file before flush finishes.
+  await tempFile.write(ciphertextBytes);
 
   try {
     return await uploadMessageAttachment(

@@ -286,6 +286,7 @@ export function AttachmentCard({
         theme={theme}
         authToken={authToken}
         onCachedUri={setCachedLocalUri}
+        onInvalidateCache={() => setCachedLocalUri(null)}
         onOpenAttachment={onOpenAttachment}
         onPressImage={onPressImage}
         onLongPress={onLongPress}
@@ -380,6 +381,7 @@ function ImageAttachmentCard({
   theme,
   authToken,
   onCachedUri,
+  onInvalidateCache,
   onOpenAttachment,
   onPressImage,
   onLongPress,
@@ -401,6 +403,7 @@ function ImageAttachmentCard({
   theme: ChatThemeColors;
   authToken: string | null;
   onCachedUri: (uri: string) => void;
+  onInvalidateCache: () => void;
   onOpenAttachment: AttachmentCardProps['onOpenAttachment'];
   onPressImage?: AttachmentCardProps['onPressImage'];
   onLongPress?: () => void;
@@ -453,6 +456,7 @@ function ImageAttachmentCard({
             preloadedLocalUri={effectiveLocalUri}
             style={styles.mediaFill}
             onCached={onCachedUri}
+            onInvalidateCache={onInvalidateCache}
             onLongPress={onLongPress}
           />
         ) : sourceMode === 'cached' && effectiveLocalUri ? (

@@ -15,6 +15,7 @@ import { useTheme } from '@/hooks/use-theme';
 import {
   ensureAttachmentLocalFile,
   getCachedAttachmentUriSync,
+  invalidateCachedAttachment,
 } from '@/services/chat/attachment-files';
 import type { E2eeMediaDescriptor } from '@/services/e2ee/media-crypto';
 
@@ -26,6 +27,7 @@ type EncryptedAttachmentImageProps = {
   style?: StyleProp<ImageStyle>;
   contentFit?: 'cover' | 'contain' | 'fill';
   onCached?: (localUri: string) => void;
+  onInvalidateCache?: () => void;
   onLongPress?: () => void;
 };
 
@@ -43,31 +45,45 @@ export function EncryptedAttachmentImage({
   style,
   contentFit = 'cover',
   onCached,
+  onInvalidateCache,
   onLongPress,
 }: EncryptedAttachmentImageProps) {
   const theme = useTheme();
   const [retryCount, setRetryCount] = useState(0);
   const [loadState, setLoadState] = useState<LoadState | null>(null);
   const onCachedRef = useRef(onCached);
+  const onInvalidateCacheRef = useRef(onInvalidateCache);
+  const failedKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     onCachedRef.current = onCached;
-  }, [onCached]);
+    onInvalidateCacheRef.current = onInvalidateCache;
+  }, [onCached, onInvalidateCache]);
 
   const safeFileName = media.fileName || 'image.jpg';
   const safeMimeType = media.mimeType || 'image/jpeg';
   const requestKey = `${attachmentId}:${url}:${media.sha256Base64}:${retryCount}`;
+  const isRetry = retryCount > 0;
+  const currentFailed =
+    loadState?.requestKey === requestKey && loadState.failed;
+  const canUseCached = !isRetry && !currentFailed;
 
   // Synchronous hit when the plaintext image is already cached or forwarded.
-  const syncUri =
-    preloadedLocalUri ||
-    getCachedAttachmentUriSync(attachmentId, safeFileName, true);
+  const syncUri = canUseCached
+    ? preloadedLocalUri ||
+      getCachedAttachmentUriSync(attachmentId, safeFileName, true)
+    : null;
 
   useEffect(() => {
+    if (failedKeyRef.current === requestKey) {
+      return;
+    }
     let active = true;
-    const targetUri =
-      preloadedLocalUri ||
-      getCachedAttachmentUriSync(attachmentId, safeFileName, true);
+    const forceRefresh = retryCount > 0;
+    const targetUri = !forceRefresh
+      ? preloadedLocalUri ||
+        getCachedAttachmentUriSync(attachmentId, safeFileName, true)
+      : null;
 
     if (targetUri) {
       void Promise.resolve().then(() => {
@@ -89,6 +105,7 @@ export function EncryptedAttachmentImage({
         url,
       },
       e2eeMedia: media,
+      forceRefresh,
     })
       .then((result) => {
         if (!active) return;
@@ -108,6 +125,7 @@ export function EncryptedAttachmentImage({
     media,
     preloadedLocalUri,
     requestKey,
+    retryCount,
     safeFileName,
     safeMimeType,
     url,
@@ -115,8 +133,7 @@ export function EncryptedAttachmentImage({
 
   const effectiveUri =
     syncUri ?? (loadState?.requestKey === requestKey ? loadState.uri : null);
-  const hasFailed =
-    !effectiveUri && loadState?.requestKey === requestKey && loadState.failed;
+  const hasFailed = !effectiveUri && currentFailed;
 
   if (hasFailed) {
     return (
@@ -154,6 +171,12 @@ export function EncryptedAttachmentImage({
       style={style}
       contentFit={contentFit}
       transition={0}
+      onError={() => {
+        failedKeyRef.current = requestKey;
+        invalidateCachedAttachment(attachmentId, safeFileName, true);
+        onInvalidateCacheRef.current?.();
+        setLoadState({ requestKey, uri: null, failed: true });
+      }}
     />
   );
 }

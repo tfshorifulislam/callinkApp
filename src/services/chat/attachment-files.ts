@@ -114,7 +114,7 @@ export function seedDecryptedAttachmentCache(input: {
     );
     if (!isNonEmptyFile(destination)) {
       deleteFileQuietly(destination);
-      destination.write(input.plainBytes);
+      destination.writeSync(input.plainBytes);
     }
     if (!isNonEmptyFile(destination)) {
       deleteFileQuietly(destination);
@@ -134,17 +134,37 @@ export function seedDecryptedAttachmentCache(input: {
 }
 
 /**
+ * Removes any locally cached plaintext/downloaded copy of an attachment so a
+ * retry will fetch and verify/decrypt fresh bytes from the server.
+ */
+export function invalidateCachedAttachment(
+  attachmentId: string,
+  fileName: string,
+  isE2ee: boolean
+): void {
+  if (Platform.OS === 'web' || !attachmentId) return;
+  try {
+    deleteFileQuietly(
+      getCachedAttachmentDestination(attachmentId, fileName, isE2ee)
+    );
+  } catch {
+    // Ignore cleanup errors
+  }
+}
+
+/**
  * Downloads (and decrypts + integrity-verifies when `e2eeMedia` is present)
  * an attachment into the local cache, reporting incremental progress updates.
  */
 export async function ensureAttachmentLocalFile(input: {
   attachment: NonNullable<Message['attachment']>;
   e2eeMedia?: Message['e2eeMedia'];
+  forceRefresh?: boolean;
   onProgress?: (percent: number) => void;
 }): Promise<AttachmentDownloadResult> {
-  const { attachment, e2eeMedia, onProgress } = input;
+  const { attachment, e2eeMedia, forceRefresh = false, onProgress } = input;
   const existing = activeDownloadsByAttachmentId.get(attachment.id);
-  if (existing) {
+  if (existing && !forceRefresh) {
     if (onProgress) {
       existing.listeners.add(onProgress);
     }
@@ -165,24 +185,30 @@ export async function ensureAttachmentLocalFile(input: {
     }
   };
 
+  let entry: ActiveDownloadEntry;
   const promise = runAttachmentDownload({
     attachment,
     e2eeMedia,
+    forceRefresh,
     onProgress: emitProgress,
   }).finally(() => {
-    activeDownloadsByAttachmentId.delete(attachment.id);
+    if (activeDownloadsByAttachmentId.get(attachment.id) === entry) {
+      activeDownloadsByAttachmentId.delete(attachment.id);
+    }
   });
 
-  activeDownloadsByAttachmentId.set(attachment.id, { promise, listeners });
+  entry = { promise, listeners };
+  activeDownloadsByAttachmentId.set(attachment.id, entry);
   return promise;
 }
 
 async function runAttachmentDownload(input: {
   attachment: NonNullable<Message['attachment']>;
   e2eeMedia?: Message['e2eeMedia'];
+  forceRefresh?: boolean;
   onProgress?: (percent: number) => void;
 }): Promise<AttachmentDownloadResult> {
-  const { attachment, e2eeMedia, onProgress } = input;
+  const { attachment, e2eeMedia, forceRefresh = false, onProgress } = input;
   const targetName = e2eeMedia?.fileName || attachment.fileName || 'attachment';
   const targetMime =
     e2eeMedia?.mimeType || attachment.mimeType || 'application/octet-stream';
@@ -212,7 +238,7 @@ async function runAttachmentDownload(input: {
       targetName,
       true
     );
-    if (isNonEmptyFile(destination)) {
+    if (!forceRefresh && isNonEmptyFile(destination)) {
       void registerCachedMediaFile({
         key: cacheKey,
         localUri: destination.uri,
@@ -226,7 +252,7 @@ async function runAttachmentDownload(input: {
     deleteFileQuietly(destination);
 
     onProgress?.(4);
-    let cipherBuffer: ArrayBuffer;
+    let cipherBytes: Uint8Array;
     if (Platform.OS !== 'web') {
       const tempCipherFile = new File(
         Paths.cache,
@@ -249,7 +275,7 @@ async function runAttachmentDownload(input: {
           }
         );
         onProgress?.(90);
-        cipherBuffer = await downloadedCipher.arrayBuffer();
+        cipherBytes = await downloadedCipher.bytes();
       } finally {
         deleteFileQuietly(tempCipherFile);
       }
@@ -259,22 +285,24 @@ async function runAttachmentDownload(input: {
         throw new Error(`Failed to fetch encrypted attachment (${response.status})`);
       }
       onProgress?.(86);
-      cipherBuffer = await response.arrayBuffer();
+      cipherBytes = new Uint8Array(await response.arrayBuffer());
     }
 
-    if (cipherBuffer.byteLength <= 0) {
+    if (cipherBytes.byteLength <= 0) {
       throw new Error('Encrypted attachment download returned empty data.');
     }
 
     onProgress?.(94);
     const plainBytes = await decryptMediaBytes(
-      new Uint8Array(cipherBuffer),
+      cipherBytes,
       e2eeMedia.keyBase64,
       e2eeMedia.ivBase64,
       e2eeMedia.sha256Base64
     );
     try {
-      destination.write(plainBytes);
+      // Expo SDK 58 File.write() is async: await completion before verifying
+      // size on disk so the decrypted cache file is not deleted prematurely.
+      await destination.write(plainBytes);
     } catch (writeErr) {
       deleteFileQuietly(destination);
       throw writeErr;
@@ -299,7 +327,7 @@ async function runAttachmentDownload(input: {
     targetName,
     false
   );
-  if (isNonEmptyFile(destination)) {
+  if (!forceRefresh && isNonEmptyFile(destination)) {
     void registerCachedMediaFile({
       key: cacheKey,
       localUri: destination.uri,
