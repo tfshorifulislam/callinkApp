@@ -27,6 +27,14 @@ export async function openFullScreenIntentSettings(): Promise<boolean> {
   return false;
 }
 
+export async function canDrawOverlays(): Promise<boolean> {
+  return false;
+}
+
+export async function openOverlaySettings(): Promise<boolean> {
+  return false;
+}
+
 export async function displayFullScreenIncomingCall(_input: {
   callId: string;
   conversationId?: string;

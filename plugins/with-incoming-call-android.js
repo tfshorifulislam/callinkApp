@@ -120,18 +120,24 @@ module.exports = function withIncomingCallAndroid(config) {
         'utf8'
       );
 
-      // 2. Copy QMeet incoming ringtone asset into res/raw for Android NotificationChannel.
+      // 2. Copy QMeet incoming ringtone asset into res/raw and protect it from
+      // R8 resource shrinking via res/raw/keep.xml (since lookup uses getIdentifier).
       const srcTone = path.join(
         projectRoot,
         'assets',
         'sounds',
         'incoming-call-tone.mp3'
       );
+      const rawDir = path.join(androidRoot, 'app', 'src', 'main', 'res', 'raw');
+      fs.mkdirSync(rawDir, { recursive: true });
       if (fs.existsSync(srcTone)) {
-        const rawDir = path.join(androidRoot, 'app', 'src', 'main', 'res', 'raw');
-        fs.mkdirSync(rawDir, { recursive: true });
         fs.copyFileSync(srcTone, path.join(rawDir, 'incoming_call_tone.mp3'));
       }
+      fs.writeFileSync(
+        path.join(rawDir, 'keep.xml'),
+        `<resources xmlns:tools="http://schemas.android.com/tools"\n  tools:keep="@raw/incoming_call_tone,@raw/assets_sounds_incomingcalltone,@drawable/notification_icon" />\n`,
+        'utf8'
+      );
 
       return modConfig;
     },

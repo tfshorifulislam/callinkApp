@@ -44,8 +44,10 @@ import {
   type RingtoneMode,
 } from '@/services/calls/call-ringtone';
 import {
+  canDrawOverlays,
   canUseFullScreenIntent,
   openFullScreenIntentSettings,
+  openOverlaySettings,
   syncNativeCallRuntimeConfig,
 } from '@/services/calls/native-call-service';
 import type {
@@ -59,6 +61,9 @@ const IS_ANDROID_14_PLUS =
   Platform.OS === 'android' &&
   typeof Platform.Version === 'number' &&
   Platform.Version >= 34;
+const IS_ANDROID_OVERLAY_SUPPORTED =
+  Platform.OS === 'android' &&
+  (typeof Platform.Version !== 'number' || Platform.Version < 35);
 
 function formatSafetyNumber(raw: string): string {
   const digits = raw.replace(/\s+/g, '');
@@ -160,6 +165,7 @@ export default function SettingsScreen() {
   // full volume through it and vibrates).
   const [ringtoneMode, setRingtoneModeState] = useState<RingtoneMode>('normal');
   const [fullScreenCallAllowed, setFullScreenCallAllowed] = useState(true);
+  const [overlayCallAllowed, setOverlayCallAllowed] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -177,18 +183,27 @@ export default function SettingsScreen() {
   }, []);
 
   useEffect(() => {
-    if (!IS_ANDROID_14_PLUS) return;
+    if (!IS_ANDROID_14_PLUS && !IS_ANDROID_OVERLAY_SUPPORTED) return;
     let active = true;
-    const checkFsi = () => {
-      void canUseFullScreenIntent()
-        .then((allowed) => {
-          if (active) setFullScreenCallAllowed(allowed);
-        })
-        .catch(() => {});
+    const checkCallPermissions = () => {
+      if (IS_ANDROID_14_PLUS) {
+        void canUseFullScreenIntent()
+          .then((allowed) => {
+            if (active) setFullScreenCallAllowed(allowed);
+          })
+          .catch(() => {});
+      }
+      if (IS_ANDROID_OVERLAY_SUPPORTED) {
+        void canDrawOverlays()
+          .then((allowed) => {
+            if (active) setOverlayCallAllowed(allowed);
+          })
+          .catch(() => {});
+      }
     };
-    checkFsi();
+    checkCallPermissions();
     const sub = AppState.addEventListener('change', (nextState) => {
-      if (nextState === 'active') checkFsi();
+      if (nextState === 'active') checkCallPermissions();
     });
     return () => {
       active = false;
@@ -769,7 +784,9 @@ export default function SettingsScreen() {
             <View
               style={[
                 styles.switchRow,
-                !IS_ANDROID_14_PLUS && styles.switchRowLast,
+                !IS_ANDROID_14_PLUS &&
+                  !IS_ANDROID_OVERLAY_SUPPORTED &&
+                  styles.switchRowLast,
                 { borderColor: theme.border },
               ]}>
               <Text style={[styles.switchLabel, { color: theme.text }]}>
@@ -820,7 +837,7 @@ export default function SettingsScreen() {
               <View
                 style={[
                   styles.switchRow,
-                  styles.switchRowLast,
+                  !IS_ANDROID_OVERLAY_SUPPORTED && styles.switchRowLast,
                   { borderColor: theme.border },
                 ]}>
                 <View style={styles.deviceInfo}>
@@ -852,6 +869,46 @@ export default function SettingsScreen() {
                       fontWeight: '700',
                     }}>
                     {fullScreenCallAllowed ? 'Allowed' : 'Enable'}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
+            {IS_ANDROID_OVERLAY_SUPPORTED ? (
+              <View
+                style={[
+                  styles.switchRow,
+                  styles.switchRowLast,
+                  { borderColor: theme.border },
+                ]}>
+                <View style={styles.deviceInfo}>
+                  <Text style={[styles.switchLabel, { color: theme.text }]}>
+                    Full-screen over other apps
+                  </Text>
+                  <Text style={{ color: theme.textSecondary, fontSize: 11 }}>
+                    Optional: show full-screen calls while screen is unlocked
+                  </Text>
+                </View>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Manage display over other apps permission"
+                  onPress={() => void openOverlaySettings()}
+                  style={[
+                    styles.themePill,
+                    {
+                      backgroundColor: overlayCallAllowed
+                        ? theme.backgroundElement
+                        : Brand.colors.primary,
+                    },
+                  ]}>
+                  <Text
+                    style={{
+                      color: overlayCallAllowed
+                        ? theme.text
+                        : Brand.colors.primaryForeground,
+                      fontSize: 12,
+                      fontWeight: '700',
+                    }}>
+                    {overlayCallAllowed ? 'Allowed' : 'Enable'}
                   </Text>
                 </Pressable>
               </View>

@@ -1,0 +1,6 @@
+[
+    {
+        "merged": "expo.modules.incomingcall.incoming-call-release-29:/drawable-v23/abc_control_background_material.xml",
+        "source": "expo.modules.incomingcall.incoming-call-appcompat-1.7.0-16:/drawable-v23/abc_control_background_material.xml"
+    }
+]

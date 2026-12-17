@@ -29,7 +29,7 @@ import {
 
 export type { NativeCallIncomingPayload };
 
-const INCOMING_CHANNEL_ID = 'calls_fullscreen_v3';
+const INCOMING_CHANNEL_ID = 'calls_fullscreen_fallback_v4';
 const ACTIVE_CHANNEL_ID = 'active_calls';
 const INCOMING_NOTIFICATION_ID = 'callink_incoming_call';
 const ACTIVE_NOTIFICATION_ID = 'callink_active_call';
@@ -57,6 +57,8 @@ interface NativeIncomingCallModule {
   clearPendingCallAction(callId: string | null): Promise<void>;
   canUseFullScreenIntent(): Promise<boolean>;
   openFullScreenIntentSettings(): Promise<boolean>;
+  canDrawOverlays(): Promise<boolean>;
+  openOverlaySettings(): Promise<boolean>;
   syncRuntimeConfig(config: {
     apiBaseUrl?: string;
     ringtoneMode?: string;
@@ -120,6 +122,28 @@ export async function openFullScreenIntentSettings(): Promise<boolean> {
   if (!native) return false;
   try {
     return await native.openFullScreenIntentSettings();
+  } catch {
+    return false;
+  }
+}
+
+export async function canDrawOverlays(): Promise<boolean> {
+  if (Platform.OS !== 'android') return false;
+  const native = getNativeCallModule();
+  if (!native) return false;
+  try {
+    return await native.canDrawOverlays();
+  } catch {
+    return false;
+  }
+}
+
+export async function openOverlaySettings(): Promise<boolean> {
+  if (Platform.OS !== 'android') return false;
+  const native = getNativeCallModule();
+  if (!native) return false;
+  try {
+    return await native.openOverlaySettings();
   } catch {
     return false;
   }

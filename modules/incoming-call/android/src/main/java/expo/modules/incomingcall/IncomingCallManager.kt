@@ -43,15 +43,16 @@ import java.net.URL
 import java.util.concurrent.Executors
 
 object IncomingCallManager {
-  const val INCOMING_CHANNEL_ID = "calls_fullscreen_v3"
+  const val INCOMING_CHANNEL_ID = "calls_fullscreen_v4"
+  const val INCOMING_FALLBACK_CHANNEL_ID = "calls_fullscreen_fallback_v4"
   const val INCOMING_NOTIFICATION_INT_ID = 10042
   const val ACTION_BROADCAST_DECLINE = "expo.modules.incomingcall.ACTION_DECLINE"
   const val ACTION_LAUNCH_ACCEPT = "expo.modules.incomingcall.ACTION_ACCEPT"
+  const val CALL_TIMEOUT_MS = 48_000L
   private const val HEADLESS_TASK_NAME = "QMeetCallActionTask"
   private const val PREFS_NAME = "qmeet_incoming_call_prefs"
   private const val PREF_API_BASE_URL = "api_base_url"
   private const val PREF_RINGTONE_MODE = "ringtone_mode"
-  private const val CALL_TIMEOUT_MS = 48_000L
 
   private val lock = Any()
   private val endedCallIds = object : LinkedHashMap<String, Long>(64, 0.75f, false) {
@@ -62,6 +63,8 @@ object IncomingCallManager {
   }
 
   private var activeCall: IncomingCallPayload? = null
+  private var activeAvatarCallId: String? = null
+  private var activeAvatarBitmap: Bitmap? = null
   private var pendingAction: IncomingCallPayload? = null
   private var activeActivityRef: WeakReference<IncomingCallActivity>? = null
   private var activeModuleRef: WeakReference<QMeetCallModule>? = null
@@ -113,6 +116,27 @@ object IncomingCallManager {
     }.apply()
   }
 
+  fun getRingtoneMode(context: Context): String {
+    val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    return if (prefs.getString(PREF_RINGTONE_MODE, "normal") == "loud") "loud" else "normal"
+  }
+
+  fun resolveRingtoneUri(appContext: Context): Uri {
+    val rawId = appContext.resources.getIdentifier("incoming_call_tone", "raw", appContext.packageName)
+    if (rawId != 0) {
+      return Uri.parse("android.resource://${appContext.packageName}/$rawId")
+    }
+    val metroId = appContext.resources.getIdentifier(
+      "assets_sounds_incomingcalltone",
+      "raw",
+      appContext.packageName,
+    )
+    if (metroId != 0) {
+      return Uri.parse("android.resource://${appContext.packageName}/$metroId")
+    }
+    return RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+  }
+
   fun isAppInForeground(): Boolean = try {
     ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
   } catch (_: Throwable) {
@@ -152,6 +176,33 @@ object IncomingCallManager {
     }
   }
 
+  fun canDrawOverlays(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+    return try {
+      Settings.canDrawOverlays(context.applicationContext)
+    } catch (_: Throwable) {
+      false
+    }
+  }
+
+  fun openOverlaySettings(context: Context): Boolean {
+    val appContext = context.applicationContext
+    val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+      Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
+        data = Uri.fromParts("package", appContext.packageName, null)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+    } else {
+      return false
+    }
+    return try {
+      appContext.startActivity(intent)
+      true
+    } catch (_: Throwable) {
+      false
+    }
+  }
+
   fun handleIncomingCallPush(context: Context, data: Map<String, String>) {
     val payload = IncomingCallPayload.fromPushData(data) ?: return
     val appContext = context.applicationContext
@@ -161,8 +212,6 @@ object IncomingCallManager {
     }
 
     if (isAppInForeground()) {
-      // App is open in foreground: forward to JS directly (deduped with socket)
-      // and never interrupt the screen with a redundant notification.
       val delivered = emitEventIfObserving(payload.toEventMap(IncomingCallPayload.ACTION_SHOW))
       if (!delivered) {
         synchronized(lock) {
@@ -212,14 +261,16 @@ object IncomingCallManager {
         }
         val current = activeCall
         if (current != null && current.callId != callId) {
-          // Different call is currently active on screen; don't dismiss it for an unrelated callId.
           return
         }
       }
       activeCall = null
+      activeAvatarCallId = null
+      activeAvatarBitmap = null
       activityToClose = activeActivityRef?.get()
     }
 
+    IncomingCallRingtoneService.stop(appContext)
     try {
       NotificationManagerCompat.from(appContext).cancel(INCOMING_NOTIFICATION_INT_ID)
     } catch (_: Throwable) {
@@ -236,6 +287,10 @@ object IncomingCallManager {
 
   fun getActiveCallIfMatching(callId: String): IncomingCallPayload? = synchronized(lock) {
     activeCall?.takeIf { it.callId == callId }
+  }
+
+  fun getCachedAvatar(callId: String): Bitmap? = synchronized(lock) {
+    if (activeAvatarCallId == callId) activeAvatarBitmap else null
   }
 
   fun consumePendingAction(clearCallId: String? = null): IncomingCallPayload? = synchronized(lock) {
@@ -260,7 +315,6 @@ object IncomingCallManager {
     val payload = IncomingCallPayload.fromIntent(intent) ?: return
     val action = intent.getStringExtra(IncomingCallPayload.EXTRA_ACTION) ?: return
 
-    // Consume action marker immediately so activity recreation never replays it.
     intent.removeExtra(IncomingCallPayload.EXTRA_ACTION)
     intent.removeExtra(IncomingCallPayload.EXTRA_CALL_ID)
 
@@ -371,34 +425,95 @@ object IncomingCallManager {
       if (endedCallIds.containsKey(payload.callId)) return
       if (activeCall?.callId == payload.callId) return
       activeCall = payload
+      activeAvatarCallId = payload.callId
+      activeAvatarBitmap = null
     }
 
-    ensureIncomingCallChannel(appContext)
-    postIncomingCallNotification(appContext, payload, avatarBitmap = null)
+    val startedService = IncomingCallRingtoneService.start(appContext, payload)
+    if (!startedService) {
+      notifyFallbackNotification(appContext, payload)
+      refreshAvatarAsync(appContext, payload, useFallbackChannel = true)
+    }
 
-    val resolvedAvatarUrl = resolveAvatarUrl(appContext, payload.callerAvatarUrl)
-    if (resolvedAvatarUrl != null) {
-      ioExecutor.execute {
-        val bitmap = downloadCircularAvatar(resolvedAvatarUrl)
-        if (bitmap != null && synchronized(lock) { activeCall?.callId == payload.callId && !endedCallIds.containsKey(payload.callId) }) {
-          postIncomingCallNotification(appContext, payload, avatarBitmap = bitmap)
-          activeActivityRef?.get()?.let { activity ->
-            mainHandler.post {
-              if (!activity.isFinishing && !activity.isDestroyed) {
-                activity.updateCallerAvatar(bitmap)
-              }
-            }
+    // If user explicitly granted "Display over other apps" on Android < 15,
+    // Android permits direct Activity launch even while screen is unlocked.
+    // Otherwise rely strictly on Notification fullScreenIntent per BAL rules.
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM && canDrawOverlays(appContext)) {
+      val activityIntent = Intent(appContext, IncomingCallActivity::class.java).apply {
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+          Intent.FLAG_ACTIVITY_NO_USER_ACTION or
+          Intent.FLAG_ACTIVITY_SINGLE_TOP
+      }
+      payload.writeToIntent(activityIntent, IncomingCallPayload.ACTION_SHOW)
+      try {
+        appContext.startActivity(activityIntent)
+      } catch (_: Throwable) {
+      }
+    }
+  }
+
+  fun refreshAvatarAsync(
+    appContext: Context,
+    payload: IncomingCallPayload,
+    useFallbackChannel: Boolean = false,
+  ) {
+    val resolvedAvatarUrl = resolveAvatarUrl(appContext, payload.callerAvatarUrl) ?: return
+    ioExecutor.execute {
+      val bitmap = downloadCircularAvatar(resolvedAvatarUrl) ?: return@execute
+      val stillActive = synchronized(lock) {
+        if (activeCall?.callId != payload.callId || endedCallIds.containsKey(payload.callId)) {
+          false
+        } else {
+          activeAvatarCallId = payload.callId
+          activeAvatarBitmap = bitmap
+          true
+        }
+      }
+      if (!stillActive) return@execute
+
+      val updatedNotification = buildIncomingCallNotification(
+        appContext,
+        payload,
+        avatarBitmap = bitmap,
+        channelId = if (useFallbackChannel) INCOMING_FALLBACK_CHANNEL_ID else INCOMING_CHANNEL_ID,
+      )
+      try {
+        NotificationManagerCompat.from(appContext).notify(INCOMING_NOTIFICATION_INT_ID, updatedNotification)
+      } catch (_: Throwable) {
+      }
+
+      activeActivityRef?.get()?.let { activity ->
+        mainHandler.post {
+          if (!activity.isFinishing && !activity.isDestroyed) {
+            activity.updateCallerAvatar(bitmap)
           }
         }
       }
     }
   }
 
-  private fun postIncomingCallNotification(
+  fun notifyFallbackNotification(appContext: Context, payload: IncomingCallPayload) {
+    ensureFallbackChannel(appContext)
+    val notification = buildIncomingCallNotification(
+      appContext,
+      payload,
+      avatarBitmap = getCachedAvatar(payload.callId),
+      channelId = INCOMING_FALLBACK_CHANNEL_ID,
+    ).apply {
+      flags = flags or Notification.FLAG_INSISTENT
+    }
+    try {
+      NotificationManagerCompat.from(appContext).notify(INCOMING_NOTIFICATION_INT_ID, notification)
+    } catch (_: Throwable) {
+    }
+  }
+
+  fun buildIncomingCallNotification(
     appContext: Context,
     payload: IncomingCallPayload,
     avatarBitmap: Bitmap?,
-  ) {
+    channelId: String = INCOMING_CHANNEL_ID,
+  ): Notification {
     val activityIntent = Intent(appContext, IncomingCallActivity::class.java).apply {
       flags = Intent.FLAG_ACTIVITY_NEW_TASK or
         Intent.FLAG_ACTIVITY_NO_USER_ACTION or
@@ -448,7 +563,7 @@ object IncomingCallManager {
       else -> "Incoming audio call"
     }
 
-    val builder = NotificationCompat.Builder(appContext, INCOMING_CHANNEL_ID)
+    val builder = NotificationCompat.Builder(appContext, channelId)
       .setSmallIcon(smallIconRes)
       .setContentTitle(payload.callerName)
       .setContentText(incomingLabel)
@@ -461,6 +576,7 @@ object IncomingCallManager {
       .setOnlyAlertOnce(avatarBitmap != null)
       .setTimeoutAfter(CALL_TIMEOUT_MS)
       .setContentIntent(fullScreenPendingIntent)
+      .setFullScreenIntent(fullScreenPendingIntent, true)
       .setStyle(
         NotificationCompat.CallStyle.forIncomingCall(
           personBuilder.build(),
@@ -473,70 +589,52 @@ object IncomingCallManager {
       builder.setLargeIcon(avatarBitmap)
     }
 
-    builder.setFullScreenIntent(fullScreenPendingIntent, true)
-
-    val manager = NotificationManagerCompat.from(appContext)
-    try {
-      val notification = builder.build().apply {
-        flags = flags or Notification.FLAG_INSISTENT
-      }
-      manager.notify(INCOMING_NOTIFICATION_INT_ID, notification)
-    } catch (_: SecurityException) {
-      // Fallback if OEM throws when USE_FULL_SCREEN_INTENT is denied.
-      try {
-        val fallbackBuilder = NotificationCompat.Builder(appContext, INCOMING_CHANNEL_ID)
-          .setSmallIcon(smallIconRes)
-          .setContentTitle(payload.callerName)
-          .setContentText(incomingLabel)
-          .setCategory(NotificationCompat.CATEGORY_CALL)
-          .setPriority(NotificationCompat.PRIORITY_MAX)
-          .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-          .setColor(0xFFBFD535.toInt())
-          .setOngoing(true)
-          .setAutoCancel(false)
-          .setOnlyAlertOnce(avatarBitmap != null)
-          .setTimeoutAfter(CALL_TIMEOUT_MS)
-          .setContentIntent(fullScreenPendingIntent)
-          .setStyle(
-            NotificationCompat.CallStyle.forIncomingCall(
-              personBuilder.build(),
-              declinePendingIntent,
-              acceptPendingIntent,
-            )
-          )
-        val notification = fallbackBuilder.build().apply {
-          flags = flags or Notification.FLAG_INSISTENT
-        }
-        manager.notify(INCOMING_NOTIFICATION_INT_ID, notification)
-      } catch (_: Throwable) {
-      }
-    } catch (_: Throwable) {
-    }
+    return builder.build()
   }
 
-  private fun ensureIncomingCallChannel(appContext: Context) {
+  fun ensureIncomingCallChannel(appContext: Context) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
     val manager = appContext.getSystemService(NotificationManager::class.java) ?: return
     if (manager.getNotificationChannel(INCOMING_CHANNEL_ID) != null) return
 
-    val rawToneId = appContext.resources.getIdentifier("incoming_call_tone", "raw", appContext.packageName)
-    val soundUri = if (rawToneId != 0) {
-      Uri.parse("android.resource://${appContext.packageName}/$rawToneId")
-    } else {
-      RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-    }
-
-    val audioAttrs = AudioAttributes.Builder()
-      .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-      .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-      .build()
-
+    // IncomingCallRingtoneService owns looping MediaPlayer audio and Vibrator
+    // synchronously across normal/loud modes, so keep this channel silent to
+    // prevent overlapping dings.
     val channel = NotificationChannel(
       INCOMING_CHANNEL_ID,
       "Incoming Calls (Full Screen)",
       NotificationManager.IMPORTANCE_HIGH,
     ).apply {
       description = "Full-screen incoming voice and video call alerts"
+      lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+      setBypassDnd(true)
+      enableVibration(false)
+      setSound(null, null)
+    }
+
+    try {
+      manager.createNotificationChannel(channel)
+    } catch (_: Throwable) {
+    }
+  }
+
+  private fun ensureFallbackChannel(appContext: Context) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+    val manager = appContext.getSystemService(NotificationManager::class.java) ?: return
+    if (manager.getNotificationChannel(INCOMING_FALLBACK_CHANNEL_ID) != null) return
+
+    val soundUri = resolveRingtoneUri(appContext)
+    val audioAttrs = AudioAttributes.Builder()
+      .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+      .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+      .build()
+
+    val channel = NotificationChannel(
+      INCOMING_FALLBACK_CHANNEL_ID,
+      "Incoming Calls (Fallback)",
+      NotificationManager.IMPORTANCE_HIGH,
+    ).apply {
+      description = "Incoming call notifications when foreground ringtone service is unavailable"
       lockscreenVisibility = Notification.VISIBILITY_PUBLIC
       setBypassDnd(true)
       enableVibration(true)
@@ -638,7 +736,6 @@ object IncomingCallManager {
     }
 
     if (pendingResult != null) {
-      // Ensure Android broadcast never hits ANR timeout even if RN cold boot is slow.
       mainHandler.postDelayed({ finishBroadcastSafely() }, 8_500L)
     }
 

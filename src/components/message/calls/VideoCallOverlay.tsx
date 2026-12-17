@@ -3,7 +3,13 @@ import { Brand } from "@/constants/brand";
 import { useCall } from "@/providers/call-provider";
 import { SymbolView } from "expo-symbols";
 import type { ComponentProps } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+} from "react-native";
 import { VideoView } from "./LiveKitVideoView";
 
 type SymbolName = ComponentProps<typeof SymbolView>["name"];
@@ -62,6 +68,8 @@ export function VideoCallOverlay() {
     dismissEnded,
   } = useCall();
 
+  const { width, height } = useWindowDimensions();
+  const isLandscape = width > height;
   const peerName = peer?.name || peer?.username || "QMeet User";
 
   const showRemoteVideo =
@@ -71,6 +79,10 @@ export function VideoCallOverlay() {
     (callState === "connected" || callState === "connecting") &&
     isVideoEnabled &&
     Boolean(localVideoTrack);
+
+  const pipSizeStyle = isLandscape
+    ? styles.localPipLandscape
+    : styles.localPipPortrait;
 
   let statusLine = "";
 
@@ -89,6 +101,7 @@ export function VideoCallOverlay() {
     onPress: () => void,
     active = false,
     disabled = false,
+    compact = false,
   ) => (
     <View style={styles.controlItem}>
       <Pressable
@@ -98,6 +111,7 @@ export function VideoCallOverlay() {
         disabled={disabled}
         style={({ pressed }) => [
           styles.controlButton,
+          compact && styles.controlButtonCompact,
           active && styles.activeButton,
           disabled && styles.disabled,
           pressed && styles.pressed,
@@ -105,16 +119,22 @@ export function VideoCallOverlay() {
       >
         <SymbolView
           name={getIconName(icon)}
-          size={22}
+          size={compact ? 20 : 22}
           tintColor={active ? "#17232C" : "#FFFFFF"}
         />
       </Pressable>
-      <Text style={styles.label}>{name}</Text>
+      <Text style={[styles.label, compact && styles.labelCompact]}>{name}</Text>
     </View>
   );
 
   return (
-    <View style={styles.container}>
+    <View
+      style={[
+        styles.container,
+        showRemoteVideo && styles.containerVideoActive,
+        isLandscape && styles.containerLandscape,
+      ]}
+    >
       {showRemoteVideo && remoteVideoTrack ? (
         <VideoView
           style={StyleSheet.absoluteFill}
@@ -123,19 +143,24 @@ export function VideoCallOverlay() {
         />
       ) : null}
 
-      <View
-        pointerEvents="none"
-        style={[
-          StyleSheet.absoluteFill,
-          showRemoteVideo ? styles.videoScrim : styles.solidScrim,
-        ]}
-      />
+      {!showRemoteVideo ? (
+        <View
+          pointerEvents="none"
+          style={[StyleSheet.absoluteFill, styles.solidScrim]}
+        />
+      ) : null}
 
-      <View style={styles.top}>
-        <Text style={styles.badge}>VIDEO CALL</Text>
+      <View
+        style={[styles.top, showRemoteVideo ? styles.topVideoActive : undefined]}
+      >
+        {!showRemoteVideo ? (
+          <Text style={styles.badge}>VIDEO CALL</Text>
+        ) : (
+          <View />
+        )}
 
         {showLocalPip && localVideoTrack ? (
-          <View style={styles.localPip}>
+          <View style={[styles.localPip, pipSizeStyle]}>
             <VideoView
               style={styles.localPipVideo}
               videoTrack={localVideoTrack}
@@ -147,29 +172,54 @@ export function VideoCallOverlay() {
         ) : null}
       </View>
 
-      <View style={styles.center}>
-        {!showRemoteVideo ? (
+      {!showRemoteVideo ? (
+        <View style={styles.center}>
           <AvatarBadge
             uri={peer?.avatarUrl ?? null}
             name={peerName}
-            size={108}
+            size={isLandscape ? 78 : 108}
           />
+
+          <Text style={styles.name} numberOfLines={1}>
+            {peerName}
+          </Text>
+
+          {peer?.username ? (
+            <Text style={styles.handle}>@{peer.username}</Text>
+          ) : null}
+
+          <Text style={styles.status}>{statusLine}</Text>
+
+          {error ? <Text style={styles.error}>{error}</Text> : null}
+        </View>
+      ) : null}
+
+      <View
+        style={[
+          styles.controls,
+          showRemoteVideo && styles.controlsVideoActive,
+          isLandscape && styles.controlsLandscape,
+        ]}
+      >
+        {showRemoteVideo ? (
+          <View style={styles.bottomInfoRow}>
+            <View style={styles.participantPill}>
+              <View style={styles.liveDot} />
+              <Text style={styles.participantPillName} numberOfLines={1}>
+                {peerName}
+              </Text>
+              <Text style={styles.participantPillTime}>{statusLine}</Text>
+            </View>
+            {error ? (
+              <View style={styles.videoErrorPill}>
+                <Text style={styles.videoErrorText} numberOfLines={2}>
+                  {error}
+                </Text>
+              </View>
+            ) : null}
+          </View>
         ) : null}
 
-        <Text style={styles.name} numberOfLines={1}>
-          {peerName}
-        </Text>
-
-        {peer?.username ? (
-          <Text style={styles.handle}>@{peer.username}</Text>
-        ) : null}
-
-        <Text style={styles.status}>{statusLine}</Text>
-
-        {error ? <Text style={styles.error}>{error}</Text> : null}
-      </View>
-
-      <View style={styles.controls}>
         {callState === "ringing" ? (
           <View style={styles.incoming}>
             <View style={styles.controlItem}>
@@ -212,8 +262,74 @@ export function VideoCallOverlay() {
           >
             <Text style={styles.dismissText}>Close</Text>
           </Pressable>
+        ) : showRemoteVideo ? (
+          <View style={styles.videoControlDock}>
+            {control(
+              isMuted ? "Unmute" : "Mute",
+              isMuted ? "mic.slash.fill" : "mic.fill",
+              () => void toggleMute(),
+              isMuted,
+              false,
+              true,
+            )}
+
+            {control(
+              "Speaker",
+              isSpeakerOn ? "speaker.wave.2.fill" : "speaker.slash.fill",
+              () => void toggleSpeaker(),
+              isSpeakerOn,
+              false,
+              true,
+            )}
+
+            {control(
+              "Camera",
+              isVideoEnabled ? "video.fill" : "video.slash.fill",
+              () => void toggleVideo(),
+              isVideoEnabled,
+              false,
+              true,
+            )}
+
+            {isVideoEnabled
+              ? control(
+                  "Flip",
+                  "arrow.triangle.2.circlepath.camera",
+                  () => void switchCamera(),
+                  false,
+                  false,
+                  true,
+                )
+              : null}
+
+            <View style={styles.controlItem}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="End call"
+                onPress={() => void endCall()}
+                style={({ pressed }) => [
+                  styles.controlButton,
+                  styles.controlButtonCompact,
+                  styles.endButton,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <SymbolView
+                  name={getIconName("phone.down.fill")}
+                  size={20}
+                  tintColor="#FFFFFF"
+                />
+              </Pressable>
+              <Text style={[styles.label, styles.labelCompact]}>End</Text>
+            </View>
+          </View>
         ) : (
-          <View style={styles.activeControls}>
+          <View
+            style={[
+              styles.activeControls,
+              isLandscape && styles.activeControlsLandscape,
+            ]}
+          >
             <View style={styles.secondaryRow}>
               {control(
                 isMuted ? "Unmute" : "Mute",
@@ -276,17 +392,27 @@ const styles = StyleSheet.create({
     paddingBottom: 28,
     backgroundColor: Brand.colors.splashBackground,
   },
+  containerVideoActive: {
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    paddingBottom: 14,
+  },
+  containerLandscape: {
+    paddingHorizontal: 18,
+    paddingTop: 8,
+    paddingBottom: 10,
+  },
   solidScrim: {
     backgroundColor: Brand.colors.splashBackground,
-  },
-  videoScrim: {
-    backgroundColor: "rgba(0,0,0,0.28)",
   },
   top: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "flex-start",
     minHeight: 150,
+  },
+  topVideoActive: {
+    minHeight: 0,
   },
   badge: {
     color: "#FFFFFF",
@@ -300,13 +426,19 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   localPip: {
-    width: 112,
-    height: 158,
-    borderRadius: 18,
+    borderRadius: 16,
     overflow: "hidden",
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.25)",
+    borderColor: "rgba(255,255,255,0.28)",
     backgroundColor: "#202C33",
+  },
+  localPipPortrait: {
+    width: 92,
+    height: 130,
+  },
+  localPipLandscape: {
+    width: 128,
+    height: 86,
   },
   localPipVideo: {
     width: "100%",
@@ -346,6 +478,73 @@ const styles = StyleSheet.create({
     paddingBottom: 12,
     alignItems: "center",
   },
+  controlsVideoActive: {
+    paddingBottom: 0,
+    gap: 10,
+  },
+  controlsLandscape: {
+    paddingBottom: 0,
+  },
+  bottomInfoRow: {
+    width: "100%",
+    alignItems: "flex-start",
+    gap: 6,
+  },
+  participantPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    maxWidth: "85%",
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: "rgba(23,35,44,0.74)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255,255,255,0.16)",
+  },
+  liveDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: "#BFD535",
+  },
+  participantPillName: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontWeight: "700",
+    flexShrink: 1,
+  },
+  participantPillTime: {
+    color: "#BFD535",
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  videoErrorPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 12,
+    backgroundColor: "rgba(127,29,29,0.85)",
+  },
+  videoErrorText: {
+    color: "#FCA5A5",
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  videoControlDock: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-evenly",
+    flexWrap: "wrap",
+    gap: 10,
+    width: "100%",
+    maxWidth: 460,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 24,
+    backgroundColor: "rgba(23,35,44,0.84)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255,255,255,0.12)",
+  },
   incoming: {
     flexDirection: "row",
     alignItems: "center",
@@ -362,6 +561,10 @@ const styles = StyleSheet.create({
     borderRadius: 28,
     backgroundColor: "rgba(32,44,51,0.94)",
   },
+  activeControlsLandscape: {
+    gap: 14,
+    paddingVertical: 12,
+  },
   secondaryRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -372,7 +575,7 @@ const styles = StyleSheet.create({
   },
   controlItem: {
     alignItems: "center",
-    gap: 8,
+    gap: 6,
   },
   controlButton: {
     width: 54,
@@ -381,6 +584,11 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "#35434B",
+  },
+  controlButtonCompact: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
   },
   activeButton: {
     backgroundColor: "#BFD535",
@@ -405,6 +613,9 @@ const styles = StyleSheet.create({
     color: "#FFFFFF",
     fontSize: 12,
     fontWeight: "600",
+  },
+  labelCompact: {
+    fontSize: 11,
   },
   dismiss: {
     paddingHorizontal: 28,

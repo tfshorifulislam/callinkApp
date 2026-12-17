@@ -83,6 +83,16 @@ class QMeetCallModule : Module() {
       IncomingCallManager.openFullScreenIntentSettings(context)
     }
 
+    AsyncFunction("canDrawOverlays") {
+      val context = appContext.reactContext ?: return@AsyncFunction false
+      IncomingCallManager.canDrawOverlays(context)
+    }
+
+    AsyncFunction("openOverlaySettings") {
+      val context = appContext.reactContext ?: return@AsyncFunction false
+      IncomingCallManager.openOverlaySettings(context)
+    }
+
     AsyncFunction("syncRuntimeConfig") { config: Map<String, Any?> ->
       val context = appContext.reactContext ?: return@AsyncFunction Unit
       val apiBaseUrl = config["apiBaseUrl"] as? String

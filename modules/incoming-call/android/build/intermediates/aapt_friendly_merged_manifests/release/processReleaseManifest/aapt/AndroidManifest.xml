@@ -11,10 +11,16 @@
             android:exported="false"
             android:launchMode="singleTop"
             android:screenOrientation="portrait"
+            android:showOnLockScreen="true"
             android:showWhenLocked="true"
             android:taskAffinity=""
             android:theme="@style/Theme.AppCompat.NoActionBar"
             android:turnScreenOn="true" />
+
+        <service
+            android:name="expo.modules.incomingcall.IncomingCallRingtoneService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
 
         <receiver
             android:name="expo.modules.incomingcall.IncomingCallActionReceiver"

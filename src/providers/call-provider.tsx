@@ -34,6 +34,7 @@ import {
   rejectCallViaApi,
 } from '@/services/api/calls.api';
 import {
+  getRingtoneMode,
   startIncomingCallRingtone,
   startOutgoingCallTone,
   stopIncomingCallRingtone,
@@ -889,6 +890,9 @@ export function CallProvider({ children }: PropsWithChildren) {
     if (!isAuthenticated || !currentUserId) return;
 
     void syncNativeCallRuntimeConfig({});
+    void getRingtoneMode()
+      .then((mode) => syncNativeCallRuntimeConfig({ ringtoneMode: mode }))
+      .catch(() => {});
     const initTimer = setTimeout(() => {
       void syncActiveIncomingCall();
     }, 0);

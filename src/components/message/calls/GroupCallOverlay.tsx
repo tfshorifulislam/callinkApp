@@ -7,6 +7,7 @@ import {
   StyleSheet,
   Text,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -48,6 +49,9 @@ export function GroupCallOverlay() {
   } = useCall();
 
   const [participantsOpen, setParticipantsOpen] = useState(false);
+  const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const isLandscape = windowWidth > windowHeight;
 
   if (groupCallUiState === 'idle' || !groupCallSummary) {
     return null;
@@ -58,6 +62,36 @@ export function GroupCallOverlay() {
     (p) => p.userId !== currentUserId
   );
   const isHost = groupCallSummary.callerId === currentUserId;
+  const stageWidth =
+    stageSize.width > 0 ? stageSize.width : Math.max(windowWidth - 32, 240);
+  const stageHeight =
+    stageSize.height > 0 ? stageSize.height : Math.max(windowHeight * 0.56, 220);
+  const gridGap = 10;
+  const remoteCount = remoteParticipants.length;
+
+  let tileWidth: number = stageWidth;
+  let tileHeight: number = stageHeight;
+  if (remoteCount === 1) {
+    tileWidth = stageWidth;
+    tileHeight = stageHeight;
+  } else if (remoteCount === 2) {
+    if (isLandscape) {
+      tileWidth = Math.floor((stageWidth - gridGap) / 2);
+      tileHeight = stageHeight;
+    } else {
+      tileWidth = stageWidth;
+      tileHeight = Math.max(150, Math.floor((stageHeight - gridGap) / 2));
+    }
+  } else if (remoteCount >= 3) {
+    const columns = isLandscape ? 3 : 2;
+    const rows = Math.min(isLandscape ? 2 : 3, Math.ceil(remoteCount / columns));
+    tileWidth = Math.floor((stageWidth - gridGap * (columns - 1)) / columns);
+    tileHeight = Math.max(
+      isLandscape ? 120 : 140,
+      Math.floor((stageHeight - gridGap * (rows - 1)) / rows),
+    );
+  }
+  const compactMode = isLandscape || remoteCount > 0;
 
   return (
     <Modal
@@ -73,14 +107,15 @@ export function GroupCallOverlay() {
         }
       }}>
       <View style={styles.root}>
-        <SafeAreaView style={styles.safeArea}>
+        <SafeAreaView
+          style={[styles.safeArea, compactMode && styles.safeAreaCompact]}>
           <View style={styles.topBar}>
-            <View style={styles.topLeft}>
+            <View style={[styles.topLeft, isLandscape && styles.topLeftRow]}>
               <View style={styles.badge}>
                 <Text style={styles.badgeText}>
                   {groupCallSummary.callType === 'video'
-                    ? 'GROUP VIDEO CALL'
-                    : 'GROUP AUDIO CALL'}
+                    ? 'GROUP VIDEO'
+                    : 'GROUP AUDIO'}
                 </Text>
               </View>
               <Text numberOfLines={1} style={styles.timerText}>
@@ -125,10 +160,30 @@ export function GroupCallOverlay() {
               </Text>
             </View>
           ) : (
-            <View style={styles.stageArea}>
-              <ScrollView contentContainerStyle={styles.grid}>
+            <View
+              style={styles.stageArea}
+              onLayout={(event) => {
+                const { width: w, height: h } = event.nativeEvent.layout;
+                if (w > 0 && h > 0) {
+                  setStageSize((prev) =>
+                    prev.width === w && prev.height === h
+                      ? prev
+                      : { width: w, height: h },
+                  );
+                }
+              }}>
+              <ScrollView
+                contentContainerStyle={[
+                  styles.grid,
+                  remoteCount === 0 && styles.gridCentered,
+                ]}
+                showsVerticalScrollIndicator={false}>
                 {remoteParticipants.length === 0 ? (
-                  <View style={styles.waitingTile}>
+                  <View
+                    style={[
+                      styles.waitingTile,
+                      { minHeight: Math.min(stageHeight, 240) },
+                    ]}>
                     <Text style={styles.waitingText}>
                       Waiting for other members to join...
                     </Text>
@@ -137,7 +192,12 @@ export function GroupCallOverlay() {
                   remoteParticipants.map((p) => {
                     const track = groupRemoteVideoTracks[p.userId];
                     return (
-                      <View key={p.userId} style={styles.tile}>
+                      <View
+                        key={p.userId}
+                        style={[
+                          styles.tile,
+                          { width: tileWidth, height: tileHeight },
+                        ]}>
                         {track && !p.isCameraOff ? (
                           <VideoView
                             style={styles.tileVideo}
@@ -149,7 +209,7 @@ export function GroupCallOverlay() {
                             <AvatarBadge
                               uri={p.avatarUrl}
                               name={p.name}
-                              size={64}
+                              size={remoteCount === 1 ? 84 : 64}
                             />
                           </View>
                         )}
@@ -176,7 +236,11 @@ export function GroupCallOverlay() {
               </ScrollView>
 
               {isVideoEnabled && localVideoTrack ? (
-                <View style={styles.localPip}>
+                <View
+                  style={[
+                    styles.localPip,
+                    isLandscape ? styles.localPipLandscape : undefined,
+                  ]}>
                   <VideoView
                     style={styles.localPipVideo}
                     videoTrack={localVideoTrack}
@@ -217,7 +281,11 @@ export function GroupCallOverlay() {
 
           {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
-          <View style={styles.controlsArea}>
+          <View
+            style={[
+              styles.controlsArea,
+              compactMode && styles.controlsAreaCompact,
+            ]}>
             {groupCallUiState === 'ringing' ? (
               <View style={styles.ringActions}>
                 <View style={styles.controlItem}>
@@ -401,12 +469,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 14,
   },
+  safeAreaCompact: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
   topLeft: { flex: 1, gap: 4, marginRight: 12, minWidth: 0 },
+  topLeftRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   badge: {
     alignSelf: 'flex-start',
     paddingHorizontal: 10,
@@ -451,11 +524,15 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   ringSub: { color: '#94A3B8', fontSize: 14 },
-  stageArea: { flex: 1, marginVertical: 12, position: 'relative' },
+  stageArea: { flex: 1, marginVertical: 8, position: 'relative' },
   grid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 10,
+    justifyContent: 'center',
+  },
+  gridCentered: {
+    flexGrow: 1,
     justifyContent: 'center',
   },
   waitingTile: {
@@ -469,8 +546,6 @@ const styles = StyleSheet.create({
   },
   waitingText: { color: '#CBD5E1', fontSize: 14, fontWeight: '600' },
   tile: {
-    width: '47%',
-    height: 190,
     borderRadius: 16,
     overflow: 'hidden',
     backgroundColor: '#0F172A',
@@ -482,28 +557,33 @@ const styles = StyleSheet.create({
   tileAvatarWrap: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   tileFooter: {
     position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
+    left: 8,
+    bottom: 8,
+    maxWidth: '82%',
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: 6,
     paddingHorizontal: 10,
-    paddingVertical: 6,
-    backgroundColor: 'rgba(0,0,0,0.55)',
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: 'rgba(15,23,42,0.74)',
   },
-  tileName: { color: '#FFFFFF', fontSize: 12, fontWeight: '600', flex: 1 },
+  tileName: { color: '#FFFFFF', fontSize: 12, fontWeight: '600', flexShrink: 1 },
   localPip: {
     position: 'absolute',
-    right: 8,
-    bottom: 8,
-    width: 96,
-    height: 132,
+    right: 10,
+    top: 10,
+    width: 84,
+    height: 118,
     borderRadius: 12,
     overflow: 'hidden',
     borderWidth: 1.5,
     borderColor: 'rgba(255,255,255,0.4)',
     backgroundColor: '#0F172A',
+  },
+  localPipLandscape: {
+    width: 118,
+    height: 82,
   },
   localPipVideo: { width: '100%', height: '100%' },
   participantsDrawer: {
@@ -529,24 +609,25 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   controlsArea: { alignItems: 'center', paddingBottom: 12 },
+  controlsAreaCompact: { paddingBottom: 2 },
   ringActions: {
     flexDirection: 'row',
     justifyContent: 'space-evenly',
     width: '100%',
     maxWidth: 280,
   },
-  activeControls: { alignItems: 'center', gap: 18, width: '100%' },
+  activeControls: { alignItems: 'center', gap: 12, width: '100%' },
   secondaryRow: {
     flexDirection: 'row',
-    gap: 18,
+    gap: 14,
     justifyContent: 'center',
     flexWrap: 'wrap',
   },
-  controlItem: { alignItems: 'center', gap: 6 },
+  controlItem: { alignItems: 'center', gap: 4 },
   controlBtn: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
+    width: 46,
+    height: 46,
+    borderRadius: 23,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(255,255,255,0.16)',
