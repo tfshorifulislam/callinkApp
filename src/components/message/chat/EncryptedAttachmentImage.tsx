@@ -1,114 +1,130 @@
-import { File, Paths } from 'expo-file-system';
 import { Image } from 'expo-image';
 import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Pressable,
   StyleSheet,
   Text,
   View,
-  type StyleProp,
   type ImageStyle,
+  type StyleProp,
 } from 'react-native';
 
 import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
-import { getApiAccessToken } from '@/services/api/client';
 import {
-  registerCachedMediaFile,
-  touchCachedMedia,
-} from '@/services/cache/offline-cache';
-import { decryptMediaBytes, type E2eeMediaDescriptor } from '@/services/e2ee/media-crypto';
+  ensureAttachmentLocalFile,
+  getCachedAttachmentUriSync,
+} from '@/services/chat/attachment-files';
+import type { E2eeMediaDescriptor } from '@/services/e2ee/media-crypto';
 
 type EncryptedAttachmentImageProps = {
   attachmentId: string;
   url: string;
   media: E2eeMediaDescriptor;
+  preloadedLocalUri?: string | null;
   style?: StyleProp<ImageStyle>;
   contentFit?: 'cover' | 'contain' | 'fill';
   onCached?: (localUri: string) => void;
+  onLongPress?: () => void;
+};
+
+type LoadState = {
+  requestKey: string;
+  uri: string | null;
+  failed: boolean;
 };
 
 export function EncryptedAttachmentImage({
   attachmentId,
   url,
   media,
+  preloadedLocalUri,
   style,
   contentFit = 'cover',
   onCached,
+  onLongPress,
 }: EncryptedAttachmentImageProps) {
   const theme = useTheme();
-  const [localUri, setLocalUri] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
+  const [loadState, setLoadState] = useState<LoadState | null>(null);
   const onCachedRef = useRef(onCached);
 
   useEffect(() => {
     onCachedRef.current = onCached;
   }, [onCached]);
 
+  const safeFileName = media.fileName || 'image.jpg';
+  const safeMimeType = media.mimeType || 'image/jpeg';
+  const requestKey = `${attachmentId}:${url}:${media.sha256Base64}:${retryCount}`;
+
+  // Synchronous hit when the plaintext image is already cached or forwarded.
+  const syncUri =
+    preloadedLocalUri ||
+    getCachedAttachmentUriSync(attachmentId, safeFileName, true);
+
   useEffect(() => {
     let active = true;
+    const targetUri =
+      preloadedLocalUri ||
+      getCachedAttachmentUriSync(attachmentId, safeFileName, true);
 
-    const loadDecrypted = async () => {
-      const safeName = media.fileName.replace(/[^A-Za-z0-9._-]/g, '_');
-      const cached = new File(Paths.cache, `dec_${attachmentId}_${safeName}`);
-      const cacheKey = `chat-attachment:${attachmentId}`;
-      if (cached.exists) {
-        void touchCachedMedia(cacheKey);
-        void registerCachedMediaFile({
-          key: cacheKey,
-          localUri: cached.uri,
-          kind: 'image',
-          scope: 'chat',
-          url,
-        });
-        if (active) {
-          setLocalUri(cached.uri);
-          onCachedRef.current?.(cached.uri);
-        }
-        return;
-      }
-
-      const token = getApiAccessToken();
-      const response = await fetch(url, {
-        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    if (targetUri) {
+      void Promise.resolve().then(() => {
+        if (!active) return;
+        setLoadState({ requestKey, uri: targetUri, failed: false });
+        onCachedRef.current?.(targetUri);
       });
-      if (!response.ok) {
-        throw new Error(`Failed to fetch encrypted image (${response.status})`);
-      }
+      return () => {
+        active = false;
+      };
+    }
 
-      const cipherBuffer = await response.arrayBuffer();
-      const plainBytes = await decryptMediaBytes(
-        new Uint8Array(cipherBuffer),
-        media.keyBase64,
-        media.ivBase64,
-        media.sha256Base64
-      );
-      cached.write(plainBytes);
-      void registerCachedMediaFile({
-        key: cacheKey,
-        localUri: cached.uri,
-        kind: 'image',
-        scope: 'chat',
+    void ensureAttachmentLocalFile({
+      attachment: {
+        id: attachmentId,
+        fileName: safeFileName,
+        mimeType: safeMimeType,
+        byteSize: media.byteSize || 0,
         url,
+      },
+      e2eeMedia: media,
+    })
+      .then((result) => {
+        if (!active) return;
+        setLoadState({ requestKey, uri: result.fileUri, failed: false });
+        onCachedRef.current?.(result.fileUri);
+      })
+      .catch(() => {
+        if (!active) return;
+        setLoadState({ requestKey, uri: null, failed: true });
       });
-      if (active) {
-        setLocalUri(cached.uri);
-        onCachedRef.current?.(cached.uri);
-      }
-    };
-
-    void loadDecrypted().catch(() => {
-      if (active) setFailed(true);
-    });
 
     return () => {
       active = false;
     };
-  }, [attachmentId, media.fileName, media.ivBase64, media.keyBase64, media.sha256Base64, url]);
+  }, [
+    attachmentId,
+    media,
+    preloadedLocalUri,
+    requestKey,
+    safeFileName,
+    safeMimeType,
+    url,
+  ]);
 
-  if (failed) {
+  const effectiveUri =
+    syncUri ?? (loadState?.requestKey === requestKey ? loadState.uri : null);
+  const hasFailed =
+    !effectiveUri && loadState?.requestKey === requestKey && loadState.failed;
+
+  if (hasFailed) {
     return (
-      <View
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Retry decrypting image"
+        onPress={() => setRetryCount((c) => c + 1)}
+        onLongPress={onLongPress}
         style={[
           styles.placeholder,
           { backgroundColor: theme.backgroundElement },
@@ -117,11 +133,14 @@ export function EncryptedAttachmentImage({
         <Text style={[styles.errorLabel, { color: theme.textSecondary }]}>
           Unable to decrypt image
         </Text>
-      </View>
+        <Text style={[styles.retryLabel, { color: Brand.colors.primaryRing }]}>
+          Tap to retry
+        </Text>
+      </Pressable>
     );
   }
 
-  if (!localUri) {
+  if (!effectiveUri) {
     return (
       <View style={[styles.placeholder, style]}>
         <ActivityIndicator color={Brand.colors.primary} size="small" />
@@ -129,7 +148,14 @@ export function EncryptedAttachmentImage({
     );
   }
 
-  return <Image source={{ uri: localUri }} style={style} contentFit={contentFit} />;
+  return (
+    <Image
+      source={{ uri: effectiveUri }}
+      style={style}
+      contentFit={contentFit}
+      transition={0}
+    />
+  );
 }
 
 const styles = StyleSheet.create({
@@ -137,12 +163,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: 'rgba(15, 23, 42, 0.16)',
     borderRadius: 12,
+    gap: 4,
     justifyContent: 'center',
     padding: 12,
   },
   errorLabel: {
     color: '#CBD5E1',
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
+    textAlign: 'center',
+  },
+  retryLabel: {
+    fontSize: 11.5,
+    fontWeight: '700',
   },
 });

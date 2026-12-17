@@ -92,12 +92,16 @@ import {
   unstarMessage,
   uploadEncryptedMessageAttachment,
 } from '@/services/api/messages.api';
+import { readLocalFileAsArrayBuffer } from '@/services/api/upload-utils';
 import { encryptMediaBytes } from '@/services/e2ee/media-crypto';
 import {
   isNetworkError,
   mergeMessages,
 } from '@/services/cache/offline-cache';
-import { ensureAttachmentLocalFile } from '@/services/chat/attachment-files';
+import {
+  ensureAttachmentLocalFile,
+  seedDecryptedAttachmentCache,
+} from '@/services/chat/attachment-files';
 import {
   connectMobileSocket,
   emitTyping,
@@ -168,6 +172,7 @@ type OptimisticRetryContext = {
   replyToId?: string;
   uploadedToken?: string;
   mediaDescriptor?: NonNullable<Message['e2eeMedia']>;
+  plainBytes?: Uint8Array;
   distributionSent?: boolean;
   /** Stable across retries of this optimistic message (server dedupe). */
   clientMessageId: string;
@@ -284,6 +289,7 @@ export default function ChatRoomScreen() {
   const [imagePreview, setImagePreview] = useState<{
     attachment: NonNullable<Message['attachment']>;
     e2eeMedia?: Message['e2eeMedia'];
+    localUri?: string | null;
   } | null>(null);
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -686,7 +692,12 @@ export default function ChatRoomScreen() {
           })
         ).filter((m) => !m.isKeyDistribution);
         if (!active) return;
-        setMessages(decryptedItems);
+        setMessages((prev) =>
+          mergeMessages(
+            pruneServerDeletedMessages(prev, decryptedItems),
+            decryptedItems
+          )
+        );
         setIsOffline(false);
         setError(null);
       })
@@ -1144,11 +1155,11 @@ export default function ChatRoomScreen() {
       if (attachmentToSend) {
       let mediaDescriptor = ctx.mediaDescriptor;
       if (!ctx.uploadedToken || !mediaDescriptor) {
-        const sourceRes = await fetch(attachmentToSend.uri);
-        const plainBuffer = await sourceRes.arrayBuffer();
-        const encryptedMedia = await encryptMediaBytes(
-          new Uint8Array(plainBuffer)
+        const plainBuffer = await readLocalFileAsArrayBuffer(
+          attachmentToSend.uri
         );
+        const plainBytes = new Uint8Array(plainBuffer);
+        const encryptedMedia = await encryptMediaBytes(plainBytes);
         mediaDescriptor = {
           keyBase64: encryptedMedia.keyBase64,
           ivBase64: encryptedMedia.ivBase64,
@@ -1167,6 +1178,7 @@ export default function ChatRoomScreen() {
         );
         ctx.uploadedToken = uploaded.attachmentToken;
         ctx.mediaDescriptor = mediaDescriptor;
+        ctx.plainBytes = plainBytes;
       }
       if (!ctx.uploadedToken || !mediaDescriptor) {
         throw new Error('Media upload failed.');
@@ -1242,6 +1254,15 @@ export default function ChatRoomScreen() {
           mediaDescriptor,
           trimmed || undefined
         );
+        if (sent.attachment?.id && ctx.plainBytes) {
+          seedDecryptedAttachmentCache({
+            attachmentId: sent.attachment.id,
+            fileName: mediaDescriptor.fileName,
+            mimeType: mediaDescriptor.mimeType,
+            remoteUrl: resolveAttachmentUrl(sent.attachment.url),
+            plainBytes: ctx.plainBytes,
+          });
+        }
         sent = {
           ...sent,
           content: trimmed,
@@ -1613,8 +1634,12 @@ export default function ChatRoomScreen() {
   };
 
   const handleOpenImagePreview = useCallback(
-    (attachment: NonNullable<Message['attachment']>, e2eeMedia?: Message['e2eeMedia']) => {
-      setImagePreview({ attachment, e2eeMedia });
+    (
+      attachment: NonNullable<Message['attachment']>,
+      e2eeMedia?: Message['e2eeMedia'],
+      localUri?: string | null
+    ) => {
+      setImagePreview({ attachment, e2eeMedia, localUri });
     },
     []
   );
@@ -2982,9 +3007,11 @@ export default function ChatRoomScreen() {
 
       {imagePreview ? (
         <ImagePreviewModal
+          key={imagePreview.attachment.id}
           visible
           attachment={imagePreview.attachment}
           e2eeMedia={imagePreview.e2eeMedia}
+          localUri={imagePreview.localUri}
           authToken={getApiAccessToken()}
           onClose={handleCloseImagePreview}
         />

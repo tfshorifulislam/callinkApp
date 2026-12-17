@@ -1,3 +1,5 @@
+import type { Message } from '../../../types/chat';
+
 export type AttachmentCategory =
   | 'image'
   | 'video'
@@ -387,4 +389,81 @@ export function buildWaveformBars(seed: string, barCount = 24): number[] {
     bars.push(Number(Math.min(1, Math.max(0.22, raw)).toFixed(2)));
   }
   return bars;
+}
+
+export type ImagePreviewSourceMode =
+  | 'local'
+  | 'e2ee'
+  | 'cached'
+  | 'remote'
+  | 'none';
+
+/**
+ * Selects the safe image source strategy for inline and full-screen previews.
+ * E2EE attachments strictly stay on the local/decrypting E2EE path and never
+ * fall back to fetching unencrypted remote bytes.
+ */
+export function resolveImagePreviewSourceMode(input: {
+  rawUrl?: string | null;
+  resolvedUrl?: string | null;
+  hasE2eeMedia: boolean;
+  preloadedLocalUri?: string | null;
+}): ImagePreviewSourceMode {
+  if (isLocalAttachmentUri(input.rawUrl)) {
+    return 'local';
+  }
+  if (input.hasE2eeMedia) {
+    return input.resolvedUrl || input.preloadedLocalUri ? 'e2ee' : 'none';
+  }
+  if (input.preloadedLocalUri) {
+    return 'cached';
+  }
+  if (input.resolvedUrl) {
+    return 'remote';
+  }
+  return 'none';
+}
+
+/**
+ * Merges a previous message record with an updated copy while preserving
+ * already-decrypted E2EE text and media attachment metadata when the incoming
+ * update omits plaintext (e.g. captionless image updates or failed re-decrypts).
+ */
+export function mergeEncryptedMessageRecord(
+  prev: Message,
+  next: Message
+): Message {
+  const neitherDeleted = !prev.deletedAt && !next.deletedAt;
+  const preserveDecryptedText =
+    neitherDeleted &&
+    Boolean(prev.content) &&
+    Boolean(next.isEncrypted) &&
+    (!next.content || Boolean(next.decryptionError));
+  const preserveDecryptedMedia =
+    neitherDeleted &&
+    Boolean(prev.e2eeMedia) &&
+    Boolean(next.isEncrypted) &&
+    (!next.e2eeMedia || Boolean(next.decryptionError));
+  const preserveDecrypted = preserveDecryptedText || preserveDecryptedMedia;
+
+  return {
+    ...prev,
+    ...next,
+    content: preserveDecryptedText ? prev.content : next.content,
+    e2eeMedia: preserveDecryptedMedia ? prev.e2eeMedia : next.e2eeMedia,
+    attachment:
+      preserveDecryptedMedia && prev.attachment
+        ? {
+            ...(next.attachment ?? prev.attachment),
+            fileName: prev.attachment.fileName,
+            mimeType: prev.attachment.mimeType,
+            byteSize: prev.attachment.byteSize,
+          }
+        : next.attachment,
+    decryptionError: preserveDecrypted ? null : next.decryptionError,
+    // A re-fetch predating read-completion carries expiresAt=null; never
+    // let it erase an expiry instant already learned from a read
+    // response or socket event.
+    expiresAt: next.expiresAt ?? prev.expiresAt ?? null,
+  };
 }

@@ -1,0 +1,9 @@
+expo.modules.screenshotprotection.screenshot-protection-pngs-0 C:\c\modules\screenshot-protection\android\build\generated\res\pngs\release
+expo.modules.screenshotprotection.screenshot-protection-updated_navigation_xml-1 C:\c\modules\screenshot-protection\android\build\generated\updated_navigation_xml\release
+expo.modules.screenshotprotection.screenshot-protection-mergeReleaseResources-2 C:\c\modules\screenshot-protection\android\build\intermediates\incremental\release\mergeReleaseResources\merged.dir
+expo.modules.screenshotprotection.screenshot-protection-mergeReleaseResources-3 C:\c\modules\screenshot-protection\android\build\intermediates\incremental\release\mergeReleaseResources\stripped.dir
+expo.modules.screenshotprotection.screenshot-protection-release-4 C:\c\modules\screenshot-protection\android\build\intermediates\merged_res\release\mergeReleaseResources
+expo.modules.screenshotprotection.screenshot-protection-release-5 C:\c\modules\screenshot-protection\android\build\intermediates\packaged_res\release\packageReleaseResources
+expo.modules.screenshotprotection.screenshot-protection-main-6 C:\c\modules\screenshot-protection\android\src\main\res
+expo.modules.screenshotprotection.screenshot-protection-release-7 C:\c\modules\screenshot-protection\android\src\release\res
+gradleHome-0 C:\Users\MSI\.gradle

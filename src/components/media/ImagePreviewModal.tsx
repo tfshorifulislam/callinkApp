@@ -1,12 +1,21 @@
-import { GestureResponderEvent, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import {
+  BackHandler,
+  type GestureResponderEvent,
+  Pressable,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import { Image } from 'expo-image';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { X } from 'lucide-react-native';
 
 import { EncryptedAttachmentImage } from '@/components/message/chat/EncryptedAttachmentImage';
 import { ManagedRemoteImage } from '@/components/shared/ManagedRemoteImage';
 import { resolveAttachmentUrl } from '@/services/api/messages.api';
-import { isLocalAttachmentUri } from '@/components/message/chat/attachment-helpers';
+import { resolveImagePreviewSourceMode } from '@/components/message/chat/attachment-helpers';
 import type { Message } from '@/types/chat';
 import { useScreenshotProtection } from '@/modules/screenshot-protection';
 
@@ -14,6 +23,7 @@ type ImagePreviewModalProps = {
   visible: boolean;
   attachment: NonNullable<Message['attachment']>;
   e2eeMedia?: Message['e2eeMedia'];
+  localUri?: string | null;
   authToken: string | null;
   onClose: () => void;
 };
@@ -22,27 +32,35 @@ const MAX_SCALE = 3;
 const MIN_SCALE = 1;
 
 /**
- * Full-screen image viewer for image attachments.
+ * Full-screen image viewer rendered inside the protected Activity window.
  *
- * - Shows the image (local, remote, or E2EE-decrypted) preserving aspect ratio
- *   with `contentFit="contain"`.
- * - Pinch to zoom (two fingers) and pan (one finger when zoomed).
- * - Explicit Close button.
- * - Enables Android FLAG_SECURE while open via useScreenshotProtection and
- *   releases it on close/unmount.
+ * - Renders inside the screen's Activity window (not an unshielded Dialog) so
+ *   Android FLAG_SECURE remains enforced across the full-screen preview.
+ * - Uses decrypted local bytes via EncryptedAttachmentImage / preloadedLocalUri
+ *   with explicit viewport sizing and `contentFit="contain"`.
+ * - Pinch to zoom and drag pan; no Download or Share actions exposed.
  */
 export function ImagePreviewModal({
   visible,
   attachment,
   e2eeMedia,
+  localUri,
   authToken,
   onClose,
 }: ImagePreviewModalProps) {
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
 
-  // Native Android FLAG_SECURE while the preview is visible; released on
-  // close/unmount via the existing tag-counted screenshot-protection hook.
   useScreenshotProtection(visible);
+
+  useEffect(() => {
+    if (!visible) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      onClose();
+      return true;
+    });
+    return () => sub.remove();
+  }, [onClose, visible]);
 
   const [scale, setScale] = useState(MIN_SCALE);
   const [offsetX, setOffsetX] = useState(0);
@@ -59,18 +77,22 @@ export function ImagePreviewModal({
   const isPinchingRef = useRef(false);
 
   const clampOffset = useCallback(
-    (x: number, y: number) => {
-      const limit = Math.max(screenWidth, screenHeight) * scale;
+    (x: number, y: number, activeScale: number) => {
+      if (activeScale <= MIN_SCALE) return [0, 0] as const;
+      const maxPanX = (screenWidth * (activeScale - 1)) / 2;
+      const maxPanY = (screenHeight * (activeScale - 1)) / 2;
       return [
-        Math.max(-limit, Math.min(limit, x)),
-        Math.max(-limit, Math.min(limit, y)),
-      ];
+        Math.max(-maxPanX, Math.min(maxPanX, x)),
+        Math.max(-maxPanY, Math.min(maxPanY, y)),
+      ] as const;
     },
-    [scale, screenWidth, screenHeight]
+    [screenHeight, screenWidth]
   );
 
-  const getDistance = (t1: { pageX: number; pageY: number }, t2: { pageX: number; pageY: number }) =>
-    Math.hypot(t1.pageX - t2.pageX, t1.pageY - t2.pageY);
+  const getDistance = (
+    t1: { pageX: number; pageY: number },
+    t2: { pageX: number; pageY: number }
+  ) => Math.hypot(t1.pageX - t2.pageX, t1.pageY - t2.pageY);
 
   const getMid = (
     t1: { pageX: number; pageY: number },
@@ -121,28 +143,29 @@ export function ImagePreviewModal({
         const dist = getDistance(t1, t2);
         const newScale = Math.max(
           MIN_SCALE,
-          Math.min(MAX_SCALE, startRef.current.scale * (dist / Math.max(1, startRef.current.dist)))
+          Math.min(
+            MAX_SCALE,
+            startRef.current.scale * (dist / Math.max(1, startRef.current.dist))
+          )
         );
-        if (newScale !== scale) setScale(newScale);
+        setScale(newScale);
         const mid = getMid(t1, t2);
         const [cx, cy] = clampOffset(
           startRef.current.ox + (mid.x - startRef.current.mx),
-          startRef.current.oy + (mid.y - startRef.current.my)
+          startRef.current.oy + (mid.y - startRef.current.my),
+          newScale
         );
         setOffsetX(cx);
         setOffsetY(cy);
-        startRef.current.mx = mid.x;
-        startRef.current.my = mid.y;
-      } else if (!isPinchingRef.current && touches.length === 1) {
+      } else if (!isPinchingRef.current && touches.length === 1 && scale > MIN_SCALE) {
         const [t] = touches;
         const [cx, cy] = clampOffset(
           startRef.current.ox + (t.pageX - startRef.current.mx),
-          startRef.current.oy + (t.pageY - startRef.current.my)
+          startRef.current.oy + (t.pageY - startRef.current.my),
+          scale
         );
         setOffsetX(cx);
         setOffsetY(cy);
-        startRef.current.mx = t.pageX;
-        startRef.current.my = t.pageY;
       }
     },
     [scale, clampOffset]
@@ -150,69 +173,107 @@ export function ImagePreviewModal({
 
   const onTouchEnd = useCallback(() => {
     isPinchingRef.current = false;
-    if (scale === MIN_SCALE) {
+    if (scale <= MIN_SCALE + 0.02) {
+      setScale(MIN_SCALE);
       setOffsetX(0);
       setOffsetY(0);
     }
     startRef.current = null;
   }, [scale]);
 
+  if (!visible) return null;
+
   const attachmentUrl = resolveAttachmentUrl(attachment.url);
-  const isLocal = isLocalAttachmentUri(attachment.url);
-  const isE2ee = Boolean(e2eeMedia);
+  const sourceMode = resolveImagePreviewSourceMode({
+    rawUrl: attachment.url,
+    resolvedUrl: attachmentUrl,
+    hasE2eeMedia: Boolean(e2eeMedia),
+    preloadedLocalUri: localUri,
+  });
+  const imageDimensions = {
+    width: Math.max(200, screenWidth),
+    height: Math.max(200, screenHeight),
+  };
 
   return (
     <View style={styles.root}>
+      <View style={styles.backdrop} pointerEvents="none" />
+
       <View
-        style={styles.backdrop}
-        pointerEvents="box-none"
-      />
-      <View style={styles.container} pointerEvents="box-none">
+        style={styles.container}
+        onTouchStart={onTouchStart}
+        onTouchMove={onTouchMove}
+        onTouchEnd={onTouchEnd}
+      >
         <View
           style={[
             styles.imageWrapper,
+            imageDimensions,
             {
               transform: [{ scale }, { translateX: offsetX }, { translateY: offsetY }],
             },
           ]}
-          onTouchStart={onTouchStart}
-          onTouchMove={onTouchMove}
-          onTouchEnd={onTouchEnd}
         >
-          {isE2ee && attachmentUrl ? (
-            <EncryptedAttachmentImage
-              attachmentId={attachment.id}
-              url={attachmentUrl}
-              media={e2eeMedia!}
-              style={styles.image}
+          {sourceMode === 'local' ? (
+            <Image
+              source={{ uri: attachment.url }}
+              style={imageDimensions}
               contentFit="contain"
             />
-          ) : isLocal ? (
-            <Image source={{ uri: attachment.url }} style={styles.image} contentFit="contain" />
-          ) : attachmentUrl ? (
+          ) : sourceMode === 'e2ee' && e2eeMedia ? (
+            <EncryptedAttachmentImage
+              attachmentId={attachment.id}
+              url={attachmentUrl ?? ''}
+              media={e2eeMedia}
+              preloadedLocalUri={localUri}
+              style={imageDimensions}
+              contentFit="contain"
+            />
+          ) : sourceMode === 'cached' && localUri ? (
+            <Image
+              source={{ uri: localUri }}
+              style={imageDimensions}
+              contentFit="contain"
+            />
+          ) : sourceMode === 'remote' && attachmentUrl ? (
             <ManagedRemoteImage
               cacheKey={`chat-preview:${attachment.id}`}
               url={attachmentUrl}
               scope="chat"
               headers={authToken ? { Authorization: `Bearer ${authToken}` } : undefined}
-              style={styles.image}
+              style={imageDimensions}
               contentFit="contain"
             />
           ) : null}
         </View>
       </View>
 
-      <View style={styles.overlay}>
+      <View
+        style={[
+          styles.topBar,
+          { paddingTop: Math.max(insets.top, 12) + 4 },
+        ]}
+        pointerEvents="box-none"
+      >
         <Pressable
+          accessibilityRole="button"
           accessibilityLabel="Close image preview"
           hitSlop={10}
           onPress={onClose}
-          style={styles.closeBtn}>
+          style={styles.closeBtn}
+        >
           <X size={24} color="#FFFFFF" strokeWidth={2.5} />
         </Pressable>
       </View>
 
-      <Text style={styles.fileName}>
+      <Text
+        numberOfLines={1}
+        ellipsizeMode="middle"
+        style={[
+          styles.fileName,
+          { bottom: Math.max(insets.bottom, 14) + 8 },
+        ]}
+      >
         {e2eeMedia?.fileName || attachment.fileName || 'Image'}
       </Text>
     </View>
@@ -221,55 +282,65 @@ export function ImagePreviewModal({
 
 const styles = StyleSheet.create({
   root: {
-    flex: 1,
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 1000,
+    elevation: 32,
     backgroundColor: '#000000',
     justifyContent: 'center',
     alignItems: 'center',
   },
   backdrop: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: 'rgba(0,0,0,0.92)',
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(0,0,0,0.96)',
   },
   container: {
-    ...StyleSheet.absoluteFill,
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
     justifyContent: 'center',
     alignItems: 'center',
   },
   imageWrapper: {
-    // Size is intrinsic to the image; transform scales around its center.
-  },
-  image: {
-    resizeMode: 'contain',
-  },
-  overlay: {
-    ...StyleSheet.absoluteFill,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: 16,
-    gap: 12,
-    pointerEvents: 'box-none',
-  },
-  closeBtn: {
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    borderRadius: 26,
-    width: 52,
-    height: 52,
     justifyContent: 'center',
     alignItems: 'center',
-    pointerEvents: 'box-none',
+  },
+  topBar: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    left: 0,
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    paddingHorizontal: 16,
+  },
+  closeBtn: {
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    borderRadius: 22,
+    width: 44,
+    height: 44,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   fileName: {
     position: 'absolute',
-    bottom: 22,
     alignSelf: 'center',
-    backgroundColor: 'rgba(0,0,0,0.55)',
+    backgroundColor: 'rgba(0,0,0,0.6)',
     color: '#FFFFFF',
     fontSize: 13,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 6,
-    maxWidth: '80%',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+    maxWidth: '82%',
     textAlign: 'center',
     pointerEvents: 'none',
   },

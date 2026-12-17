@@ -1,6 +1,7 @@
 import { Directory, File, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
 
+import { mergeEncryptedMessageRecord } from '@/components/message/chat/attachment-helpers';
 import { ApiError } from '@/services/api/client';
 import type { AppNotification } from '@/services/api/notifications.api';
 import type {
@@ -194,24 +195,8 @@ export function mergeMessages(
       continue;
     }
 
-    // Preserve previously decrypted content if a re-fetched encrypted message lacks plaintext
-    const preserveDecryptedContent =
-      Boolean(prev.content) &&
-      !prev.deletedAt &&
-      Boolean(next.isEncrypted) &&
-      (!next.content || Boolean(next.decryptionError));
-
     if (key !== next.id) byId.delete(key);
-    byId.set(next.id, {
-      ...prev,
-      ...next,
-      content: preserveDecryptedContent ? prev.content : next.content,
-      decryptionError: preserveDecryptedContent ? null : next.decryptionError,
-      // A re-fetch predating read-completion carries expiresAt=null; never
-      // let it erase an expiry instant already learned from a read
-      // response or socket event.
-      expiresAt: next.expiresAt ?? prev.expiresAt ?? null,
-    });
+    byId.set(next.id, mergeEncryptedMessageRecord(prev, next));
     indexMessage(next);
   }
 

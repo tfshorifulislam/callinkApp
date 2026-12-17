@@ -45,6 +45,7 @@ import {
   formatAttachmentBytes,
   formatMediaDuration,
   isLocalAttachmentUri,
+  resolveImagePreviewSourceMode,
   type AttachmentCategory,
   type AttachmentVisualMeta,
 } from './attachment-helpers';
@@ -204,7 +205,8 @@ export type AttachmentCardProps = {
   ) => void;
   onPressImage?: (
     attachment: NonNullable<Message['attachment']>,
-    e2eeMedia?: Message['e2eeMedia']
+    e2eeMedia?: Message['e2eeMedia'],
+    localUri?: string | null
   ) => void;
   onLongPress?: () => void;
 };
@@ -271,6 +273,7 @@ export function AttachmentCard({
         e2eeMedia={e2eeMedia}
         displayFileName={displayFileName}
         displayBytes={displayBytes}
+        effectiveLocalUri={effectiveLocalUri}
         attachmentUrl={attachmentUrl}
         isLocal={isLocal}
         isE2ee={isE2ee}
@@ -364,6 +367,7 @@ function ImageAttachmentCard({
   e2eeMedia,
   displayFileName,
   displayBytes,
+  effectiveLocalUri,
   attachmentUrl,
   isLocal,
   isE2ee,
@@ -384,6 +388,7 @@ function ImageAttachmentCard({
   e2eeMedia?: Message['e2eeMedia'];
   displayFileName: string;
   displayBytes: number;
+  effectiveLocalUri: string | null;
   attachmentUrl: string | null;
   isLocal: boolean;
   isE2ee: boolean;
@@ -401,6 +406,12 @@ function ImageAttachmentCard({
   onLongPress?: () => void;
 }) {
   const mediaHeight = Math.round(cardWidth * 0.72);
+  const sourceMode = resolveImagePreviewSourceMode({
+    rawUrl: isLocal ? attachment.url : null,
+    resolvedUrl: attachmentUrl,
+    hasE2eeMedia: Boolean(e2eeMedia),
+    preloadedLocalUri: effectiveLocalUri,
+  });
   const subLabel = isDownloading
     ? progressValue !== null
       ? `Downloading ${progressValue}%`
@@ -412,7 +423,11 @@ function ImageAttachmentCard({
       accessibilityRole="button"
       accessibilityLabel={`${displayFileName}, ${meta.typeLabel}`}
       disabled={isDownloading}
-      onPress={() => (onPressImage ?? onOpenAttachment)(attachment, e2eeMedia)}
+      onPress={() =>
+        onPressImage
+          ? onPressImage(attachment, e2eeMedia, effectiveLocalUri)
+          : onOpenAttachment(attachment, e2eeMedia)
+      }
       onLongPress={onLongPress}
       style={({ pressed }) => [
         styles.mediaCard,
@@ -424,21 +439,29 @@ function ImageAttachmentCard({
         },
       ]}>
       <View style={[styles.mediaFrame, { width: '100%', height: mediaHeight }]}>
-        {isLocal ? (
+        {sourceMode === 'local' ? (
           <Image
             source={{ uri: attachment.url }}
             style={styles.mediaFill}
             contentFit="cover"
           />
-        ) : e2eeMedia && attachmentUrl ? (
+        ) : sourceMode === 'e2ee' && e2eeMedia ? (
           <EncryptedAttachmentImage
             attachmentId={attachment.id}
-            url={attachmentUrl}
+            url={attachmentUrl ?? ''}
             media={e2eeMedia}
+            preloadedLocalUri={effectiveLocalUri}
             style={styles.mediaFill}
             onCached={onCachedUri}
+            onLongPress={onLongPress}
           />
-        ) : attachmentUrl ? (
+        ) : sourceMode === 'cached' && effectiveLocalUri ? (
+          <Image
+            source={{ uri: effectiveLocalUri }}
+            style={styles.mediaFill}
+            contentFit="cover"
+          />
+        ) : sourceMode === 'remote' && attachmentUrl ? (
           <ManagedRemoteImage
             cacheKey={`chat-attachment:${attachment.id}`}
             url={attachmentUrl}

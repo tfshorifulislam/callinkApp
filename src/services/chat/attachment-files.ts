@@ -47,9 +47,27 @@ export function getCachedAttachmentDestination(
   return new File(Paths.cache, name);
 }
 
+function isNonEmptyFile(file: File): boolean {
+  try {
+    return file.exists && (file.size ?? 0) > 0;
+  } catch {
+    return false;
+  }
+}
+
+function deleteFileQuietly(file: File): void {
+  try {
+    if (file.exists) {
+      file.delete();
+    }
+  } catch {
+    // Ignore cleanup errors
+  }
+}
+
 /**
  * Synchronously checks whether a non-optimistic chat attachment already
- * exists in the local app cache directory. Returns null on web or on error.
+ * exists as a non-empty file in the local app cache directory.
  */
 export function getCachedAttachmentUriSync(
   attachmentId: string,
@@ -59,7 +77,57 @@ export function getCachedAttachmentUriSync(
   if (Platform.OS === 'web' || !attachmentId) return null;
   try {
     const file = getCachedAttachmentDestination(attachmentId, fileName, isE2ee);
-    return file.exists ? file.uri : null;
+    if (isNonEmptyFile(file)) {
+      return file.uri;
+    }
+    deleteFileQuietly(file);
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Persists already-available plaintext attachment bytes (e.g. just encrypted
+ * and sent by the current user) into the decrypted local cache so the sender
+ * can render and preview it immediately without re-downloading ciphertext.
+ */
+export function seedDecryptedAttachmentCache(input: {
+  attachmentId: string;
+  fileName: string;
+  mimeType: string;
+  remoteUrl?: string | null;
+  plainBytes: Uint8Array;
+}): string | null {
+  if (
+    Platform.OS === 'web' ||
+    !input.attachmentId ||
+    input.plainBytes.byteLength <= 0
+  ) {
+    return null;
+  }
+  try {
+    const destination = getCachedAttachmentDestination(
+      input.attachmentId,
+      input.fileName || 'attachment',
+      true
+    );
+    if (!isNonEmptyFile(destination)) {
+      deleteFileQuietly(destination);
+      destination.write(input.plainBytes);
+    }
+    if (!isNonEmptyFile(destination)) {
+      deleteFileQuietly(destination);
+      return null;
+    }
+    void registerCachedMediaFile({
+      key: `chat-attachment:${input.attachmentId}`,
+      localUri: destination.uri,
+      kind: getMediaKindFromMime(input.mimeType || 'application/octet-stream'),
+      scope: 'chat',
+      url: input.remoteUrl ?? null,
+    });
+    return destination.uri;
   } catch {
     return null;
   }
@@ -144,7 +212,7 @@ async function runAttachmentDownload(input: {
       targetName,
       true
     );
-    if (destination.exists) {
+    if (isNonEmptyFile(destination)) {
       void registerCachedMediaFile({
         key: cacheKey,
         localUri: destination.uri,
@@ -155,6 +223,7 @@ async function runAttachmentDownload(input: {
       onProgress?.(100);
       return { fileUri: destination.uri, targetName, targetMime };
     }
+    deleteFileQuietly(destination);
 
     onProgress?.(4);
     let cipherBuffer: ArrayBuffer;
@@ -182,13 +251,7 @@ async function runAttachmentDownload(input: {
         onProgress?.(90);
         cipherBuffer = await downloadedCipher.arrayBuffer();
       } finally {
-        try {
-          if (tempCipherFile.exists) {
-            tempCipherFile.delete();
-          }
-        } catch {
-          // Ignore temp file cleanup failure
-        }
+        deleteFileQuietly(tempCipherFile);
       }
     } else {
       const response = await fetch(url, { headers });
@@ -199,6 +262,10 @@ async function runAttachmentDownload(input: {
       cipherBuffer = await response.arrayBuffer();
     }
 
+    if (cipherBuffer.byteLength <= 0) {
+      throw new Error('Encrypted attachment download returned empty data.');
+    }
+
     onProgress?.(94);
     const plainBytes = await decryptMediaBytes(
       new Uint8Array(cipherBuffer),
@@ -206,7 +273,16 @@ async function runAttachmentDownload(input: {
       e2eeMedia.ivBase64,
       e2eeMedia.sha256Base64
     );
-    destination.write(plainBytes);
+    try {
+      destination.write(plainBytes);
+    } catch (writeErr) {
+      deleteFileQuietly(destination);
+      throw writeErr;
+    }
+    if (!isNonEmptyFile(destination)) {
+      deleteFileQuietly(destination);
+      throw new Error('Failed to write decrypted attachment to cache.');
+    }
     void registerCachedMediaFile({
       key: cacheKey,
       localUri: destination.uri,
@@ -223,7 +299,7 @@ async function runAttachmentDownload(input: {
     targetName,
     false
   );
-  if (destination.exists) {
+  if (isNonEmptyFile(destination)) {
     void registerCachedMediaFile({
       key: cacheKey,
       localUri: destination.uri,
@@ -234,6 +310,7 @@ async function runAttachmentDownload(input: {
     onProgress?.(100);
     return { fileUri: destination.uri, targetName, targetMime };
   }
+  deleteFileQuietly(destination);
 
   onProgress?.(4);
   const downloaded = await File.downloadFileAsync(url, destination, {

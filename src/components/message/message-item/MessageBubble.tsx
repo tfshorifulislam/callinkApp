@@ -36,7 +36,8 @@ export type MessageBubbleProps = {
   ) => void;
   onPressImage?: (
     attachment: NonNullable<Message['attachment']>,
-    e2eeMedia?: Message['e2eeMedia']
+    e2eeMedia?: Message['e2eeMedia'],
+    localUri?: string | null
   ) => void;
   onRetryOptimistic: (tempId: string) => void;
 };
