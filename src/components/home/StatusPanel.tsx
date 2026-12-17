@@ -97,6 +97,7 @@ import { DayStoryViewer } from "./DayStoryViewer";
 import { EditPostModal } from "./EditPostModal";
 import { PostCommentsModal } from "./PostCommentsModal";
 import { ShareStatusModal } from "./ShareStatusModal";
+import { StatusAudioPlayer } from "./StatusAudioPlayer";
 import { StatusMusicBadge } from "./StatusMusicBadge";
 import { StatusUserSearchModal } from "./StatusUserSearchModal";
 
@@ -109,6 +110,10 @@ function statusImageKey(statusId: string): string {
 
 function statusVideoKey(statusId: string): string {
   return `status-video:${statusId}`;
+}
+
+function statusAudioKey(statusId: string): string {
+  return `status-audio:${statusId}`;
 }
 
 const FEED_VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 60 };
@@ -383,10 +388,13 @@ type StatusPostCardProps = {
   postFriendshipActing: boolean;
   localVideoUri?: string;
   localImageUri?: string;
+  localAudioUri?: string;
   remoteVideoUrl?: string;
   remoteImageUrl?: string;
+  remoteAudioUrl?: string;
   mediaUnavailableOffline: boolean;
   isActiveVideo: boolean;
+  isActiveAudio: boolean;
   shouldMountVideo: boolean;
   cachedVideoAspectRatio?: number;
   videoMuted: boolean;
@@ -399,6 +407,7 @@ type StatusPostCardProps = {
   onShare: (item: StatusItem) => void;
   onOpenComments: (item: StatusItem) => void;
   onToggleMute: () => void;
+  onAudioPlaybackStart: (item: StatusItem) => void;
   onVideoAspectRatio?: (postId: string, ratio: number) => void;
 };
 
@@ -415,10 +424,13 @@ export const StatusPostCard = memo(function StatusPostCard({
   postFriendshipActing,
   localVideoUri,
   localImageUri,
+  localAudioUri,
   remoteVideoUrl,
   remoteImageUrl,
+  remoteAudioUrl,
   mediaUnavailableOffline,
   isActiveVideo,
+  isActiveAudio,
   shouldMountVideo,
   cachedVideoAspectRatio,
   videoMuted,
@@ -431,6 +443,7 @@ export const StatusPostCard = memo(function StatusPostCard({
   onShare,
   onOpenComments,
   onToggleMute,
+  onAudioPlaybackStart,
   onVideoAspectRatio,
 }: StatusPostCardProps) {
   const handleAspectRatioResolved = useCallback(
@@ -439,6 +452,9 @@ export const StatusPostCard = memo(function StatusPostCard({
     },
     [item.id, onVideoAspectRatio],
   );
+  const handleAudioStart = useCallback(() => {
+    onAudioPlaybackStart(item);
+  }, [item, onAudioPlaybackStart]);
   const reacted = Boolean(item.reactedByMe);
   const reactionCount = item.reactionCount ?? 0;
   const commentCount = item.commentCount ?? 0;
@@ -653,6 +669,20 @@ export const StatusPostCard = memo(function StatusPostCard({
             </View>
           </View>
         )
+      ) : item.type === "audio" &&
+        (localAudioUri || remoteAudioUrl || item.audioUrl) ? (
+        <StatusAudioPlayer
+          postId={item.id}
+          audioUrl={remoteAudioUrl ?? item.audioUrl ?? ""}
+          localUri={localAudioUri}
+          durationSeconds={item.audioDurationSeconds}
+          waveform={item.audioWaveform}
+          isActive={isActiveAudio}
+          offlineError={
+            mediaUnavailableOffline ? "Audio unavailable offline" : null
+          }
+          onPlaybackStart={handleAudioStart}
+        />
       ) : item.imageUrl ? (
         mediaUnavailableOffline ? (
           unavailableMediaPlaceholder
@@ -858,6 +888,7 @@ function StatusPanelInner({
   // default; the mute preference is shared across all videos. Only videos
   // in or adjacent to the viewable window mount a native player.
   const [activeVideoId, setActiveVideoId] = useState<string | null>(null);
+  const [activeAudioId, setActiveAudioId] = useState<string | null>(null);
   const [viewableRange, setViewableRange] = useState<{
     min: number;
     max: number;
@@ -893,6 +924,7 @@ function StatusPanelInner({
   const isMountedRef = useRef(true);
   const activeVideoIdRef = useRef<string | null>(null);
   const activeVideoKeyRef = useRef<string | null>(null);
+  const activeAudioIdRef = useRef<string | null>(null);
   const pendingLocalMediaRef = useRef<Record<string, string>>({});
   const checkedMediaKeysRef = useRef<Set<string>>(new Set());
   const menuButtonRefs = useRef<Map<string, MenuAnchorNode>>(new Map());
@@ -968,6 +1000,8 @@ function StatusPanelInner({
         paneTimerRef.current = null;
         setActiveVideoId(null);
         activeVideoIdRef.current = null;
+        setActiveAudioId(null);
+        activeAudioIdRef.current = null;
       }, 0);
     }
     return () => {
@@ -1021,11 +1055,14 @@ function StatusPanelInner({
         activeVideoKeyRef.current = nextVideoKey;
       }
 
-      // Flush any background-downloaded media for videos that are no longer
+      // Flush any background-downloaded media for posts that are no longer
       // active (their player source can now swap without restarting play).
       const pending = pendingLocalMediaRef.current;
+      const activeAudioKey = activeAudioIdRef.current
+        ? statusAudioKey(activeAudioIdRef.current)
+        : null;
       const flushedKeys = Object.keys(pending).filter(
-        (key) => key !== nextVideoKey,
+        (key) => key !== nextVideoKey && key !== activeAudioKey,
       );
       if (flushedKeys.length > 0) {
         const updates: Record<string, string> = {};
@@ -1468,9 +1505,11 @@ function StatusPanelInner({
       const key =
         item.type === "video" && item.videoUrl
           ? statusVideoKey(item.id)
-          : item.type === "image" && item.imageUrl
-            ? statusImageKey(item.id)
-            : null;
+          : item.type === "audio" && item.audioUrl
+            ? statusAudioKey(item.id)
+            : item.type === "image" && item.imageUrl
+              ? statusImageKey(item.id)
+              : null;
       if (!key || checkedMediaKeysRef.current.has(key)) continue;
       checkedMediaKeysRef.current.add(key);
       uncheckedKeys.push(key);
@@ -1983,6 +2022,39 @@ const REPORT_REASONS = [
   const toggleVideoMute = useCallback(() => {
     setVideoMuted((m) => !m);
   }, []);
+  const handleAudioPlaybackStart = useCallback((item: StatusItem) => {
+    activeAudioIdRef.current = item.id;
+    setActiveAudioId(item.id);
+    if (activeVideoIdRef.current !== null) {
+      activeVideoIdRef.current = null;
+      setActiveVideoId(null);
+    }
+    if (item.audioUrl) {
+      const remoteUrl =
+        resolveStatusMediaUrl(item.audioUrl) ?? item.audioUrl;
+      const key = statusAudioKey(item.id);
+      const expiresAt = Date.parse(item.expiresAt);
+      void cacheMediaFile({
+        key,
+        url: remoteUrl,
+        kind: "audio",
+        scope: "status",
+        expiresAt: Number.isFinite(expiresAt) ? expiresAt : null,
+      }).then((uri) => {
+        if (!uri) return;
+        pendingLocalMediaRef.current[key] = uri;
+        if (activeAudioIdRef.current !== item.id && isMountedRef.current) {
+          const ready = pendingLocalMediaRef.current[key];
+          delete pendingLocalMediaRef.current[key];
+          if (ready) {
+            setLocalMedia((prev) =>
+              prev[key] === ready ? prev : { ...prev, [key]: ready },
+            );
+          }
+        }
+      });
+    }
+  }, []);
   const handleVideoAspectRatio = useCallback((postId: string, ratio: number) => {
     setVideoAspectRatios((prev) =>
       prev[postId] === ratio ? prev : { ...prev, [postId]: ratio },
@@ -2000,16 +2072,22 @@ const REPORT_REASONS = [
     ({ item, index }: { item: StatusItem; index: number }) => {
       const authorId = item.userId;
       const isVideo = item.type === "video" && Boolean(item.videoUrl);
+      const isAudio = item.type === "audio" && Boolean(item.audioUrl);
       const videoKey = isVideo ? statusVideoKey(item.id) : null;
+      const audioKey = isAudio ? statusAudioKey(item.id) : null;
       const imageKey =
         item.type === "image" && item.imageUrl ? statusImageKey(item.id) : null;
       const localVideoUri = videoKey ? localMedia[videoKey] : undefined;
+      const localAudioUri = audioKey ? localMedia[audioKey] : undefined;
       const localImageUri = imageKey ? localMedia[imageKey] : undefined;
       const mediaUnavailableOffline =
         effectiveOffline &&
         ((videoKey !== null &&
           Boolean(mediaChecked[videoKey]) &&
           !localVideoUri) ||
+          (audioKey !== null &&
+            Boolean(mediaChecked[audioKey]) &&
+            !localAudioUri) ||
           (imageKey !== null &&
             Boolean(mediaChecked[imageKey]) &&
             !localImageUri));
@@ -2027,14 +2105,19 @@ const REPORT_REASONS = [
           postFriendshipActing={friendshipActingIds.has(authorId)}
           localVideoUri={localVideoUri}
           localImageUri={localImageUri}
+          localAudioUri={localAudioUri}
           remoteVideoUrl={
             resolveStatusMediaUrl(item.videoUrl) ?? item.videoUrl ?? undefined
           }
           remoteImageUrl={
             resolveStatusMediaUrl(item.imageUrl) ?? item.imageUrl ?? undefined
           }
+          remoteAudioUrl={
+            resolveStatusMediaUrl(item.audioUrl) ?? item.audioUrl ?? undefined
+          }
           mediaUnavailableOffline={mediaUnavailableOffline}
           isActiveVideo={isAppActive && activeVideoId === item.id}
+          isActiveAudio={isPaneActive && isAppActive && activeAudioId === item.id}
           shouldMountVideo={shouldMountVideo}
           cachedVideoAspectRatio={
             isVideo ? videoAspectRatios[item.id] : undefined
@@ -2049,6 +2132,7 @@ const REPORT_REASONS = [
           onShare={setShareTarget}
           onOpenComments={handleOpenComments}
           onToggleMute={toggleVideoMute}
+          onAudioPlaybackStart={handleAudioPlaybackStart}
           onVideoAspectRatio={handleVideoAspectRatio}
         />
       );
@@ -2064,6 +2148,7 @@ const REPORT_REASONS = [
       isPaneActive,
       isAppActive,
       activeVideoId,
+      activeAudioId,
       viewableRange,
       videoAspectRatios,
       videoMuted,
@@ -2075,6 +2160,7 @@ const REPORT_REASONS = [
       handleToggleLike,
       handleOpenComments,
       toggleVideoMute,
+      handleAudioPlaybackStart,
       handleVideoAspectRatio,
     ],
   );

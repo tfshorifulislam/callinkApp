@@ -41,7 +41,7 @@ function clampFeedLimit(limit?: number): number {
 export async function getPersonalizedFeed(params?: {
   cursor?: string | null;
   limit?: number;
-  type?: 'text' | 'image' | 'video';
+  type?: 'text' | 'image' | 'video' | 'audio';
   seed?: string;
 }): Promise<PersonalizedFeedPage> {
   const response = await apiRequest<DataResponse<PersonalizedFeedPage>>(

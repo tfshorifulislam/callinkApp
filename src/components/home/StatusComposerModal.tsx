@@ -1,7 +1,16 @@
+import {
+  createAudioPlayer,
+  RecordingPresets,
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync,
+  useAudioRecorder,
+} from 'expo-audio';
+import * as DocumentPicker from 'expo-document-picker';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { SymbolView } from 'expo-symbols';
-import { useRef, useState } from 'react';
+import { Mic, Pause, Play, Square, Upload, X } from 'lucide-react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -18,13 +27,27 @@ import {
 import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
 import {
+  createAudioStatus,
   createImageStatus,
   createTextStatus,
   createVideoStatus,
+  MAX_STATUS_AUDIO_BYTES,
+  MAX_STATUS_AUDIO_DURATION_SECONDS,
   MAX_STATUS_VIDEO_BYTES,
   MAX_STATUS_VIDEO_DURATION_SECONDS,
 } from '@/services/api/statuses.api';
+import { readLocalFileAsArrayBuffer } from '@/services/api/upload-utils';
 import { StatusVideoPlayer } from '@/components/shared/video/StatusVideoPlayer';
+import {
+  AUDIO_WAVEFORM_BAR_COUNT,
+  buildFallbackAudioWaveform,
+  extractWaveformFromAudioBytes,
+  formatAudioClock,
+  meteringDbToAmplitude,
+  resampleWaveform,
+  validateSelectedAudioFile,
+} from './audio-post-helpers';
+import { StatusAudioPlayer } from './StatusAudioPlayer';
 
 const MAX_TEXT_STATUS_LENGTH = 500;
 const MAX_IMAGE_CAPTION_LENGTH = 700;
@@ -46,7 +69,7 @@ type StatusComposerModalProps = {
   onStatusPosted?: () => void;
 };
 
-type MediaType = 'none' | 'image' | 'video';
+type MediaType = 'none' | 'image' | 'video' | 'audio';
 
 type PickedMedia = {
   uri: string;
@@ -56,7 +79,86 @@ type PickedMedia = {
   byteSize?: number;
   width?: number;
   height?: number;
+  waveform?: number[];
 };
+
+const AUDIO_RECORDING_OPTIONS = {
+  ...RecordingPresets.HIGH_QUALITY,
+  isMeteringEnabled: true,
+};
+
+async function probeAudioDurationSeconds(uri: string): Promise<number> {
+  const probePlayer = createAudioPlayer({ uri }, { updateInterval: 100 });
+  return await new Promise<number>((resolve, reject) => {
+    let settled = false;
+    let sub: { remove: () => void } | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const cleanup = () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      try {
+        sub?.remove();
+      } catch {
+        // Ignore
+      }
+      try {
+        probePlayer.remove();
+      } catch {
+        // Ignore
+      }
+    };
+
+    const finishSuccess = (dur: number) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(dur);
+    };
+
+    const finishError = (msg: string) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error(msg));
+    };
+
+    try {
+      const initialDur = probePlayer.duration;
+      if (Number.isFinite(initialDur) && initialDur > 0) {
+        finishSuccess(initialDur);
+        return;
+      }
+    } catch {
+      // Wait for playbackStatusUpdate event
+    }
+
+    sub = probePlayer.addListener('playbackStatusUpdate', (next) => {
+      if (next.error) {
+        finishError(next.error);
+        return;
+      }
+      if (Number.isFinite(next.duration) && next.duration > 0) {
+        finishSuccess(next.duration);
+      }
+    });
+
+    timer = setTimeout(() => {
+      try {
+        const dur = probePlayer.duration;
+        if (Number.isFinite(dur) && dur > 0) {
+          finishSuccess(dur);
+          return;
+        }
+      } catch {
+        // Ignore
+      }
+      finishError('Could not determine audio duration.');
+    }, 5000);
+  });
+}
 
 export function StatusComposerModal({
   visible,
@@ -83,8 +185,19 @@ export function StatusComposerModal({
   const inputFocusedRef = useRef(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [preparingAudio, setPreparingAudio] = useState(false);
 
-  const maxChars = pickedMedia ? MAX_IMAGE_CAPTION_LENGTH : MAX_TEXT_STATUS_LENGTH;
+  const audioRecorder = useAudioRecorder(AUDIO_RECORDING_OPTIONS);
+  const [recordMode, setRecordMode] = useState(false);
+  const [recordPaused, setRecordPaused] = useState(false);
+  const [recordElapsedMs, setRecordElapsedMs] = useState(0);
+  const [liveRecordBars, setLiveRecordBars] = useState<number[]>([]);
+  const [finalizingRecording, setFinalizingRecording] = useState(false);
+  const liveSamplesRef = useRef<number[]>([]);
+  const stoppingRecordRef = useRef(false);
+
+  const maxChars =
+    pickedMedia || recordMode ? MAX_IMAGE_CAPTION_LENGTH : MAX_TEXT_STATUS_LENGTH;
 
   // Text/placeholder colors must contrast with the chosen background:
   // light backgrounds (e.g. QMeet Lime #BFD535) need dark text instead of
@@ -227,9 +340,269 @@ export function StatusComposerModal({
     setError(null);
   };
 
+  const resetRecordingState = useCallback(async () => {
+    try {
+      const current = audioRecorder.getStatus();
+      if (current.isRecording) {
+        await audioRecorder.stop();
+      }
+    } catch {
+      // Ignore if recorder wasn't active
+    }
+    try {
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+    } catch {
+      // Non-fatal
+    }
+    liveSamplesRef.current = [];
+    setLiveRecordBars([]);
+    setRecordElapsedMs(0);
+    setRecordPaused(false);
+    setRecordMode(false);
+  }, [audioRecorder]);
+
+  const handleCloseModal = useCallback(() => {
+    void resetRecordingState();
+    onClose();
+  }, [onClose, resetRecordingState]);
+
+  const finalizeRecording = useCallback(async () => {
+    if (stoppingRecordRef.current) return;
+    stoppingRecordRef.current = true;
+    setFinalizingRecording(true);
+    try {
+      const snapshot = audioRecorder.getStatus();
+      const recordedMs = Math.max(snapshot.durationMillis || 0, recordElapsedMs);
+      try {
+        await audioRecorder.stop();
+      } catch {
+        // Recorder may already have stopped when reaching max duration
+      }
+      try {
+        await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+      } catch {
+        // Non-fatal
+      }
+
+      const uri = audioRecorder.uri;
+      if (!uri || recordedMs < 500) {
+        setError('Recording must be at least 1 second long.');
+        await resetRecordingState();
+        return;
+      }
+
+      const arrayBuf = await readLocalFileAsArrayBuffer(uri);
+      const bytes = new Uint8Array(arrayBuf);
+      const byteSize = bytes.byteLength;
+      if (byteSize <= 0) {
+        setError('Recorded audio file was empty. Please try again.');
+        await resetRecordingState();
+        return;
+      }
+      if (byteSize > MAX_STATUS_AUDIO_BYTES) {
+        setError(
+          `Recorded audio must be ${Math.round(MAX_STATUS_AUDIO_BYTES / (1024 * 1024))} MB or smaller.`
+        );
+        await resetRecordingState();
+        return;
+      }
+
+      let durationSeconds = Math.min(
+        MAX_STATUS_AUDIO_DURATION_SECONDS,
+        Number((recordedMs / 1000).toFixed(2))
+      );
+      try {
+        const probed = await probeAudioDurationSeconds(uri);
+        if (probed > 0) {
+          durationSeconds = Math.min(
+            MAX_STATUS_AUDIO_DURATION_SECONDS,
+            Number(probed.toFixed(2))
+          );
+        }
+      } catch {
+        // Keep durationMillis estimate if probe unavailable
+      }
+
+      const recordedSamples = liveSamplesRef.current;
+      const waveform =
+        recordedSamples.length >= 6
+          ? resampleWaveform(recordedSamples, AUDIO_WAVEFORM_BAR_COUNT)
+          : bytes.length >= 64
+            ? extractWaveformFromAudioBytes(bytes, AUDIO_WAVEFORM_BAR_COUNT)
+            : buildFallbackAudioWaveform(uri, AUDIO_WAVEFORM_BAR_COUNT);
+
+      liveSamplesRef.current = [];
+      setLiveRecordBars([]);
+      setRecordElapsedMs(0);
+      setRecordPaused(false);
+      setRecordMode(false);
+      setPickedMedia({
+        uri,
+        fileName: `recording-${Date.now()}.m4a`,
+        mimeType: 'audio/mp4',
+        durationSeconds,
+        byteSize,
+        waveform,
+      });
+      setMediaType('audio');
+      setError(null);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Failed to finish audio recording.'
+      );
+      await resetRecordingState();
+    } finally {
+      stoppingRecordRef.current = false;
+      setFinalizingRecording(false);
+    }
+  }, [audioRecorder, recordElapsedMs, resetRecordingState]);
+
+  useEffect(() => {
+    if (!recordMode || recordPaused) return;
+    const interval = setInterval(() => {
+      try {
+        const s = audioRecorder.getStatus();
+        const elapsed = s.durationMillis || 0;
+        setRecordElapsedMs(elapsed);
+        if (typeof s.metering === 'number') {
+          const amp = meteringDbToAmplitude(s.metering);
+          const nextSamples = [...liveSamplesRef.current, amp];
+          liveSamplesRef.current = nextSamples;
+          setLiveRecordBars(nextSamples.slice(-AUDIO_WAVEFORM_BAR_COUNT));
+        }
+        if (elapsed >= MAX_STATUS_AUDIO_DURATION_SECONDS * 1000) {
+          void finalizeRecording();
+        }
+      } catch {
+        // Ignore transient status read failures
+      }
+    }, 120);
+    return () => clearInterval(interval);
+  }, [audioRecorder, finalizeRecording, recordMode, recordPaused]);
+
+  useEffect(() => {
+    if (!visible && recordMode) {
+      const timer = setTimeout(() => {
+        void resetRecordingState();
+      }, 0);
+      return () => clearTimeout(timer);
+    }
+  }, [recordMode, resetRecordingState, visible]);
+
+  const handlePickAudio = async () => {
+    if (preparingAudio || posting || recordMode) return;
+    setPreparingAudio(true);
+    setError(null);
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ['audio/*'],
+        copyToCacheDirectory: true,
+        multiple: false,
+      });
+      if (result.canceled || !result.assets?.[0]) return;
+      const asset = result.assets[0];
+
+      const arrayBuf = await readLocalFileAsArrayBuffer(asset.uri);
+      const bytes = new Uint8Array(arrayBuf);
+      const byteSize =
+        typeof asset.size === 'number' && asset.size > 0
+          ? asset.size
+          : bytes.byteLength;
+
+      const validation = validateSelectedAudioFile({
+        fileName: asset.name,
+        mimeType: asset.mimeType,
+        byteSize,
+      });
+      if (!validation.ok) {
+        Alert.alert('Invalid audio', validation.message);
+        return;
+      }
+
+      const durationSeconds = await probeAudioDurationSeconds(asset.uri);
+      if (durationSeconds <= 0) {
+        Alert.alert('Invalid audio', 'Could not determine audio duration.');
+        return;
+      }
+      if (durationSeconds > MAX_STATUS_AUDIO_DURATION_SECONDS) {
+        Alert.alert(
+          'Audio too long',
+          `Audio posts must be ${MAX_STATUS_AUDIO_DURATION_SECONDS} seconds or shorter.`
+        );
+        return;
+      }
+
+      const waveform = extractWaveformFromAudioBytes(bytes, AUDIO_WAVEFORM_BAR_COUNT);
+      setPickedMedia({
+        uri: asset.uri,
+        fileName: validation.fileName,
+        mimeType: validation.mimeType,
+        durationSeconds: Number(durationSeconds.toFixed(2)),
+        byteSize,
+        waveform,
+      });
+      setMediaType('audio');
+      setError(null);
+    } catch (err) {
+      Alert.alert(
+        'Audio selection failed',
+        err instanceof Error ? err.message : 'Could not load the selected audio file.'
+      );
+    } finally {
+      setPreparingAudio(false);
+    }
+  };
+
+  const handleStartRecording = async () => {
+    if (preparingAudio || posting || recordMode) return;
+    setError(null);
+    try {
+      const perm = await requestRecordingPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert(
+          'Permission required',
+          'Please allow microphone access to record an Audio Status.'
+        );
+        return;
+      }
+      await setAudioModeAsync({
+        allowsRecording: true,
+        playsInSilentMode: true,
+      });
+      liveSamplesRef.current = [];
+      setLiveRecordBars([]);
+      setRecordElapsedMs(0);
+      setRecordPaused(false);
+      await audioRecorder.prepareToRecordAsync();
+      audioRecorder.record({ forDuration: MAX_STATUS_AUDIO_DURATION_SECONDS });
+      setRecordMode(true);
+    } catch (err) {
+      await resetRecordingState();
+      Alert.alert(
+        'Recording failed',
+        err instanceof Error ? err.message : 'Could not start audio recording.'
+      );
+    }
+  };
+
+  const handleTogglePauseRecording = () => {
+    if (!recordMode || finalizingRecording) return;
+    try {
+      if (recordPaused) {
+        audioRecorder.record();
+        setRecordPaused(false);
+      } else {
+        audioRecorder.pause();
+        setRecordPaused(true);
+      }
+    } catch {
+      // Ignore if platform recorder cannot toggle pause
+    }
+  };
+
   const handlePublish = async () => {
     const trimmed = content.trim();
-    if (posting || publishingRef.current) return;
+    if (posting || publishingRef.current || recordMode || preparingAudio) return;
     if (!trimmed && !pickedMedia) {
       setError('Please enter some text or select media before publishing.');
       return;
@@ -268,6 +641,19 @@ export function StatusComposerModal({
           },
           (pct) => setUploadProgress(pct)
         );
+      } else if (mediaType === 'audio' && pickedMedia) {
+        await createAudioStatus(
+          {
+            uri: pickedMedia.uri,
+            fileName: pickedMedia.fileName,
+            mimeType: pickedMedia.mimeType,
+            byteSize: pickedMedia.byteSize ?? 0,
+            durationSeconds: pickedMedia.durationSeconds ?? 0,
+            caption: trimmed || undefined,
+            waveform: pickedMedia.waveform,
+          },
+          (pct) => setUploadProgress(pct)
+        );
       } else {
         await createTextStatus({
           textContent: trimmed,
@@ -298,7 +684,7 @@ export function StatusComposerModal({
       visible={visible}
       animationType="slide"
       transparent
-      onRequestClose={onClose}>
+      onRequestClose={handleCloseModal}>
       {/* Single keyboard-avoiding container: lifts the bottom-sheet
           card above the keyboard on both platforms (the Android
           Modal window does not resize with adjustResize, so
@@ -308,7 +694,7 @@ export function StatusComposerModal({
       <View style={styles.modalBackdrop}>
         <Pressable
           style={StyleSheet.absoluteFill}
-          onPress={onClose}
+          onPress={handleCloseModal}
           accessibilityRole="button"
           accessibilityLabel="Close composer"
         />
@@ -321,7 +707,7 @@ export function StatusComposerModal({
             <Text style={[styles.modalTitle, { color: theme.text }]}>
               New Status
             </Text>
-            <Pressable onPress={onClose} hitSlop={8}>
+            <Pressable onPress={handleCloseModal} hitSlop={8}>
               <SymbolView
                 name={{ ios: 'xmark', android: 'close', web: 'close' }}
                 size={20}
@@ -343,34 +729,149 @@ export function StatusComposerModal({
             }}>
             {/* Media preview */}
             {pickedMedia ? (
-              <View style={styles.pickedWrap}>
-                {mediaType === 'video' ? (
-                  <StatusVideoPlayer
-                    uri={pickedMedia.uri}
-                    style={styles.pickedPreview}
-                    loop
+              mediaType === 'audio' ? (
+                <View style={styles.pickedAudioWrap}>
+                  <StatusAudioPlayer
+                    key={pickedMedia.uri}
+                    postId={`composer:${pickedMedia.uri}`}
+                    audioUrl={pickedMedia.uri}
+                    localUri={pickedMedia.uri}
+                    durationSeconds={pickedMedia.durationSeconds}
+                    waveform={pickedMedia.waveform}
+                    eagerLoad
                   />
-                ) : (
-                  <Image
-                    source={{ uri: pickedMedia.uri }}
-                    style={styles.pickedPreview}
-                    contentFit="cover"
-                  />
-                )}
-                <Pressable onPress={handleRemoveMedia} style={styles.removeImgBtn}>
-                  <SymbolView
-                    name={{ ios: 'xmark', android: 'close', web: 'close' }}
-                    size={16}
-                    tintColor="#FFFFFF"
-                  />
-                </Pressable>
+                  <Pressable onPress={handleRemoveMedia} style={styles.removeAudioBtn}>
+                    <X size={15} color="#FFFFFF" />
+                  </Pressable>
+                </View>
+              ) : (
+                <View style={styles.pickedWrap}>
+                  {mediaType === 'video' ? (
+                    <StatusVideoPlayer
+                      uri={pickedMedia.uri}
+                      style={styles.pickedPreview}
+                      loop
+                    />
+                  ) : (
+                    <Image
+                      source={{ uri: pickedMedia.uri }}
+                      style={styles.pickedPreview}
+                      contentFit="cover"
+                    />
+                  )}
+                  <Pressable onPress={handleRemoveMedia} style={styles.removeImgBtn}>
+                    <SymbolView
+                      name={{ ios: 'xmark', android: 'close', web: 'close' }}
+                      size={16}
+                      tintColor="#FFFFFF"
+                    />
+                  </Pressable>
+                </View>
+              )
+            ) : null}
+
+            {/* Live microphone recorder */}
+            {recordMode ? (
+              <View
+                style={[
+                  styles.recordingCard,
+                  {
+                    backgroundColor: theme.backgroundElement,
+                    borderColor: theme.border,
+                  },
+                ]}>
+                <View style={styles.recordingTopRow}>
+                  <View style={styles.recordingStatusGroup}>
+                    <View
+                      style={[
+                        styles.recordingDot,
+                        recordPaused ? styles.recordingDotPaused : null,
+                      ]}
+                    />
+                    <Text style={[styles.recordingLabel, { color: theme.text }]}>
+                      {recordPaused ? 'Paused' : 'Recording'}
+                    </Text>
+                  </View>
+                  <Text style={[styles.recordingTimer, { color: theme.text }]}>
+                    {formatAudioClock(recordElapsedMs / 1000)} /{' '}
+                    {formatAudioClock(MAX_STATUS_AUDIO_DURATION_SECONDS)}
+                  </Text>
+                </View>
+
+                <View style={styles.recordingWaveRow}>
+                  {Array.from({ length: AUDIO_WAVEFORM_BAR_COUNT }).map((_, i) => {
+                    const offset = AUDIO_WAVEFORM_BAR_COUNT - liveRecordBars.length;
+                    const amp = i >= offset ? liveRecordBars[i - offset] : 0.14;
+                    const barHeight = Math.max(5, Math.round(amp * 34));
+                    return (
+                      <View
+                        key={i}
+                        style={[
+                          styles.recordingWaveBar,
+                          {
+                            height: barHeight,
+                            backgroundColor:
+                              i >= offset ? Brand.colors.primary : theme.border,
+                          },
+                        ]}
+                      />
+                    );
+                  })}
+                </View>
+
+                <View style={styles.recordingActionsRow}>
+                  <Pressable
+                    onPress={() => void resetRecordingState()}
+                    disabled={finalizingRecording}
+                    style={[styles.recCancelBtn, { borderColor: theme.border }]}>
+                    <X size={16} color={theme.textSecondary} />
+                    <Text style={[styles.recActionText, { color: theme.textSecondary }]}>
+                      Cancel
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    onPress={handleTogglePauseRecording}
+                    disabled={finalizingRecording}
+                    style={[styles.recPauseBtn, { borderColor: theme.border }]}>
+                    {recordPaused ? (
+                      <Play size={16} color={theme.text} fill={theme.text} />
+                    ) : (
+                      <Pause size={16} color={theme.text} fill={theme.text} />
+                    )}
+                    <Text style={[styles.recActionText, { color: theme.text }]}>
+                      {recordPaused ? 'Resume' : 'Pause'}
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    onPress={() => void finalizeRecording()}
+                    disabled={finalizingRecording}
+                    style={styles.recStopBtn}>
+                    {finalizingRecording ? (
+                      <ActivityIndicator
+                        size="small"
+                        color={Brand.colors.primaryForeground}
+                      />
+                    ) : (
+                      <>
+                        <Square
+                          size={14}
+                          color={Brand.colors.primaryForeground}
+                          fill={Brand.colors.primaryForeground}
+                        />
+                        <Text style={styles.recStopText}>Stop</Text>
+                      </>
+                    )}
+                  </Pressable>
+                </View>
               </View>
             ) : null}
 
             {/* Media picker buttons */}
-            {!pickedMedia ? (
+            {!pickedMedia && !recordMode ? (
               <>
-                <View style={styles.mediaBtnsRow}>
+                <View style={styles.mediaBtnsGrid}>
                   <Pressable
                     onPress={handlePickImage}
                     style={[
@@ -416,12 +917,47 @@ export function StatusComposerModal({
                       Video
                     </Text>
                   </Pressable>
+
+                  <Pressable
+                    onPress={() => void handlePickAudio()}
+                    disabled={preparingAudio}
+                    style={[
+                      styles.mediaBtn,
+                      {
+                        backgroundColor: theme.backgroundElement,
+                        borderColor: theme.border,
+                      },
+                    ]}>
+                    {preparingAudio ? (
+                      <ActivityIndicator size={16} color={Brand.colors.primaryRing} />
+                    ) : (
+                      <Upload size={17} color={Brand.colors.primaryRing} />
+                    )}
+                    <Text style={[styles.mediaBtnText, { color: theme.text }]}>
+                      Upload Audio
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    onPress={() => void handleStartRecording()}
+                    disabled={preparingAudio}
+                    style={[
+                      styles.mediaBtn,
+                      {
+                        backgroundColor: theme.backgroundElement,
+                        borderColor: theme.border,
+                      },
+                    ]}>
+                    <Mic size={17} color={Brand.colors.primaryRing} />
+                    <Text style={[styles.mediaBtnText, { color: theme.text }]}>
+                      Record Audio
+                    </Text>
+                  </Pressable>
                 </View>
                 <Text
                   style={[styles.videoLimitHint, { color: theme.textSecondary }]}>
-                  Videos up to {MAX_STATUS_VIDEO_BYTES / (1024 * 1024)} MB and{' '}
-                  {MAX_STATUS_VIDEO_DURATION_SECONDS} seconds, uploaded at
-                  original quality.
+                  Videos up to {MAX_STATUS_VIDEO_BYTES / (1024 * 1024)} MB (60s) ·
+                  Audio up to {MAX_STATUS_AUDIO_BYTES / (1024 * 1024)} MB (5m).
                 </Text>
               </>
             ) : null}
@@ -504,14 +1040,16 @@ export function StatusComposerModal({
             ) : null}
 
             <Pressable
-              disabled={(!content.trim() && !pickedMedia) || posting}
+              disabled={(!content.trim() && !pickedMedia) || posting || recordMode || preparingAudio}
               onPress={handlePublish}
               style={[
                 styles.publishBtn,
                 {
                   backgroundColor: Brand.colors.primary,
                   opacity:
-                    (!content.trim() && !pickedMedia) || posting ? 0.5 : 1,
+                    (!content.trim() && !pickedMedia) || posting || recordMode || preparingAudio
+                      ? 0.5
+                      : 1,
                 },
               ]}>
               {posting ? (
@@ -521,6 +1059,9 @@ export function StatusComposerModal({
                     size={16}
                     style={styles.publishSpinner}
                   />
+                  {uploadProgress > 0 && uploadProgress < 100 ? (
+                    <Text style={styles.publishText}>{uploadProgress}%</Text>
+                  ) : null}
                 </View>
               ) : (
                 <Text style={styles.publishText}>Publish</Text>
@@ -588,20 +1129,130 @@ const styles = StyleSheet.create({
     top: 8,
     width: 28,
   },
-  mediaBtnsRow: {
+  pickedAudioWrap: {
+    position: 'relative',
+    marginBottom: 10,
+  },
+  removeAudioBtn: {
+    alignItems: 'center',
+    backgroundColor: 'rgba(0,0,0,0.65)',
+    borderRadius: 999,
+    height: 26,
+    justifyContent: 'center',
+    position: 'absolute',
+    right: 10,
+    top: 4,
+    width: 26,
+    zIndex: 4,
+  },
+  recordingCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 14,
+    gap: 12,
+    marginBottom: 10,
+  },
+  recordingTopRow: {
     flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  recordingStatusGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  recordingDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#EF4444',
+  },
+  recordingDotPaused: {
+    backgroundColor: '#94A3B8',
+  },
+  recordingLabel: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  recordingTimer: {
+    fontSize: 13,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  recordingWaveRow: {
+    height: 38,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 2,
+  },
+  recordingWaveBar: {
+    flex: 1,
+    maxWidth: 4,
+    minWidth: 2,
+    borderRadius: 2,
+  },
+  recordingActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  recCancelBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingVertical: 9,
+  },
+  recPauseBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingVertical: 9,
+  },
+  recStopBtn: {
+    flex: 1.2,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderRadius: 10,
+    backgroundColor: Brand.colors.primary,
+    paddingVertical: 9,
+  },
+  recActionText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  recStopText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Brand.colors.primaryForeground,
+  },
+  mediaBtnsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 8,
     marginBottom: 10,
   },
   mediaBtn: {
     alignItems: 'center',
     flexDirection: 'row',
+    justifyContent: 'center',
     gap: 6,
     borderRadius: 10,
     borderWidth: 1,
     paddingHorizontal: 10,
-    paddingVertical: 8,
-    flex: 1,
+    paddingVertical: 10,
+    width: '48.5%',
   },
   mediaBtnText: {
     fontSize: 12,

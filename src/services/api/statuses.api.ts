@@ -4,6 +4,7 @@ import type {
   PostEditQuota,
   StatusAuthor,
   StatusItem,
+  StatusType,
 } from '@/types/chat';
 import { ApiError, apiRequest, getApiAccessToken } from './client';
 
@@ -34,7 +35,7 @@ export async function getPublicStatuses(params?: {
   page?: number;
   limit?: number;
   userId?: string;
-  type?: 'text' | 'image' | 'video';
+  type?: StatusType;
   excludeMine?: boolean;
 }): Promise<PaginatedStatuses<StatusItem>> {
   const response = await apiRequest<PaginatedStatusesResponse>('/statuses', {
@@ -306,6 +307,8 @@ export async function toggleStatusReaction(
 // which enforces the same limits server-side.
 export const MAX_STATUS_VIDEO_BYTES = 52428800;
 export const MAX_STATUS_VIDEO_DURATION_SECONDS = 60;
+export const MAX_STATUS_AUDIO_BYTES = 25 * 1024 * 1024;
+export const MAX_STATUS_AUDIO_DURATION_SECONDS = 300;
 
 export type VideoStatusQuota = {
   limit: number;
@@ -313,7 +316,7 @@ export type VideoStatusQuota = {
   remaining: number;
 };
 
-type VideoStatusUploadAuth = {
+type SignedStatusMediaUploadAuth = {
   uploadUrl: string;
   cloudName: string;
   apiKey: string;
@@ -323,6 +326,9 @@ type VideoStatusUploadAuth = {
   publicId: string;
   deliveryType: 'upload';
   uploadToken: string;
+};
+
+type VideoStatusUploadAuth = SignedStatusMediaUploadAuth & {
   quota: VideoStatusQuota;
 };
 
@@ -351,6 +357,171 @@ function normalizeVideoMimeType(raw?: string | null, fileName?: string): string 
   if (ext === 'm4v') return 'video/x-m4v';
   if (ext === '3gp') return 'video/3gpp';
   return 'video/mp4';
+}
+
+function normalizeAudioMimeType(
+  raw?: string | null,
+  fileName?: string
+): string {
+  const lower = (raw ?? '').split(';')[0]?.trim().toLowerCase() || '';
+  if (
+    lower === 'audio/mpeg' ||
+    lower === 'audio/mp3' ||
+    lower === 'audio/mp4' ||
+    lower === 'audio/x-m4a' ||
+    lower === 'audio/m4a' ||
+    lower === 'audio/aac' ||
+    lower === 'audio/x-aac' ||
+    lower === 'audio/wav' ||
+    lower === 'audio/x-wav' ||
+    lower === 'audio/wave' ||
+    lower === 'audio/ogg' ||
+    lower === 'audio/opus' ||
+    lower === 'audio/webm' ||
+    lower === 'audio/flac' ||
+    lower === 'audio/x-flac' ||
+    lower === 'audio/3gpp'
+  ) {
+    return lower;
+  }
+  const ext = (fileName ?? '').toLowerCase().split('.').pop();
+  if (ext === 'mp3') return 'audio/mpeg';
+  if (ext === 'm4a' || ext === 'mp4') return 'audio/mp4';
+  if (ext === 'aac') return 'audio/aac';
+  if (ext === 'wav') return 'audio/wav';
+  if (ext === 'ogg') return 'audio/ogg';
+  if (ext === 'opus') return 'audio/opus';
+  if (ext === 'webm') return 'audio/webm';
+  if (ext === 'flac') return 'audio/flac';
+  if (ext === '3gp') return 'audio/3gpp';
+  return 'audio/mp4';
+}
+
+type CloudinaryMediaUploadResult = {
+  publicId: string;
+  secureUrl: string;
+  bytes: number;
+  durationSeconds: number;
+  width: number;
+  height: number;
+};
+
+function uploadSignedMediaToCloudinary(
+  auth: SignedStatusMediaUploadAuth,
+  file: {
+    uri: string;
+    name: string;
+    mimeType: string;
+    fallbackByteSize: number;
+    fallbackDurationSeconds: number;
+    fallbackWidth?: number;
+    fallbackHeight?: number;
+    maxBytes: number;
+    maxDurationSeconds: number;
+    mediaLabel: 'Video' | 'Audio';
+  },
+  onProgress?: (percent: number) => void
+): Promise<CloudinaryMediaUploadResult> {
+  return new Promise((resolve, reject) => {
+    const form = new FormData();
+    form.append('file', {
+      uri: file.uri,
+      name: file.name,
+      type: file.mimeType,
+    } as unknown as Blob);
+    form.append('api_key', auth.apiKey);
+    form.append('timestamp', String(auth.timestamp));
+    form.append('signature', auth.signature);
+    form.append('folder', auth.folder);
+    form.append('public_id', auth.publicId);
+    form.append('type', auth.deliveryType);
+
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', auth.uploadUrl, true);
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0 && onProgress) {
+        onProgress(
+          Math.min(92, Math.max(5, Math.round((event.loaded / event.total) * 92)))
+        );
+      }
+    };
+
+    xhr.onload = () => {
+      try {
+        const parsed = JSON.parse(xhr.responseText) as {
+          public_id?: string;
+          secure_url?: string;
+          bytes?: number;
+          duration?: number;
+          width?: number;
+          height?: number;
+          error?: { message?: string };
+        };
+        if (xhr.status >= 200 && xhr.status < 300 && parsed.secure_url) {
+          const uploadedBytes = parsed.bytes ?? Math.round(file.fallbackByteSize);
+          const uploadedDuration =
+            parsed.duration ?? file.fallbackDurationSeconds;
+          if (uploadedBytes <= 0 || uploadedBytes > file.maxBytes) {
+            reject(
+              new ApiError(
+                `${file.mediaLabel} exceeds maximum size of ${Math.round(file.maxBytes / (1024 * 1024))} MB.`,
+                413
+              )
+            );
+            return;
+          }
+          if (
+            uploadedDuration <= 0 ||
+            uploadedDuration > file.maxDurationSeconds
+          ) {
+            reject(
+              new ApiError(
+                `${file.mediaLabel} duration cannot exceed ${file.maxDurationSeconds} seconds.`,
+                400
+              )
+            );
+            return;
+          }
+          resolve({
+            publicId: parsed.public_id || `${auth.folder}/${auth.publicId}`,
+            secureUrl: parsed.secure_url,
+            bytes: uploadedBytes,
+            durationSeconds: uploadedDuration,
+            width: parsed.width ?? file.fallbackWidth ?? 720,
+            height: parsed.height ?? file.fallbackHeight ?? 1280,
+          });
+          return;
+        }
+        reject(
+          new ApiError(
+            parsed.error?.message ||
+              `${file.mediaLabel} upload failed (${xhr.status})`,
+            xhr.status
+          )
+        );
+      } catch {
+        reject(
+          new ApiError(
+            `${file.mediaLabel} upload failed (${xhr.status})`,
+            xhr.status
+          )
+        );
+      }
+    };
+
+    xhr.onerror = () => {
+      reject(
+        new ApiError(
+          `Network error during ${file.mediaLabel.toLowerCase()} upload`,
+          0,
+          'NETWORK_ERROR'
+        )
+      );
+    };
+
+    xhr.send(form);
+  });
 }
 
 export async function createVideoStatus(
@@ -403,109 +574,24 @@ export async function createVideoStatus(
   const auth = authRes.data;
   onProgress?.(5);
 
-  const uploaded = await new Promise<{
-    publicId: string;
-    secureUrl: string;
-    bytes: number;
-    durationSeconds: number;
-    width: number;
-    height: number;
-  }>((resolve, reject) => {
-    const form = new FormData();
-    form.append('file', {
+  // Deliberately no quality/eager transforms in uploadSignedMediaToCloudinary
+  // so video statuses upload and play at original quality.
+  const uploaded = await uploadSignedMediaToCloudinary(
+    auth,
+    {
       uri: input.uri,
       name: safeName,
-      type: mimeType,
-    } as unknown as Blob);
-    // Deliberately no `quality`, `eager`, or transformation parameters:
-    // the signed upload stores the picked file exactly as-is, so the
-    // original resolution/bitrate is preserved end-to-end (the returned
-    // `secure_url` is then played back directly, with no delivery-time
-    // downscaling transformation applied in this client).
-    form.append('api_key', auth.apiKey);
-    form.append('timestamp', String(auth.timestamp));
-    form.append('signature', auth.signature);
-    form.append('folder', auth.folder);
-    form.append('public_id', auth.publicId);
-    form.append('type', auth.deliveryType);
-
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', auth.uploadUrl, true);
-
-    xhr.upload.onprogress = (event) => {
-      if (event.lengthComputable && event.total > 0 && onProgress) {
-        onProgress(
-          Math.min(92, Math.max(5, Math.round((event.loaded / event.total) * 92)))
-        );
-      }
-    };
-
-    xhr.onload = () => {
-      try {
-        const parsed = JSON.parse(xhr.responseText) as {
-          public_id?: string;
-          secure_url?: string;
-          bytes?: number;
-          duration?: number;
-          width?: number;
-          height?: number;
-          error?: { message?: string };
-        };
-        if (xhr.status >= 200 && xhr.status < 300 && parsed.secure_url) {
-          const uploadedBytes = parsed.bytes ?? Math.round(input.byteSize);
-          const uploadedDuration =
-            parsed.duration ?? input.durationSeconds;
-          // Re-check the provider-reported size/duration against the
-          // limits instead of silently clamping them: an over-limit
-          // upload must fail here rather than be recorded as in-limit.
-          if (uploadedBytes <= 0 || uploadedBytes > MAX_STATUS_VIDEO_BYTES) {
-            reject(
-              new ApiError(
-                `Video exceeds maximum size of ${MAX_STATUS_VIDEO_BYTES / (1024 * 1024)} MB.`,
-                413
-              )
-            );
-            return;
-          }
-          if (
-            uploadedDuration <= 0 ||
-            uploadedDuration > MAX_STATUS_VIDEO_DURATION_SECONDS
-          ) {
-            reject(
-              new ApiError(
-                `Video duration cannot exceed ${MAX_STATUS_VIDEO_DURATION_SECONDS} seconds.`,
-                400
-              )
-            );
-            return;
-          }
-          resolve({
-            publicId: parsed.public_id || `${auth.folder}/${auth.publicId}`,
-            secureUrl: parsed.secure_url,
-            bytes: uploadedBytes,
-            durationSeconds: uploadedDuration,
-            width: parsed.width ?? input.width ?? 720,
-            height: parsed.height ?? input.height ?? 1280,
-          });
-          return;
-        }
-        reject(
-          new ApiError(
-            parsed.error?.message || `Video upload failed (${xhr.status})`,
-            xhr.status
-          )
-        );
-      } catch {
-        reject(new ApiError(`Video upload failed (${xhr.status})`, xhr.status));
-      }
-    };
-
-    xhr.onerror = () => {
-      reject(new ApiError('Network error during video upload', 0, 'NETWORK_ERROR'));
-    };
-
-    xhr.send(form);
-  });
+      mimeType,
+      fallbackByteSize: input.byteSize,
+      fallbackDurationSeconds: input.durationSeconds,
+      fallbackWidth: input.width,
+      fallbackHeight: input.height,
+      maxBytes: MAX_STATUS_VIDEO_BYTES,
+      maxDurationSeconds: MAX_STATUS_VIDEO_DURATION_SECONDS,
+      mediaLabel: 'Video',
+    },
+    onProgress
+  );
 
   onProgress?.(95);
   const createdRes = await apiRequest<
@@ -533,4 +619,89 @@ export async function createVideoStatus(
   });
   onProgress?.(100);
   return createdRes.data.status;
+}
+
+export async function createAudioStatus(
+  input: {
+    uri: string;
+    fileName: string;
+    mimeType?: string | null;
+    byteSize: number;
+    durationSeconds: number;
+    caption?: string;
+    waveform?: number[];
+  },
+  onProgress?: (percent: number) => void
+): Promise<StatusItem> {
+  if (input.byteSize <= 0 || input.byteSize > MAX_STATUS_AUDIO_BYTES) {
+    throw new ApiError(
+      `Audio exceeds maximum size of ${MAX_STATUS_AUDIO_BYTES / (1024 * 1024)} MB.`,
+      413
+    );
+  }
+  if (
+    input.durationSeconds <= 0 ||
+    input.durationSeconds > MAX_STATUS_AUDIO_DURATION_SECONDS
+  ) {
+    throw new ApiError(
+      `Audio duration cannot exceed ${MAX_STATUS_AUDIO_DURATION_SECONDS} seconds.`,
+      400
+    );
+  }
+
+  const safeName = input.fileName || `audio-${Date.now()}.m4a`;
+  const mimeType = normalizeAudioMimeType(input.mimeType, safeName);
+
+  const authRes = await apiRequest<DataResponse<SignedStatusMediaUploadAuth>>(
+    '/statuses/audio/authorize',
+    {
+      method: 'POST',
+      body: {
+        fileName: safeName,
+        mimeType,
+        byteSize: Math.round(input.byteSize),
+        durationSeconds: Number(input.durationSeconds.toFixed(2)),
+      },
+    }
+  );
+  const auth = authRes.data;
+  onProgress?.(5);
+
+  const uploaded = await uploadSignedMediaToCloudinary(
+    auth,
+    {
+      uri: input.uri,
+      name: safeName,
+      mimeType,
+      fallbackByteSize: input.byteSize,
+      fallbackDurationSeconds: input.durationSeconds,
+      maxBytes: MAX_STATUS_AUDIO_BYTES,
+      maxDurationSeconds: MAX_STATUS_AUDIO_DURATION_SECONDS,
+      mediaLabel: 'Audio',
+    },
+    onProgress
+  );
+
+  onProgress?.(95);
+  const createdRes = await apiRequest<DataResponse<StatusItem>>(
+    '/statuses/audio',
+    {
+      method: 'POST',
+      body: {
+        uploadToken: auth.uploadToken,
+        publicId: uploaded.publicId,
+        secureUrl: uploaded.secureUrl,
+        bytes: Math.round(uploaded.bytes),
+        durationSeconds: Number(uploaded.durationSeconds.toFixed(2)),
+        mimeType,
+        fileName: safeName,
+        caption: input.caption?.trim() || undefined,
+        ...(input.waveform && input.waveform.length >= 4
+          ? { waveform: input.waveform }
+          : {}),
+      },
+    }
+  );
+  onProgress?.(100);
+  return createdRes.data;
 }

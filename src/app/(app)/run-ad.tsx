@@ -94,9 +94,24 @@ function PostThumb({
       ]}>
       <SymbolView
         name={{
-          ios: post.type === 'video' ? 'play.rectangle.fill' : 'doc.text.fill',
-          android: post.type === 'video' ? 'smart_display' : 'article',
-          web: post.type === 'video' ? 'smart_display' : 'article',
+          ios:
+            post.type === 'video'
+              ? 'play.rectangle.fill'
+              : post.type === 'audio'
+                ? 'headphones'
+                : 'doc.text.fill',
+          android:
+            post.type === 'video'
+              ? 'smart_display'
+              : post.type === 'audio'
+                ? 'headphones'
+                : 'article',
+          web:
+            post.type === 'video'
+              ? 'smart_display'
+              : post.type === 'audio'
+                ? 'headphones'
+                : 'article',
         }}
         size={Math.round(size * 0.45)}
         tintColor={theme.textSecondary}
@@ -250,9 +265,11 @@ export default function RunAdScreen() {
             : snippet
           : post.type === 'video'
             ? 'Video post'
-            : post.type === 'image'
-              ? 'Photo post'
-              : 'Post'
+            : post.type === 'audio'
+              ? 'Audio post'
+              : post.type === 'image'
+                ? 'Photo post'
+                : 'Post'
       );
     }
     return map;

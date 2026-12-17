@@ -219,7 +219,7 @@ export type SendMessageInput = {
   clientMessageId?: string;
 };
 
-export type StatusType = 'text' | 'image' | 'video';
+export type StatusType = 'text' | 'image' | 'video' | 'audio';
 
 export type StatusAuthor = {
   id: string;
@@ -263,6 +263,11 @@ export type StatusItem = {
   backgroundColor: string | null;
   imageUrl: string | null;
   videoUrl?: string | null;
+  audioUrl?: string | null;
+  audioMimeType?: string | null;
+  audioByteSize?: number | null;
+  audioDurationSeconds?: number | null;
+  audioWaveform?: number[] | null;
   visibility: 'public';
   expiresAt: string;
   createdAt: string;

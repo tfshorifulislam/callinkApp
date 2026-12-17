@@ -117,7 +117,7 @@ function NotificationThumbnail({
       );
     }
 
-    if (status.type === 'video') {
+    if (status.type === 'video' || status.type === 'audio') {
       return (
         <View
           style={[
@@ -126,7 +126,11 @@ function NotificationThumbnail({
             { backgroundColor: theme.backgroundElement, borderColor: theme.border },
           ]}>
           <SymbolView
-            name={{ ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' }}
+            name={
+              status.type === 'audio'
+                ? { ios: 'headphones', android: 'headphones', web: 'headphones' }
+                : { ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' }
+            }
             size={18}
             tintColor={theme.text}
           />
