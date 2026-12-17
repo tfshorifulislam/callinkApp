@@ -6,7 +6,6 @@ import {
   useAudioRecorderState,
 } from 'expo-audio';
 import * as DocumentPicker from 'expo-document-picker';
-import { File, Paths } from 'expo-file-system';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
@@ -33,6 +32,13 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import {
+  AttachmentTypeBadge,
+} from '@/components/message/chat/AttachmentCard';
+import {
+  classifyAttachment,
+  formatAttachmentBytes,
+} from '@/components/message/chat/attachment-helpers';
 import { CallHistoryModal } from '@/components/message/chat/CallHistoryModal';
 import {
   ChatOptionsModal,
@@ -46,10 +52,7 @@ import {
   formatDisappearingDuration,
 } from '@/components/message/disappearing/DisappearingMessagesModal';
 import { MessageActionModal } from '@/components/message/message-item/MessageActionModal';
-import {
-  MessageBubble,
-  formatBytes,
-} from '@/components/message/message-item/MessageBubble';
+import { MessageBubble } from '@/components/message/message-item/MessageBubble';
 import {
   applyOptimisticReaction,
   resolveReplyContext,
@@ -57,6 +60,7 @@ import {
 import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
 import { OfflineBanner } from '@/components/shared/OfflineBanner';
 import { Brand } from '@/constants/brand';
+import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useTheme } from '@/hooks/use-theme';
 import { useScreenshotProtection } from '@/modules/screenshot-protection';
 import { useAuth } from '@/providers/auth-provider';
@@ -87,13 +91,12 @@ import {
   unstarMessage,
   uploadEncryptedMessageAttachment,
 } from '@/services/api/messages.api';
-import { decryptMediaBytes, encryptMediaBytes } from '@/services/e2ee/media-crypto';
+import { encryptMediaBytes } from '@/services/e2ee/media-crypto';
 import {
   isNetworkError,
   mergeMessages,
-  registerCachedMediaFile,
-  type CacheMediaKind,
 } from '@/services/cache/offline-cache';
+import { ensureAttachmentLocalFile } from '@/services/chat/attachment-files';
 import {
   connectMobileSocket,
   emitTyping,
@@ -195,6 +198,7 @@ export default function ChatRoomScreen() {
   const isScreenFocused = useIsFocused();
   useScreenshotProtection(isScreenFocused);
   const theme = useTheme();
+  const isDark = useColorScheme() === 'dark';
   const { session } = useAuth();
   const {
     startCall,
@@ -253,7 +257,14 @@ export default function ChatRoomScreen() {
   const retryContextsRef = useRef<Map<string, OptimisticRetryContext>>(
     new Map()
   );
-  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [downloadProgressById, setDownloadProgressById] = useState<
+    Record<string, number>
+  >({});
+  const [downloadedIds, setDownloadedIds] = useState<Record<string, boolean>>(
+    {}
+  );
+  const activeDownloadsRef = useRef<Set<string>>(new Set());
+  const sharingOpenRef = useRef(false);
   const [isOffline, setIsOffline] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [profileLoading, setProfileLoading] = useState(false);
@@ -983,96 +994,55 @@ export default function ChatRoomScreen() {
       }
       return;
     }
-    const url = resolveAttachmentUrl(attachment.url);
-    if (!url || downloadingId) return;
-    setDownloadingId(attachment.id);
+    if (!resolveAttachmentUrl(attachment.url)) return;
+    if (activeDownloadsRef.current.has(attachment.id)) return;
+
+    activeDownloadsRef.current.add(attachment.id);
+    setDownloadProgressById((prev) => ({ ...prev, [attachment.id]: 4 }));
     try {
-      const token = getApiAccessToken();
-      const targetName = e2eeMedia?.fileName || attachment.fileName;
-      const targetMime = e2eeMedia?.mimeType || attachment.mimeType;
-      const safeName = targetName.replace(/[^A-Za-z0-9._-]/g, '_');
-      const mediaKind: CacheMediaKind = targetMime.startsWith('image/')
-        ? 'image'
-        : targetMime.startsWith('video/')
-          ? 'video'
-          : targetMime.startsWith('audio/')
-            ? 'audio'
-            : 'file';
-      const cacheKey = `chat-attachment:${attachment.id}`;
-
-      let fileUri: string;
-      if (e2eeMedia) {
-        const destination = new File(
-          Paths.cache,
-          `dec_${attachment.id}_${safeName}`
-        );
-        if (!destination.exists) {
-          const response = await fetch(url, {
-            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-          });
-          if (!response.ok) {
-            throw new Error(`Failed to fetch encrypted attachment (${response.status})`);
-          }
-          const cipherBuffer = await response.arrayBuffer();
-          const plainBytes = await decryptMediaBytes(
-            new Uint8Array(cipherBuffer),
-            e2eeMedia.keyBase64,
-            e2eeMedia.ivBase64,
-            e2eeMedia.sha256Base64
+      const { fileUri, targetName, targetMime } = await ensureAttachmentLocalFile({
+        attachment,
+        e2eeMedia,
+        onProgress: (percent) => {
+          setDownloadProgressById((prev) =>
+            prev[attachment.id] === percent
+              ? prev
+              : { ...prev, [attachment.id]: percent }
           );
-          destination.write(plainBytes);
-        }
-        void registerCachedMediaFile({
-          key: cacheKey,
-          localUri: destination.uri,
-          kind: mediaKind,
-          scope: 'chat',
-          url,
-        });
-        fileUri = destination.uri;
-      } else {
-        const destination = new File(Paths.cache, `${attachment.id}_${safeName}`);
-        if (destination.exists) {
-          void registerCachedMediaFile({
-            key: cacheKey,
-            localUri: destination.uri,
-            kind: mediaKind,
-            scope: 'chat',
-            url,
-          });
-          fileUri = destination.uri;
-        } else {
-          const downloaded = await File.downloadFileAsync(url, destination, {
-            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-            idempotent: true,
-          });
-          void registerCachedMediaFile({
-            key: cacheKey,
-            localUri: downloaded.uri,
-            kind: mediaKind,
-            scope: 'chat',
-            url,
-          });
-          fileUri = downloaded.uri;
-        }
-      }
-
-      const canShare = await Sharing.isAvailableAsync();
-      if (!canShare) {
-        Alert.alert('Downloaded', `Saved to ${fileUri}`);
-        return;
-      }
-      await Sharing.shareAsync(fileUri, {
-        mimeType: targetMime,
-        dialogTitle: targetName,
+        },
       });
+      setDownloadedIds((prev) =>
+        prev[attachment.id] ? prev : { ...prev, [attachment.id]: true }
+      );
+
+      if (sharingOpenRef.current) return;
+      sharingOpenRef.current = true;
+      try {
+        const canShare = await Sharing.isAvailableAsync();
+        if (!canShare) {
+          Alert.alert('Downloaded', `Saved to ${fileUri}`);
+          return;
+        }
+        await Sharing.shareAsync(fileUri, {
+          mimeType: targetMime,
+          dialogTitle: targetName,
+        });
+      } finally {
+        sharingOpenRef.current = false;
+      }
     } catch (err) {
       Alert.alert(
         'Open failed',
         err instanceof Error ? err.message : 'Could not download attachment.'
       );
     } finally {
-      setDownloadingId(null);
+      activeDownloadsRef.current.delete(attachment.id);
+      setDownloadProgressById((prev) => {
+        if (!(attachment.id in prev)) return prev;
+        const next = { ...prev };
+        delete next[attachment.id];
+        return next;
+      });
     }
   };
 
@@ -2041,6 +2011,8 @@ export default function ChatRoomScreen() {
             item.replyTo?.senderName
           )
         : undefined;
+      const attachmentId = item.attachment?.id;
+      const dlProgress = attachmentId ? downloadProgressById[attachmentId] : undefined;
       return (
         <MessageBubble
           item={item}
@@ -2051,7 +2023,9 @@ export default function ChatRoomScreen() {
           isHighlighted={highlightedMessageId === item.id}
           optimisticPercent={optimisticProgress[item.id]}
           isOptimisticFailed={failedOptimisticIds.has(item.id)}
-          isDownloading={downloadingId === item.attachment?.id}
+          isDownloading={typeof dlProgress === 'number'}
+          downloadProgress={dlProgress}
+          isDownloaded={attachmentId ? Boolean(downloadedIds[attachmentId]) : false}
           authToken={getApiAccessToken()}
           onLongPress={handleMessageLongPressStable}
           onPressReply={handlePressReplyPreviewStable}
@@ -2069,7 +2043,8 @@ export default function ChatRoomScreen() {
       highlightedMessageId,
       optimisticProgress,
       failedOptimisticIds,
-      downloadingId,
+      downloadProgressById,
+      downloadedIds,
       handleMessageLongPressStable,
       handlePressReplyPreviewStable,
       handleReactToMessageStable,
@@ -2372,64 +2347,63 @@ export default function ChatRoomScreen() {
           })()
         ) : null}
 
-        {pendingAttachment ? (
-          <View
-            style={[
-              styles.attachmentPreviewBar,
-              { backgroundColor: theme.backgroundElement, borderTopColor: theme.border },
-            ]}>
-            {pendingAttachment.isImage ? (
-              <Image
-                source={{ uri: pendingAttachment.uri }}
-                style={styles.previewThumb}
-                contentFit="cover"
-              />
-            ) : (
-              <View
-                style={[
-                  styles.previewFileIcon,
-                  { backgroundColor: theme.card, borderColor: theme.border },
-                ]}>
-                <SymbolView
-                  name={{ ios: 'doc.fill', android: 'description', web: 'description' }}
-                  size={20}
-                  tintColor={Brand.colors.primary}
+        {pendingAttachment ? (() => {
+          const previewMeta = classifyAttachment(
+            pendingAttachment.mimeType,
+            pendingAttachment.fileName
+          );
+          return (
+            <View
+              style={[
+                styles.attachmentPreviewBar,
+                { backgroundColor: theme.backgroundElement, borderTopColor: theme.border },
+              ]}>
+              {pendingAttachment.isImage ? (
+                <Image
+                  source={{ uri: pendingAttachment.uri }}
+                  style={styles.previewThumb}
+                  contentFit="cover"
                 />
+              ) : (
+                <AttachmentTypeBadge meta={previewMeta} isDark={isDark} size={42} />
+              )}
+              <View style={styles.previewMeta}>
+                <Text
+                  numberOfLines={1}
+                  ellipsizeMode="middle"
+                  style={[styles.fileName, { color: theme.text }]}>
+                  {pendingAttachment.fileName}
+                </Text>
+                <Text numberOfLines={1} style={[styles.fileSub, { color: theme.textSecondary }]}>
+                  {previewMeta.typeLabel}
+                  {pendingAttachment.byteSize > 0
+                    ? ` · ${formatAttachmentBytes(pendingAttachment.byteSize)}`
+                    : ''}
+                </Text>
+                {sending && uploadProgress > 0 ? (
+                  <View style={[styles.progressTrack, { backgroundColor: theme.card }]}>
+                    <View
+                      style={[
+                        styles.progressFill,
+                        { width: `${uploadProgress}%`, backgroundColor: Brand.colors.primary },
+                      ]}
+                    />
+                  </View>
+                ) : null}
               </View>
-            )}
-            <View style={styles.previewMeta}>
-              <Text numberOfLines={1} style={[styles.fileName, { color: theme.text }]}>
-                {pendingAttachment.fileName}
-              </Text>
-              <Text numberOfLines={1} style={[styles.fileSub, { color: theme.textSecondary }]}>
-                {pendingAttachment.mimeType}
-                {pendingAttachment.byteSize > 0
-                  ? ` · ${formatBytes(pendingAttachment.byteSize)}`
-                  : ''}
-              </Text>
-              {sending && uploadProgress > 0 ? (
-                <View style={[styles.progressTrack, { backgroundColor: theme.card }]}>
-                  <View
-                    style={[
-                      styles.progressFill,
-                      { width: `${uploadProgress}%`, backgroundColor: Brand.colors.primary },
-                    ]}
-                  />
-                </View>
-              ) : null}
+              <Pressable
+                disabled={sending}
+                onPress={() => setPendingAttachment(null)}
+                hitSlop={8}>
+                <SymbolView
+                  name={{ ios: 'xmark', android: 'close', web: 'close' }}
+                  size={18}
+                  tintColor={theme.textSecondary}
+                />
+              </Pressable>
             </View>
-            <Pressable
-              disabled={sending}
-              onPress={() => setPendingAttachment(null)}
-              hitSlop={8}>
-              <SymbolView
-                name={{ ios: 'xmark', android: 'close', web: 'close' }}
-                size={18}
-                tintColor={theme.textSecondary}
-              />
-            </Pressable>
-          </View>
-        ) : null}
+          );
+        })() : null}
 
         {recorderState.isRecording || voiceUploading ? (
           <View
@@ -3135,14 +3109,6 @@ const styles = StyleSheet.create({
   previewThumb: {
     borderRadius: 8,
     height: 44,
-    width: 44,
-  },
-  previewFileIcon: {
-    alignItems: 'center',
-    borderRadius: 8,
-    borderWidth: 1,
-    height: 44,
-    justifyContent: 'center',
     width: 44,
   },
   previewMeta: {

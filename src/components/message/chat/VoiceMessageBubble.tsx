@@ -4,7 +4,9 @@ import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Brand } from '@/constants/brand';
+import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useTheme } from '@/hooks/use-theme';
+import { AudioWaveformBar } from './AudioWaveformBar';
 import { getApiAccessToken } from '@/services/api/client';
 import { resolveAttachmentUrl } from '@/services/api/messages.api';
 import {
@@ -26,6 +28,7 @@ function formatSeconds(totalSeconds: number): string {
 
 export function VoiceMessageBubble({ voice }: VoiceMessageBubbleProps) {
   const theme = useTheme();
+  const isDark = useColorScheme() === 'dark';
   const url = resolveAttachmentUrl(voice.url);
   const token = getApiAccessToken();
   const [localUri, setLocalUri] = useState<string | null>(null);
@@ -111,17 +114,16 @@ export function VoiceMessageBubble({ voice }: VoiceMessageBubbleProps) {
       </Pressable>
 
       <View style={styles.trackCol}>
-        <View style={[styles.track, { backgroundColor: theme.border }]}>
-          <View
-            style={[
-              styles.fill,
-              {
-                width: `${Math.round(progress * 100)}%`,
-                backgroundColor: Brand.colors.primary,
-              },
-            ]}
-          />
-        </View>
+        <AudioWaveformBar
+          seedId={voice.id}
+          progress={progress}
+          barCount={24}
+          maxHeight={20}
+          activeColor={isDark ? Brand.colors.primary : Brand.colors.primaryRing}
+          inactiveColor={
+            isDark ? 'rgba(255, 255, 255, 0.22)' : 'rgba(39, 58, 72, 0.18)'
+          }
+        />
         <View style={styles.metaRow}>
           <Text style={[styles.timeText, { color: theme.textSecondary }]}>
             {status.playing || currentSec > 0
@@ -153,16 +155,6 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: 4,
     minWidth: 110,
-  },
-  track: {
-    borderRadius: 999,
-    height: 4,
-    overflow: 'hidden',
-    width: '100%',
-  },
-  fill: {
-    borderRadius: 999,
-    height: '100%',
   },
   metaRow: {
     flexDirection: 'row',

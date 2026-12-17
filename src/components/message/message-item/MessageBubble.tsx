@@ -1,35 +1,16 @@
-import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
 import { memo } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { EncryptedAttachmentImage } from '@/components/message/chat/EncryptedAttachmentImage';
+import { AttachmentCard } from '@/components/message/chat/AttachmentCard';
 import { VoiceMessageBubble } from '@/components/message/chat/VoiceMessageBubble';
-import { ManagedRemoteImage } from '@/components/shared/ManagedRemoteImage';
 import { UploadProgressRing } from '@/components/shared/loaders/UploadProgressRing';
-import { StatusVideoPlayer } from '@/components/shared/video/StatusVideoPlayer';
 import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
-import { resolveAttachmentUrl } from '@/services/api/messages.api';
 import type { Message } from '@/types/chat';
 import { resolveReplyContext } from './message-helpers';
 
-export function formatBytes(bytes: number): string {
-  if (!bytes || bytes <= 0) return '0 B';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function isLocalAttachmentUri(url: string): boolean {
-  return /^(file|content|ph|assets-library):\/\//i.test(url);
-}
+export { formatAttachmentBytes as formatBytes } from '@/components/message/chat/attachment-helpers';
 
 type ChatThemeColors = ReturnType<typeof useTheme>;
 
@@ -43,6 +24,8 @@ export type MessageBubbleProps = {
   optimisticPercent?: number;
   isOptimisticFailed: boolean;
   isDownloading: boolean;
+  downloadProgress?: number;
+  isDownloaded?: boolean;
   authToken: string | null;
   onLongPress: (msg: Message) => void;
   onPressReply?: (replyToId: string) => void;
@@ -69,6 +52,8 @@ export const MessageBubble = memo(function MessageBubble({
   optimisticPercent,
   isOptimisticFailed,
   isDownloading,
+  downloadProgress,
+  isDownloaded,
   authToken,
   onLongPress,
   onPressReply,
@@ -87,18 +72,6 @@ export const MessageBubble = memo(function MessageBubble({
         })
       : null;
   const attachment = !isDeleted ? item.attachment : null;
-  const attachmentUrl = attachment
-    ? resolveAttachmentUrl(attachment.url)
-    : null;
-  const isImageAttachment = Boolean(
-    attachment?.mimeType?.startsWith('image/') && attachmentUrl
-  );
-  const isLocalAttachment = Boolean(
-    attachment && isLocalAttachmentUri(attachment.url)
-  );
-  const isLocalVideo = Boolean(
-    attachment?.mimeType?.startsWith('video/') && isLocalAttachment
-  );
   const voice = !isDeleted ? item.voice : null;
   const showTextLine =
     isDeleted ||
@@ -182,127 +155,17 @@ export const MessageBubble = memo(function MessageBubble({
       ) : null}
       {attachment ? (
         <View style={styles.optimisticMediaWrap}>
-          {isLocalAttachment && attachment.mimeType.startsWith('image/') ? (
-            <Pressable
-              onPress={() =>
-                void onOpenAttachment(attachment, item.e2eeMedia)
-              }
-              style={styles.attachmentImageWrap}>
-              <Image
-                source={{ uri: attachment.url }}
-                style={styles.attachmentImage}
-                contentFit="cover"
-              />
-              <View style={styles.attachmentImageFooter}>
-                <Text
-                  numberOfLines={1}
-                  style={[styles.attachmentMetaSmall, { color: theme.textSecondary }]}>
-                  {attachment.fileName} · {formatBytes(attachment.byteSize)}
-                </Text>
-              </View>
-            </Pressable>
-          ) : isLocalVideo ? (
-            <Pressable
-              onPress={() =>
-                void onOpenAttachment(attachment, item.e2eeMedia)
-              }
-              style={styles.attachmentImageWrap}>
-              <StatusVideoPlayer
-                uri={attachment.url}
-                style={styles.attachmentImage}
-                contentFit="cover"
-                autoplay={false}
-                muted
-              />
-              <View style={styles.attachmentImageFooter}>
-                <Text
-                  numberOfLines={1}
-                  style={[styles.attachmentMetaSmall, { color: theme.textSecondary }]}>
-                  {attachment.fileName} · {formatBytes(attachment.byteSize)}
-                </Text>
-              </View>
-            </Pressable>
-          ) : isImageAttachment && attachmentUrl ? (
-            <Pressable
-              onPress={() =>
-                void onOpenAttachment(attachment, item.e2eeMedia)
-              }
-              style={styles.attachmentImageWrap}>
-              {item.e2eeMedia ? (
-                <EncryptedAttachmentImage
-                  attachmentId={attachment.id}
-                  url={attachmentUrl}
-                  media={item.e2eeMedia}
-                  style={styles.attachmentImage}
-                />
-              ) : (
-                <ManagedRemoteImage
-                  cacheKey={`chat-attachment:${attachment.id}`}
-                  url={attachmentUrl}
-                  scope="chat"
-                  headers={
-                    authToken
-                      ? { Authorization: `Bearer ${authToken}` }
-                      : undefined
-                  }
-                  style={styles.attachmentImage}
-                  contentFit="cover"
-                />
-              )}
-              <View style={styles.attachmentImageFooter}>
-                <Text
-                  numberOfLines={1}
-                  style={[styles.attachmentMetaSmall, { color: theme.textSecondary }]}>
-                  {attachment.fileName} · {formatBytes(attachment.byteSize)}
-                </Text>
-              </View>
-            </Pressable>
-          ) : (
-            <Pressable
-              onPress={() =>
-                void onOpenAttachment(attachment, item.e2eeMedia)
-              }
-              style={[
-                styles.fileCard,
-                {
-                  backgroundColor: theme.backgroundElement,
-                  borderColor: theme.border,
-                },
-              ]}>
-              <View style={styles.fileIconWrap}>
-                {isDownloading ? (
-                  <ActivityIndicator size="small" color={Brand.colors.primary} />
-                ) : (
-                  <SymbolView
-                    name={{ ios: 'doc.fill', android: 'description', web: 'description' }}
-                    size={20}
-                    tintColor={Brand.colors.primary}
-                  />
-                )}
-              </View>
-              <View style={styles.fileInfo}>
-                <Text
-                  numberOfLines={1}
-                  style={[styles.fileName, { color: theme.text }]}>
-                  {attachment.fileName}
-                </Text>
-                <Text
-                  numberOfLines={1}
-                  style={[styles.fileSub, { color: theme.textSecondary }]}>
-                  {attachment.mimeType} · {formatBytes(attachment.byteSize)}
-                </Text>
-              </View>
-              <SymbolView
-                name={{
-                  ios: 'arrow.down.circle',
-                  android: 'download',
-                  web: 'download',
-                }}
-                size={18}
-                tintColor={theme.textSecondary}
-              />
-            </Pressable>
-          )}
+          <AttachmentCard
+            attachment={attachment}
+            e2eeMedia={item.e2eeMedia}
+            isMine={isMine}
+            theme={theme}
+            authToken={authToken}
+            isDownloading={isDownloading}
+            downloadProgress={downloadProgress}
+            isDownloaded={isDownloaded}
+            onOpenAttachment={onOpenAttachment}
+          />
           {typeof optimisticPercent === 'number' && !isOptimisticFailed ? (
             <View style={styles.uploadRingWrap}>
               <UploadProgressRing percent={optimisticPercent} />
@@ -442,24 +305,12 @@ export const MessageBubble = memo(function MessageBubble({
 });
 
 const styles = StyleSheet.create({
-  attachmentImage: {
-    borderRadius: 10,
-    height: 180,
-    width: 220,
-  },
-  attachmentImageFooter: {
-    paddingHorizontal: 2,
-  },
-  attachmentImageWrap: {
-    gap: 4,
-  },
-  attachmentMetaSmall: { fontSize: 11 },
   bubble: {
     borderRadius: 16,
     borderWidth: StyleSheet.hairlineWidth,
-    gap: 4,
+    gap: 5,
     maxWidth: '80%',
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
     paddingVertical: 8,
   },
   bubbleMeta: {
@@ -468,29 +319,6 @@ const styles = StyleSheet.create({
     gap: 6,
     justifyContent: 'flex-end',
   },
-  fileCard: {
-    alignItems: 'center',
-    borderRadius: 10,
-    borderWidth: StyleSheet.hairlineWidth,
-    flexDirection: 'row',
-    gap: 10,
-    minWidth: 200,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-  },
-  fileIconWrap: {
-    alignItems: 'center',
-    height: 28,
-    justifyContent: 'center',
-    width: 28,
-  },
-  fileInfo: {
-    flex: 1,
-    gap: 2,
-    minWidth: 0,
-  },
-  fileName: { fontSize: 13, fontWeight: '600' },
-  fileSub: { fontSize: 11 },
   msgContent: { fontSize: 14, lineHeight: 20 },
   msgTime: { fontSize: 10 },
   optimisticMediaWrap: {

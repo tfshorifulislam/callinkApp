@@ -1,6 +1,6 @@
 import { File, Paths } from 'expo-file-system';
 import { Image } from 'expo-image';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   StyleSheet,
@@ -24,6 +24,7 @@ type EncryptedAttachmentImageProps = {
   url: string;
   media: E2eeMediaDescriptor;
   style?: StyleProp<ImageStyle>;
+  onCached?: (localUri: string) => void;
 };
 
 export function EncryptedAttachmentImage({
@@ -31,10 +32,16 @@ export function EncryptedAttachmentImage({
   url,
   media,
   style,
+  onCached,
 }: EncryptedAttachmentImageProps) {
   const theme = useTheme();
   const [localUri, setLocalUri] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  const onCachedRef = useRef(onCached);
+
+  useEffect(() => {
+    onCachedRef.current = onCached;
+  }, [onCached]);
 
   useEffect(() => {
     let active = true;
@@ -52,7 +59,10 @@ export function EncryptedAttachmentImage({
           scope: 'chat',
           url,
         });
-        if (active) setLocalUri(cached.uri);
+        if (active) {
+          setLocalUri(cached.uri);
+          onCachedRef.current?.(cached.uri);
+        }
         return;
       }
 
@@ -81,6 +91,7 @@ export function EncryptedAttachmentImage({
       });
       if (active) {
         setLocalUri(cached.uri);
+        onCachedRef.current?.(cached.uri);
       }
     };
 
@@ -122,8 +133,8 @@ export function EncryptedAttachmentImage({
 const styles = StyleSheet.create({
   placeholder: {
     alignItems: 'center',
-    backgroundColor: 'rgba(0,0,0,0.18)',
-    borderRadius: 10,
+    backgroundColor: 'rgba(15, 23, 42, 0.16)',
+    borderRadius: 12,
     justifyContent: 'center',
     padding: 12,
   },
