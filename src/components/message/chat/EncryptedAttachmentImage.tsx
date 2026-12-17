@@ -24,6 +24,7 @@ type EncryptedAttachmentImageProps = {
   url: string;
   media: E2eeMediaDescriptor;
   style?: StyleProp<ImageStyle>;
+  contentFit?: 'cover' | 'contain' | 'fill';
   onCached?: (localUri: string) => void;
 };
 
@@ -32,6 +33,7 @@ export function EncryptedAttachmentImage({
   url,
   media,
   style,
+  contentFit = 'cover',
   onCached,
 }: EncryptedAttachmentImageProps) {
   const theme = useTheme();
@@ -127,7 +129,7 @@ export function EncryptedAttachmentImage({
     );
   }
 
-  return <Image source={{ uri: localUri }} style={style} contentFit="cover" />;
+  return <Image source={{ uri: localUri }} style={style} contentFit={contentFit} />;
 }
 
 const styles = StyleSheet.create({

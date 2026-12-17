@@ -202,6 +202,11 @@ export type AttachmentCardProps = {
     attachment: NonNullable<Message['attachment']>,
     e2eeMedia?: Message['e2eeMedia']
   ) => void;
+  onPressImage?: (
+    attachment: NonNullable<Message['attachment']>,
+    e2eeMedia?: Message['e2eeMedia']
+  ) => void;
+  onLongPress?: () => void;
 };
 
 /**
@@ -219,6 +224,8 @@ export function AttachmentCard({
   downloadProgress,
   isDownloaded = false,
   onOpenAttachment,
+  onPressImage,
+  onLongPress,
 }: AttachmentCardProps) {
   const isDark = useColorScheme() === 'dark';
   const { width: windowWidth } = useWindowDimensions();
@@ -277,6 +284,8 @@ export function AttachmentCard({
         authToken={authToken}
         onCachedUri={setCachedLocalUri}
         onOpenAttachment={onOpenAttachment}
+        onPressImage={onPressImage}
+        onLongPress={onLongPress}
       />
     );
   }
@@ -298,6 +307,7 @@ export function AttachmentCard({
         palette={palette}
         theme={theme}
         onOpenAttachment={onOpenAttachment}
+        onLongPress={onLongPress}
       />
     );
   }
@@ -323,6 +333,7 @@ export function AttachmentCard({
         authToken={authToken}
         onCachedUri={setCachedLocalUri}
         onOpenAttachment={onOpenAttachment}
+        onLongPress={onLongPress}
       />
     );
   }
@@ -343,6 +354,7 @@ export function AttachmentCard({
       isDark={isDark}
       theme={theme}
       onOpenAttachment={onOpenAttachment}
+      onLongPress={onLongPress}
     />
   );
 }
@@ -365,6 +377,8 @@ function ImageAttachmentCard({
   authToken,
   onCachedUri,
   onOpenAttachment,
+  onPressImage,
+  onLongPress,
 }: {
   attachment: NonNullable<Message['attachment']>;
   e2eeMedia?: Message['e2eeMedia'];
@@ -383,6 +397,8 @@ function ImageAttachmentCard({
   authToken: string | null;
   onCachedUri: (uri: string) => void;
   onOpenAttachment: AttachmentCardProps['onOpenAttachment'];
+  onPressImage?: AttachmentCardProps['onPressImage'];
+  onLongPress?: () => void;
 }) {
   const mediaHeight = Math.round(cardWidth * 0.72);
   const subLabel = isDownloading
@@ -396,7 +412,8 @@ function ImageAttachmentCard({
       accessibilityRole="button"
       accessibilityLabel={`${displayFileName}, ${meta.typeLabel}`}
       disabled={isDownloading}
-      onPress={() => onOpenAttachment(attachment, e2eeMedia)}
+      onPress={() => (onPressImage ?? onOpenAttachment)(attachment, e2eeMedia)}
+      onLongPress={onLongPress}
       style={({ pressed }) => [
         styles.mediaCard,
         {
@@ -486,26 +503,28 @@ function VideoAttachmentCard({
   isDownloading,
   progressValue,
   meta,
-  cardWidth,
-  palette,
-  theme,
-  onOpenAttachment,
-}: {
-  attachment: NonNullable<Message['attachment']>;
-  e2eeMedia?: Message['e2eeMedia'];
-  displayFileName: string;
-  displayBytes: number;
-  effectiveLocalUri: string | null;
-  isE2ee: boolean;
-  isSaved: boolean;
-  isDownloading: boolean;
-  progressValue: number | null;
-  meta: AttachmentVisualMeta;
-  cardWidth: number;
-  palette: SurfacePalette;
-  theme: ChatThemeColors;
-  onOpenAttachment: AttachmentCardProps['onOpenAttachment'];
-}) {
+        cardWidth,
+        palette,
+        theme,
+        onOpenAttachment,
+        onLongPress,
+      }: {
+        attachment: NonNullable<Message['attachment']>;
+        e2eeMedia?: Message['e2eeMedia'];
+        displayFileName: string;
+        displayBytes: number;
+        effectiveLocalUri: string | null;
+        isE2ee: boolean;
+        isSaved: boolean;
+        isDownloading: boolean;
+        progressValue: number | null;
+        meta: AttachmentVisualMeta;
+        cardWidth: number;
+        palette: SurfacePalette;
+        theme: ChatThemeColors;
+        onOpenAttachment: AttachmentCardProps['onOpenAttachment'];
+        onLongPress?: () => void;
+      }) {
   const mediaHeight = Math.round(cardWidth * 0.66);
   const [thumbnail, setThumbnail] = useState<VideoThumbnail | null>(null);
   const [durationSec, setDurationSec] = useState<number | null>(null);
@@ -608,6 +627,7 @@ function VideoAttachmentCard({
       accessibilityLabel={`${displayFileName}, ${meta.typeLabel}`}
       disabled={isDownloading}
       onPress={() => onOpenAttachment(attachment, e2eeMedia)}
+      onLongPress={onLongPress}
       style={({ pressed }) => [
         styles.mediaCard,
         {
@@ -716,6 +736,7 @@ function AudioAttachmentCard({
   authToken,
   onCachedUri,
   onOpenAttachment,
+  onLongPress,
 }: {
   attachment: NonNullable<Message['attachment']>;
   e2eeMedia?: Message['e2eeMedia'];
@@ -735,6 +756,7 @@ function AudioAttachmentCard({
   authToken: string | null;
   onCachedUri: (uri: string) => void;
   onOpenAttachment: AttachmentCardProps['onOpenAttachment'];
+  onLongPress?: () => void;
 }) {
   const [audioSource, setAudioSource] = useState<AudioSource>(null);
   const [preparingAudio, setPreparingAudio] = useState(false);
@@ -854,6 +876,7 @@ function AudioAttachmentCard({
         }
         disabled={preparingAudio}
         onPress={() => void handleToggleAudioPlay()}
+        onLongPress={onLongPress}
         style={({ pressed }) => [
           styles.audioPlayBtn,
           { opacity: pressed ? 0.82 : 1 },
@@ -934,6 +957,7 @@ function DocumentAttachmentCard({
   isDark,
   theme,
   onOpenAttachment,
+  onLongPress,
 }: {
   attachment: NonNullable<Message['attachment']>;
   e2eeMedia?: Message['e2eeMedia'];
@@ -949,6 +973,7 @@ function DocumentAttachmentCard({
   isDark: boolean;
   theme: ChatThemeColors;
   onOpenAttachment: AttachmentCardProps['onOpenAttachment'];
+  onLongPress?: () => void;
 }) {
   const statusLabel = isDownloading
     ? progressValue !== null
@@ -964,6 +989,7 @@ function DocumentAttachmentCard({
       accessibilityLabel={`${displayFileName}, ${meta.typeLabel}`}
       disabled={isDownloading}
       onPress={() => onOpenAttachment(attachment, e2eeMedia)}
+      onLongPress={onLongPress}
       style={({ pressed }) => [
         styles.docCard,
         {

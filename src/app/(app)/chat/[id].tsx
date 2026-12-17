@@ -53,6 +53,7 @@ import {
 } from '@/components/message/disappearing/DisappearingMessagesModal';
 import { MessageActionModal } from '@/components/message/message-item/MessageActionModal';
 import { MessageBubble } from '@/components/message/message-item/MessageBubble';
+import { ImagePreviewModal } from '@/components/media/ImagePreviewModal';
 import {
   applyOptimisticReaction,
   resolveReplyContext,
@@ -280,6 +281,10 @@ export default function ChatRoomScreen() {
   const [customTtlUnit, setCustomTtlUnit] = useState(3600);
   const [editingMessage, setEditingMessage] = useState<Message | null>(null);
   const [actionMenuTarget, setActionMenuTarget] = useState<Message | null>(null);
+  const [imagePreview, setImagePreview] = useState<{
+    attachment: NonNullable<Message['attachment']>;
+    e2eeMedia?: Message['e2eeMedia'];
+  } | null>(null);
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const messagesRef = useRef<Message[]>([]);
@@ -1607,6 +1612,17 @@ export default function ChatRoomScreen() {
     setActionMenuTarget(msg);
   };
 
+  const handleOpenImagePreview = useCallback(
+    (attachment: NonNullable<Message['attachment']>, e2eeMedia?: Message['e2eeMedia']) => {
+      setImagePreview({ attachment, e2eeMedia });
+    },
+    []
+  );
+
+  const handleCloseImagePreview = useCallback(() => {
+    setImagePreview(null);
+  }, []);
+
   const isPendingIncoming =
     chat?.type === 'private' &&
     chat.requestStatus === 'pending' &&
@@ -2031,6 +2047,7 @@ export default function ChatRoomScreen() {
           onPressReply={handlePressReplyPreviewStable}
           onPressReaction={handleReactToMessageStable}
           onOpenAttachment={handleOpenAttachmentStable}
+          onPressImage={handleOpenImagePreview}
           onRetryOptimistic={handleRetryOptimisticStable}
         />
       );
@@ -2050,6 +2067,7 @@ export default function ChatRoomScreen() {
       handleReactToMessageStable,
       handleOpenAttachmentStable,
       handleRetryOptimisticStable,
+      handleOpenImagePreview,
     ]
   );
 
@@ -2961,6 +2979,16 @@ export default function ChatRoomScreen() {
         </View>
         </KeyboardAvoidingView>
       </Modal>
+
+      {imagePreview ? (
+        <ImagePreviewModal
+          visible
+          attachment={imagePreview.attachment}
+          e2eeMedia={imagePreview.e2eeMedia}
+          authToken={getApiAccessToken()}
+          onClose={handleCloseImagePreview}
+        />
+      ) : null}
 
       <MessageActionModal
         visible={Boolean(actionMenuTarget)}

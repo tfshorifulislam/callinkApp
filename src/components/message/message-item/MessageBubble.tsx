@@ -34,6 +34,10 @@ export type MessageBubbleProps = {
     attachment: NonNullable<Message['attachment']>,
     e2eeMedia?: Message['e2eeMedia']
   ) => void;
+  onPressImage?: (
+    attachment: NonNullable<Message['attachment']>,
+    e2eeMedia?: Message['e2eeMedia']
+  ) => void;
   onRetryOptimistic: (tempId: string) => void;
 };
 
@@ -59,6 +63,7 @@ export const MessageBubble = memo(function MessageBubble({
   onPressReply,
   onPressReaction,
   onOpenAttachment,
+  onPressImage,
   onRetryOptimistic,
 }: MessageBubbleProps) {
   const isDeleted = Boolean(item.deletedAt);
@@ -165,6 +170,8 @@ export const MessageBubble = memo(function MessageBubble({
             downloadProgress={downloadProgress}
             isDownloaded={isDownloaded}
             onOpenAttachment={onOpenAttachment}
+            onPressImage={onPressImage}
+            onLongPress={() => onLongPress(item)}
           />
           {typeof optimisticPercent === 'number' && !isOptimisticFailed ? (
             <View style={styles.uploadRingWrap}>
