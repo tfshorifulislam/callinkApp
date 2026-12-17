@@ -21,6 +21,10 @@ export type PersonalizedFeedPage = {
 const MAX_FEED_LIMIT = 50;
 const DEFAULT_FEED_LIMIT = 20;
 
+export function createFeedRefreshSeed(): string {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 function clampFeedLimit(limit?: number): number {
   if (typeof limit !== 'number' || !Number.isFinite(limit)) {
     return DEFAULT_FEED_LIMIT;
@@ -38,15 +42,21 @@ export async function getPersonalizedFeed(params?: {
   cursor?: string | null;
   limit?: number;
   type?: 'text' | 'image' | 'video';
+  seed?: string;
 }): Promise<PersonalizedFeedPage> {
   const response = await apiRequest<DataResponse<PersonalizedFeedPage>>(
     '/feed',
     {
       method: 'GET',
+      cache: 'no-store',
       query: {
         cursor: params?.cursor ? params.cursor : undefined,
         limit: clampFeedLimit(params?.limit),
         type: params?.type,
+        seed:
+          !params?.cursor && params?.seed?.trim()
+            ? params.seed.trim()
+            : undefined,
       },
     }
   );

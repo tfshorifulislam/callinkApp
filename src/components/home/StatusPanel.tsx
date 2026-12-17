@@ -50,7 +50,16 @@ import { useNavBarScrollHandler } from "@/components/shared/navigation/NavBarVis
 import { useMutualUnread } from "@/providers/mutual-unread-provider";
 import { useNotifications } from "@/providers/notifications-provider";
 import { recordAdClick, recordAdImpression } from "@/services/api/ads.api";
-import { getPersonalizedFeed, hideFeedPost } from "@/services/api/feed.api";
+import {
+  createFeedRefreshSeed,
+  getPersonalizedFeed,
+  hideFeedPost,
+} from "@/services/api/feed.api";
+import {
+  FeedSessionController,
+  appendFeedItems,
+  replaceFeedItems,
+} from "@/services/api/feed-session";
 import {
   deleteStatus,
   getActiveDaySummary,
@@ -876,7 +885,11 @@ function StatusPanelInner({
   });
   const effectiveOffline = ownOffline || Boolean(isOfflineProp);
 
-  const feedSeqRef = useRef(0);
+  const feedSessionRef = useRef(new FeedSessionController());
+  const itemsRef = useRef<StatusItem[]>(initialFeedPreview?.items ?? []);
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
   const isMountedRef = useRef(true);
   const activeVideoIdRef = useRef<string | null>(null);
   const activeVideoKeyRef = useRef<string | null>(null);
@@ -1141,16 +1154,26 @@ function StatusPanelInner({
 
   const fetchStatuses = useCallback(
     async (isRefresh = false) => {
-      const seq = ++feedSeqRef.current;
+      const seq = feedSessionRef.current.beginFirstPageLoad(isRefresh);
+      setLoadingMore(false);
       const editEpochAtStart = getStatusEditEpoch();
-      if (isRefresh) setRefreshing(true);
-      else setLoading(true);
+      if (isRefresh) {
+        setRefreshing(true);
+        setNextCursor(null);
+        setHasMore(false);
+      } else {
+        setLoading(true);
+        if (!isAuthorFilterMode) {
+          setNextCursor(null);
+          setHasMore(false);
+        }
+      }
       setError(null);
       try {
         if (isAuthorFilterMode) {
           const userIds = authorFilterKey.split(",").filter(Boolean);
           const results = await fetchAuthorPosts(userIds, () => 1);
-          if (seq !== feedSeqRef.current) return;
+          if (!feedSessionRef.current.canCommitFirstPage(seq)) return;
           authorPagesRef.current = Object.fromEntries(
             results.map((r) => [
               r.userId,
@@ -1159,56 +1182,68 @@ function StatusPanelInner({
           );
           setOwnOffline(false);
           setItems(
-            dedupeStatuses(
-              withoutHiddenFeedPosts(
-                reconcileStatusEdits(
-                  sortByCreatedDesc(results.flatMap((r) => r.items)),
-                  editEpochAtStart,
-                ),
+            replaceFeedItems(
+              reconcileStatusEdits(
+                sortByCreatedDesc(results.flatMap((r) => r.items)),
+                editEpochAtStart,
               ),
+              hiddenFeedIdsRef.current,
             ),
           );
           return;
         }
-        const res = await runDeduped(
-          `feed:${currentUserId}:first:${FEED_PAGE_SIZE}`,
-          () => getPersonalizedFeed({ limit: FEED_PAGE_SIZE }),
-        );
-        if (seq !== feedSeqRef.current) return;
+        const refreshSeed = createFeedRefreshSeed();
+        const res = await getPersonalizedFeed({
+          limit: FEED_PAGE_SIZE,
+          seed: refreshSeed,
+        });
+        if (!feedSessionRef.current.canCommitFirstPage(seq)) return;
         setOwnOffline(false);
         setItems(
-          dedupeStatuses(
-            withoutHiddenFeedPosts(
-              reconcileStatusEdits(res.items, editEpochAtStart),
-            ),
+          replaceFeedItems(
+            reconcileStatusEdits(res.items, editEpochAtStart),
+            hiddenFeedIdsRef.current,
           ),
         );
+        feedSessionRef.current.markCursorBoundToSession(seq);
         setNextCursor(res.nextCursor);
         setHasMore(res.hasMore);
       } catch (err) {
-        if (seq !== feedSeqRef.current) return;
+        if (!feedSessionRef.current.canCommitFirstPage(seq)) return;
         if (isAuthorFilterMode) {
           // Author-filtered results are not cached; keep any loaded posts
           // visible and surface the error/empty state as appropriate.
           if (isNetworkError(err)) setOwnOffline(true);
-          setError("Couldn't load posts");
+          if (itemsRef.current.length === 0) setError("Couldn't load posts");
           return;
         }
         if (isNetworkError(err)) {
           setOwnOffline(true);
-          const cached = await loadCachedFeed(currentUserId);
-          if (cached && cached.items.length > 0) {
-            if (seq !== feedSeqRef.current) return;
-            setItems(withoutHiddenFeedPosts(reconcileStatusEdits(cached.items)));
-            setNextCursor(cached.nextCursor);
-            setHasMore(cached.hasMore);
-            setError(null);
-            return;
+          // Only fall back to cached feed on initial empty-screen open,
+          // never as a replacement during an explicit pull-to-refresh.
+          if (!isRefresh && itemsRef.current.length === 0) {
+            const cached = await loadCachedFeed(currentUserId);
+            if (cached && cached.items.length > 0) {
+              if (!feedSessionRef.current.canCommitFirstPage(seq)) return;
+              feedSessionRef.current.markCursorBoundToSession(seq);
+              setItems(
+                replaceFeedItems(
+                  reconcileStatusEdits(cached.items),
+                  hiddenFeedIdsRef.current,
+                ),
+              );
+              setNextCursor(cached.nextCursor);
+              setHasMore(cached.hasMore);
+              setError(null);
+              return;
+            }
           }
         }
-        setError("Couldn't load posts");
+        if (itemsRef.current.length === 0) {
+          setError("Couldn't load posts");
+        }
       } finally {
-        if (seq === feedSeqRef.current) {
+        if (feedSessionRef.current.finishFirstPageLoad(seq)) {
           setLoading(false);
           setRefreshing(false);
         }
@@ -1217,11 +1252,9 @@ function StatusPanelInner({
     [
       authorFilterKey,
       currentUserId,
-      dedupeStatuses,
       fetchAuthorPosts,
       isAuthorFilterMode,
       sortByCreatedDesc,
-      withoutHiddenFeedPosts,
     ],
   );
 
@@ -1230,12 +1263,12 @@ function StatusPanelInner({
   useEffect(() => {
     if (!isAuthorFilterMode) return;
     let active = true;
-    const seq = ++feedSeqRef.current;
+    const seq = feedSessionRef.current.beginFirstPageLoad(false);
     const editEpochAtStart = getStatusEditEpoch();
     const userIds = authorFilterKey.split(",").filter(Boolean);
     void fetchAuthorPosts(userIds, () => 1)
       .then((results) => {
-        if (!active || seq !== feedSeqRef.current) return;
+        if (!active || !feedSessionRef.current.canCommitFirstPage(seq)) return;
         authorPagesRef.current = Object.fromEntries(
           results.map((r) => [
             r.userId,
@@ -1244,35 +1277,34 @@ function StatusPanelInner({
         );
         setOwnOffline(false);
         setItems(
-          dedupeStatuses(
-            withoutHiddenFeedPosts(
-              reconcileStatusEdits(
-                sortByCreatedDesc(results.flatMap((r) => r.items)),
-                editEpochAtStart,
-              ),
+          replaceFeedItems(
+            reconcileStatusEdits(
+              sortByCreatedDesc(results.flatMap((r) => r.items)),
+              editEpochAtStart,
             ),
+            hiddenFeedIdsRef.current,
           ),
         );
       })
       .catch((err) => {
-        if (!active || seq !== feedSeqRef.current) return;
+        if (!active || !feedSessionRef.current.canCommitFirstPage(seq)) return;
         if (isNetworkError(err)) setOwnOffline(true);
         setError("Couldn't load posts");
       })
       .finally(() => {
-        if (active && seq === feedSeqRef.current) setLoading(false);
+        if (active && feedSessionRef.current.finishFirstPageLoad(seq)) {
+          setLoading(false);
+        }
       });
     return () => {
       active = false;
     };
   }, [
     authorFilterKey,
-    dedupeStatuses,
     fetchAuthorPosts,
     isAuthorFilterMode,
     refreshKey,
     sortByCreatedDesc,
-    withoutHiddenFeedPosts,
   ]);
 
   // Initial load, and refetch whenever a new post triggers refreshKey.
@@ -1281,72 +1313,99 @@ function StatusPanelInner({
     if (isAuthorFilterMode) return;
     let active = true;
     let fetched = false;
-    const seq = ++feedSeqRef.current;
+    const seq = feedSessionRef.current.beginFirstPageLoad(false);
     const editEpochAtStart = getStatusEditEpoch();
+    const initialSeed = createFeedRefreshSeed();
 
-    // Show previously fetched personalized posts immediately, then
-    // replace them when the network fetch succeeds.
-    void loadCachedFeed(currentUserId).then((cached) => {
-      if (
-        !active ||
-        fetched ||
-        seq !== feedSeqRef.current ||
-        !cached ||
-        cached.items.length === 0
-      ) {
-        return;
-      }
-      setItems(withoutHiddenFeedPosts(reconcileStatusEdits(cached.items)));
-      setNextCursor(cached.nextCursor);
-      setHasMore(cached.hasMore);
-      setLoading(false);
-    });
+    // Seed from disk cache only when no in-memory posts exist yet, then
+    // replace them immediately when the fresh network response succeeds.
+    if (itemsRef.current.length === 0) {
+      void loadCachedFeed(currentUserId).then((cached) => {
+        if (
+          !active ||
+          fetched ||
+          !feedSessionRef.current.canCommitFirstPage(seq) ||
+          itemsRef.current.length > 0 ||
+          !cached ||
+          cached.items.length === 0
+        ) {
+          return;
+        }
+        setItems(
+          replaceFeedItems(
+            reconcileStatusEdits(cached.items),
+            hiddenFeedIdsRef.current,
+          ),
+        );
+        feedSessionRef.current.markCursorBoundToSession(seq);
+        setNextCursor(cached.nextCursor);
+        setHasMore(cached.hasMore);
+        setLoading(false);
+      });
+    }
 
-    void runDeduped(`feed:${currentUserId}:first:${FEED_PAGE_SIZE}`, () =>
-      getPersonalizedFeed({ limit: FEED_PAGE_SIZE }),
+    void runDeduped(
+      `feed:${currentUserId}:init:${refreshKey ?? 0}:${seq}:${FEED_PAGE_SIZE}`,
+      () =>
+        getPersonalizedFeed({
+          limit: FEED_PAGE_SIZE,
+          seed: initialSeed,
+        }),
     )
       .then((res) => {
         fetched = true;
-        if (!active || seq !== feedSeqRef.current) return;
+        if (!active || !feedSessionRef.current.canCommitFirstPage(seq)) return;
         setOwnOffline(false);
         setItems(
-          dedupeStatuses(
-            withoutHiddenFeedPosts(
-              reconcileStatusEdits(res.items, editEpochAtStart),
-            ),
+          replaceFeedItems(
+            reconcileStatusEdits(res.items, editEpochAtStart),
+            hiddenFeedIdsRef.current,
           ),
         );
+        feedSessionRef.current.markCursorBoundToSession(seq);
         setNextCursor(res.nextCursor);
         setHasMore(res.hasMore);
       })
       .catch(async (err) => {
         fetched = true;
-        if (!active || seq !== feedSeqRef.current) return;
+        if (!active || !feedSessionRef.current.canCommitFirstPage(seq)) return;
         if (isNetworkError(err)) {
           setOwnOffline(true);
-          const cached = await loadCachedFeed(currentUserId);
-          if (!active || seq !== feedSeqRef.current) return;
-          if (cached && cached.items.length > 0) {
-            setItems(withoutHiddenFeedPosts(reconcileStatusEdits(cached.items)));
-            setNextCursor(cached.nextCursor);
-            setHasMore(cached.hasMore);
-            setError(null);
-            return;
+          if (itemsRef.current.length === 0) {
+            const cached = await loadCachedFeed(currentUserId);
+            if (!active || !feedSessionRef.current.canCommitFirstPage(seq)) {
+              return;
+            }
+            if (cached && cached.items.length > 0) {
+              setItems(
+                replaceFeedItems(
+                  reconcileStatusEdits(cached.items),
+                  hiddenFeedIdsRef.current,
+                ),
+              );
+              feedSessionRef.current.markCursorBoundToSession(seq);
+              setNextCursor(cached.nextCursor);
+              setHasMore(cached.hasMore);
+              setError(null);
+              return;
+            }
           }
         }
-        setError("Couldn't load posts");
+        if (itemsRef.current.length === 0) {
+          setError("Couldn't load posts");
+        }
       })
       .finally(() => {
-        if (active && seq === feedSeqRef.current) setLoading(false);
+        if (active && feedSessionRef.current.finishFirstPageLoad(seq)) {
+          setLoading(false);
+        }
       });
     return () => {
       active = false;
     };
   }, [
     currentUserId,
-    dedupeStatuses,
     isAuthorFilterMode,
-    withoutHiddenFeedPosts,
     refreshKey,
   ]);
 
@@ -1518,7 +1577,9 @@ function StatusPanelInner({
   };
 
   const handleLoadMore = useCallback(async () => {
-    if (loadingMore) return;
+    if (loadingMore || feedSessionRef.current.isLoadingMore || feedSessionRef.current.isRefreshing) {
+      return;
+    }
     if (isAuthorFilterMode) {
       // Next per-author page(s), appended below existing items so the
       // list never reorders under the reader while scrolling.
@@ -1528,7 +1589,7 @@ function StatusPanelInner({
         return !state || state.page < state.totalPages;
       });
       if (moreUserIds.length === 0) return;
-      const seq = feedSeqRef.current;
+      const { feedSeq: seq, moreSeq } = feedSessionRef.current.beginLoadMore();
       const editEpochAtStart = getStatusEditEpoch();
       setLoadingMore(true);
       try {
@@ -1536,73 +1597,79 @@ function StatusPanelInner({
           moreUserIds,
           (userId) => (authorPagesRef.current[userId]?.page ?? 0) + 1,
         );
-        if (seq !== feedSeqRef.current) return;
+        if (!feedSessionRef.current.canCommitLoadMore(seq, moreSeq)) return;
         for (const result of results) {
           authorPagesRef.current[result.userId] = {
             page: result.page,
             totalPages: result.totalPages,
           };
         }
-        const batch = dedupeStatuses(
-          withoutHiddenFeedPosts(
-            reconcileStatusEdits(
-              sortByCreatedDesc(results.flatMap((r) => r.items)),
-              editEpochAtStart,
-            ),
-          ),
+        const batch = reconcileStatusEdits(
+          sortByCreatedDesc(results.flatMap((r) => r.items)),
+          editEpochAtStart,
         );
-        setItems((prev) => {
-          const seen = new Set(prev.map((s) => s.id));
-          return [...prev, ...batch.filter((s) => !seen.has(s.id))];
-        });
+        setItems((prev) =>
+          appendFeedItems(prev, batch, hiddenFeedIdsRef.current),
+        );
         setOwnOffline(false);
       } catch (err) {
-        if (isNetworkError(err)) setOwnOffline(true);
+        if (
+          feedSessionRef.current.canCommitLoadMore(seq, moreSeq) &&
+          isNetworkError(err)
+        ) {
+          setOwnOffline(true);
+        }
       } finally {
-        setLoadingMore(false);
+        if (feedSessionRef.current.finishLoadMore(moreSeq)) {
+          setLoadingMore(false);
+        }
       }
       return;
     }
-    if (!hasMore || !nextCursor) return;
-    const seq = feedSeqRef.current;
+    if (!feedSessionRef.current.canStartLoadMore(hasMore, nextCursor)) {
+      return;
+    }
+    const cursor = nextCursor!;
+    const { feedSeq: seq, moreSeq } = feedSessionRef.current.beginLoadMore();
     const editEpochAtStart = getStatusEditEpoch();
-    const cursor = nextCursor;
     setLoadingMore(true);
     try {
       const res = await runDeduped(
-        `feed:${currentUserId}:${cursor}:${FEED_PAGE_SIZE}`,
+        `feed:${currentUserId}:${seq}:${cursor}:${FEED_PAGE_SIZE}`,
         () => getPersonalizedFeed({ cursor, limit: FEED_PAGE_SIZE }),
       );
-      if (seq !== feedSeqRef.current) return;
-      const nextItems = dedupeStatuses(
-        withoutHiddenFeedPosts(
-          reconcileStatusEdits(res.items, editEpochAtStart),
-        ),
+      if (!feedSessionRef.current.canCommitLoadMore(seq, moreSeq)) {
+        return;
+      }
+      const nextItems = reconcileStatusEdits(res.items, editEpochAtStart);
+      setItems((prev) =>
+        appendFeedItems(prev, nextItems, hiddenFeedIdsRef.current),
       );
-      setItems((prev) => {
-        const seen = new Set(prev.map((s) => s.id));
-        return [...prev, ...nextItems.filter((s) => !seen.has(s.id))];
-      });
       setNextCursor(res.nextCursor);
       setHasMore(res.hasMore);
       setOwnOffline(false);
     } catch (err) {
       // Keep existing items; pull-to-refresh can retry.
-      if (isNetworkError(err)) setOwnOffline(true);
+      if (
+        feedSessionRef.current.canCommitLoadMore(seq, moreSeq) &&
+        isNetworkError(err)
+      ) {
+        setOwnOffline(true);
+      }
     } finally {
-      setLoadingMore(false);
+      if (feedSessionRef.current.finishLoadMore(moreSeq)) {
+        setLoadingMore(false);
+      }
     }
   }, [
     authorFilterKey,
     currentUserId,
-    dedupeStatuses,
     fetchAuthorPosts,
     hasMore,
     isAuthorFilterMode,
     loadingMore,
     nextCursor,
     sortByCreatedDesc,
-    withoutHiddenFeedPosts,
   ]);
 
   // Live love/reaction updates from other users.
