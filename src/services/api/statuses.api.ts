@@ -7,6 +7,7 @@ import type {
   StatusType,
 } from '@/types/chat';
 import { ApiError, apiRequest, getApiAccessToken } from './client';
+import * as ImageManipulator from 'expo-image-manipulator';
 
 type DataResponse<T> = {
   success: boolean;
@@ -144,12 +145,36 @@ export async function createImageStatus(
   },
   onProgress?: (percent: number) => void
 ): Promise<StatusItem> {
-  const fileRes = await fetch(input.uri);
+  // Convert image to WebP for optimization
+  let optimizedUri = input.uri;
+  let optimizedMimeType = 'image/webp';
+  let optimizedFileName = input.fileName.replace(/\.[^.]+$/, '') + '.webp';
+
+  try {
+    const manipulated = await ImageManipulator.manipulateAsync(
+      input.uri,
+      [],
+      {
+        compress: 0.85,
+        format: ImageManipulator.SaveFormat.WEBP,
+      }
+    );
+    optimizedUri = manipulated.uri;
+    optimizedMimeType = 'image/webp';
+    optimizedFileName = input.fileName.replace(/\.[^.]+$/, '') + '.webp';
+  } catch (error) {
+    console.warn('Image optimization failed, using original:', error);
+    optimizedUri = input.uri;
+    optimizedMimeType = input.mimeType;
+    optimizedFileName = input.fileName;
+  }
+
+  const fileRes = await fetch(optimizedUri);
   const blob = await fileRes.blob();
 
   return new Promise((resolve, reject) => {
     const params = new URLSearchParams();
-    params.set('fileName', input.fileName || 'status.jpg');
+    params.set('fileName', optimizedFileName);
     if (input.caption?.trim()) {
       params.set('caption', input.caption.trim());
     }
@@ -171,7 +196,7 @@ export async function createImageStatus(
     if (token) {
       xhr.setRequestHeader('Authorization', `Bearer ${token}`);
     }
-    xhr.setRequestHeader('Content-Type', input.mimeType || blob.type || 'image/jpeg');
+    xhr.setRequestHeader('Content-Type', optimizedMimeType);
 
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable && event.total > 0 && onProgress) {
@@ -318,14 +343,15 @@ export type VideoStatusQuota = {
 
 type SignedStatusMediaUploadAuth = {
   uploadUrl: string;
-  cloudName: string;
-  apiKey: string;
-  timestamp: number;
-  signature: string;
+  cloudName?: string;
+  apiKey?: string;
+  timestamp?: number;
+  signature?: string;
   folder: string;
   publicId: string;
-  deliveryType: 'upload';
+  deliveryType?: 'upload';
   uploadToken: string;
+  publicUrl: string;
 };
 
 type VideoStatusUploadAuth = SignedStatusMediaUploadAuth & {
@@ -440,7 +466,7 @@ function uploadSignedMediaToCloudinary(
         if (xhr.status >= 200 && xhr.status < 300) {
           resolve({
             publicId: `${auth.folder}/${auth.publicId}`,
-            secureUrl: auth.uploadUrl.split('?')[0],
+            secureUrl: auth.publicUrl,
             bytes: Math.round(file.fallbackByteSize),
             durationSeconds: file.fallbackDurationSeconds,
             width: file.fallbackWidth ?? 0,
@@ -480,12 +506,12 @@ function uploadSignedMediaToCloudinary(
       name: file.name,
       type: file.mimeType,
     } as unknown as Blob);
-    form.append('api_key', auth.apiKey);
-    form.append('timestamp', String(auth.timestamp));
-    form.append('signature', auth.signature);
+    form.append('api_key', auth.apiKey ?? '');
+    form.append('timestamp', String(auth.timestamp ?? ''));
+    form.append('signature', auth.signature ?? '');
     form.append('folder', auth.folder);
     form.append('public_id', auth.publicId);
-    form.append('type', auth.deliveryType);
+    form.append('type', auth.deliveryType ?? 'upload');
 
     const xhr = new XMLHttpRequest();
     xhr.open('POST', auth.uploadUrl, true);
