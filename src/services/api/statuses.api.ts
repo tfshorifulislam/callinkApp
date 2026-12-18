@@ -422,6 +422,57 @@ function uploadSignedMediaToCloudinary(
   },
   onProgress?: (percent: number) => void
 ): Promise<CloudinaryMediaUploadResult> {
+  if (!auth.uploadUrl.includes('cloudinary.com')) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('PUT', auth.uploadUrl, true);
+      xhr.setRequestHeader('Content-Type', file.mimeType);
+
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable && event.total > 0 && onProgress) {
+          onProgress(
+            Math.min(92, Math.max(5, Math.round((event.loaded / event.total) * 92)))
+          );
+        }
+      };
+
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve({
+            publicId: `${auth.folder}/${auth.publicId}`,
+            secureUrl: auth.uploadUrl.split('?')[0],
+            bytes: Math.round(file.fallbackByteSize),
+            durationSeconds: file.fallbackDurationSeconds,
+            width: file.fallbackWidth ?? 0,
+            height: file.fallbackHeight ?? 0,
+          });
+        } else {
+          reject(
+            new ApiError(
+              `${file.mediaLabel} upload failed (${xhr.status})`,
+              xhr.status
+            )
+          );
+        }
+      };
+
+      xhr.onerror = () => {
+        reject(
+          new ApiError(
+            `${file.mediaLabel} upload failed. Check your connection.`,
+            0
+          )
+        );
+      };
+
+      xhr.send({
+        uri: file.uri,
+        name: file.name,
+        type: file.mimeType,
+      } as unknown as Blob);
+    });
+  }
+
   return new Promise((resolve, reject) => {
     const form = new FormData();
     form.append('file', {

@@ -260,6 +260,26 @@ export function AttachmentCard({
   }, [attachment.id, displayFileName, isE2ee, isDownloaded, isLocal]);
 
   const effectiveLocalUri = isLocal ? attachment.url : cachedLocalUri;
+
+  useEffect(() => {
+    if (!meta.isImage || !isE2ee || effectiveLocalUri || !attachmentUrl) return;
+    let active = true;
+    void ensureAttachmentLocalFile({
+      attachment,
+      e2eeMedia,
+    })
+      .then((res) => {
+        if (active && res.fileUri) {
+          setCachedLocalUri(res.fileUri);
+        }
+      })
+      .catch(() => {
+        // User can retry via tap/open
+      });
+    return () => {
+      active = false;
+    };
+  }, [attachment, attachmentUrl, e2eeMedia, effectiveLocalUri, isE2ee, meta.isImage]);
   const isSaved = Boolean(effectiveLocalUri || isDownloaded);
   const progressValue =
     typeof downloadProgress === 'number'
