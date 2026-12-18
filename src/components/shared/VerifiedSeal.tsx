@@ -1,7 +1,7 @@
-import { BadgeCheck } from 'lucide-react-native';
-import { memo } from 'react';
+import { BadgeCheck } from "lucide-react-native";
+import { memo } from "react";
 
-import { useTheme } from '@/hooks/use-theme';
+import { useTheme } from "@/hooks/use-theme";
 
 type VerifiedSealProps = {
   size?: number;
