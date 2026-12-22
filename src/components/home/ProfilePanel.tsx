@@ -1,5 +1,5 @@
-import { SymbolView } from "expo-symbols";
 import { useRouter } from "expo-router";
+import { SymbolView } from "expo-symbols";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -10,9 +10,12 @@ import {
   View,
 } from "react-native";
 
+import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
+import { VerifiedSeal } from "@/components/shared/VerifiedSeal";
 import { Brand } from "@/constants/brand";
 import { useTheme } from "@/hooks/use-theme";
 import { useNotifications } from "@/providers/notifications-provider";
+import { ApiError } from "@/services/api/client";
 import { createConversation } from "@/services/api/conversations.api";
 import {
   getFriendshipRateLimitMessage,
@@ -28,7 +31,6 @@ import {
   unmutualUser,
   type FriendshipStatus,
 } from "@/services/api/friendships.api";
-import { ApiError } from "@/services/api/client";
 import { getPublicStatuses } from "@/services/api/statuses.api";
 import { getMyProfile } from "@/services/api/users.api";
 import {
@@ -44,10 +46,14 @@ import {
   subscribeProfileUpdates,
   upsertCachedFriendshipStatus,
 } from "@/services/cache/offline-cache";
-import type { Chat, PublicUser, StatusAuthor, StatusItem, UserProfile } from "@/types/chat";
-import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
+import type {
+  Chat,
+  PublicUser,
+  StatusAuthor,
+  StatusItem,
+  UserProfile,
+} from "@/types/chat";
 import { StatusMediaViewer } from "./StatusMediaViewer";
-import { VerifiedSeal } from "@/components/shared/VerifiedSeal";
 import { StatusPanel } from "./StatusPanel";
 import { StatusUserSearchModal } from "./StatusUserSearchModal";
 
@@ -101,7 +107,9 @@ function ProfilePanelInner({
   // Full-screen media preview (image/video) for posts shown on the
   // profile's author-filtered feed, reusing StatusMediaViewer exactly as
   // the home shell does.
-  const [mediaViewerItem, setMediaViewerItem] = useState<StatusItem | null>(null);
+  const [mediaViewerItem, setMediaViewerItem] = useState<StatusItem | null>(
+    null,
+  );
   // Owner-profile cache-first seed (RAM -> disk -> background refresh).
   // Only fills gaps left by the index-provided props (which are
   // themselves cache-seeded); a failed refresh never clears it and
@@ -111,20 +119,20 @@ function ProfilePanelInner({
     () =>
       isOwnProfile && currentUserId
         ? getMemoryCachedProfile(currentUserId)
-        : null
+        : null,
   );
   const shownUsername =
-    username || (isOwnProfile ? ownCachedProfile?.username ?? "" : "");
+    username || (isOwnProfile ? (ownCachedProfile?.username ?? "") : "");
   const shownName =
-    isOwnProfile && !username ? ownCachedProfile?.name ?? name : name;
+    isOwnProfile && !username ? (ownCachedProfile?.name ?? name) : name;
   const shownIsVerified =
     isVerified ??
     (isOwnProfile ? ownCachedProfile?.isVerified : undefined) ??
     false;
   const shownAvatarUrl =
-    avatarUrl ?? (isOwnProfile ? ownCachedProfile?.avatarUrl ?? null : null);
+    avatarUrl ?? (isOwnProfile ? (ownCachedProfile?.avatarUrl ?? null) : null);
   const shownBio =
-    (bio ?? (isOwnProfile ? ownCachedProfile?.bio : undefined)) ?? "";
+    bio ?? (isOwnProfile ? ownCachedProfile?.bio : undefined) ?? "";
   // Owner-specific Mutual total, from the profile owner's profile
   // response — the same flow as the Posts count (which is fetched for
   // viewedUserId). Index passes it from the owner's loaded profile
@@ -151,7 +159,8 @@ function ProfilePanelInner({
     value: number | null;
   }>({ key: "", value: null });
   // Counts from a previous fetch key count as still loading for this key.
-  const postCount = postCountState.key === fetchKey ? postCountState.value : null;
+  const postCount =
+    postCountState.key === fetchKey ? postCountState.value : null;
 
   useEffect(() => {
     if (!viewedUserId) return;
@@ -161,8 +170,8 @@ function ProfilePanelInner({
       `profile:postcount:${viewedUserId}:${refreshKey ?? 0}`,
       () =>
         getPublicStatuses({ userId: viewedUserId, page: 1, limit: 1 }).then(
-          (res) => res.pagination.total
-        )
+          (res) => res.pagination.total,
+        ),
     )
       .then((total) => {
         if (!cancelled) setPostCountState({ key: fetchKey, value: total });
@@ -252,10 +261,10 @@ function ProfilePanelInner({
     let cancelled = false;
     const versionAtStart = getFriendshipPairVersion(
       currentUserId,
-      viewedUserId
+      viewedUserId,
     );
     void runDeduped(`friendship:profile:${relKey}`, () =>
-      getFriendshipStatus(viewedUserId)
+      getFriendshipStatus(viewedUserId),
     )
       .then((entry) => {
         if (
@@ -271,7 +280,7 @@ function ProfilePanelInner({
           currentUserId,
           viewedUserId,
           { status: entry.status, requestId: entry.requestId },
-          { authoritative: false }
+          { authoritative: false },
         );
       })
       .catch(() => {
@@ -309,7 +318,7 @@ function ProfilePanelInner({
             requestId: entry.requestId,
           },
         });
-      }
+      },
     );
     return () => {
       cancelled = true;
@@ -323,7 +332,7 @@ function ProfilePanelInner({
       currentUserId,
       viewedUserId,
       { status: entry.status, requestId: entry.requestId },
-      { authoritative: true }
+      { authoritative: true },
     );
   };
 
@@ -345,7 +354,7 @@ function ProfilePanelInner({
       title: string,
       err: unknown,
       fallback: string,
-      rateLimitAware = false
+      rateLimitAware = false,
     ) => {
       let message = fallback;
       const status = err instanceof ApiError ? err.status : undefined;
@@ -364,40 +373,36 @@ function ProfilePanelInner({
     };
 
     if (prior.status === "mutual") {
-      Alert.alert(
-        "Unmutual",
-        `Remove ${name} from your Mutual connections?`,
-        [
-          { text: "Cancel", style: "cancel" },
-          {
-            text: "Unmutual",
-            style: "destructive",
-            onPress: () => {
-              if (relActingRef.current) return;
-              beginActing();
-              void (async () => {
-                try {
-                  await unmutualUser(viewedUserId);
-                  applyRelationship({
-                    status: "none",
-                    isMutual: false,
-                    requestId: null,
-                  });
-                } catch (err) {
-                  applyRelationship(prior);
-                  notifyError(
-                    "Unmutual",
-                    err,
-                    "Could not unmutual. Please try again."
-                  );
-                } finally {
-                  clearActing();
-                }
-              })();
-            },
+      Alert.alert("Unmutual", `Remove ${name} from your Mutual connections?`, [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Unmutual",
+          style: "destructive",
+          onPress: () => {
+            if (relActingRef.current) return;
+            beginActing();
+            void (async () => {
+              try {
+                await unmutualUser(viewedUserId);
+                applyRelationship({
+                  status: "none",
+                  isMutual: false,
+                  requestId: null,
+                });
+              } catch (err) {
+                applyRelationship(prior);
+                notifyError(
+                  "Unmutual",
+                  err,
+                  "Could not unmutual. Please try again.",
+                );
+              } finally {
+                clearActing();
+              }
+            })();
           },
-        ]
-      );
+        },
+      ]);
       return;
     }
 
@@ -418,7 +423,7 @@ function ProfilePanelInner({
               notifyError(
                 "Cancel Request",
                 err,
-                "Could not cancel request. Please try again."
+                "Could not cancel request. Please try again.",
               );
               return;
             }
@@ -426,7 +431,7 @@ function ProfilePanelInner({
               notifyError(
                 "Cancel Request",
                 null,
-                "Could not cancel request. Please try again."
+                "Could not cancel request. Please try again.",
               );
               return;
             }
@@ -443,7 +448,7 @@ function ProfilePanelInner({
             notifyError(
               "Cancel Request",
               err,
-              "Could not cancel request. Please try again."
+              "Could not cancel request. Please try again.",
             );
           }
           return;
@@ -463,7 +468,7 @@ function ProfilePanelInner({
               notifyError(
                 "Mutual",
                 err,
-                "Could not accept mutual request. Please try again."
+                "Could not accept mutual request. Please try again.",
               );
               return;
             }
@@ -471,7 +476,7 @@ function ProfilePanelInner({
               notifyError(
                 "Mutual",
                 null,
-                "Could not accept mutual request. Please try again."
+                "Could not accept mutual request. Please try again.",
               );
               return;
             }
@@ -488,7 +493,7 @@ function ProfilePanelInner({
             notifyError(
               "Mutual",
               err,
-              "Could not accept mutual request. Please try again."
+              "Could not accept mutual request. Please try again.",
             );
           }
           return;
@@ -506,7 +511,7 @@ function ProfilePanelInner({
             "Mutual",
             err,
             "Could not send mutual request. Please try again.",
-            true
+            true,
           );
         }
       } finally {
@@ -540,12 +545,24 @@ function ProfilePanelInner({
   const relIsPrimary = relKind === "mutual" || relKind === "accept";
   const relIconName =
     relKind === "cancel"
-      ? ({ ios: "person.crop.circle.badge.xmark", android: "person_remove", web: "person_remove" } as const)
+      ? ({
+          ios: "person.crop.circle.badge.xmark",
+          android: "person_remove",
+          web: "person_remove",
+        } as const)
       : relKind === "unmutual"
-        ? ({ ios: "person.crop.circle.badge.minus", android: "person_off", web: "person_off" } as const)
+        ? ({
+            ios: "person.crop.circle.badge.minus",
+            android: "person_off",
+            web: "person_off",
+          } as const)
         : relKind === "accept"
           ? ({ ios: "checkmark", android: "check", web: "check" } as const)
-          : ({ ios: "person.crop.circle.badge.plus", android: "person_add", web: "person_add" } as const);
+          : ({
+              ios: "person.crop.circle.badge.plus",
+              android: "person_add",
+              web: "person_add",
+            } as const);
   const relForeground = relIsPrimary
     ? theme.primaryForeground
     : relKind === "unmutual"
@@ -592,7 +609,9 @@ function ProfilePanelInner({
       } catch (err) {
         Alert.alert(
           "Message",
-          err instanceof Error ? err.message : "Could not open chat. Please try again."
+          err instanceof Error
+            ? err.message
+            : "Could not open chat. Please try again.",
         );
       } finally {
         openingChatRef.current = false;
@@ -796,9 +815,7 @@ function ProfilePanelInner({
       </View>
 
       {/* Post / Repost tabs */}
-      <View
-        style={[styles.divider, { borderBottomColor: theme.border }]}
-      />
+      <View style={[styles.divider, { borderBottomColor: theme.border }]} />
       {/* Same 8px gap the posts list previously rendered below the
           divider (its contentContainer paddingTop, now disabled when
           this header is used). */}

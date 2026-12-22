@@ -33,7 +33,7 @@ import { resolveStatusMediaUrl } from '@/services/api/statuses.api';
 import type { PostCommentAuthor } from '@/services/api/comments.api';
 import { isNetworkError } from '@/services/cache/offline-cache';
 
-const PAGE_LIMIT = 20;
+const PAGE_LIMIT = 10;
 
 type LoadMode = 'initial' | 'refresh' | 'more' | 'mergeFirstPage';
 
@@ -184,7 +184,7 @@ const NotificationRow = memo(function NotificationRow({
     const subText = item.actor?.username
       ? `@${item.actor.username} ${actionText}`
       : actionText;
-    const restText = item.actor?.username ? ` ${actionText}` : actionText;
+    const restText = actionText;
 
     return (
       <View
@@ -239,22 +239,11 @@ const NotificationRow = memo(function NotificationRow({
             ) : null}
           </View>
           <View style={styles.subRow}>
-            {item.actor?.username ? (
-              <Pressable
-                accessibilityLabel={`View profile of ${actorName}`}
-                accessibilityRole="button"
-                hitSlop={2}
-                onPress={() => onOpenActorProfile(item)}>
-                <Text
-                  numberOfLines={1}
-                  style={[styles.sub, { color: theme.textSecondary }]}>
-                  @{item.actor.username}
-                </Text>
-              </Pressable>
-            ) : null}
             <Text
-              numberOfLines={1}
-              style={[styles.sub, { color: theme.textSecondary }]}>
+              style={[
+                styles.sub,
+                { color: theme.textSecondary, flex: 1 },
+              ]}>
               {restText}
             </Text>
           </View>
@@ -821,6 +810,7 @@ const styles = StyleSheet.create({
   },
   meta: {
     flex: 1,
+    flexShrink: 1,
     gap: 2,
     minWidth: 0,
   },
@@ -840,10 +830,11 @@ const styles = StyleSheet.create({
     width: 8,
   },
   sub: {
+    flexShrink: 1,
     fontSize: 13,
   },
   subRow: {
-    alignItems: 'center',
+    alignItems: 'flex-start',
     flexDirection: 'row',
     minWidth: 0,
   },
