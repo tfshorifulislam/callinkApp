@@ -1,6 +1,6 @@
 import { SymbolView } from "expo-symbols";
 import { useRouter } from "expo-router";
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -44,8 +44,9 @@ import {
   subscribeProfileUpdates,
   upsertCachedFriendshipStatus,
 } from "@/services/cache/offline-cache";
-import type { Chat, PublicUser, StatusAuthor, UserProfile } from "@/types/chat";
+import type { Chat, PublicUser, StatusAuthor, StatusItem, UserProfile } from "@/types/chat";
 import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
+import { StatusMediaViewer } from "./StatusMediaViewer";
 import { VerifiedSeal } from "@/components/shared/VerifiedSeal";
 import { StatusPanel } from "./StatusPanel";
 import { StatusUserSearchModal } from "./StatusUserSearchModal";
@@ -97,6 +98,10 @@ function ProfilePanelInner({
   const router = useRouter();
   const { unreadCount: unreadNotificationCount } = useNotifications();
   const [searchOpen, setSearchOpen] = useState(false);
+  // Full-screen media preview (image/video) for posts shown on the
+  // profile's author-filtered feed, reusing StatusMediaViewer exactly as
+  // the home shell does.
+  const [mediaViewerItem, setMediaViewerItem] = useState<StatusItem | null>(null);
   // Owner-profile cache-first seed (RAM -> disk -> background refresh).
   // Only fills gaps left by the index-provided props (which are
   // themselves cache-seeded); a failed refresh never clears it and
@@ -548,6 +553,11 @@ function ProfilePanelInner({
       : theme.text;
   const relDisabled = relKind === "loading" || relActing;
 
+  // Opens the full-screen media viewer for a tapped image/video post.
+  const handleOpenMedia = useCallback((item: StatusItem) => {
+    setMediaViewerItem(item);
+  }, []);
+
   // Same action as the Status page search: close the shared user-search
   // modal and open the existing author-posts results page.
   const handleOpenUserPosts = (users: PublicUser[]) => {
@@ -890,6 +900,7 @@ function ProfilePanelInner({
           authorFilterUserIds={[viewedUserId]}
           hideFeedHeader
           navBarSourceId="profile"
+          onOpenMedia={handleOpenMedia}
           listHeaderComponent={profileInfoHeader}
         />
       ) : (
@@ -907,6 +918,12 @@ function ProfilePanelInner({
         visible={searchOpen}
         onClose={() => setSearchOpen(false)}
         onOpenPosts={handleOpenUserPosts}
+      />
+
+      <StatusMediaViewer
+        visible={mediaViewerItem !== null}
+        item={mediaViewerItem as StatusItem}
+        onClose={() => setMediaViewerItem(null)}
       />
     </View>
   );
