@@ -1,4 +1,4 @@
-import { Image } from "expo-image";
+import { Image, type ImageLoadEventData } from "expo-image";
 import { useRouter } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import {
@@ -355,8 +355,33 @@ export const StatusPostCard = memo(function StatusPostCard({
   const reacted = Boolean(item.reactedByMe);
   const reactionCount = item.reactionCount ?? 0;
   const commentCount = item.commentCount ?? 0;
+
+  // Threads-style adaptive image ratios: preserve each image's original
+  // proportions, constraining very tall images to a 4:5 maximum and never
+  // stretching or distorting. Landscape/square images render at their
+  // natural ratio; the box height follows width × (height / width).
+  const [imageAspectRatio, setImageAspectRatio] = useState<number | null>(null);
+
+  const handleImageLoad = useCallback(
+    (event: ImageLoadEventData) => {
+      const { width, height } = event.source ?? {};
+      if (!width || !height) return;
+      const ratio = width / height;
+      // Landscape: preserve original ratio. Square: 1:1. Portrait: preserve
+      // original ratio but cap height at 4:5 (aspectRatio floor = 4/5).
+      setImageAspectRatio(ratio < 1 ? Math.max(ratio, 4 / 5) : ratio);
+    },
+    [],
+  );
+
+  // Adaptive image media box. Falls back to a neutral 1:1 transient ratio
+  // while decoding (never 0 height, never a forced fixed ratio).
+  const imageBoxStyle = imageAspectRatio
+    ? [styles.mediaBox, { aspectRatio: imageAspectRatio }]
+    : [styles.mediaBox, { aspectRatio: 1 }];
+
   const unavailableMediaPlaceholder = (
-    <View style={styles.mediaBox}>
+    <View style={imageBoxStyle}>
       <View style={styles.videoPlaceholder}>
         <SymbolView
           name={{
@@ -497,7 +522,7 @@ export const StatusPostCard = memo(function StatusPostCard({
                   loop={false}
                   muted={videoMuted}
                   isActive={isActiveVideo}
-                  contentFit="cover"
+                  contentFit="contain"
                   forwardBufferSeconds={FEED_VIDEO_BUFFER_SECONDS}
                   dynamicAspectRatio
                   initialAspectRatio={cachedVideoAspectRatio ?? null}
@@ -565,7 +590,7 @@ export const StatusPostCard = memo(function StatusPostCard({
                 accessibilityRole="button"
                 onPress={onOpenMedia ? () => onOpenMedia(item) : undefined}
               >
-                <View style={styles.mediaBox}>
+                <View style={imageBoxStyle}>
                   <ManagedRemoteImage
                     cacheKey={imageKey}
                     url={remoteImageUrl}
@@ -577,6 +602,7 @@ export const StatusPostCard = memo(function StatusPostCard({
                     style={styles.mediaFill}
                     contentFit="cover"
                     recyclingKey={item.id}
+                    onLoad={handleImageLoad}
                   />
                 </View>
               </Pressable>
@@ -586,7 +612,7 @@ export const StatusPostCard = memo(function StatusPostCard({
                 accessibilityRole="button"
                 onPress={onOpenMedia ? () => onOpenMedia(item) : undefined}
               >
-                <View style={styles.mediaBox}>
+                <View style={imageBoxStyle}>
                   <Image
                     source={{ uri: localImageUri }}
                     style={styles.mediaFill}
@@ -594,6 +620,7 @@ export const StatusPostCard = memo(function StatusPostCard({
                     cachePolicy="memory-disk"
                     transition={0}
                     recyclingKey={item.id}
+                    onLoad={handleImageLoad}
                   />
                 </View>
               </Pressable>
@@ -2658,7 +2685,7 @@ const styles = StyleSheet.create({
     alignItems: "flex-start",
     flexDirection: "row",
     gap: 3,
-    paddingHorizontal: 14,
+    paddingHorizontal: 10,
     paddingTop: 12,
     paddingBottom: 10,
   },
@@ -2770,9 +2797,9 @@ const styles = StyleSheet.create({
     textDecorationLine: "underline",
   },
 
-  // Full-width image and video
+  // Full-width image media box; aspect ratio comes from the image itself
+  // (width fixed to feed height scales proportionally via contentFit).
   mediaBox: {
-    aspectRatio: 4 / 5,
     backgroundColor: "#000000",
     borderRadius: 14,
     overflow: "hidden",

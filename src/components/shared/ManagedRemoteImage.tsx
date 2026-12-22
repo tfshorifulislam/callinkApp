@@ -1,4 +1,4 @@
-import { Image } from "expo-image";
+import { Image, type ImageLoadEventData } from "expo-image";
 import { memo, useEffect, useMemo, useState } from "react";
 import type { StyleProp, ImageStyle } from "react-native";
 
@@ -18,6 +18,7 @@ type ManagedRemoteImageProps = {
   recyclingKey?: string;
   expiresAt?: number | null;
   preloadedLocalUri?: string | null;
+  onLoad?: (event: ImageLoadEventData) => void;
 };
 
 /**
@@ -36,6 +37,7 @@ export const ManagedRemoteImage = memo(function ManagedRemoteImage({
   recyclingKey,
   expiresAt,
   preloadedLocalUri,
+  onLoad,
 }: ManagedRemoteImageProps) {
   const [localUri, setLocalUri] = useState<string | null>(null);
 
@@ -86,6 +88,7 @@ export const ManagedRemoteImage = memo(function ManagedRemoteImage({
       cachePolicy="memory-disk"
       transition={0}
       recyclingKey={recyclingKey ?? cacheKey}
+      onLoad={onLoad}
     />
   );
 });
