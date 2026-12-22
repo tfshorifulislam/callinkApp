@@ -5,16 +5,12 @@ import { useTheme } from "@/hooks/use-theme";
 
 type VerifiedSealProps = {
   size?: number;
+  style?: any;
 };
 
-/**
- * The Verified Profile seal shown next to a user's name. Render only when
- * the backend reports an active paid verification (`isVerified`); the
- * backend computes effective status from `verified_until` on every read,
- * so expired subscriptions never render the seal.
- */
 export const VerifiedSeal = memo(function VerifiedSeal({
   size = 16,
+  style,
 }: VerifiedSealProps) {
   const theme = useTheme();
   return (
@@ -22,6 +18,7 @@ export const VerifiedSeal = memo(function VerifiedSeal({
       accessibilityLabel="Verified profile"
       size={size}
       color={theme.primary}
+      style={style}
     />
   );
 });

@@ -76,13 +76,18 @@ type DataResponse<T> = {
 export async function getPostComments(
   postId: string,
   page = 1,
-  limit = 20
+  limit = 10
 ): Promise<ListPostCommentsResult> {
-  const response = await apiRequest<DataResponse<ListPostCommentsResult>>(
+  const response = await apiRequest<DataResponse<ListPostCommentsResult> | ListPostCommentsResult>(
     `/posts/${encodeURIComponent(postId)}/comments`,
     { method: 'GET', query: { page, limit } }
   );
-  return response.data;
+  const data = (response as { data?: ListPostCommentsResult }).data ?? (response as ListPostCommentsResult);
+  return {
+    items: data?.items ?? [],
+    commentCount: data?.commentCount ?? 0,
+    pagination: data?.pagination ?? { page, limit, total: 0, totalPages: 1 },
+  };
 }
 
 export async function getPostCommentReplies(
@@ -91,11 +96,15 @@ export async function getPostCommentReplies(
   page = 1,
   limit = 50
 ): Promise<ListPostCommentRepliesResult> {
-  const response = await apiRequest<DataResponse<ListPostCommentRepliesResult>>(
+  const response = await apiRequest<DataResponse<ListPostCommentRepliesResult> | ListPostCommentRepliesResult>(
     `/posts/${encodeURIComponent(postId)}/comments/${encodeURIComponent(commentId)}/replies`,
     { method: 'GET', query: { page, limit } }
   );
-  return response.data;
+  const data = (response as { data?: ListPostCommentRepliesResult }).data ?? (response as ListPostCommentRepliesResult);
+  return {
+    items: data?.items ?? [],
+    pagination: data?.pagination ?? { page, limit, total: 0, totalPages: 1 },
+  };
 }
 
 export async function createPostComment(

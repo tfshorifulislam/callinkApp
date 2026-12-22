@@ -1,5 +1,5 @@
-import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { SymbolView } from "expo-symbols";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -15,15 +15,15 @@ import {
   TextInput,
   View,
   useWindowDimensions,
-} from 'react-native';
+} from "react-native";
 
-import { Ellipsis } from 'lucide-react-native';
+import { Ellipsis } from "lucide-react-native";
 
-import { Brand } from '@/constants/brand';
-import { useTheme } from '@/hooks/use-theme';
-import { useAuth } from '@/providers/auth-provider';
-import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
-import { VerifiedSeal } from '@/components/shared/VerifiedSeal';
+import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
+import { VerifiedSeal } from "@/components/shared/VerifiedSeal";
+import { Brand } from "@/constants/brand";
+import { useTheme } from "@/hooks/use-theme";
+import { useAuth } from "@/providers/auth-provider";
 import {
   createPostComment,
   deletePostComment,
@@ -32,11 +32,11 @@ import {
   updatePostComment,
   type PostCommentAuthor,
   type PostCommentItem,
-} from '@/services/api/comments.api';
-import { searchUsers } from '@/services/api/users.api';
-import { isNetworkError } from '@/services/cache/offline-cache';
-import { getSocket } from '@/services/socket';
-import type { PublicUser } from '@/types/chat';
+} from "@/services/api/comments.api";
+import { searchUsers } from "@/services/api/users.api";
+import { isNetworkError } from "@/services/cache/offline-cache";
+import { getSocket } from "@/services/socket";
+import type { PublicUser } from "@/types/chat";
 
 type PostCommentsModalProps = {
   visible: boolean;
@@ -50,9 +50,9 @@ type PostCommentsModalProps = {
   onAuthorPress?: (author: PostCommentAuthor) => void;
 };
 
-const PAGE_LIMIT = 20;
+const PAGE_LIMIT = 10;
 const REPLIES_LIMIT = 50;
-const MAX_CONTENT_LENGTH = 1000;
+const MAX_CONTENT_LENGTH = 100;
 const MAX_STORED_DEPTH = 9;
 
 type MenuAnchorNode = {
@@ -63,9 +63,9 @@ type MenuAnchorNode = {
 
 function formatRelativeTime(iso: string): string {
   const time = Date.parse(iso);
-  if (Number.isNaN(time)) return '';
+  if (Number.isNaN(time)) return "";
   const diffMs = Date.now() - time;
-  if (minutes(diffMs) < 1) return 'now';
+  if (minutes(diffMs) < 1) return "now";
   if (minutes(diffMs) < 60) return `${minutes(diffMs)}m`;
   const hours = Math.floor(diffMs / 3600000);
   if (hours < 24) return `${hours}h`;
@@ -86,7 +86,7 @@ function minutes(diffMs: number): number {
 function userFacingErrorMessage(err: unknown): string {
   return isNetworkError(err)
     ? "You're currently offline. Please try again when you're back online."
-    : 'Please try again.';
+    : "Please try again.";
 }
 
 export function PostCommentsModal({
@@ -110,7 +110,9 @@ export function PostCommentsModal({
     Record<string, { page: number; totalPages: number; total: number }>
   >({});
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
-  const [loadingReplyIds, setLoadingReplyIds] = useState<Set<string>>(new Set());
+  const [loadingReplyIds, setLoadingReplyIds] = useState<Set<string>>(
+    new Set(),
+  );
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [commentCount, setCommentCount] = useState(initialCommentCount ?? 0);
@@ -121,14 +123,14 @@ export function PostCommentsModal({
   // error text; cleared on success and retried on reconnect/reopen.
   const [loadFailed, setLoadFailed] = useState(false);
 
-  const [draft, setDraft] = useState('');
+  const [draft, setDraft] = useState("");
   const [replyTarget, setReplyTarget] = useState<PostCommentItem | null>(null);
   const [editTarget, setEditTarget] = useState<PostCommentItem | null>(null);
   const [sending, setSending] = useState(false);
   const [suggestionState, setSuggestionState] = useState<{
     token: string;
     users: PublicUser[];
-  }>({ token: '', users: [] });
+  }>({ token: "", users: [] });
   const suggestionSeqRef = useRef(0);
   const listRef = useRef<FlatList<PostCommentItem>>(null);
   const loadSeqRef = useRef(0);
@@ -146,7 +148,8 @@ export function PostCommentsModal({
   // Reset per-open state during render when the modal opens for a new
   // post (React-endorsed alternative to resetting in an effect). The
   // fetch itself stays in the effect below, keyed by the same value.
-  const openKey = visible && postId ? `${postId}:${focusCommentId ?? ''}` : null;
+  const openKey =
+    visible && postId ? `${postId}:${focusCommentId ?? ""}` : null;
   const [prevOpenKey, setPrevOpenKey] = useState<string | null>(null);
   if (openKey !== prevOpenKey) {
     setPrevOpenKey(openKey);
@@ -158,10 +161,10 @@ export function PostCommentsModal({
       setLoadingReplyIds(new Set());
       setPage(1);
       setTotalPages(1);
-      setDraft('');
+      setDraft("");
       setReplyTarget(null);
       setEditTarget(null);
-      setSuggestionState({ token: '', users: [] });
+      setSuggestionState({ token: "", users: [] });
       setCommentCount(initialCommentCount ?? 0);
       setLoading(true);
       setLoadingMore(false);
@@ -181,21 +184,18 @@ export function PostCommentsModal({
     setMenuAnchor(null);
   }, []);
 
-  const openMenu = useCallback(
-    (comment: PostCommentItem) => {
-      const node = menuButtonRefs.current.get(comment.id);
-      if (node) {
-        node.measureInWindow((x, y, width, height) => {
-          setMenuAnchor({ x, y, width, height });
-          setMenuTarget(comment);
-        });
-      } else {
-        setMenuAnchor(null);
+  const openMenu = useCallback((comment: PostCommentItem) => {
+    const node = menuButtonRefs.current.get(comment.id);
+    if (node) {
+      node.measureInWindow((x, y, width, height) => {
+        setMenuAnchor({ x, y, width, height });
         setMenuTarget(comment);
-      }
-    },
-    [],
-  );
+      });
+    } else {
+      setMenuAnchor(null);
+      setMenuTarget(comment);
+    }
+  }, []);
 
   const registerMenuButton = useCallback(
     (id: string, node: MenuAnchorNode | null) => {
@@ -231,17 +231,17 @@ export function PostCommentsModal({
       setCommentCount(count);
       if (postId) onCommentCountChange?.(postId, count);
     },
-    [postId, onCommentCountChange]
+    [postId, onCommentCountChange],
   );
 
   // Pure fetch (no setState): the open effect awaits this and applies
   // results in async continuations only.
   const fetchTopLevelPage = useCallback(
     (targetPage: number) => {
-      if (!postId) return Promise.reject(new Error('Missing post'));
+      if (!postId) return Promise.reject(new Error("Missing post"));
       return getPostComments(postId, targetPage, PAGE_LIMIT);
     },
-    [postId]
+    [postId],
   );
 
   const loadTopLevel = useCallback(
@@ -274,7 +274,7 @@ export function PostCommentsModal({
         }
       }
     },
-    [postId, fetchTopLevelPage, applyServerCount]
+    [postId, fetchTopLevelPage, applyServerCount],
   );
 
   useEffect(() => {
@@ -323,12 +323,12 @@ export function PostCommentsModal({
     if (!visible || !loadFailed) return;
     const socket = getSocket();
     const handleConnect = () => retryLoad();
-    socket?.on('connect', handleConnect);
-    const appStateSub = AppState.addEventListener('change', (next) => {
-      if (next === 'active') retryLoad();
+    socket?.on("connect", handleConnect);
+    const appStateSub = AppState.addEventListener("change", (next) => {
+      if (next === "active") retryLoad();
     });
     return () => {
-      socket?.off('connect', handleConnect);
+      socket?.off("connect", handleConnect);
       appStateSub.remove();
     };
   }, [visible, loadFailed, retryLoad]);
@@ -345,7 +345,7 @@ export function PostCommentsModal({
   useEffect(() => {
     if (!visible) return;
     const eventName =
-      Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+      Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
     const sub = Keyboard.addListener(eventName, scrollToLatest);
     return () => sub.remove();
   }, [visible, scrollToLatest]);
@@ -358,7 +358,11 @@ export function PostCommentsModal({
     if (index < 0) return;
     const timer = setTimeout(() => {
       try {
-        listRef.current?.scrollToIndex({ index, viewPosition: 0.25, animated: false });
+        listRef.current?.scrollToIndex({
+          index,
+          viewPosition: 0.25,
+          animated: false,
+        });
       } catch {
         // Index not measured yet; highlight styling still applies.
       }
@@ -371,14 +375,22 @@ export function PostCommentsModal({
       if (!postId) return;
       setLoadingReplyIds((prev) => new Set(prev).add(parentId));
       try {
-        const res = await getPostCommentReplies(postId, parentId, targetPage, REPLIES_LIMIT);
+        const res = await getPostCommentReplies(
+          postId,
+          parentId,
+          targetPage,
+          REPLIES_LIMIT,
+        );
         setRepliesByParent((prev) => {
           if (targetPage === 1) return { ...prev, [parentId]: res.items };
           const existing = prev[parentId] ?? [];
           const seen = new Set(existing.map((c) => c.id));
           return {
             ...prev,
-            [parentId]: [...existing, ...res.items.filter((c) => !seen.has(c.id))],
+            [parentId]: [
+              ...existing,
+              ...res.items.filter((c) => !seen.has(c.id)),
+            ],
           };
         });
         setRepliesMeta((prev) => ({
@@ -390,7 +402,7 @@ export function PostCommentsModal({
           },
         }));
       } catch (err) {
-        Alert.alert('Could not load replies', userFacingErrorMessage(err));
+        Alert.alert("Could not load replies", userFacingErrorMessage(err));
       } finally {
         setLoadingReplyIds((prev) => {
           const next = new Set(prev);
@@ -399,7 +411,7 @@ export function PostCommentsModal({
         });
       }
     },
-    [postId]
+    [postId],
   );
 
   const toggleReplies = useCallback(
@@ -417,15 +429,18 @@ export function PostCommentsModal({
         return next;
       });
     },
-    [fetchReplies, repliesByParent]
+    [fetchReplies, repliesByParent],
   );
 
   const replaceCommentInTree = useCallback(
-    (commentId: string, updater: (c: PostCommentItem) => PostCommentItem | null) => {
+    (
+      commentId: string,
+      updater: (c: PostCommentItem) => PostCommentItem | null,
+    ) => {
       setItems((prev) =>
         prev
           .map((c) => (c.id === commentId ? updater(c) : c))
-          .filter((c): c is PostCommentItem => c !== null)
+          .filter((c): c is PostCommentItem => c !== null),
       );
       setRepliesByParent((prev) => {
         const next: Record<string, PostCommentItem[]> = {};
@@ -437,7 +452,7 @@ export function PostCommentsModal({
         return next;
       });
     },
-    []
+    [],
   );
 
   const handleSend = useCallback(async () => {
@@ -459,22 +474,27 @@ export function PostCommentsModal({
           [parent.id]: [...(prev[parent.id] ?? []), res.comment],
         }));
         setExpandedIds((prev) => new Set(prev).add(parent.id));
-        replaceCommentInTree(parent.id, (c) => ({ ...c, replyCount: c.replyCount + 1 }));
+        replaceCommentInTree(parent.id, (c) => ({
+          ...c,
+          replyCount: c.replyCount + 1,
+        }));
         applyServerCount(res.commentCount);
         setReplyTarget(null);
       } else {
         const res = await createPostComment(postId, content);
         setItems((prev) =>
-          prev.some((c) => c.id === res.comment.id) ? prev : [...prev, res.comment]
+          prev.some((c) => c.id === res.comment.id)
+            ? prev
+            : [...prev, res.comment],
         );
         applyServerCount(res.commentCount);
       }
-      setDraft('');
-      setSuggestionState({ token: '', users: [] });
+      setDraft("");
+      setSuggestionState({ token: "", users: [] });
     } catch (err) {
       Alert.alert(
-        editTarget ? 'Could not save comment' : 'Could not post comment',
-        userFacingErrorMessage(err)
+        editTarget ? "Could not save comment" : "Could not post comment",
+        userFacingErrorMessage(err),
       );
     } finally {
       setSending(false);
@@ -492,11 +512,11 @@ export function PostCommentsModal({
   const handleDelete = useCallback(
     (comment: PostCommentItem) => {
       if (!postId) return;
-      Alert.alert('Delete comment', 'This comment will be removed.', [
-        { text: 'Cancel', style: 'cancel' },
+      Alert.alert("Delete comment", "This comment will be removed.", [
+        { text: "Cancel", style: "cancel" },
         {
-          text: 'Delete',
-          style: 'destructive',
+          text: "Delete",
+          style: "destructive",
           onPress: () => {
             void (async () => {
               try {
@@ -507,7 +527,7 @@ export function PostCommentsModal({
                   replaceCommentInTree(comment.id, (c) => ({
                     ...c,
                     isDeleted: true,
-                    content: '',
+                    content: "",
                     mentionedUsers: [],
                   }));
                 } else {
@@ -524,8 +544,8 @@ export function PostCommentsModal({
                 if (replyTarget?.id === comment.id) setReplyTarget(null);
               } catch (err) {
                 Alert.alert(
-                  'Could not delete comment',
-                  userFacingErrorMessage(err)
+                  "Could not delete comment",
+                  userFacingErrorMessage(err),
                 );
               }
             })();
@@ -533,20 +553,21 @@ export function PostCommentsModal({
         },
       ]);
     },
-    [postId, applyServerCount, replaceCommentInTree, editTarget, replyTarget]
+    [postId, applyServerCount, replaceCommentInTree, editTarget, replyTarget],
   );
 
   // Mention autocomplete: debounce user search for a trailing @token.
   // Suggestions are stored with the token they were fetched for and
   // only rendered while that token still matches the draft, so the
   // empty case needs no synchronous setState in the effect.
-  const currentMentionToken = /(?:^|\s)@([A-Za-z0-9_]*)$/.exec(draft)?.[1] ?? '';
+  const currentMentionToken =
+    /(?:^|\s)@([A-Za-z0-9_]*)$/.exec(draft)?.[1] ?? "";
   const suggestions =
     currentMentionToken && suggestionState.token === currentMentionToken
       ? suggestionState.users
       : [];
   useEffect(() => {
-    const token = /(?:^|\s)@([A-Za-z0-9_]*)$/.exec(draft)?.[1] ?? '';
+    const token = /(?:^|\s)@([A-Za-z0-9_]*)$/.exec(draft)?.[1] ?? "";
     if (!token) return;
     const seq = ++suggestionSeqRef.current;
     const timer = setTimeout(() => {
@@ -559,7 +580,7 @@ export function PostCommentsModal({
             users: users.filter(
               (u) =>
                 u.username.toLowerCase().startsWith(lower) ||
-                u.username.toLowerCase().includes(lower)
+                u.username.toLowerCase().includes(lower),
             ),
           });
         })
@@ -572,20 +593,17 @@ export function PostCommentsModal({
     return () => clearTimeout(timer);
   }, [draft]);
 
-  const pickSuggestion = useCallback(
-    (user: PublicUser) => {
-      setDraft((prev) => prev.replace(/@([A-Za-z0-9_]*)$/, `@${user.username} `));
-      setSuggestionState({ token: '', users: [] });
-      suggestionSeqRef.current++;
-    },
-    []
-  );
+  const pickSuggestion = useCallback((user: PublicUser) => {
+    setDraft((prev) => prev.replace(/@([A-Za-z0-9_]*)$/, `@${user.username} `));
+    setSuggestionState({ token: "", users: [] });
+    suggestionSeqRef.current++;
+  }, []);
 
   const handleClose = useCallback(() => {
-    setDraft('');
+    setDraft("");
     setReplyTarget(null);
     setEditTarget(null);
-    setSuggestionState({ token: '', users: [] });
+    setSuggestionState({ token: "", users: [] });
     onClose();
   }, [onClose]);
 
@@ -594,7 +612,7 @@ export function PostCommentsModal({
       if (!author?.id || !onAuthorPress) return;
       onAuthorPress(author);
     },
-    [onAuthorPress]
+    [onAuthorPress],
   );
 
   const renderRichContent = useCallback(
@@ -607,18 +625,18 @@ export function PostCommentsModal({
         );
       }
       const byUsername = new Map(
-        comment.mentionedUsers.map((m) => [m.username.toLowerCase(), m])
+        comment.mentionedUsers.map((m) => [m.username.toLowerCase(), m]),
       );
       const parts = comment.content.split(/(@[A-Za-z0-9_]{2,50})/g);
       return (
         <Text style={[styles.content, { color: theme.text }]}>
           {parts.map((part, index) => {
-            if (!part.startsWith('@')) return <Text key={index}>{part}</Text>;
+            if (!part.startsWith("@")) return <Text key={index}>{part}</Text>;
             const mentioned = byUsername.get(part.slice(1).toLowerCase());
             return (
               <Text
                 key={index}
-                style={{ color: Brand.colors.primary, fontWeight: '600' }}
+                style={{ color: Brand.colors.primary, fontWeight: "600" }}
                 onPress={
                   mentioned
                     ? () =>
@@ -629,7 +647,8 @@ export function PostCommentsModal({
                           avatarUrl: null,
                         })
                     : undefined
-                }>
+                }
+              >
                 {part}
               </Text>
             );
@@ -637,140 +656,212 @@ export function PostCommentsModal({
         </Text>
       );
     },
-    [theme.text, theme.textSecondary, openAuthor]
+    [theme.text, theme.textSecondary, openAuthor],
   );
 
   // Function declaration (hoisted) so the recursive reply rendering
   // below can reference it without a TDZ/lint violation.
   function renderComment(comment: PostCommentItem) {
-      const isFocused = focusCommentId === comment.id;
-      const replies = repliesByParent[comment.id] ?? [];
-      const meta = repliesMeta[comment.id];
-      const expanded = expandedIds.has(comment.id);
-      const loadingReplies = loadingReplyIds.has(comment.id);
+    const isFocused = focusCommentId === comment.id;
+    const replies = repliesByParent[comment.id] ?? [];
+    const meta = repliesMeta[comment.id];
+    const expanded = expandedIds.has(comment.id);
+    const loadingReplies = loadingReplyIds.has(comment.id);
 
-      return (
+    return (
+      <View
+        key={comment.id}
+        style={[
+          styles.commentBlock,
+          { marginLeft: Math.min(comment.depth, MAX_STORED_DEPTH) * 14 },
+        ]}
+      >
         <View
-          key={comment.id}
           style={[
-            styles.commentBlock,
-            { marginLeft: Math.min(comment.depth, MAX_STORED_DEPTH) * 14 },
-          ]}>
-          <View
-            style={[
-              styles.commentRow,
-              isFocused
-                ? { backgroundColor: theme.backgroundSelected, borderRadius: 12 }
-                : null,
-            ]}>
-            <Pressable
-              accessibilityLabel={
-                comment.author ? `View ${comment.author.name}'s profile` : undefined
-              }
-              hitSlop={4}
-              onPress={() => openAuthor(comment.author)}>
-              <AvatarBadge
-                uri={comment.author?.avatarUrl}
-                name={comment.author?.name ?? '?'}
-                size={34}
-              />
-            </Pressable>
-            <View style={styles.commentMeta}>
-              <View
-                style={[styles.authorNameRow, { justifyContent: 'space-between' }]}>
-                <Pressable hitSlop={2} onPress={() => openAuthor(comment.author)}>
-                  <Text
-                    numberOfLines={1}
-                    style={[styles.authorName, { color: theme.text }]}>
-                    {comment.author?.name ?? 'Unknown'}
-                    {comment.author?.username ? (
-                      <Text style={{ color: theme.textSecondary, fontWeight: '400' }}>
-                        {' '}
-                        @{comment.author.username}
-                      </Text>
-                    ) : null}
-                    <Text style={{ color: theme.textSecondary, fontWeight: '400' }}>
-                      {' '}
-                      · {formatRelativeTime(comment.createdAt)}
+            styles.commentRow,
+            isFocused
+              ? { backgroundColor: theme.backgroundSelected, borderRadius: 12 }
+              : null,
+          ]}
+        >
+          <Pressable
+            accessibilityLabel={
+              comment.author
+                ? `View ${comment.author.name}'s profile`
+                : undefined
+            }
+            hitSlop={4}
+            onPress={() => openAuthor(comment.author)}
+          >
+            <AvatarBadge
+              uri={comment.author?.avatarUrl}
+              name={comment.author?.name ?? "?"}
+              size={34}
+            />
+          </Pressable>
+          <View style={styles.commentMeta}>
+            <View
+              style={[
+                styles.authorNameRow,
+                { justifyContent: "space-between" },
+              ]}
+            >
+              <Pressable
+                hitSlop={2}
+                onPress={() => openAuthor(comment.author)}
+                style={{
+                  alignItems: "center",
+                  flexDirection: "row",
+                  flexShrink: 1,
+                  flexWrap: "nowrap",
+                }}
+              >
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.authorName,
+                    { color: theme.text, flexShrink: 1 },
+                  ]}
+                >
+                  {comment.author?.name ?? "Unknown"}
+                </Text>
+                  {comment.author?.isVerified ? <VerifiedSeal size={14} style={{ marginLeft: 4 }} /> : null}
+                  {comment.author?.username ? (
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.authorName,
+                        {
+                          color: theme.textSecondary,
+                          fontWeight: '400',
+                          marginLeft: 4,
+                          flexShrink: 1,
+                        },
+                      ]}
+                    >
+                      @{comment.author.username}
                     </Text>
-                  </Text>
-                  {comment.author?.isVerified ? <VerifiedSeal size={14} /> : null}
+                  ) : null}
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.authorName,
+                    {
+                      color: theme.textSecondary,
+                      fontWeight: "400",
+                      marginLeft: 4,
+                      flexShrink: 1,
+                    },
+                  ]}
+                >
+                  {'\u00B7'} {formatRelativeTime(comment.createdAt)}
+                </Text>
+              </Pressable>
+              {comment.isMine ? (
+                <Pressable
+                  accessibilityLabel="Open comment options"
+                  hitSlop={6}
+                  style={styles.menuButton}
+                  onPress={() => openMenu(comment)}
+                  ref={(node) => registerMenuButton(comment.id, node)}
+                >
+                    <Ellipsis nonScalingStroke color={theme.text} />
                 </Pressable>
-                {comment.isMine ? (
+              ) : null}
+            </View>
+            {renderRichContent(comment)}
+            {!comment.isDeleted ? (
+              <View style={styles.actionRow}>
+                {comment.depth < MAX_STORED_DEPTH ? (
                   <Pressable
-                    accessibilityLabel="Open comment options"
+                    accessibilityLabel="Reply to comment"
                     hitSlop={6}
-                    style={styles.menuButton}
-                    onPress={() => openMenu(comment)}
-                    ref={(node) => registerMenuButton(comment.id, node)}>
-                    <Ellipsis nonScalingStroke />
+                    onPress={() => {
+                      setEditTarget(null);
+                      setReplyTarget(comment);
+                    }}
+                  >
+                    <Text
+                      style={[
+                        styles.actionText,
+                        { color: theme.textSecondary },
+                      ]}
+                    >
+                      Reply
+                    </Text>
                   </Pressable>
                 ) : null}
               </View>
-              {renderRichContent(comment)}
-              {!comment.isDeleted ? (
-                <View style={styles.actionRow}>
-                  {comment.depth < MAX_STORED_DEPTH ? (
-                    <Pressable
-                      accessibilityLabel="Reply to comment"
-                      hitSlop={6}
-                      onPress={() => {
-                        setEditTarget(null);
-                        setReplyTarget(comment);
-                      }}>
-                      <Text style={[styles.actionText, { color: theme.textSecondary }]}>
-                        Reply
-                      </Text>
-                    </Pressable>
-                  ) : null}
-                </View>
-              ) : null}
-            </View>
+            ) : null}
           </View>
-
-          {comment.replyCount > 0 && !expanded ? (
-            <Pressable
-              accessibilityLabel={`View ${comment.replyCount} replies`}
-              hitSlop={6}
-              style={styles.repliesToggle}
-              onPress={() => toggleReplies(comment)}>
-              <Text style={[styles.repliesToggleText, { color: Brand.colors.primary }]}>
-                View {comment.replyCount} {comment.replyCount === 1 ? 'reply' : 'replies'}
-              </Text>
-            </Pressable>
-          ) : null}
-
-          {expanded ? (
-            <View>
-              {loadingReplies && replies.length === 0 ? (
-                <ActivityIndicator size="small" color={Brand.colors.primary} style={styles.repliesLoading} />
-              ) : (
-                replies.map((reply) => renderComment(reply))
-              )}
-              {meta && meta.page < meta.totalPages ? (
-                <Pressable
-                  hitSlop={6}
-                  style={styles.repliesToggle}
-                  onPress={() => void fetchReplies(comment.id, meta.page + 1)}>
-                  <Text style={[styles.repliesToggleText, { color: Brand.colors.primary }]}>
-                    Load more replies
-                  </Text>
-                </Pressable>
-              ) : null}
-              {comment.replyCount > 0 ? (
-                <Pressable
-                  hitSlop={6}
-                  style={styles.repliesToggle}
-                  onPress={() => toggleReplies(comment)}>
-                  <Text style={[styles.repliesToggleText, { color: theme.textSecondary }]}>
-                    Hide replies
-                  </Text>
-                </Pressable>
-              ) : null}
-            </View>
-          ) : null}
         </View>
-      );
+
+        {comment.replyCount > 0 && !expanded ? (
+          <Pressable
+            accessibilityLabel={`View ${comment.replyCount} replies`}
+            hitSlop={6}
+            style={styles.repliesToggle}
+            onPress={() => toggleReplies(comment)}
+          >
+            <Text
+              style={[
+                styles.repliesToggleText,
+                { color: Brand.colors.primary },
+              ]}
+            >
+              View {comment.replyCount}{" "}
+              {comment.replyCount === 1 ? "reply" : "replies"}
+            </Text>
+          </Pressable>
+        ) : null}
+
+        {expanded ? (
+          <View>
+            {loadingReplies && replies.length === 0 ? (
+              <ActivityIndicator
+                size="small"
+                color={Brand.colors.primary}
+                style={styles.repliesLoading}
+              />
+            ) : (
+              replies.map((reply) => renderComment(reply))
+            )}
+            {meta && meta.page < meta.totalPages ? (
+              <Pressable
+                hitSlop={6}
+                style={styles.repliesToggle}
+                onPress={() => void fetchReplies(comment.id, meta.page + 1)}
+              >
+                <Text
+                  style={[
+                    styles.repliesToggleText,
+                    { color: Brand.colors.primary },
+                  ]}
+                >
+                  Load more replies
+                </Text>
+              </Pressable>
+            ) : null}
+            {comment.replyCount > 0 ? (
+              <Pressable
+                hitSlop={6}
+                style={styles.repliesToggle}
+                onPress={() => toggleReplies(comment)}
+              >
+                <Text
+                  style={[
+                    styles.repliesToggleText,
+                    { color: theme.textSecondary },
+                  ]}
+                >
+                  Hide replies
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
+      </View>
+    );
   }
 
   // Comment-section skeleton: mirrors a comment row (avatar + text
@@ -791,19 +882,19 @@ export function PostCommentsModal({
             <View
               style={[
                 styles.skeletonBar,
-                { backgroundColor: theme.backgroundElement, width: '55%' },
+                { backgroundColor: theme.backgroundElement, width: "55%" },
               ]}
             />
             <View
               style={[
                 styles.skeletonBar,
-                { backgroundColor: theme.backgroundElement, width: '85%' },
+                { backgroundColor: theme.backgroundElement, width: "85%" },
               ]}
             />
             <View
               style={[
                 styles.skeletonBar,
-                { backgroundColor: theme.backgroundElement, width: '40%' },
+                { backgroundColor: theme.backgroundElement, width: "40%" },
               ]}
             />
           </View>
@@ -812,10 +903,18 @@ export function PostCommentsModal({
     </View>
   );
 
-  const canSend = draft.trim().length > 0 && draft.trim().length <= MAX_CONTENT_LENGTH && !sending;
+  const canSend =
+    draft.trim().length > 0 &&
+    draft.trim().length <= MAX_CONTENT_LENGTH &&
+    !sending;
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={handleClose}>
+    <Modal
+      visible={visible}
+      animationType="slide"
+      transparent
+      onRequestClose={handleClose}
+    >
       <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
         <View style={styles.backdrop}>
           <Pressable
@@ -830,17 +929,19 @@ export function PostCommentsModal({
                 backgroundColor: theme.card,
                 borderColor: theme.border,
               },
-            ]}>
+            ]}
+          >
             <View style={styles.header}>
               <Text style={[styles.title, { color: theme.text }]}>
-                Comments{commentCount > 0 ? ` (${commentCount})` : ''}
+                Comments{commentCount > 0 ? ` (${commentCount})` : ""}
               </Text>
               <Pressable
                 accessibilityLabel="Close comments"
                 hitSlop={10}
-                onPress={handleClose}>
+                onPress={handleClose}
+              >
                 <SymbolView
-                  name={{ ios: 'xmark', android: 'close', web: 'close' }}
+                  name={{ ios: "xmark", android: "close", web: "close" }}
                   size={22}
                   tintColor={theme.text}
                 />
@@ -854,7 +955,9 @@ export function PostCommentsModal({
               renderCommentsSkeleton()
             ) : items.length === 0 ? (
               <View style={styles.centerState}>
-                <Text style={[styles.stateText, { color: theme.textSecondary }]}>
+                <Text
+                  style={[styles.stateText, { color: theme.textSecondary }]}
+                >
                   No comments yet. Be the first to comment.
                 </Text>
               </View>
@@ -876,7 +979,10 @@ export function PostCommentsModal({
                 onScrollToIndexFailed={() => {}}
                 ListFooterComponent={
                   loadingMore ? (
-                    <ActivityIndicator color={Brand.colors.primary} style={styles.footerSpinner} />
+                    <ActivityIndicator
+                      color={Brand.colors.primary}
+                      style={styles.footerSpinner}
+                    />
                   ) : undefined
                 }
               />
@@ -888,14 +994,25 @@ export function PostCommentsModal({
                   <Pressable
                     key={user.id}
                     style={styles.suggestionRow}
-                    onPress={() => pickSuggestion(user)}>
-                    <AvatarBadge uri={user.avatarUrl} name={user.name} size={28} />
-                    <Text style={[styles.suggestionName, { color: theme.text }]}>
+                    onPress={() => pickSuggestion(user)}
+                  >
+                    <AvatarBadge
+                      uri={user.avatarUrl}
+                      name={user.name}
+                      size={28}
+                    />
+                    <Text
+                      style={[styles.suggestionName, { color: theme.text }]}
+                    >
                       @{user.username}
                     </Text>
                     <Text
                       numberOfLines={1}
-                      style={[styles.suggestionSub, { color: theme.textSecondary }]}>
+                      style={[
+                        styles.suggestionSub,
+                        { color: theme.textSecondary },
+                      ]}
+                    >
                       {user.name}
                     </Text>
                     {user.isVerified ? <VerifiedSeal size={14} /> : null}
@@ -908,10 +1025,14 @@ export function PostCommentsModal({
               <View style={styles.targetChip}>
                 <Text
                   numberOfLines={1}
-                  style={[styles.targetChipText, { color: theme.textSecondary }]}>
+                  style={[
+                    styles.targetChipText,
+                    { color: theme.textSecondary },
+                  ]}
+                >
                   {editTarget
-                    ? 'Editing comment'
-                    : `Replying to @${replyTarget?.author?.username ?? ''}`}
+                    ? "Editing comment"
+                    : `Replying to @${replyTarget?.author?.username ?? ""}`}
                 </Text>
                 <Pressable
                   accessibilityLabel="Cancel"
@@ -920,11 +1041,16 @@ export function PostCommentsModal({
                     setReplyTarget(null);
                     if (editTarget) {
                       setEditTarget(null);
-                      setDraft('');
+                      setDraft("");
                     }
-                  }}>
+                  }}
+                >
                   <SymbolView
-                    name={{ ios: 'xmark.circle.fill', android: 'cancel', web: 'cancel' }}
+                    name={{
+                      ios: "xmark.circle.fill",
+                      android: "cancel",
+                      web: "cancel",
+                    }}
                     size={18}
                     tintColor={theme.textSecondary}
                   />
@@ -933,13 +1059,17 @@ export function PostCommentsModal({
             ) : null}
 
             <View style={styles.composer}>
-              <AvatarBadge uri={session?.user.avatarUrl ?? null} name={session?.user.name ?? ''} size={34} />
+              <AvatarBadge
+                uri={session?.user.avatarUrl ?? null}
+                name={session?.user.name ?? ""}
+                size={34}
+              />
               <TextInput
                 value={draft}
                 onChangeText={(text) => {
                   if (text.length <= MAX_CONTENT_LENGTH) setDraft(text);
                 }}
-                placeholder={replyTarget ? 'Write a reply…' : 'Add a comment…'}
+                placeholder={replyTarget ? "Write a reply…" : "Add a comment…"}
                 placeholderTextColor={theme.textSecondary}
                 onFocus={scrollToLatest}
                 multiline
@@ -954,19 +1084,32 @@ export function PostCommentsModal({
                 ]}
               />
               <Pressable
-                accessibilityLabel={editTarget ? 'Save comment' : 'Post comment'}
+                accessibilityLabel={
+                  editTarget ? "Save comment" : "Post comment"
+                }
                 accessibilityRole="button"
                 disabled={!canSend}
                 onPress={() => void handleSend()}
                 style={[
                   styles.sendBtn,
-                  { backgroundColor: Brand.colors.primary, opacity: canSend ? 1 : 0.45 },
-                ]}>
+                  {
+                    backgroundColor: Brand.colors.primary,
+                    opacity: canSend ? 1 : 0.45,
+                  },
+                ]}
+              >
                 {sending ? (
-                  <ActivityIndicator size="small" color={Brand.colors.primaryForeground} />
+                  <ActivityIndicator
+                    size="small"
+                    color={Brand.colors.primaryForeground}
+                  />
                 ) : (
                   <SymbolView
-                    name={{ ios: 'paperplane.fill', android: 'send', web: 'send' }}
+                    name={{
+                      ios: "paperplane.fill",
+                      android: "send",
+                      web: "send",
+                    }}
                     size={18}
                     tintColor={Brand.colors.primaryForeground}
                   />
@@ -978,160 +1121,160 @@ export function PostCommentsModal({
             </Text>
           </View>
         </View>
-        </KeyboardAvoidingView>
+      </KeyboardAvoidingView>
 
-        {/* Comment options menu: Edit / Delete (owner only). */}
-        <Modal
-          visible={Boolean(menuTarget)}
-          animationType="fade"
-          transparent
-          onRequestClose={closeMenu}
-        >
-          <View style={styles.menuBackdrop}>
-            <Pressable
-              style={StyleSheet.absoluteFill}
-              onPress={closeMenu}
-              accessibilityRole="button"
-              accessibilityLabel="Close menu"
-            />
-            <View
-              style={[
-                styles.menuCard,
-                {
-                  backgroundColor: theme.card,
-                  borderColor: theme.border,
-                  left: menuLeft,
-                  top: menuTop,
-                  width: MENU_WIDTH,
-                },
-              ]}
-            >
-              {menuTarget ? (
-                <>
-                  <Pressable
-                    accessibilityLabel="Edit comment"
-                    hitSlop={6}
-                    onPress={() => {
-                      closeMenu();
-                      setReplyTarget(null);
-                      setEditTarget(menuTarget);
-                      setDraft(menuTarget.content);
-                    }}
-                    style={styles.menuItem}
-                  >
-                    <Text style={[styles.menuItemText, { color: theme.text }]}>
-                      Edit
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    accessibilityLabel="Delete comment"
-                    hitSlop={6}
-                    onPress={() => {
-                      closeMenu();
-                      handleDelete(menuTarget);
-                    }}
-                    style={styles.menuItem}
-                  >
-                    <Text style={[styles.menuItemDanger, { color: theme.error }]}>
-                      Delete
-                    </Text>
-                  </Pressable>
-                </>
-              ) : null}
-            </View>
+      {/* Comment options menu: Edit / Delete (owner only). */}
+      <Modal
+        visible={Boolean(menuTarget)}
+        animationType="fade"
+        transparent
+        onRequestClose={closeMenu}
+      >
+        <View style={styles.menuBackdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={closeMenu}
+            accessibilityRole="button"
+            accessibilityLabel="Close menu"
+          />
+          <View
+            style={[
+              styles.menuCard,
+              {
+                backgroundColor: theme.card,
+                borderColor: theme.border,
+                left: menuLeft,
+                top: menuTop,
+                width: MENU_WIDTH,
+              },
+            ]}
+          >
+            {menuTarget ? (
+              <>
+                <Pressable
+                  accessibilityLabel="Edit comment"
+                  hitSlop={6}
+                  onPress={() => {
+                    closeMenu();
+                    setReplyTarget(null);
+                    setEditTarget(menuTarget);
+                    setDraft(menuTarget.content);
+                  }}
+                  style={styles.menuItem}
+                >
+                  <Text style={[styles.menuItemText, { color: theme.text }]}>
+                    Edit
+                  </Text>
+                </Pressable>
+                <Pressable
+                  accessibilityLabel="Delete comment"
+                  hitSlop={6}
+                  onPress={() => {
+                    closeMenu();
+                    handleDelete(menuTarget);
+                  }}
+                  style={styles.menuItem}
+                >
+                  <Text style={[styles.menuItemDanger, { color: theme.error }]}>
+                    Delete
+                  </Text>
+                </Pressable>
+              </>
+            ) : null}
           </View>
-        </Modal>
+        </View>
       </Modal>
+    </Modal>
   );
 }
 
 const styles = StyleSheet.create({
   backdrop: {
-    backgroundColor: 'rgba(0,0,0,0.55)',
+    backgroundColor: "rgba(0,0,0,0.55)",
     flex: 1,
-    justifyContent: 'flex-end',
+    justifyContent: "flex-end",
   },
   sheet: {
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     borderWidth: 1,
-    maxHeight: '88%',
+    maxHeight: "88%",
     paddingTop: 16,
     paddingHorizontal: 16,
     paddingBottom: 12,
   },
   header: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+    alignItems: "center",
+    flexDirection: "row",
+    justifyContent: "space-between",
     marginBottom: 8,
   },
-  title: { fontSize: 18, fontWeight: '700' },
+  title: { fontSize: 18, fontWeight: "700" },
   listContent: { paddingVertical: 6 },
-  centerState: { alignItems: 'center', gap: 10, padding: 28 },
-  stateText: { fontSize: 14, textAlign: 'center' },
+  centerState: { alignItems: "center", gap: 10, padding: 28 },
+  stateText: { fontSize: 14, textAlign: "center" },
   skeletonList: { gap: 14, paddingHorizontal: 4, paddingVertical: 6 },
-  skeletonRow: { flexDirection: 'row', gap: 10, padding: 4 },
+  skeletonRow: { flexDirection: "row", gap: 10, padding: 4 },
   skeletonAvatar: { borderRadius: 17, height: 34, width: 34 },
   skeletonMeta: { flex: 1, gap: 6 },
   skeletonBar: { borderRadius: 6, height: 12 },
   footerSpinner: { padding: 14 },
   commentBlock: { marginBottom: 10 },
-  commentRow: { flexDirection: 'row', gap: 10, padding: 4 },
+  commentRow: { flexDirection: "row", gap: 10, padding: 4 },
   commentMeta: { flex: 1 },
-  authorNameRow: { alignItems: 'center', flexDirection: 'row', gap: 5 },
-  authorName: { flexShrink: 1, fontSize: 13, fontWeight: '600' },
+  authorNameRow: { alignItems: "center", flexDirection: "row", gap: 5 },
+  authorName: { flexShrink: 1, fontSize: 13, fontWeight: "600" },
   content: { fontSize: 14, marginTop: 2 },
-  deletedText: { fontSize: 14, fontStyle: 'italic', marginTop: 2 },
-  actionRow: { flexDirection: 'row', gap: 16, marginTop: 6 },
-  actionText: { fontSize: 12, fontWeight: '600' },
+  deletedText: { fontSize: 14, fontStyle: "italic", marginTop: 2 },
+  actionRow: { flexDirection: "row", gap: 16, marginTop: 6 },
+  actionText: { fontSize: 12, fontWeight: "600" },
   menuButton: { padding: 4 },
   menuBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.4)',
-    justifyContent: 'flex-end',
+    backgroundColor: "rgba(0,0,0,0.4)",
+    justifyContent: "flex-end",
   },
   menuCard: {
-    position: 'absolute',
+    position: "absolute",
     borderWidth: 1,
     borderRadius: 12,
     paddingVertical: 4,
   },
   menuItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     paddingHorizontal: 12,
     paddingVertical: 10,
   },
-  menuItemText: { fontSize: 14, fontWeight: '600' },
-  menuItemDanger: { fontSize: 14, fontWeight: '600' },
+  menuItemText: { fontSize: 14, fontWeight: "600" },
+  menuItemDanger: { fontSize: 14, fontWeight: "600" },
   repliesToggle: { marginLeft: 44, marginTop: 4, paddingVertical: 2 },
-  repliesToggleText: { fontSize: 12, fontWeight: '700' },
+  repliesToggleText: { fontSize: 12, fontWeight: "700" },
   repliesLoading: { marginLeft: 44, marginTop: 6 },
   suggestions: {
     borderTopWidth: 1,
     paddingVertical: 4,
   },
   suggestionRow: {
-    alignItems: 'center',
-    flexDirection: 'row',
+    alignItems: "center",
+    flexDirection: "row",
     gap: 8,
     paddingHorizontal: 4,
     paddingVertical: 6,
   },
-  suggestionName: { fontSize: 13, fontWeight: '700' },
+  suggestionName: { fontSize: 13, fontWeight: "700" },
   suggestionSub: { flex: 1, fontSize: 12 },
   targetChip: {
-    alignItems: 'center',
-    flexDirection: 'row',
+    alignItems: "center",
+    flexDirection: "row",
     gap: 8,
     paddingVertical: 6,
   },
   targetChipText: { flex: 1, fontSize: 12 },
   composer: {
-    alignItems: 'flex-end',
-    flexDirection: 'row',
+    alignItems: "center",
+    flexDirection: "row",
     gap: 8,
     paddingTop: 8,
   },
@@ -1145,11 +1288,12 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   sendBtn: {
-    alignItems: 'center',
+    alignItems: "center",
     borderRadius: 20,
     height: 40,
-    justifyContent: 'center',
+    justifyContent: "center",
     width: 40,
   },
-  charCount: { fontSize: 11, marginTop: 4, textAlign: 'right' },
+  charCount: { fontSize: 11, marginTop: 4, textAlign: "right" },
 });
+
