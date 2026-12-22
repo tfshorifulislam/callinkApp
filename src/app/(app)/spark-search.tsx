@@ -1,0 +1,148 @@
+import { SymbolView } from 'expo-symbols';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useMemo } from 'react';
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { SparkPanel } from '@/components/home/SparkPanel';
+import { useTheme } from '@/hooks/use-theme';
+
+/**
+ * Dedicated search-results page opened from the Spark user-search modal.
+ * Shows Sparks authored by the matched user(s) using the Spark feed API
+ * with a server-side author filter (not local filtering). `userIds` is a
+ * comma-separated list: one id for a @username search, many ids for a
+ * name search.
+ */
+export default function SparkSearchScreen() {
+  const theme = useTheme();
+  const router = useRouter();
+  const params = useLocalSearchParams<{
+    userIds?: string | string[];
+    label?: string | string[];
+  }>();
+
+  const userIds = useMemo(() => {
+    const raw = Array.isArray(params.userIds)
+      ? params.userIds[0]
+      : params.userIds;
+    if (!raw) return [];
+    return raw
+      .split(',')
+      .map((id) => id.trim())
+      .filter((id) => id.length > 0 && id !== 'undefined' && id !== 'null');
+  }, [params.userIds]);
+
+  const labelParam = Array.isArray(params.label)
+    ? params.label[0]
+    : params.label;
+  const title =
+    labelParam && labelParam.length > 0
+      ? labelParam
+      : userIds.length === 1
+        ? 'User Sparks'
+        : `Sparks from ${userIds.length} users`;
+
+  return (
+    <SafeAreaView
+      edges={['top', 'bottom']}
+      style={[styles.screen, { backgroundColor: theme.background }]}
+    >
+      <View style={[styles.header, { borderBottomColor: theme.border }]}>
+        <Pressable
+          accessibilityLabel="Back"
+          accessibilityRole="button"
+          hitSlop={10}
+          onPress={() => router.back()}
+          style={({ pressed }) => [
+            styles.backButton,
+            {
+              backgroundColor: theme.backgroundElement,
+              borderColor: theme.border,
+            },
+            pressed && { opacity: 0.7 },
+          ]}>
+          <SymbolView
+            name={{
+              ios: 'chevron.left',
+              android: 'arrow_back',
+              web: 'arrow_back',
+            }}
+            size={18}
+            tintColor={theme.text}
+          />
+        </Pressable>
+        <View style={styles.headerText}>
+          <Text
+            numberOfLines={1}
+            style={[styles.title, { color: theme.text }]}
+          >
+            {title}
+          </Text>
+          <Text
+            numberOfLines={1}
+            style={[styles.subtitle, { color: theme.textSecondary }]}>
+            {userIds.length === 1
+              ? 'Sparks from this user'
+              : `Sparks from ${userIds.length} users`}
+          </Text>
+        </View>
+      </View>
+
+      {userIds.length > 0 ? (
+        <SparkPanel
+          chats={[]}
+          authorUserIds={userIds}
+          hideFeedHeader
+        />
+      ) : (
+        <View style={styles.centered}>
+          <Text style={[styles.emptyTitle, { color: theme.text }]}>
+            No user selected
+          </Text>
+          <Text style={[styles.emptySub, { color: theme.textSecondary }]}>
+            Go back and search again.
+          </Text>
+        </View>
+      )}
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1 },
+  header: {
+    alignItems: 'center',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row',
+    gap: 6,
+    paddingBottom: 10,
+    paddingHorizontal: 10,
+    paddingTop: 8,
+  },
+  backButton: {
+    alignItems: 'center',
+    borderRadius: 999,
+    borderWidth: 1,
+    height: 36,
+    justifyContent: 'center',
+    width: 36,
+  },
+  headerText: { flex: 1, minWidth: 0 },
+  title: { fontSize: 17, fontWeight: '700' },
+  subtitle: { fontSize: 12 },
+  centered: {
+    alignItems: 'center',
+    flex: 1,
+    gap: 8,
+    justifyContent: 'center',
+    padding: 24,
+  },
+  emptyTitle: { fontSize: 16, fontWeight: '700' },
+  emptySub: { fontSize: 13, textAlign: 'center' },
+});

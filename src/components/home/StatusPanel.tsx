@@ -4,9 +4,9 @@ import { SymbolView } from "expo-symbols";
 import {
   Bell,
   EllipsisVertical,
-  ExternalLink,
+  Forward,
   Heart,
-  MessageSquareMore,
+  MessageCircle,
   Search,
   User,
 } from "lucide-react-native";
@@ -35,31 +35,31 @@ import {
 } from "react-native";
 
 import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
-import { VerifiedSeal } from "@/components/shared/VerifiedSeal";
-import { ManagedRemoteImage } from "@/components/shared/ManagedRemoteImage";
-import { OfflineBanner } from "@/components/shared/OfflineBanner";
-import { StatusVideoPlayer } from "@/components/shared/video/StatusVideoPlayer";
 import { ExpandableText } from "@/components/shared/ExpandableText";
+import { ManagedRemoteImage } from "@/components/shared/ManagedRemoteImage";
+import { useNavBarScrollHandler } from "@/components/shared/navigation/NavBarVisibility";
+import { OfflineBanner } from "@/components/shared/OfflineBanner";
+import { VerifiedSeal } from "@/components/shared/VerifiedSeal";
+import { StatusVideoPlayer } from "@/components/shared/video/StatusVideoPlayer";
 import { Brand } from "@/constants/brand";
 import {
   usePostFriendships,
   type PostFriendshipStatus,
 } from "@/hooks/use-post-friendships";
 import { useTheme } from "@/hooks/use-theme";
-import { useNavBarScrollHandler } from "@/components/shared/navigation/NavBarVisibility";
 import { useMutualUnread } from "@/providers/mutual-unread-provider";
 import { useNotifications } from "@/providers/notifications-provider";
 import { recordAdClick, recordAdImpression } from "@/services/api/ads.api";
+import {
+  appendFeedItems,
+  FeedSessionController,
+  replaceFeedItems,
+} from "@/services/api/feed-session";
 import {
   createFeedRefreshSeed,
   getPersonalizedFeed,
   hideFeedPost,
 } from "@/services/api/feed.api";
-import {
-  FeedSessionController,
-  appendFeedItems,
-  replaceFeedItems,
-} from "@/services/api/feed-session";
 import {
   deleteStatus,
   getActiveDaySummary,
@@ -130,16 +130,6 @@ const MENU_WIDTH = 190;
 const MENU_HEIGHT = 52;
 const MENU_MARGIN = 12;
 const MENU_GAP = 6;
-
-function getContrastTextColor(hex: string): string {
-  const clean = hex.replace("#", "");
-  if (clean.length !== 6) return "#FFFFFF";
-  const r = parseInt(clean.slice(0, 2), 16) / 255;
-  const g = parseInt(clean.slice(2, 4), 16) / 255;
-  const b = parseInt(clean.slice(4, 6), 16) / 255;
-  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  return luminance > 0.55 ? "#17232C" : "#FFFFFF";
-}
 
 function formatRelativeTime(iso: string): string {
   const diffMs = Date.now() - new Date(iso).getTime();
@@ -458,16 +448,6 @@ export const StatusPostCard = memo(function StatusPostCard({
   const reacted = Boolean(item.reactedByMe);
   const reactionCount = item.reactionCount ?? 0;
   const commentCount = item.commentCount ?? 0;
-  const textBg = item.backgroundColor || "#17232C";
-  const textFg = getContrastTextColor(textBg);
-
-  const fontSize =
-    (item.textContent?.length ?? 0) <= 90
-      ? 28
-      : (item.textContent?.length ?? 0) <= 300
-        ? 22
-        : 17;
-
   const unavailableMediaPlaceholder = (
     <View style={styles.mediaBox}>
       <View style={styles.videoPlaceholder}>
@@ -490,13 +470,14 @@ export const StatusPostCard = memo(function StatusPostCard({
 
   return (
     <View style={styles.postItem}>
-      {/* Profile Header: author info left, friendship button far right. */}
-      <View style={styles.postHeader}>
+      <View style={styles.postRow}>
+        {/* Avatar stays in the left rail; all post content aligns to its right. */}
         <Pressable
           accessibilityLabel={`View ${item.author?.name ?? "author"}'s profile`}
           accessibilityRole="button"
           hitSlop={4}
           onPress={() => onAuthorPress(item.author)}
+          style={styles.avatarRail}
         >
           <AvatarBadge
             uri={item.author?.avatarUrl}
@@ -505,37 +486,68 @@ export const StatusPostCard = memo(function StatusPostCard({
           />
         </Pressable>
 
-        <View style={styles.authorMeta}>
-          <Pressable
-            accessibilityLabel={`View ${item.author?.name ?? "author"}'s profile`}
-            accessibilityRole="button"
-            hitSlop={4}
-            onPress={() => onAuthorPress(item.author)}
-          >
-            <View style={styles.authorNameRow}>
-              <Text
-                numberOfLines={1}
-                style={[styles.authorName, { color: theme.text }]}
-              >
-                {item.author?.name}
-              </Text>
-              {item.author?.isVerified ? <VerifiedSeal size={15} /> : null}
-            </View>
-          </Pressable>
-
-          <Pressable
-            accessibilityLabel={`View ${item.author?.name ?? "author"}'s profile`}
-            accessibilityRole="button"
-            hitSlop={4}
-            onPress={() => onAuthorPress(item.author)}
-          >
-            <Text
-              numberOfLines={1}
-              style={[styles.authorSub, { color: theme.textSecondary }]}
+        <View style={styles.postContent}>
+          {/* Display name + timestamp on the first line; @username on the line below. */}
+          <View style={styles.postHeader}>
+            <Pressable
+              accessibilityLabel={`View ${item.author?.name ?? "author"}'s profile`}
+              accessibilityRole="button"
+              hitSlop={4}
+              onPress={() => onAuthorPress(item.author)}
+              style={styles.authorMeta}
             >
-              @{item.author?.username} · {formatRelativeTime(item.createdAt)}
-            </Text>
-          </Pressable>
+              <View style={styles.authorNameRow}>
+                <View style={styles.authorNameLine}>
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.authorName, { color: theme.text }]}
+                  >
+                    {item.author?.name}
+                  </Text>
+                  {item.author?.isVerified ? <VerifiedSeal size={15} /> : null}
+                  <Text
+                    style={[
+                      styles.authorTimestamp,
+                      { color: theme.textSecondary },
+                    ]}
+                  >
+                    · {formatRelativeTime(item.createdAt)}
+                  </Text>
+                </View>
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.authorUsername,
+                    { color: theme.textSecondary },
+                  ]}
+                >
+                  @{item.author?.username}
+                </Text>
+              </View>
+            </Pressable>
+
+            {!isMine && (
+              <PostFriendshipButton
+                authorId={authorId}
+                authorName={item.author?.name}
+                status={postFriendshipStatus}
+                acting={postFriendshipActing}
+                theme={theme}
+                onPress={onPostFriendshipPress}
+              />
+            )}
+
+            <Pressable
+              ref={(node) => registerMenuButton(item.id, node)}
+              accessibilityLabel="Post options"
+              accessibilityRole="button"
+              hitSlop={10}
+              onPress={() => onOpenMenu(item)}
+              style={styles.postMenuButton}
+            >
+              <EllipsisVertical size={22} color={theme.textSecondary} />
+            </Pressable>
+          </View>
 
           {item.feedSource === "sponsored" ? (
             <View style={styles.suggestedRow}>
@@ -568,247 +580,189 @@ export const StatusPostCard = memo(function StatusPostCard({
               </Pressable>
             </View>
           ) : null}
-        </View>
 
-        {!isMine && (
-          <PostFriendshipButton
-            authorId={authorId}
-            authorName={item.author?.name}
-            status={postFriendshipStatus}
-            acting={postFriendshipActing}
-            theme={theme}
-            onPress={onPostFriendshipPress}
-          />
-        )}
-
-        <Pressable
-          ref={(node) => registerMenuButton(item.id, node)}
-          accessibilityLabel="Post options"
-          accessibilityRole="button"
-          hitSlop={10}
-          onPress={() => onOpenMenu(item)}
-          style={styles.postMenuButton}
-        >
-          <EllipsisVertical size={22} color={theme.textSecondary} />
-        </Pressable>
-      </View>
-
-      {/* Caption */}
-      {item.type !== "text" && item.textContent ? (
-        <ExpandableText
-          text={item.textContent}
-          textStyle={styles.captionText}
-          theme={theme}
-        />
-      ) : null}
-
-      {/* Full-width Media - No Card */}
-      {item.type === "text" ? (
-        <View style={[styles.textStage, { backgroundColor: textBg }]}>
-          <Text
-            style={[
-              styles.postTextBody,
-              {
-                color: textFg,
-                fontSize,
-                lineHeight: Math.round(fontSize * 1.3),
-              },
-            ]}
-          >
-            {item.textContent}
-          </Text>
-        </View>
-      ) : item.type === "video" && item.videoUrl ? (
-        mediaUnavailableOffline ? (
-          unavailableMediaPlaceholder
-        ) : shouldMountVideo ? (
-          <View style={styles.videoMediaBox}>
-            <StatusVideoPlayer
-              uri={localVideoUri ?? remoteVideoUrl ?? item.videoUrl}
-              style={styles.videoFill}
-              loop={false}
-              muted={videoMuted}
-              isActive={isActiveVideo}
-              contentFit="cover"
-              forwardBufferSeconds={FEED_VIDEO_BUFFER_SECONDS}
-              dynamicAspectRatio
-              initialAspectRatio={cachedVideoAspectRatio ?? null}
-              onAspectRatioResolved={handleAspectRatioResolved}
+          {/* Caption/title sits directly below the author line. Text-only posts use this same plain layout. */}
+          {item.textContent ? (
+            <ExpandableText
+              text={item.textContent}
+              textStyle={styles.captionText}
+              theme={theme}
             />
+          ) : null}
+
+          {/* Media remains in the content column, directly below the caption. */}
+          {item.type === "text" ? null : item.type === "video" &&
+            item.videoUrl ? (
+            mediaUnavailableOffline ? (
+              unavailableMediaPlaceholder
+            ) : shouldMountVideo ? (
+              <View style={styles.videoMediaBox}>
+                <StatusVideoPlayer
+                  uri={localVideoUri ?? remoteVideoUrl ?? item.videoUrl}
+                  style={styles.videoFill}
+                  loop={false}
+                  muted={videoMuted}
+                  isActive={isActiveVideo}
+                  contentFit="cover"
+                  forwardBufferSeconds={FEED_VIDEO_BUFFER_SECONDS}
+                  dynamicAspectRatio
+                  initialAspectRatio={cachedVideoAspectRatio ?? null}
+                  onAspectRatioResolved={handleAspectRatioResolved}
+                />
+                <Pressable
+                  accessibilityLabel={
+                    videoMuted ? "Unmute video" : "Mute video"
+                  }
+                  accessibilityRole="button"
+                  onPress={() => onToggleMute()}
+                  style={styles.muteButton}
+                  hitSlop={8}
+                >
+                  <SymbolView
+                    name={{
+                      ios: videoMuted
+                        ? "speaker.slash.fill"
+                        : "speaker.wave.2.fill",
+                      android: videoMuted ? "volume_off" : "volume_up",
+                      web: videoMuted ? "volume_off" : "volume_up",
+                    }}
+                    size={18}
+                    tintColor="#FFFFFF"
+                  />
+                </Pressable>
+              </View>
+            ) : (
+              <View
+                style={[
+                  styles.mediaBox,
+                  cachedVideoAspectRatio
+                    ? { aspectRatio: cachedVideoAspectRatio }
+                    : null,
+                ]}
+              >
+                <View style={styles.videoPlaceholder}>
+                  <ActivityIndicator color="#FFFFFF" />
+                </View>
+              </View>
+            )
+          ) : item.type === "audio" &&
+            (localAudioUri || remoteAudioUrl || item.audioUrl) ? (
+            <View style={styles.audioMediaBox}>
+              <StatusAudioPlayer
+                postId={item.id}
+                audioUrl={remoteAudioUrl ?? item.audioUrl ?? ""}
+                localUri={localAudioUri}
+                durationSeconds={item.audioDurationSeconds}
+                waveform={item.audioWaveform}
+                isActive={isActiveAudio}
+                offlineError={
+                  mediaUnavailableOffline ? "Audio unavailable offline" : null
+                }
+                onPlaybackStart={handleAudioStart}
+              />
+            </View>
+          ) : item.imageUrl ? (
+            mediaUnavailableOffline ? (
+              unavailableMediaPlaceholder
+            ) : remoteImageUrl && imageKey ? (
+              <View style={styles.mediaBox}>
+                <ManagedRemoteImage
+                  cacheKey={imageKey}
+                  url={remoteImageUrl}
+                  scope="status"
+                  expiresAt={
+                    Number.isFinite(imageExpiresAt) ? imageExpiresAt : null
+                  }
+                  preloadedLocalUri={localImageUri}
+                  style={styles.mediaFill}
+                  contentFit="cover"
+                  recyclingKey={item.id}
+                />
+              </View>
+            ) : localImageUri ? (
+              <View style={styles.mediaBox}>
+                <Image
+                  source={{ uri: localImageUri }}
+                  style={styles.mediaFill}
+                  contentFit="cover"
+                  cachePolicy="memory-disk"
+                  transition={0}
+                  recyclingKey={item.id}
+                />
+              </View>
+            ) : (
+              unavailableMediaPlaceholder
+            )
+          ) : (
+            unavailableMediaPlaceholder
+          )}
+
+          {item.music ? (
+            <View style={styles.musicRow}>
+              <StatusMusicBadge
+                track={item.music.track}
+                startSeconds={item.music.startSeconds}
+                endSeconds={item.music.endSeconds}
+              />
+            </View>
+          ) : null}
+
+          {/* Compact Threads-style action row: icons and counts only. */}
+          <View style={styles.actionBar}>
             <Pressable
-              accessibilityLabel={videoMuted ? "Unmute video" : "Mute video"}
+              accessibilityLabel={reacted ? "Remove love" : "Love post"}
               accessibilityRole="button"
-              onPress={() => onToggleMute()}
-              style={styles.muteButton}
+              onPress={() => void onToggleLike(item)}
+              style={({ pressed }) => [
+                styles.actionBtn,
+                { transform: [{ scale: pressed ? 0.88 : 1 }] },
+              ]}
               hitSlop={8}
             >
-              <SymbolView
-                name={{
-                  ios: videoMuted
-                    ? "speaker.slash.fill"
-                    : "speaker.wave.2.fill",
-                  android: videoMuted ? "volume_off" : "volume_up",
-                  web: videoMuted ? "volume_off" : "volume_up",
-                }}
-                size={18}
-                tintColor="#FFFFFF"
-              />
+              {reacted ? (
+                <Heart size={23} color="#BFD535" fill="#BFD535" />
+              ) : (
+                <Heart size={23} color={theme.text} />
+              )}
+              {reactionCount > 0 ? (
+                <Text
+                  style={[styles.actionCount, { color: theme.textSecondary }]}
+                >
+                  {reactionCount}
+                </Text>
+              ) : null}
+            </Pressable>
+
+            <Pressable
+              accessibilityLabel="View comments"
+              accessibilityRole="button"
+              onPress={() => onOpenComments(item)}
+              hitSlop={8}
+              style={styles.actionBtn}
+            >
+              <MessageCircle size={23} color={theme.text} />
+              {commentCount > 0 ? (
+                <Text
+                  style={[styles.actionCount, { color: theme.textSecondary }]}
+                >
+                  {commentCount}
+                </Text>
+              ) : null}
+            </Pressable>
+
+            <Pressable
+              accessibilityLabel="Share post"
+              accessibilityRole="button"
+              onPress={() => onShare(item)}
+              hitSlop={8}
+              style={styles.actionBtn}
+            >
+              <Forward size={22} color={theme.text} />
             </Pressable>
           </View>
-        ) : (
-          <View
-            style={[
-              styles.mediaBox,
-              cachedVideoAspectRatio
-                ? { aspectRatio: cachedVideoAspectRatio }
-                : null,
-            ]}
-          >
-            <View style={styles.videoPlaceholder}>
-              <ActivityIndicator color="#FFFFFF" />
-            </View>
-          </View>
-        )
-      ) : item.type === "audio" &&
-        (localAudioUri || remoteAudioUrl || item.audioUrl) ? (
-        <StatusAudioPlayer
-          postId={item.id}
-          audioUrl={remoteAudioUrl ?? item.audioUrl ?? ""}
-          localUri={localAudioUri}
-          durationSeconds={item.audioDurationSeconds}
-          waveform={item.audioWaveform}
-          isActive={isActiveAudio}
-          offlineError={
-            mediaUnavailableOffline ? "Audio unavailable offline" : null
-          }
-          onPlaybackStart={handleAudioStart}
-        />
-      ) : item.imageUrl ? (
-        mediaUnavailableOffline ? (
-          unavailableMediaPlaceholder
-        ) : remoteImageUrl && imageKey ? (
-          <View style={styles.mediaBox}>
-            <ManagedRemoteImage
-              cacheKey={imageKey}
-              url={remoteImageUrl}
-              scope="status"
-              expiresAt={
-                Number.isFinite(imageExpiresAt) ? imageExpiresAt : null
-              }
-              preloadedLocalUri={localImageUri}
-              style={styles.mediaFill}
-              contentFit="cover"
-              recyclingKey={item.id}
-            />
-          </View>
-        ) : localImageUri ? (
-          <View style={styles.mediaBox}>
-            <Image
-              source={{ uri: localImageUri }}
-              style={styles.mediaFill}
-              contentFit="cover"
-              cachePolicy="memory-disk"
-              transition={0}
-              recyclingKey={item.id}
-            />
-          </View>
-        ) : (
-          unavailableMediaPlaceholder
-        )
-      ) : (
-        unavailableMediaPlaceholder
-      )}
-
-      {/* Music */}
-      {item.music && (
-        <View style={styles.musicRow}>
-          <StatusMusicBadge
-            track={item.music.track}
-            startSeconds={item.music.startSeconds}
-            endSeconds={item.music.endSeconds}
-          />
         </View>
-      )}
-
-      {/* Actions: icon + text label (numeric counts kept when > 0). */}
-      <View style={styles.actionBar}>
-        {/* LEFT: LOVE */}
-        <Pressable
-          accessibilityLabel={reacted ? "Remove love" : "Love post"}
-          accessibilityRole="button"
-          onPress={() => void onToggleLike(item)}
-          style={({ pressed }) => [
-            styles.actionBtn,
-            styles.actionBtnStart,
-            { transform: [{ scale: pressed ? 0.88 : 1 }] },
-          ]}
-          hitSlop={8}
-        >
-          {reacted ? (
-            <Heart size={25} color="#BFD535" fill="#BFD535" />
-          ) : (
-            <Heart size={25} color={theme.text} />
-          )}
-          <Text
-            numberOfLines={1}
-            style={[styles.actionLabel, { color: theme.text }]}
-          >
-            Love
-          </Text>
-          {reactionCount > 0 && (
-            <Text
-              numberOfLines={1}
-              style={[styles.actionCount, { color: theme.textSecondary }]}
-            >
-              {reactionCount}
-            </Text>
-          )}
-        </Pressable>
-
-        {/* COMMENT */}
-        <Pressable
-          accessibilityLabel="View comments"
-          accessibilityRole="button"
-          onPress={() => onOpenComments(item)}
-          hitSlop={8}
-          style={styles.actionBtn}
-        >
-          <MessageSquareMore size={24} color={theme.text} />
-          <Text
-            numberOfLines={1}
-            style={[styles.actionLabel, { color: theme.text }]}
-          >
-            Comment
-          </Text>
-          {commentCount > 0 && (
-            <Text
-              numberOfLines={1}
-              style={[styles.actionCount, { color: theme.textSecondary }]}
-            >
-              {commentCount}
-            </Text>
-          )}
-        </Pressable>
-
-        {/* SHARE */}
-        <Pressable
-          accessibilityLabel="Share post"
-          accessibilityRole="button"
-          onPress={() => onShare(item)}
-          hitSlop={8}
-          style={[styles.actionBtn, styles.actionBtnEnd]}
-        >
-          <ExternalLink size={22} color={theme.text} />
-          <Text
-            numberOfLines={1}
-            style={[styles.actionLabel, { color: theme.text }]}
-          >
-            Share
-          </Text>
-        </Pressable>
       </View>
 
-      {/* Post Separator */}
       <View style={[styles.postSeparator, { backgroundColor: theme.border }]} />
     </View>
   );
@@ -1440,11 +1394,7 @@ function StatusPanelInner({
     return () => {
       active = false;
     };
-  }, [
-    currentUserId,
-    isAuthorFilterMode,
-    refreshKey,
-  ]);
+  }, [currentUserId, isAuthorFilterMode, refreshKey]);
 
   // Exact-post focus (notification preview tap): fetch the post by id,
   // pin it above the feed items (deduped) and scroll to the top so the
@@ -1460,7 +1410,8 @@ function StatusPanelInner({
     )
       .then((post) => {
         if (!active || !post?.id) return;
-        const reconciled = reconcileStatusEdits([post], editEpochAtStart)[0] ?? post;
+        const reconciled =
+          reconcileStatusEdits([post], editEpochAtStart)[0] ?? post;
         setOwnOffline(false);
         setItems((prev) =>
           dedupeStatuses([reconciled, ...withoutHiddenFeedPosts(prev)]),
@@ -1546,8 +1497,6 @@ function StatusPanelInner({
     });
   }, [items]);
 
-
-
   // Opens the dedicated search-results page for the selected user(s).
   const handleOpenUserPosts = (users: PublicUser[]) => {
     const valid = users.filter((u) => u?.id);
@@ -1616,7 +1565,11 @@ function StatusPanelInner({
   };
 
   const handleLoadMore = useCallback(async () => {
-    if (loadingMore || feedSessionRef.current.isLoadingMore || feedSessionRef.current.isRefreshing) {
+    if (
+      loadingMore ||
+      feedSessionRef.current.isLoadingMore ||
+      feedSessionRef.current.isRefreshing
+    ) {
       return;
     }
     if (isAuthorFilterMode) {
@@ -1860,15 +1813,15 @@ function StatusPanelInner({
     }
   }, []);
 
-// Same reason set as the chat report flow (chat/[id].tsx) and Reels.
-const REPORT_REASONS = [
-  "Spam",
-  "Harassment",
-  "Impersonation",
-  "Inappropriate content",
-  "Scam or fraud",
-  "Other",
-] as const;
+  // Same reason set as the chat report flow (chat/[id].tsx) and Reels.
+  const REPORT_REASONS = [
+    "Spam",
+    "Harassment",
+    "Impersonation",
+    "Inappropriate content",
+    "Scam or fraud",
+    "Other",
+  ] as const;
 
   const handleEditPost = useCallback(
     (item: StatusItem) => {
@@ -1881,30 +1834,26 @@ const REPORT_REASONS = [
   const confirmDelete = useCallback(
     (item: StatusItem) => {
       closeMenu();
-      Alert.alert(
-        "Delete post?",
-        "This post will be removed for everyone.",
-        [
-          { text: "Cancel", style: "cancel" },
-          {
-            text: "Delete",
-            style: "destructive",
-            onPress: () => {
-              void (async () => {
-                try {
-                  await deleteStatus(item.id);
-                  setItems((prev) => prev.filter((s) => s.id !== item.id));
-                } catch (err) {
-                  Alert.alert(
-                    "Could not delete",
-                    err instanceof Error ? err.message : "Please try again.",
-                  );
-                }
-              })();
-            },
+      Alert.alert("Delete post?", "This post will be removed for everyone.", [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: () => {
+            void (async () => {
+              try {
+                await deleteStatus(item.id);
+                setItems((prev) => prev.filter((s) => s.id !== item.id));
+              } catch (err) {
+                Alert.alert(
+                  "Could not delete",
+                  err instanceof Error ? err.message : "Please try again.",
+                );
+              }
+            })();
           },
-        ],
-      );
+        },
+      ]);
     },
     [closeMenu],
   );
@@ -1970,7 +1919,9 @@ const REPORT_REASONS = [
               void (async () => {
                 try {
                   await blockUser(item.userId);
-                  setItems((prev) => prev.filter((s) => s.userId !== item.userId));
+                  setItems((prev) =>
+                    prev.filter((s) => s.userId !== item.userId),
+                  );
                   Alert.alert(
                     "User hidden",
                     "You won't see this user's posts anymore.",
@@ -2030,8 +1981,7 @@ const REPORT_REASONS = [
       setActiveVideoId(null);
     }
     if (item.audioUrl) {
-      const remoteUrl =
-        resolveStatusMediaUrl(item.audioUrl) ?? item.audioUrl;
+      const remoteUrl = resolveStatusMediaUrl(item.audioUrl) ?? item.audioUrl;
       const key = statusAudioKey(item.id);
       const expiresAt = Date.parse(item.expiresAt);
       void cacheMediaFile({
@@ -2055,11 +2005,14 @@ const REPORT_REASONS = [
       });
     }
   }, []);
-  const handleVideoAspectRatio = useCallback((postId: string, ratio: number) => {
-    setVideoAspectRatios((prev) =>
-      prev[postId] === ratio ? prev : { ...prev, [postId]: ratio },
-    );
-  }, []);
+  const handleVideoAspectRatio = useCallback(
+    (postId: string, ratio: number) => {
+      setVideoAspectRatios((prev) =>
+        prev[postId] === ratio ? prev : { ...prev, [postId]: ratio },
+      );
+    },
+    [],
+  );
   const registerMenuButton = useCallback(
     (id: string, node: MenuAnchorNode | null) => {
       if (node) menuButtonRefs.current.set(id, node);
@@ -2117,7 +2070,9 @@ const REPORT_REASONS = [
           }
           mediaUnavailableOffline={mediaUnavailableOffline}
           isActiveVideo={isAppActive && activeVideoId === item.id}
-          isActiveAudio={isPaneActive && isAppActive && activeAudioId === item.id}
+          isActiveAudio={
+            isPaneActive && isAppActive && activeAudioId === item.id
+          }
           shouldMountVideo={shouldMountVideo}
           cachedVideoAspectRatio={
             isVideo ? videoAspectRatios[item.id] : undefined
@@ -2208,7 +2163,10 @@ const REPORT_REASONS = [
       );
       const groups: DayGroup[] = summary.map((g) => ({
         author: g.author,
-        days: reconcileStatusEdits(g.days, editEpochAtStart) as DayGroup["days"],
+        days: reconcileStatusEdits(
+          g.days,
+          editEpochAtStart,
+        ) as DayGroup["days"],
       }));
       setDaySummaryGroups(groups);
       setMemoryCachedJson(`day_summary:${currentUserId}`, groups);
@@ -2486,9 +2444,8 @@ const REPORT_REASONS = [
     !menuIsOwn &&
     menuTarget !== null &&
     friendshipByUser[menuTarget.userId]?.status === "mutual";
-  const menuVisibleHeight = (
-    menuIsOwn ? 3 : 3 + (hasUnmutual ? 1 : 0)
-  ) * MENU_HEIGHT;
+  const menuVisibleHeight =
+    (menuIsOwn ? 3 : 3 + (hasUnmutual ? 1 : 0)) * MENU_HEIGHT;
   const effectiveAnchor = menuAnchor ?? {
     x: windowWidth,
     y: MENU_MARGIN + 56,
@@ -2675,7 +2632,8 @@ const REPORT_REASONS = [
                   </>
                 ) : (
                   <>
-                    {friendshipByUser[menuTarget.userId]?.status === "mutual" && (
+                    {friendshipByUser[menuTarget.userId]?.status ===
+                      "mutual" && (
                       <Pressable
                         disabled={friendshipActingIds.has(menuTarget.userId)}
                         onPress={() =>
@@ -2896,13 +2854,32 @@ const styles = StyleSheet.create({
     width: "100%",
   },
 
-  // Author profile
+  postRow: {
+    alignItems: "flex-start",
+    flexDirection: "row",
+    gap: 3,
+    paddingHorizontal: 14,
+    paddingTop: 12,
+    paddingBottom: 10,
+  },
+
+  avatarRail: {
+    flexShrink: 0,
+    paddingTop: 1,
+  },
+
+  postContent: {
+    flex: 1,
+    minWidth: 0,
+  },
+
+  // Author profile + existing right-side actions.
   postHeader: {
     alignItems: "center",
     flexDirection: "row",
-    gap: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
+    gap: 8,
+    minHeight: 34,
+    width: "100%",
   },
 
   // Far-right Mutual (primary) / Cancel Request (neutral) / Unmutual
@@ -2914,14 +2891,13 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     flexShrink: 0,
     justifyContent: "center",
-    minHeight: 34,
-    minWidth: 78,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    minHeight: 28,
+    minWidth: 64,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
   },
-
   friendshipButtonText: {
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: "700",
   },
 
@@ -2943,14 +2919,19 @@ const styles = StyleSheet.create({
 
   authorMeta: {
     flex: 1,
-    gap: 2,
     minWidth: 0,
   },
 
   authorNameRow: {
+    gap: 0,
+    minWidth: 0,
+  },
+
+  authorNameLine: {
     alignItems: "center",
     flexDirection: "row",
     gap: 5,
+    minWidth: 0,
   },
 
   authorName: {
@@ -2959,8 +2940,16 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
 
-  authorSub: {
+  authorUsername: {
+    flexShrink: 1,
     fontSize: 12,
+    fontWeight: "400",
+  },
+
+  authorTimestamp: {
+    flexShrink: 0,
+    fontSize: 12,
+    fontWeight: "400",
   },
   suggestedRow: {
     alignItems: "center",
@@ -2982,7 +2971,12 @@ const styles = StyleSheet.create({
   mediaBox: {
     aspectRatio: 4 / 5,
     backgroundColor: "#000000",
+    borderRadius: 14,
     overflow: "hidden",
+    width: "100%",
+  },
+
+  audioMediaBox: {
     width: "100%",
   },
 
@@ -2990,6 +2984,7 @@ const styles = StyleSheet.create({
   // ratio (set by StatusVideoPlayer via dynamicAspectRatio).
   videoMediaBox: {
     backgroundColor: "#000000",
+    borderRadius: 14,
     overflow: "hidden",
     width: "100%",
   },
@@ -3020,27 +3015,12 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
 
-  // Text post
-  textStage: {
-    alignItems: "center",
-    justifyContent: "center",
-    minHeight: 220,
-    paddingHorizontal: 24,
-    paddingVertical: 30,
-    width: "100%",
-  },
-
-  postTextBody: {
-    fontWeight: "600",
-    textAlign: "center",
-  },
-
-  // Caption
+  // Caption/title follows the author line in the content column.
   captionText: {
     fontSize: 14,
     lineHeight: 20,
-    paddingHorizontal: 14,
-    paddingBottom: 14,
+    paddingTop: 5,
+    paddingBottom: 10,
   },
 
   captionAuthor: {
@@ -3055,47 +3035,26 @@ const styles = StyleSheet.create({
 
   // Music
   musicRow: {
-    paddingHorizontal: 14,
     paddingTop: 10,
   },
 
-  // Love, Comment, Share — three equal cells spanning the
-  // same content box as the post header (paddingHorizontal 14, like
-  // postHeader), so Love's content starts at the avatar's left edge
-  // and Share's content ends at the Mutual button's right edge.
+  // Compact icon-only actions aligned with the post content column.
   actionBar: {
-    flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    minHeight: 54,
+    flexDirection: "row",
+    justifyContent: "flex-start",
+    gap: 30,
+    minHeight: 42,
+    paddingTop: 5,
   },
 
   actionBtn: {
-    flex: 1,
-    minWidth: 0,
-    height: 44,
-    flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
+    flexDirection: "row",
     gap: 6,
-  },
-
-  // Edge cells hug the header boundaries (Love left, Share right);
-  // the inner cell stays centered, keeping the distribution balanced.
-  actionBtnStart: {
-    justifyContent: "flex-start",
-  },
-
-  actionBtnEnd: {
-    justifyContent: "flex-end",
-  },
-
-  actionLabel: {
-    fontSize: 13,
-    fontWeight: "600",
-    includeFontPadding: false,
+    justifyContent: "center",
+    minHeight: 36,
+    minWidth: 28,
   },
 
   actionCount: {

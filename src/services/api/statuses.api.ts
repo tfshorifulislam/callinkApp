@@ -7,6 +7,7 @@ import type {
   StatusType,
 } from '@/types/chat';
 import { ApiError, apiRequest, getApiAccessToken } from './client';
+import * as ImageManipulator from 'expo-image-manipulator';
 
 type DataResponse<T> = {
   success: boolean;
@@ -144,12 +145,63 @@ export async function createImageStatus(
   },
   onProgress?: (percent: number) => void
 ): Promise<StatusItem> {
-  const fileRes = await fetch(input.uri);
-  const blob = await fileRes.blob();
+  // Compress the image to WebP, stepping down quality until it fits the
+  // 4 MB status image limit. Never upload a file exceeding its limit.
+  const compressQualities = [0.85, 0.65, 0.5, 0.35];
+  let optimizedUri = input.uri;
+  let optimizedMimeType = input.mimeType;
+  let optimizedFileName = input.fileName;
+  let blob: Blob | null = null;
+
+  for (const quality of compressQualities) {
+    try {
+      const manipulated = await ImageManipulator.manipulateAsync(input.uri, [], {
+        compress: quality,
+        format: ImageManipulator.SaveFormat.WEBP,
+      });
+      const res = await fetch(manipulated.uri);
+      const candidate = await res.blob();
+      if (candidate.size <= MAX_STATUS_IMAGE_BYTES && candidate.size > 0) {
+        optimizedUri = manipulated.uri;
+        optimizedMimeType = 'image/webp';
+        optimizedFileName = input.fileName.replace(/\.[^.]+$/, '') + '.webp';
+        blob = candidate;
+        break;
+      }
+    } catch {
+      // Try the next quality level.
+    }
+  }
+
+  // If no compressed version fits, fall back to the original when it is
+  // already within the limit; otherwise refuse to upload.
+  if (!blob) {
+    try {
+      const res = await fetch(input.uri);
+      const original = await res.blob();
+      if (original.size <= MAX_STATUS_IMAGE_BYTES && original.size > 0) {
+        optimizedUri = input.uri;
+        optimizedMimeType = input.mimeType;
+        optimizedFileName = input.fileName;
+        blob = original;
+      }
+    } catch {
+      // Ignore; blob stays null and we error below.
+    }
+  }
+
+  if (!blob || blob.size <= 0 || blob.size > MAX_STATUS_IMAGE_BYTES) {
+    throw new ApiError(
+      `Image exceeds maximum size of ${Math.round(
+        MAX_STATUS_IMAGE_BYTES / (1024 * 1024)
+      )} MB after compression.`,
+      413
+    );
+  }
 
   return new Promise((resolve, reject) => {
     const params = new URLSearchParams();
-    params.set('fileName', input.fileName || 'status.jpg');
+    params.set('fileName', optimizedFileName || 'status.jpg');
     if (input.caption?.trim()) {
       params.set('caption', input.caption.trim());
     }
@@ -171,7 +223,7 @@ export async function createImageStatus(
     if (token) {
       xhr.setRequestHeader('Authorization', `Bearer ${token}`);
     }
-    xhr.setRequestHeader('Content-Type', input.mimeType || blob.type || 'image/jpeg');
+    xhr.setRequestHeader('Content-Type', optimizedMimeType || blob.type || 'image/jpeg');
 
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable && event.total > 0 && onProgress) {
@@ -305,10 +357,12 @@ export async function toggleStatusReaction(
 // call, re-checked against the storage provider's response below, and
 // sent to the backend (`/statuses/video/authorize` and `/statuses/video`)
 // which enforces the same limits server-side.
-export const MAX_STATUS_VIDEO_BYTES = 52428800;
+export const MAX_STATUS_VIDEO_BYTES = 25 * 1024 * 1024;
 export const MAX_STATUS_VIDEO_DURATION_SECONDS = 60;
-export const MAX_STATUS_AUDIO_BYTES = 25 * 1024 * 1024;
+export const MAX_STATUS_AUDIO_BYTES = 5 * 1024 * 1024;
 export const MAX_STATUS_AUDIO_DURATION_SECONDS = 300;
+/** Status images are compressed to WebP and must not exceed 4 MB. */
+export const MAX_STATUS_IMAGE_BYTES = 4 * 1024 * 1024;
 
 export type VideoStatusQuota = {
   limit: number;

@@ -270,12 +270,10 @@ export function StatusComposerModal({
       mediaTypes: ['videos'],
       videoMaxDuration: MAX_STATUS_VIDEO_DURATION_SECONDS,
       allowsEditing: false,
-      // Preserve the original file: Passthrough skips any video
-      // compression/re-encode, and Current representation avoids a
-      // transcoding conversion when the asset can be read directly.
-      // `shouldDownloadFromNetwork` lets iCloud-hosted originals be
-      // fetched at full quality instead of a proxy copy.
-      videoExportPreset: ImagePicker.VideoExportPreset.Passthrough,
+      // Transcode to H.264 so the picked video is compressed client-side
+      // and can fit within the 25 MB status video limit while keeping
+      // acceptable visual quality.
+      videoExportPreset: ImagePicker.VideoExportPreset.MediumQuality,
       preferredAssetRepresentationMode:
         ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Current,
       shouldDownloadFromNetwork: true,
