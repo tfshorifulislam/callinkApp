@@ -33,9 +33,9 @@ import { NewChatModal } from "@/components/home/NewChatModal";
 import { NewGroupModal } from "@/components/home/NewGroupModal";
 import { OfflineBanner } from "@/components/shared/OfflineBanner";
 import { ProfilePanel } from "@/components/home/ProfilePanel";
-import { ReelsPanel } from "@/components/home/ReelsPanel";
 import { StatusComposerModal } from "@/components/home/StatusComposerModal";
 import { StatusPanel } from "@/components/home/StatusPanel";
+import { StatusUserSearchModal } from "@/components/home/StatusUserSearchModal";
 import { Brand } from "@/constants/brand";
 import {
   useHorizontalSwipe,
@@ -86,7 +86,7 @@ type DmFilter = "all" | "unread" | "groups" | "favorites";
 /** Logical main-page order for horizontal swipe navigation. The center
  * Post button is an action, not a page, so Mutual sits between Chat and
  * Profile. */
-const MAIN_PAGE_ORDER = ["status", "reels", "chat", "profile"] as const;
+const MAIN_PAGE_ORDER = ["status", "search", "chat", "profile"] as const;
 type MainPageKey = (typeof MAIN_PAGE_ORDER)[number];
 const IS_ANDROID_14_PLUS =
   Platform.OS === "android" &&
@@ -112,6 +112,7 @@ export default function HomeScreen() {
   const [activeTab, setActiveTab] = useState<HomeBottomTab>("status");
   const [dmFilter, setDmFilter] = useState<DmFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
 
   // Cache reads removed — home data loads fresh from the API on mount and
   // via socket reconnect. The OfflineBanner indicates connectivity.
@@ -214,7 +215,7 @@ export default function HomeScreen() {
       setActiveTab("profile");
     } else if (
       tabParam === "status" ||
-      tabParam === "reels" ||
+      tabParam === "search" ||
       tabParam === "chat" ||
       tabParam === "contacts"
     ) {
@@ -353,13 +354,17 @@ export default function HomeScreen() {
   const handleSelectTab = useCallback(
     (tab: HomeBottomTab) => {
       setViewingUser(null);
+      if (tab === "search") {
+        setSearchOpen(true);
+        return;
+      }
       if (tab !== "status") disarmExitToast();
       setActiveTab(tab);
     },
     [disarmExitToast],
   );
 
-  // Horizontal page swipes: Status ⇄ Reels ⇄ Messages ⇄ Profile.
+  // Horizontal page swipes: Status ⇄ Search ⇄ Messages ⇄ Profile.
   // Passive touch tracking on the pane container only (the bottom bar,
   // including the Post action, sits outside it), so buttons, inputs,
   // list scrolling and media controls are unaffected. viewingUser counts
@@ -402,6 +407,21 @@ export default function HomeScreen() {
     [currentUserId],
   );
 
+  // Opens the dedicated search-results page for the selected user(s).
+  const handleOpenUserPosts = (users: PublicUser[]) => {
+    const valid = users.filter((u) => u?.id);
+    if (valid.length === 0) return;
+    setSearchOpen(false);
+    const label =
+      valid.length === 1
+        ? `Posts by ${valid[0].name} (@${valid[0].username})`
+        : `Posts from ${valid.length} users`;
+    router.push({
+      pathname: "/status-search",
+      params: { userIds: valid.map((u) => u.id).join(","), label },
+    } as never);
+  };
+
   const currentUserIdRef = useRef(currentUserId);
   useEffect(() => {
     currentUserIdRef.current = currentUserId;
@@ -429,12 +449,12 @@ export default function HomeScreen() {
           return true;
         }
         if (
-          activeTabRef.current === "reels" ||
+          activeTabRef.current === "search" ||
           activeTabRef.current === "chat" ||
           activeTabRef.current === "contacts" ||
           activeTabRef.current === "profile"
         ) {
-          // Reels/Messages/Contacts/Profile -> Status Home: switch tab and consume the
+          // Search/Messages/Contacts/Profile -> Status Home: switch tab and consume the
           // press. No exit, no toast, and make sure no exit window is armed.
           if (exitToastTimerRef.current) {
             clearTimeout(exitToastTimerRef.current);
@@ -905,7 +925,7 @@ export default function HomeScreen() {
   const visitedTabs = new Set(visitedState.visited);
   visitedTabs.add(activeTab);
   // Explicit match like the other panes: an exclusion list here would
-  // also show the chat pane on the Reels tab, splitting the screen.
+  // also show the chat pane on the Search tab, splitting the screen.
   const showChat = !viewingUser && activeTab === "chat";
 
   return (
@@ -1002,22 +1022,6 @@ export default function HomeScreen() {
               focusStatus={focusStatus}
               showDayStrip
               isPaneActive={!viewingUser && activeTab === "status"}
-              onOpenAuthorProfile={openViewedProfile}
-            />
-          </View>
-        ) : null}
-        {visitedTabs.has("reels") ? (
-          <View
-            style={[
-              styles.flex,
-              !viewingUser && activeTab === "reels"
-                ? styles.paneVisible
-                : styles.paneHidden,
-            ]}>
-            <ReelsPanel
-              currentUserId={currentUserId}
-              chats={chats}
-              isPaneActive={!viewingUser && activeTab === "reels"}
               onOpenAuthorProfile={openViewedProfile}
             />
           </View>
@@ -1437,6 +1441,12 @@ export default function HomeScreen() {
           setChats((prev) => [group, ...prev.filter((c) => c.id !== group.id)]);
           openChatById(group.id);
         }}
+      />
+
+      <StatusUserSearchModal
+        visible={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        onOpenPosts={handleOpenUserPosts}
       />
 
       <StatusComposerModal

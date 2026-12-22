@@ -30,15 +30,15 @@ type StatusVideoPlayerProps = {
   /**
    * Maximum seconds of media to buffer ahead of the playhead, applied in
    * every state (active playback and inactive preload alike). Defaults to
-   * 60 (feed clips). Reels passes 10 so both the current and next video
-   * stay within a 10-second forward buffer; the active video's buffer is
+   * 60 (feed clips). A smaller value keeps both the current and next video
+   * within a tighter forward buffer; the active video's buffer is
    * NOT raised after playback starts.
    */
   forwardBufferSeconds?: number;
   /**
    * Called when an already-playing video stalls (enters buffering after
    * playback has started at least once). Initial-load buffering is not
-   * reported. Used by Reels to pause next-video preloading on poor
+   * reported. Callers use this to pause next-video preloading on poor
    * networks.
    */
   onPlaybackStall?: () => void;

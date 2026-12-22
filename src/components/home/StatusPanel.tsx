@@ -4,10 +4,9 @@ import { SymbolView } from "expo-symbols";
 import {
   Bell,
   EllipsisVertical,
-  Forward,
+  ExternalLink,
   Heart,
-  MessageCircle,
-  Search,
+  MessageSquareMore,
   User,
 } from "lucide-react-native";
 import {
@@ -90,7 +89,7 @@ import {
   subscribeStatusEdits,
 } from "@/services/cache/offline-cache";
 import { getSocket, SOCKET_EVENTS } from "@/services/socket";
-import type { Chat, PublicUser, StatusAuthor, StatusItem } from "@/types/chat";
+import type { Chat, StatusAuthor, StatusItem } from "@/types/chat";
 import { DayComposerModal } from "./DayComposerModal";
 import { buildDayGroups, DayStoryStrip, type DayGroup } from "./DayStoryStrip";
 import { DayStoryViewer } from "./DayStoryViewer";
@@ -99,7 +98,6 @@ import { PostCommentsModal } from "./PostCommentsModal";
 import { ShareStatusModal } from "./ShareStatusModal";
 import { StatusAudioPlayer } from "./StatusAudioPlayer";
 import { StatusMusicBadge } from "./StatusMusicBadge";
-import { StatusUserSearchModal } from "./StatusUserSearchModal";
 
 const FEED_PAGE_SIZE = 20;
 const FEED_VIDEO_BUFFER_SECONDS = 15;
@@ -740,7 +738,7 @@ export const StatusPostCard = memo(function StatusPostCard({
               hitSlop={8}
               style={styles.actionBtn}
             >
-              <MessageCircle size={23} color={theme.text} />
+              <MessageSquareMore size={23} color={theme.text} />
               {commentCount > 0 ? (
                 <Text
                   style={[styles.actionCount, { color: theme.textSecondary }]}
@@ -757,7 +755,7 @@ export const StatusPostCard = memo(function StatusPostCard({
               hitSlop={8}
               style={styles.actionBtn}
             >
-              <Forward size={22} color={theme.text} />
+              <ExternalLink size={22} color={theme.text} />
             </Pressable>
           </View>
         </View>
@@ -805,7 +803,6 @@ function StatusPanelInner({
   const authorPagesRef = useRef<
     Record<string, { page: number; totalPages: number }>
   >({});
-  const [searchOpen, setSearchOpen] = useState(false);
   // Tier 1 (RAM) seed so a re-mounted feed renders instantly; the effect
   // below then applies tier 2 (disk) and revalidates from the personalized
   // feed API. The legacy chronological statuses cache is intentionally not
@@ -1497,21 +1494,6 @@ function StatusPanelInner({
     });
   }, [items]);
 
-  // Opens the dedicated search-results page for the selected user(s).
-  const handleOpenUserPosts = (users: PublicUser[]) => {
-    const valid = users.filter((u) => u?.id);
-    if (valid.length === 0) return;
-    setSearchOpen(false);
-    const label =
-      valid.length === 1
-        ? `Posts by ${valid[0].name} (@${valid[0].username})`
-        : `Posts from ${valid.length} users`;
-    router.push({
-      pathname: "/status-search",
-      params: { userIds: valid.map((u) => u.id).join(","), label },
-    } as never);
-  };
-
   // Post author tap: open the author's profile. Embedded in the home
   // shell the parent handles it in place; on pushed screens navigate to
   // the home shell with viewUser* params (consumed by the shell).
@@ -1813,7 +1795,7 @@ function StatusPanelInner({
     }
   }, []);
 
-  // Same reason set as the chat report flow (chat/[id].tsx) and Reels.
+  // Same reason set as the chat report flow (chat/[id].tsx).
   const REPORT_REASONS = [
     "Spam",
     "Harassment",
@@ -1867,7 +1849,7 @@ function StatusPanelInner({
   );
 
   // No post-level report endpoint exists; reuse the existing user report
-  // API (same reasons/feedback copy as the chat report flow and Reels).
+  // API (same reasons/feedback copy as the chat report flow).
   const handleReportPost = useCallback(
     (item: StatusItem) => {
       closeMenu();
@@ -2216,7 +2198,7 @@ function StatusPanelInner({
     return () => clearTimeout(timer);
   }, [showDayStrip, currentUserId, refreshDaySummary]);
 
-  // Cross-screen live caption edit sync (Status, Reels, Profile, and Day strip).
+  // Cross-screen live caption edit sync (Status, Search results, Profile, and Day strip).
   useEffect(() => {
     return subscribeStatusEdits((edited) => {
       setItems((prev) =>
@@ -2309,16 +2291,6 @@ function StatusPanelInner({
         <View style={styles.feedHeader}>
           <Text style={[styles.feedTitle, { color: theme.text }]}>QMeet</Text>
           <View style={styles.feedHeaderSideRight}>
-            {!isAuthorFilterMode ? (
-              <Pressable
-                accessibilityLabel="Search users"
-                accessibilityRole="button"
-                hitSlop={8}
-                onPress={() => setSearchOpen(true)}
-              >
-                <Search size={22} color={theme.text} />
-              </Pressable>
-            ) : null}
             <Pressable
               accessibilityLabel={
                 mutualUnreadCount > 0
@@ -2399,7 +2371,6 @@ function StatusPanelInner({
       mutualUnreadCount,
       theme,
       router,
-      setSearchOpen,
     ],
   );
 
@@ -2711,12 +2682,6 @@ function StatusPanelInner({
         post={editTarget}
         currentUserId={currentUserId}
         onClose={() => setEditTarget(null)}
-      />
-
-      <StatusUserSearchModal
-        visible={searchOpen}
-        onClose={() => setSearchOpen(false)}
-        onOpenPosts={handleOpenUserPosts}
       />
 
       {showDayStrip ? (

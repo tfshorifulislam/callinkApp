@@ -220,7 +220,7 @@ export function usePostFriendships({
   }, [currentUserId, queueBackgroundEntry]);
 
   // Subscribe to real-time cross-screen updates (ProfilePanel, Mutual screen,
-  // StatusPanel, ReelsPanel).
+  // StatusPanel).
   useEffect(() => {
     return subscribeFriendshipUpdates(currentUserId, (targetUserId, entry) => {
       if (!targetUserId || targetUserId === currentUserId) return;

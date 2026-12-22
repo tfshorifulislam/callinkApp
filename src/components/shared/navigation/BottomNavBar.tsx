@@ -1,6 +1,6 @@
 import { usePathname } from "expo-router";
 import { SymbolView } from "expo-symbols";
-import { House, Play, Send, type LucideIcon } from "lucide-react-native";
+import { House, Search, Send, type LucideIcon } from "lucide-react-native";
 import { memo, useEffect, useState } from "react";
 import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
 
@@ -10,13 +10,13 @@ import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
 import { useNavBarState } from "./NavBarVisibility";
 
 /** Screens shown in the main pane. Status is the initial screen.
- *  Bottom bar renders five icons: Status, Reels, Post (action),
+ *  Bottom bar renders five icons: Status, Search, Post (action),
  *  Message ("chat"), Profile. "mutual" remains in the union only as
  *  the Mutual page's active-state marker (no tab highlights there);
  *  Mutual is reached from the app header instead. */
 export type HomeBottomTab =
   | "status"
-  | "reels"
+  | "search"
   | "chat"
   | "contacts"
   | "profile"
@@ -78,9 +78,9 @@ export const BottomNavBar = memo(function BottomNavBar({
       Icon: House,
     },
     {
-      id: "reels",
-      label: "Reels",
-      Icon: Play,
+      id: "search",
+      label: "Search",
+      Icon: Search,
     },
   ];
 

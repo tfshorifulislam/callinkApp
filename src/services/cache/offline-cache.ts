@@ -1673,8 +1673,8 @@ export async function saveViewedDayIds(
 
 // ---------------------------------------------------------------------------
 // Cross-screen post caption edit sync & daily edit-allowance store.
-// Edited captions broadcast synchronously to mounted Status, Reels, and
-// Profile feeds, update feed/statuses caches on RAM + disk, and override
+// Edited captions broadcast synchronously to mounted Status, Search results,
+// and Profile feeds, update feed/statuses caches on RAM + disk, and override
 // stale in-flight feed fetches that began before the edit committed.
 // ---------------------------------------------------------------------------
 
