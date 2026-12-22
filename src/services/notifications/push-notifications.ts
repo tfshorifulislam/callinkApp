@@ -169,7 +169,7 @@ export async function setupAndroidNotificationChannel(): Promise<void> {
         name: 'Messages',
         description: 'Notifications for new messages',
         importance: AndroidImportance.HIGH,
-        sound: 'default',
+        sound: 'message_tone',
         vibrationPattern: [0, 200, 150, 200],
         lightColor: '#BFD535',
       });
@@ -185,7 +185,7 @@ export async function setupAndroidNotificationChannel(): Promise<void> {
         name: 'Incoming Calls',
         description: 'Incoming call notifications',
         importance: AndroidImportance.MAX,
-        sound: 'default',
+        sound: 'incoming_call_tone',
         vibrationPattern: [0, 500, 300, 500],
         lightColor: '#BFD535',
         bypassDnd: true,

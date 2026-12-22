@@ -49,7 +49,7 @@ function playMessageTone(): void {
   try {
     messageTonePlayer?.remove();
     const player = createAudioPlayer(
-      require('@/assets/sounds/message tone.mp3')
+      require('@/assets/sounds/message_tone.mp3')
     );
     messageTonePlayer = player;
     player.volume = 0.6;

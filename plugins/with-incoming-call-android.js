@@ -120,22 +120,28 @@ module.exports = function withIncomingCallAndroid(config) {
         'utf8'
       );
 
-      // 2. Copy QMeet incoming ringtone asset into res/raw and protect it from
-      // R8 resource shrinking via res/raw/keep.xml (since lookup uses getIdentifier).
-      const srcTone = path.join(
-        projectRoot,
-        'assets',
-        'sounds',
-        'incoming-call-tone.mp3'
-      );
       const rawDir = path.join(androidRoot, 'app', 'src', 'main', 'res', 'raw');
       fs.mkdirSync(rawDir, { recursive: true });
-      if (fs.existsSync(srcTone)) {
-        fs.copyFileSync(srcTone, path.join(rawDir, 'incoming_call_tone.mp3'));
+      let kept = 'incoming_call_tone,message_tone,outgoing_call_tone';
+      const appConfigPath = path.join(projectRoot, 'app.json');
+      if (fs.existsSync(appConfigPath)) {
+        const appConfig = JSON.parse(fs.readFileSync(appConfigPath, 'utf8'));
+        const plugins = appConfig?.expo?.plugins ?? [];
+        const entry = plugins.find(
+          (plugin) => (Array.isArray(plugin) ? plugin[0] : plugin) === 'expo-notifications'
+        );
+        const options = Array.isArray(entry) ? entry[1] : entry;
+        const sounds = options?.sounds;
+        if (Array.isArray(sounds) && sounds.length > 0) {
+          kept = sounds
+            .map((sound) => path.basename(sound).replace(/\.[^.]+$/, ''))
+            .map((name) => `@raw/${name}`)
+            .join(',');
+        }
       }
       fs.writeFileSync(
         path.join(rawDir, 'keep.xml'),
-        `<resources xmlns:tools="http://schemas.android.com/tools"\n  tools:keep="@raw/incoming_call_tone,@raw/assets_sounds_incomingcalltone,@drawable/notification_icon" />\n`,
+        `<resources xmlns:tools="http://schemas.android.com/tools"\n  tools:keep="${kept},@drawable/notification_icon" />\n`,
         'utf8'
       );
 

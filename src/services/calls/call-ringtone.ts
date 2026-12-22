@@ -7,8 +7,8 @@ import { Platform, Vibration } from 'react-native';
 
 import { getStoredValue, setStoredValue } from '@/services/auth/session-storage';
 
-const INCOMING_SOURCE = require('@/assets/sounds/incoming-call-tone.mp3');
-const OUTGOING_SOURCE = require('@/assets/sounds/outgoing-call-tone.wav');
+const INCOMING_SOURCE = require('@/assets/sounds/incoming_call_tone.mp3');
+const OUTGOING_SOURCE = require('@/assets/sounds/outgoing_call_tone.wav');
 
 type ToneKind = 'incoming' | 'outgoing';
 

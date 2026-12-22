@@ -65,7 +65,12 @@
   {
     "icon": "./assets/images/notification icon.png",
     "color": "#BFD535",
-    "defaultChannel": "messages_v2"
+    "defaultChannel": "messages_v2",
+    "sounds": [
+      "assets/sounds/incoming_call_tone.mp3",
+      "assets/sounds/message_tone.mp3",
+      "assets/sounds/outgoing_call_tone.wav"
+    ]
   }
 ],
       "expo-video",
@@ -82,14 +87,11 @@
       "expo-status-bar"
     ],
     "experiments": {
-      "typedRoutes": true,
-      "reactCompiler": true
+      "typedRoutes": true
     },
     "extra": {
       "router": {
-        "asyncRoutes": {
-          "web": true
-        }
+        "apiRoutes": false
       },
       "eas": {
         "projectId": "b4e9d818-05fe-48a7-aa02-618d22f16d7e"

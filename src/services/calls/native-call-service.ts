@@ -155,7 +155,7 @@ async function ensureCallChannels(): Promise<void> {
     id: INCOMING_CHANNEL_ID,
     name: 'Incoming Calls (Full Screen)',
     importance: AndroidImportance.HIGH,
-    sound: 'default',
+    sound: 'incoming_call_tone',
     vibration: true,
     bypassDnd: true,
     visibility: AndroidVisibility.PUBLIC,

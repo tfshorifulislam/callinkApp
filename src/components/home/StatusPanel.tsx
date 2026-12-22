@@ -206,105 +206,6 @@ export function FilledHeartIcon({
   );
 }
 
-type PostFriendshipButtonProps = {
-  authorId: string;
-  authorName: string | null | undefined;
-  status: PostFriendshipStatus | undefined;
-  acting: boolean;
-  theme: ThemeColors;
-  onPress: (authorId: string) => void;
-};
-
-/**
- * Far-right Mutual / Cancel Request / Unmutual pill for a post header.
- * Memoized with primitive props so a friendship state change for one
- * author does not re-render other authors' buttons. While an action is
- * in flight the optimistic label stays visible (disabled, dimmed) —
- * no spinner swap — so the tap feels instant. While the friendship
- * status is still loading the reserved button area stays empty.
- */
-const PostFriendshipButton = memo(function PostFriendshipButton({
-  authorId,
-  authorName,
-  status,
-  acting,
-  theme,
-  onPress,
-}: PostFriendshipButtonProps) {
-  if (status === undefined) {
-    return (
-      <View
-        style={[
-          styles.friendshipButton,
-          {
-            backgroundColor: "transparent",
-            borderColor: "transparent",
-          },
-        ]}
-      />
-    );
-  }
-
-  if (status === "mutual" && !acting) {
-    return null;
-  }
-
-  const isRequested = status === "pending_outgoing";
-  const isIncoming = status === "pending_incoming";
-  const isPrimary = !isRequested && status !== "mutual";
-  const label = isRequested ? "Requested" : isIncoming ? "Accept" : "Mutual";
-
-  return (
-    <Pressable
-      accessibilityLabel={
-        isRequested
-          ? `Cancel mutual request to ${authorName ?? "author"}`
-          : isIncoming
-            ? `Accept mutual request from ${authorName ?? "author"}`
-            : `Mutual ${authorName ?? "author"}`
-      }
-      accessibilityRole="button"
-      hitSlop={6}
-      accessibilityState={{ disabled: acting, busy: acting }}
-      disabled={acting}
-      onPress={() => onPress(authorId)}
-      style={[
-        styles.friendshipButton,
-        isPrimary
-          ? {
-              backgroundColor: Brand.colors.primary,
-              borderColor: Brand.colors.primary,
-              opacity: acting ? 0.72 : 1,
-            }
-          : {
-              backgroundColor: theme.backgroundElement,
-              borderColor: theme.border,
-              opacity: acting ? 0.72 : 1,
-            },
-      ]}
-    >
-      {acting ? (
-        <ActivityIndicator
-          size="small"
-          color={isPrimary ? Brand.colors.primaryForeground : theme.text}
-        />
-      ) : (
-        <Text
-          style={[
-            styles.friendshipButtonText,
-            !isPrimary && styles.friendshipButtonCancelText,
-            {
-              color: isPrimary ? Brand.colors.primaryForeground : theme.text,
-            },
-          ]}
-        >
-          {label}
-        </Text>
-      )}
-    </Pressable>
-  );
-});
-
 type StatusPanelProps = {
   currentUserId: string;
   chats: Chat[];
@@ -470,7 +371,6 @@ export const StatusPostCard = memo(function StatusPostCard({
     </View>
   );
   const imageExpiresAt = Date.parse(item.expiresAt);
-  const authorId = item.userId;
   const imageKey =
     item.type === "image" && item.imageUrl ? statusImageKey(item.id) : null;
 
@@ -531,17 +431,6 @@ export const StatusPostCard = memo(function StatusPostCard({
                 </Text>
               </View>
             </Pressable>
-
-            {!isMine && (
-              <PostFriendshipButton
-                authorId={authorId}
-                authorName={item.author?.name}
-                status={postFriendshipStatus}
-                acting={postFriendshipActing}
-                theme={theme}
-                onPress={onPostFriendshipPress}
-              />
-            )}
 
             <Pressable
               ref={(node) => registerMenuButton(item.id, node)}
@@ -739,9 +628,9 @@ export const StatusPostCard = memo(function StatusPostCard({
               hitSlop={8}
             >
               {reacted ? (
-                <Heart size={23} color="#BFD535" fill="#BFD535" />
+                <Heart size={20} color="#BFD535" fill="#BFD535" />
               ) : (
-                <Heart size={23} color={theme.text} />
+                <Heart size={20} color={theme.text} />
               )}
               {reactionCount > 0 ? (
                 <Text
@@ -759,7 +648,7 @@ export const StatusPostCard = memo(function StatusPostCard({
               hitSlop={8}
               style={styles.actionBtn}
             >
-              <MessageCircle size={23} color={theme.text} />
+              <MessageCircle size={20} color={theme.text} />
               {commentCount > 0 ? (
                 <Text
                   style={[styles.actionCount, { color: theme.textSecondary }]}
@@ -776,7 +665,7 @@ export const StatusPostCard = memo(function StatusPostCard({
               hitSlop={8}
               style={styles.actionBtn}
             >
-              <Repeat2 size={22} color={theme.text} />
+              <Repeat2 size={20} color={theme.text} />
             </Pressable>
           </View>
         </View>
@@ -1914,6 +1803,14 @@ function StatusPanelInner({
     [closeMenu, requestUnmutual],
   );
 
+  const handleMutualFromMenu = useCallback(
+    (authorId: string) => {
+      closeMenu();
+      handlePostFriendshipPress(authorId);
+    },
+    [closeMenu, handlePostFriendshipPress],
+  );
+
   // No post-level report endpoint exists; reuse the existing user report
   // API (same reasons/feedback copy as the chat report flow).
   const handleReportPost = useCallback(
@@ -2313,18 +2210,18 @@ function StatusPanelInner({
   // Anchor the options menu to the ellipsis button that opened it, clamped
   // inside the window so it never renders off-screen or clipped. The menu
   // has three items for the owner's own posts (Hide Post / Edit Post / Delete Post)
-  // and three (or four with Unmutual) for everyone else's
-  // (Hide Post / Unmutual / Report / Hide User).
+  // and three (or four with a friendship action) for everyone else's
+  // (Hide Post / Mutual or Unmutual / Report / Hide User).
   const menuIsOwn =
     menuTarget !== null &&
     Boolean(currentUserId) &&
     menuTarget.userId === currentUserId;
-  const hasUnmutual =
+  const hasFriendshipItem =
     !menuIsOwn &&
     menuTarget !== null &&
-    friendshipByUser[menuTarget.userId]?.status === "mutual";
+    friendshipByUser[menuTarget.userId]?.status !== undefined;
   const menuVisibleHeight =
-    (menuIsOwn ? 3 : 3 + (hasUnmutual ? 1 : 0)) * MENU_HEIGHT;
+    (menuIsOwn ? 3 : 3 + (hasFriendshipItem ? 1 : 0)) * MENU_HEIGHT;
   const effectiveAnchor = menuAnchor ?? {
     x: windowWidth,
     y: MENU_MARGIN + 56,
@@ -2533,12 +2430,44 @@ function StatusPanelInner({
                             },
                           ]}
                         >
-                          Unmutual
-                        </Text>
-                      </Pressable>
-                    )}
-                    <Pressable
-                      onPress={() => handleReportPost(menuTarget)}
+                  Unmutual
+                    </Text>
+                  </Pressable>
+                )}
+                {friendshipByUser[menuTarget.userId]?.status !== undefined &&
+                  friendshipByUser[menuTarget.userId]?.status !== "mutual" && (
+                  <Pressable
+                    disabled={friendshipActingIds.has(menuTarget.userId)}
+                    onPress={() =>
+                      handleMutualFromMenu(menuTarget.userId)
+                    }
+                    style={styles.menuItem}
+                  >
+                    <Text
+                      style={[
+                        styles.menuItemText,
+                        {
+                          color: theme.text,
+                          opacity: friendshipActingIds.has(
+                            menuTarget.userId,
+                          )
+                            ? 0.5
+                            : 1,
+                        },
+                      ]}
+                    >
+                      {friendshipByUser[menuTarget.userId]?.status ===
+                      "pending_outgoing"
+                        ? "Requested"
+                        : friendshipByUser[menuTarget.userId]?.status ===
+                            "pending_incoming"
+                          ? "Accept"
+                          : "Mutual"}
+                    </Text>
+                  </Pressable>
+                )}
+                <Pressable
+                  onPress={() => handleReportPost(menuTarget)}
                       style={styles.menuItem}
                     >
                       <Text
@@ -2915,18 +2844,18 @@ const styles = StyleSheet.create({
     alignItems: "center",
     flexDirection: "row",
     justifyContent: "flex-start",
-    gap: 30,
-    minHeight: 42,
-    paddingTop: 5,
+    gap: 20,
+    minHeight: 36,
+    paddingTop: 4,
   },
 
   actionBtn: {
     alignItems: "center",
     flexDirection: "row",
-    gap: 6,
+    gap: 4,
     justifyContent: "center",
-    minHeight: 36,
-    minWidth: 28,
+    minHeight: 30,
+    minWidth: 24,
   },
 
   actionCount: {
