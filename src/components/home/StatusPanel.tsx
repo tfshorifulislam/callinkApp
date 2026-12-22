@@ -3,7 +3,7 @@ import { useRouter } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import {
   Bell,
-  EllipsisVertical,
+  Ellipsis,
   Heart,
   MessageCircle,
   Repeat2,
@@ -29,7 +29,6 @@ import {
   RefreshControl,
   StyleSheet,
   Text,
-  TextInput,
   useWindowDimensions,
   View,
 } from "react-native";
@@ -61,14 +60,13 @@ import {
   hideFeedPost,
 } from "@/services/api/feed.api";
 import {
-  createTextStatus,
   deleteStatus,
   getPublicStatuses,
   getStatusById,
   resolveStatusMediaUrl,
   toggleStatusReaction,
 } from "@/services/api/statuses.api";
-import { blockUser, reportUser, getMyProfile } from "@/services/api/users.api";
+import { blockUser, getMyProfile, reportUser } from "@/services/api/users.api";
 import {
   cacheMediaFile,
   getCachedMediaUri,
@@ -362,17 +360,14 @@ export const StatusPostCard = memo(function StatusPostCard({
   // natural ratio; the box height follows width × (height / width).
   const [imageAspectRatio, setImageAspectRatio] = useState<number | null>(null);
 
-  const handleImageLoad = useCallback(
-    (event: ImageLoadEventData) => {
-      const { width, height } = event.source ?? {};
-      if (!width || !height) return;
-      const ratio = width / height;
-      // Landscape: preserve original ratio. Square: 1:1. Portrait: preserve
-      // original ratio but cap height at 4:5 (aspectRatio floor = 4/5).
-      setImageAspectRatio(ratio < 1 ? Math.max(ratio, 4 / 5) : ratio);
-    },
-    [],
-  );
+  const handleImageLoad = useCallback((event: ImageLoadEventData) => {
+    const { width, height } = event.source ?? {};
+    if (!width || !height) return;
+    const ratio = width / height;
+    // Landscape: preserve original ratio. Square: 1:1. Portrait: preserve
+    // original ratio but cap height at 4:5 (aspectRatio floor = 4/5).
+    setImageAspectRatio(ratio < 1 ? Math.max(ratio, 4 / 5) : ratio);
+  }, []);
 
   // Adaptive image media box. Falls back to a neutral 1:1 transient ratio
   // while decoding (never 0 height, never a forced fixed ratio).
@@ -464,7 +459,7 @@ export const StatusPostCard = memo(function StatusPostCard({
               onPress={() => onOpenMenu(item)}
               style={styles.postMenuButton}
             >
-              <EllipsisVertical size={22} color={theme.textSecondary} />
+              <Ellipsis size={22} color={theme.textSecondary} />
             </Pressable>
           </View>
 
@@ -777,7 +772,7 @@ function StatusPanelInner({
   // Seed from RAM cache for instant first paint, then backfill from disk
   // and keep live via profile-update subscriptions.
   const [ownProfile, setOwnProfile] = useState<UserProfile | null>(() =>
-    currentUserId ? getMemoryCachedProfile(currentUserId) : null
+    currentUserId ? getMemoryCachedProfile(currentUserId) : null,
   );
 
   // Feed video playback: only the topmost visible video plays, muted by
@@ -2282,7 +2277,10 @@ function StatusPanelInner({
         onPress={onOpenComposer}
         style={[
           styles.composerContainer,
-          { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.border },
+          {
+            borderBottomWidth: StyleSheet.hairlineWidth,
+            borderBottomColor: theme.border,
+          },
         ]}
       >
         <AvatarBadge
@@ -2295,7 +2293,9 @@ function StatusPanelInner({
           <Text style={[styles.composerName, { color: theme.text }]}>
             {profile?.name ?? ""}
           </Text>
-          <Text style={[styles.composerPlaceholder, { color: theme.textSecondary }]}>
+          <Text
+            style={[styles.composerPlaceholder, { color: theme.textSecondary }]}
+          >
             What's happening?
           </Text>
         </View>
@@ -2456,44 +2456,46 @@ function StatusPanelInner({
                             },
                           ]}
                         >
-                  Unmutual
-                    </Text>
-                  </Pressable>
-                )}
-                {friendshipByUser[menuTarget.userId]?.status !== undefined &&
-                  friendshipByUser[menuTarget.userId]?.status !== "mutual" && (
-                  <Pressable
-                    disabled={friendshipActingIds.has(menuTarget.userId)}
-                    onPress={() =>
-                      handleMutualFromMenu(menuTarget.userId)
-                    }
-                    style={styles.menuItem}
-                  >
-                    <Text
-                      style={[
-                        styles.menuItemText,
-                        {
-                          color: theme.text,
-                          opacity: friendshipActingIds.has(
-                            menuTarget.userId,
-                          )
-                            ? 0.5
-                            : 1,
-                        },
-                      ]}
-                    >
-                      {friendshipByUser[menuTarget.userId]?.status ===
-                      "pending_outgoing"
-                        ? "Requested"
-                        : friendshipByUser[menuTarget.userId]?.status ===
-                            "pending_incoming"
-                          ? "Accept"
-                          : "Mutual"}
-                    </Text>
-                  </Pressable>
-                )}
-                <Pressable
-                  onPress={() => handleReportPost(menuTarget)}
+                          Unmutual
+                        </Text>
+                      </Pressable>
+                    )}
+                    {friendshipByUser[menuTarget.userId]?.status !==
+                      undefined &&
+                      friendshipByUser[menuTarget.userId]?.status !==
+                        "mutual" && (
+                        <Pressable
+                          disabled={friendshipActingIds.has(menuTarget.userId)}
+                          onPress={() =>
+                            handleMutualFromMenu(menuTarget.userId)
+                          }
+                          style={styles.menuItem}
+                        >
+                          <Text
+                            style={[
+                              styles.menuItemText,
+                              {
+                                color: theme.text,
+                                opacity: friendshipActingIds.has(
+                                  menuTarget.userId,
+                                )
+                                  ? 0.5
+                                  : 1,
+                              },
+                            ]}
+                          >
+                            {friendshipByUser[menuTarget.userId]?.status ===
+                            "pending_outgoing"
+                              ? "Requested"
+                              : friendshipByUser[menuTarget.userId]?.status ===
+                                  "pending_incoming"
+                                ? "Accept"
+                                : "Mutual"}
+                          </Text>
+                        </Pressable>
+                      )}
+                    <Pressable
+                      onPress={() => handleReportPost(menuTarget)}
                       style={styles.menuItem}
                     >
                       <Text
@@ -2849,8 +2851,8 @@ const styles = StyleSheet.create({
   captionText: {
     fontSize: 14,
     lineHeight: 20,
-    paddingTop: 5,
-    paddingBottom: 10,
+    paddingTop: 0,
+    paddingBottom: 5,
   },
 
   captionAuthor: {
