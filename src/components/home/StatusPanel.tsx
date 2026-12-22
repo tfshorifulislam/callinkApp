@@ -68,7 +68,7 @@ import {
   resolveStatusMediaUrl,
   toggleStatusReaction,
 } from "@/services/api/statuses.api";
-import { blockUser, reportUser } from "@/services/api/users.api";
+import { blockUser, reportUser, getMyProfile } from "@/services/api/users.api";
 import {
   cacheMediaFile,
   getCachedMediaUri,
@@ -77,13 +77,16 @@ import {
   getStatusEditEpoch,
   isNetworkError,
   loadCachedFeed,
+  loadCachedProfile,
   reconcileStatusEdits,
   runDeduped,
   saveCachedFeed,
-  setCachedMediaInUse
+  saveCachedProfile,
+  setCachedMediaInUse,
+  subscribeProfileUpdates,
 } from "@/services/cache/offline-cache";
 import { getSocket, SOCKET_EVENTS } from "@/services/socket";
-import type { Chat, StatusAuthor, StatusItem } from "@/types/chat";
+import type { Chat, StatusAuthor, StatusItem, UserProfile } from "@/types/chat";
 import { EditPostModal } from "./EditPostModal";
 import { PostCommentsModal } from "./PostCommentsModal";
 import { ShareStatusModal } from "./ShareStatusModal";
@@ -855,6 +858,13 @@ function StatusPanelInner({
     focusCommentId?: string | null;
   } | null>(null);
 
+  // Own logged-in user profile for the composer avatar/name.
+  // Seed from RAM cache for instant first paint, then backfill from disk
+  // and keep live via profile-update subscriptions.
+  const [ownProfile, setOwnProfile] = useState<UserProfile | null>(() =>
+    currentUserId ? getMemoryCachedProfile(currentUserId) : null
+  );
+
   // Feed video playback: only the topmost visible video plays, muted by
   // default; the mute preference is shared across all videos. Only videos
   // in or adjacent to the viewable window mount a native player.
@@ -886,6 +896,42 @@ function StatusPanelInner({
     isActive: isPaneActive && isAppActive,
   });
   const effectiveOffline = ownOffline || Boolean(isOfflineProp);
+
+  // --- Own profile loading (composer avatar/name) -------------------------
+  // Seed from RAM cache (instant first paint), backfill from disk, keep
+  // live via profile-update subscriptions, and background-refresh from the
+  // API so the composer always reflects the logged-in user's real data.
+  useEffect(() => {
+    if (!currentUserId) return;
+    let active = true;
+
+    // Disk backfill (in case RAM cache was cleared).
+    void loadCachedProfile(currentUserId).then((cached) => {
+      if (active && cached) setOwnProfile(cached);
+    });
+
+    // Live updates when another screen writes the own-profile cache.
+    const unsub = subscribeProfileUpdates(currentUserId, (updated) => {
+      if (active) setOwnProfile(updated);
+    });
+
+    // Background API refresh.
+    void getMyProfile()
+      .then((fresh) => {
+        if (active && fresh && fresh.id === currentUserId) {
+          void saveCachedProfile(currentUserId, fresh, {
+            authoritative: false,
+          });
+          setOwnProfile(fresh);
+        }
+      })
+      .catch(() => undefined);
+
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [currentUserId]);
 
   const feedSessionRef = useRef(new FeedSessionController());
   const itemsRef = useRef<StatusItem[]>(initialFeedPreview?.items ?? []);
@@ -2304,7 +2350,7 @@ function StatusPanelInner({
 
   const composerElement = useMemo(() => {
     if (hideFeedHeader) return null;
-    const profile = getMemoryCachedProfile(currentUserId);
+    const profile = ownProfile;
     return (
       <Pressable
         accessibilityLabel="Create post"
@@ -2332,7 +2378,7 @@ function StatusPanelInner({
         </View>
       </Pressable>
     );
-  }, [hideFeedHeader, currentUserId, onOpenComposer, theme]);
+  }, [hideFeedHeader, currentUserId, onOpenComposer, ownProfile, theme]);
 
   const listHeader = useMemo(
     () => (
