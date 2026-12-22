@@ -52,6 +52,8 @@ type StatusVideoPlayerProps = {
   initialAspectRatio?: number | null;
   /** Optional callback fired once the video's natural aspect ratio resolves. */
   onAspectRatioResolved?: (aspectRatio: number) => void;
+  /** Optional callback fired when the video surface is tapped. */
+  onPress?: () => void;
 };
 
 const CONTROLLER_HIDE_DELAY_MS = 3000;
@@ -184,6 +186,7 @@ export function StatusVideoPlayer({
   initialAspectRatio = null,
   onAspectRatioResolved,
   onPlaybackStall,
+  onPress,
 }: StatusVideoPlayerProps) {
   const player = useVideoPlayer(uri, (instance) => {
     instance.loop = loop;
@@ -283,6 +286,10 @@ export function StatusVideoPlayer({
   useEffect(() => () => clearHideTimer(), [clearHideTimer]);
 
   const handleVideoTap = useCallback(() => {
+    if (onPress) {
+      onPress();
+      return;
+    }
     if (controlsVisible) {
       clearHideTimer();
       setControlsVisible(false);
@@ -290,7 +297,7 @@ export function StatusVideoPlayer({
       setControlsVisible(true);
       scheduleHide();
     }
-  }, [controlsVisible, clearHideTimer, scheduleHide]);
+  }, [controlsVisible, clearHideTimer, scheduleHide, onPress]);
 
   const handleTogglePlayPause = useCallback(() => {
     if (player.playing) {

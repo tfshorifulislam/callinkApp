@@ -34,6 +34,7 @@ import { NewGroupModal } from "@/components/home/NewGroupModal";
 import { OfflineBanner } from "@/components/shared/OfflineBanner";
 import { ProfilePanel } from "@/components/home/ProfilePanel";
 import { StatusComposerModal } from "@/components/home/StatusComposerModal";
+import { StatusMediaViewer } from "@/components/home/StatusMediaViewer";
 import { StatusPanel } from "@/components/home/StatusPanel";
 import { StatusUserSearchModal } from "@/components/home/StatusUserSearchModal";
 import { Brand } from "@/constants/brand";
@@ -78,6 +79,7 @@ import type {
   Message,
   PublicUser,
   StatusAuthor,
+  StatusItem,
   UserProfile,
 } from "@/types/chat";
 
@@ -113,6 +115,9 @@ export default function HomeScreen() {
   const [dmFilter, setDmFilter] = useState<DmFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
+  // Full-screen media viewer (image with zoom/pan or video with playback
+  // controls) opened by tapping media in a post card.
+  const [mediaViewerItem, setMediaViewerItem] = useState<StatusItem | null>(null);
 
   // Cache reads removed — home data loads fresh from the API on mount and
   // via socket reconnect. The OfflineBanner indicates connectivity.
@@ -406,6 +411,11 @@ export default function HomeScreen() {
     },
     [currentUserId],
   );
+
+  // Opens the full-screen media viewer for a tapped image/video.
+  const handleOpenMedia = useCallback((item: StatusItem) => {
+    setMediaViewerItem(item);
+  }, []);
 
   // Opens the dedicated search-results page for the selected user(s).
   const handleOpenUserPosts = (users: PublicUser[]) => {
@@ -1023,6 +1033,7 @@ export default function HomeScreen() {
               showDayStrip
               isPaneActive={!viewingUser && activeTab === "status"}
               onOpenAuthorProfile={openViewedProfile}
+              onOpenMedia={handleOpenMedia}
             />
           </View>
         ) : null}
@@ -1456,6 +1467,12 @@ export default function HomeScreen() {
           setWritePostOpen(false);
           setStatusRefreshKey((k) => k + 1);
         }}
+      />
+
+      <StatusMediaViewer
+        visible={mediaViewerItem !== null}
+        item={mediaViewerItem as StatusItem}
+        onClose={() => setMediaViewerItem(null)}
       />
 
     </SafeAreaView>

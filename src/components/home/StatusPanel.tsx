@@ -4,9 +4,9 @@ import { SymbolView } from "expo-symbols";
 import {
   Bell,
   EllipsisVertical,
-  ExternalLink,
   Heart,
-  MessageSquareMore,
+  MessageCircle,
+  Repeat2,
   User,
 } from "lucide-react-native";
 import {
@@ -366,6 +366,12 @@ type StatusPanelProps = {
    * is the screen's own content.
    */
   isPaneActive?: boolean;
+  /**
+   * Home shell only: opens the full-screen media viewer (image with
+   * zoom/pan or video with playback controls) for a tapped item's media.
+   * Optional so standalone/search/profile feeds keep the existing behavior.
+   */
+  onOpenMedia?: (item: StatusItem) => void;
 };
 
 type StatusPostCardProps = {
@@ -396,6 +402,7 @@ type StatusPostCardProps = {
   onOpenComments: (item: StatusItem) => void;
   onToggleMute: () => void;
   onAudioPlaybackStart: (item: StatusItem) => void;
+  onOpenMedia?: (item: StatusItem) => void;
   onVideoAspectRatio?: (postId: string, ratio: number) => void;
 };
 
@@ -432,6 +439,7 @@ export const StatusPostCard = memo(function StatusPostCard({
   onOpenComments,
   onToggleMute,
   onAudioPlaybackStart,
+  onOpenMedia,
   onVideoAspectRatio,
 }: StatusPostCardProps) {
   const handleAspectRatioResolved = useCallback(
@@ -606,6 +614,7 @@ export const StatusPostCard = memo(function StatusPostCard({
                   dynamicAspectRatio
                   initialAspectRatio={cachedVideoAspectRatio ?? null}
                   onAspectRatioResolved={handleAspectRatioResolved}
+                  onPress={onOpenMedia ? () => onOpenMedia(item) : undefined}
                 />
                 <Pressable
                   accessibilityLabel={
@@ -663,31 +672,45 @@ export const StatusPostCard = memo(function StatusPostCard({
             mediaUnavailableOffline ? (
               unavailableMediaPlaceholder
             ) : remoteImageUrl && imageKey ? (
-              <View style={styles.mediaBox}>
-                <ManagedRemoteImage
-                  cacheKey={imageKey}
-                  url={remoteImageUrl}
-                  scope="status"
-                  expiresAt={
-                    Number.isFinite(imageExpiresAt) ? imageExpiresAt : null
-                  }
-                  preloadedLocalUri={localImageUri}
-                  style={styles.mediaFill}
-                  contentFit="cover"
-                  recyclingKey={item.id}
-                />
-              </View>
+              <Pressable
+                accessibilityLabel="Open image viewer"
+                accessibilityRole="button"
+                onPress={
+                  onOpenMedia ? () => onOpenMedia(item) : undefined
+                }
+              >
+                <View style={styles.mediaBox}>
+                  <ManagedRemoteImage
+                    cacheKey={imageKey}
+                    url={remoteImageUrl}
+                    scope="status"
+                    expiresAt={
+                      Number.isFinite(imageExpiresAt) ? imageExpiresAt : null
+                    }
+                    preloadedLocalUri={localImageUri}
+                    style={styles.mediaFill}
+                    contentFit="cover"
+                    recyclingKey={item.id}
+                  />
+                </View>
+              </Pressable>
             ) : localImageUri ? (
-              <View style={styles.mediaBox}>
-                <Image
-                  source={{ uri: localImageUri }}
-                  style={styles.mediaFill}
-                  contentFit="cover"
-                  cachePolicy="memory-disk"
-                  transition={0}
-                  recyclingKey={item.id}
-                />
-              </View>
+              <Pressable
+                accessibilityLabel="Open image viewer"
+                accessibilityRole="button"
+                onPress={onOpenMedia ? () => onOpenMedia(item) : undefined}
+              >
+                <View style={styles.mediaBox}>
+                  <Image
+                    source={{ uri: localImageUri }}
+                    style={styles.mediaFill}
+                    contentFit="cover"
+                    cachePolicy="memory-disk"
+                    transition={0}
+                    recyclingKey={item.id}
+                  />
+                </View>
+              </Pressable>
             ) : (
               unavailableMediaPlaceholder
             )
@@ -738,7 +761,7 @@ export const StatusPostCard = memo(function StatusPostCard({
               hitSlop={8}
               style={styles.actionBtn}
             >
-              <MessageSquareMore size={23} color={theme.text} />
+              <MessageCircle size={23} color={theme.text} />
               {commentCount > 0 ? (
                 <Text
                   style={[styles.actionCount, { color: theme.textSecondary }]}
@@ -755,7 +778,7 @@ export const StatusPostCard = memo(function StatusPostCard({
               hitSlop={8}
               style={styles.actionBtn}
             >
-              <ExternalLink size={22} color={theme.text} />
+              <Repeat2 size={22} color={theme.text} />
             </Pressable>
           </View>
         </View>
@@ -781,6 +804,7 @@ function StatusPanelInner({
   focusStatus,
   navBarSourceId = "status",
   isPaneActive = true,
+  onOpenMedia,
 }: StatusPanelProps) {
   const theme = useTheme();
   const router = useRouter();
@@ -2070,6 +2094,7 @@ function StatusPanelInner({
           onOpenComments={handleOpenComments}
           onToggleMute={toggleVideoMute}
           onAudioPlaybackStart={handleAudioPlaybackStart}
+          onOpenMedia={onOpenMedia}
           onVideoAspectRatio={handleVideoAspectRatio}
         />
       );
@@ -2099,6 +2124,7 @@ function StatusPanelInner({
       toggleVideoMute,
       handleAudioPlaybackStart,
       handleVideoAspectRatio,
+      onOpenMedia,
     ],
   );
 
