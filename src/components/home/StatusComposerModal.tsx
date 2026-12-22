@@ -53,17 +53,6 @@ import { StatusAudioPlayer } from './StatusAudioPlayer';
 const MAX_TEXT_STATUS_LENGTH = 350;
 const MAX_IMAGE_CAPTION_LENGTH = 700;
 
-export const STATUS_BG_COLORS = [
-  { hex: '#273A48', label: 'QMeet Slate' },
-  { hex: '#17232C', label: 'Midnight' },
-  { hex: '#BFD535', label: 'QMeet Lime' },
-  { hex: '#0F766E', label: 'Deep Teal' },
-  { hex: '#4F46E5', label: 'Indigo' },
-  { hex: '#BE185D', label: 'Berry Rose' },
-  { hex: '#B45309', label: 'Warm Amber' },
-  { hex: '#334155', label: 'Graphite' },
-] as const;
-
 type StatusComposerModalProps = {
   visible: boolean;
   onClose: () => void;
@@ -168,7 +157,6 @@ export function StatusComposerModal({
 }: StatusComposerModalProps) {
   const theme = useTheme();
   const [content, setContent] = useState('');
-  const [bgColor, setBgColor] = useState<string>(STATUS_BG_COLORS[0].hex);
   const [mediaType, setMediaType] = useState<MediaType>('none');
   const [pickedMedia, setPickedMedia] = useState<PickedMedia | null>(null);
   const [posting, setPosting] = useState(false);
@@ -200,25 +188,10 @@ export function StatusComposerModal({
   const maxChars =
     pickedMedia || recordMode ? MAX_IMAGE_CAPTION_LENGTH : MAX_TEXT_STATUS_LENGTH;
 
-  // Text/placeholder colors must contrast with the chosen background:
-  // light backgrounds (e.g. QMeet Lime #BFD535) need dark text instead of
-  // the white used on dark backgrounds.
-  const bgHex = bgColor.replace('#', '');
-  const bgLuminance =
-    (0.2126 * parseInt(bgHex.slice(0, 2), 16) +
-      0.7152 * parseInt(bgHex.slice(2, 4), 16) +
-      0.0722 * parseInt(bgHex.slice(4, 6), 16)) /
-    255;
   const composerPlaceholderColor = pickedMedia
     ? theme.textSecondary
-    : bgLuminance > 0.6
-      ? 'rgba(23, 35, 44, 0.55)'
-      : 'rgba(255,255,255,0.65)';
-  const composerTextColor = pickedMedia
-    ? theme.text
-    : bgLuminance > 0.6
-      ? '#17232C'
-      : '#FFFFFF';
+    : 'rgba(255,255,255,0.65)';
+  const composerTextColor = pickedMedia ? theme.text : '#FFFFFF';
 
   const handlePickImage = async () => {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -658,14 +631,12 @@ export function StatusComposerModal({
       } else {
         await createTextStatus({
           textContent: trimmed,
-          backgroundColor: bgColor,
         });
       }
 
       setContent('');
       setPickedMedia(null);
       setMediaType('none');
-      setBgColor(STATUS_BG_COLORS[0].hex);
       setUploadProgress(0);
       onClose();
       onStatusPosted?.();
@@ -975,7 +946,6 @@ export function StatusComposerModal({
             <View
               style={[
                 styles.composerPreview,
-                !pickedMedia && { backgroundColor: bgColor },
                 pickedMedia && { backgroundColor: theme.backgroundElement },
               ]}>
               <TextInput
@@ -1004,30 +974,6 @@ export function StatusComposerModal({
                 ]}
               />
             </View>
-
-            {/* Background color swatches (text status only) */}
-            {!pickedMedia ? (
-              <View style={styles.swatchRow}>
-                <Text style={[styles.swatchLabel, { color: theme.textSecondary }]}>
-                  Background
-                </Text>
-                {STATUS_BG_COLORS.map((s) => (
-                  <Pressable
-                    key={s.hex}
-                    accessibilityLabel={s.label}
-                    onPress={() => setBgColor(s.hex)}
-                    style={[
-                      styles.swatch,
-                      { backgroundColor: s.hex },
-                      bgColor === s.hex && {
-                        borderColor: Brand.colors.primary,
-                        borderWidth: 2,
-                      },
-                    ]}
-                  />
-                ))}
-              </View>
-            ) : null}
 
             {error ? (
               <View style={styles.errorBanner}>
@@ -1282,18 +1228,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     textAlignVertical: 'top',
   },
-  swatchRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginTop: 8,
-  },
-  swatchLabel: {
-    fontSize: 12,
-    fontWeight: '600',
-    marginBottom: 6,
-  },
-  swatch: { borderRadius: 999, height: 28, width: 28 },
   errorBanner: {
     alignItems: 'center',
     flexDirection: 'row',

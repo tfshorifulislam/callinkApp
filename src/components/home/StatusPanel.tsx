@@ -2787,7 +2787,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     flexDirection: "row",
     gap: 10,
-    marginTop: 2,
+    marginTop: 0,
   },
   suggestedLabel: {
     fontSize: 11,
@@ -2851,7 +2851,7 @@ const styles = StyleSheet.create({
   captionText: {
     fontSize: 14,
     lineHeight: 20,
-    paddingTop: 0,
+    paddingTop: 10,
     paddingBottom: 5,
   },
 
