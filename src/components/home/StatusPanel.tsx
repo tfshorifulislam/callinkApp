@@ -29,6 +29,7 @@ import {
   RefreshControl,
   StyleSheet,
   Text,
+  TextInput,
   useWindowDimensions,
   View,
 } from "react-native";
@@ -60,11 +61,10 @@ import {
   hideFeedPost,
 } from "@/services/api/feed.api";
 import {
+  createTextStatus,
   deleteStatus,
-  getActiveDaySummary,
   getPublicStatuses,
   getStatusById,
-  markStatusViewed,
   resolveStatusMediaUrl,
   toggleStatusReaction,
 } from "@/services/api/statuses.api";
@@ -73,26 +73,17 @@ import {
   cacheMediaFile,
   getCachedMediaUri,
   getMemoryCachedFeed,
-  getMemoryCachedJson,
   getMemoryCachedProfile,
   getStatusEditEpoch,
   isNetworkError,
   loadCachedFeed,
-  loadCachedProfile,
-  loadViewedDayIds,
   reconcileStatusEdits,
   runDeduped,
   saveCachedFeed,
-  saveViewedDayIds,
-  setCachedMediaInUse,
-  setMemoryCachedJson,
-  subscribeStatusEdits,
+  setCachedMediaInUse
 } from "@/services/cache/offline-cache";
 import { getSocket, SOCKET_EVENTS } from "@/services/socket";
 import type { Chat, StatusAuthor, StatusItem } from "@/types/chat";
-import { DayComposerModal } from "./DayComposerModal";
-import { buildDayGroups, DayStoryStrip, type DayGroup } from "./DayStoryStrip";
-import { DayStoryViewer } from "./DayStoryViewer";
 import { EditPostModal } from "./EditPostModal";
 import { PostCommentsModal } from "./PostCommentsModal";
 import { ShareStatusModal } from "./ShareStatusModal";
@@ -344,7 +335,6 @@ type StatusPanelProps = {
    * loaded feed items as fallback). Off by default so the profile and
    * search-results usages are unchanged.
    */
-  showDayStrip?: boolean;
   /**
    * Post-author tap (avatar/name/username). When provided (home shell),
    * the parent opens that author's profile in place. When absent (e.g.
@@ -372,6 +362,13 @@ type StatusPanelProps = {
    * Optional so standalone/search/profile feeds keep the existing behavior.
    */
   onOpenMedia?: (item: StatusItem) => void;
+  /**
+   * Home shell only: opens the Post Composer modal when the composer area
+   * above the feed is tapped. Reuses the existing bottom-nav Post button
+   * handler. Optional so standalone/search/profile feeds keep the existing
+   * behavior.
+   */
+  onOpenComposer?: () => void;
 };
 
 type StatusPostCardProps = {
@@ -675,9 +672,7 @@ export const StatusPostCard = memo(function StatusPostCard({
               <Pressable
                 accessibilityLabel="Open image viewer"
                 accessibilityRole="button"
-                onPress={
-                  onOpenMedia ? () => onOpenMedia(item) : undefined
-                }
+                onPress={onOpenMedia ? () => onOpenMedia(item) : undefined}
               >
                 <View style={styles.mediaBox}>
                   <ManagedRemoteImage
@@ -799,12 +794,12 @@ function StatusPanelInner({
   authorFilterUserIds,
   hideFeedHeader,
   listHeaderComponent,
-  showDayStrip,
   onOpenAuthorProfile,
   focusStatus,
   navBarSourceId = "status",
   isPaneActive = true,
   onOpenMedia,
+  onOpenComposer,
 }: StatusPanelProps) {
   const theme = useTheme();
   const router = useRouter();
@@ -859,6 +854,7 @@ function StatusPanelInner({
     postAuthorId?: string;
     focusCommentId?: string | null;
   } | null>(null);
+
   // Feed video playback: only the topmost visible video plays, muted by
   // default; the mute preference is shared across all videos. Only videos
   // in or adjacent to the viewable window mount a native player.
@@ -2132,183 +2128,20 @@ function StatusPanelInner({
     void handleLoadMore();
   }, [handleLoadMore]);
 
-  // --- Day story strip (Home feed only, see `showDayStrip`) -----------
-  // Primary source: backend active-Day summary (GET /statuses/days/summary)
-  // — one lightweight metadata-only request covering every author with an
-  // unexpired text/image Day (including the viewer) plus server-side
-  // per-day viewed flags. Fallback (older backend / before first summary
-  // lands): groups derived from the already-loaded feed items. Viewed
-  // state persists server-side (status_views) and is mirrored locally.
-  const [dayComposerOpen, setDayComposerOpen] = useState(false);
-  const [dayViewerAuthorId, setDayViewerAuthorId] = useState<string | null>(
-    null,
-  );
-  const [viewedDayIds, setViewedDayIds] = useState<string[]>([]);
-  const dayViewApiCalledRef = useRef<Set<string>>(new Set());
-  const [daySummaryGroups, setDaySummaryGroups] = useState<DayGroup[] | null>(
-    () =>
-      showDayStrip && !isAuthorFilterMode
-        ? getMemoryCachedJson<DayGroup[]>(`day_summary:${currentUserId}`)
-        : null,
-  );
-  const [myDayProfile, setMyDayProfile] = useState<{
-    name: string;
-    avatarUrl: string | null;
-  }>(() => {
-    const cached = showDayStrip ? getMemoryCachedProfile(currentUserId) : null;
-    return {
-      name: cached?.name || "You",
-      avatarUrl: cached?.avatarUrl ?? null,
-    };
-  });
-
-  const refreshDaySummary = useCallback(async () => {
-    if (!showDayStrip || !currentUserId) return;
-    const editEpochAtStart = getStatusEditEpoch();
-    try {
-      const summary = await runDeduped(`day-summary:${currentUserId}`, () =>
-        getActiveDaySummary(),
-      );
-      const groups: DayGroup[] = summary.map((g) => ({
-        author: g.author,
-        days: reconcileStatusEdits(
-          g.days,
-          editEpochAtStart,
-        ) as DayGroup["days"],
-      }));
-      setDaySummaryGroups(groups);
-      setMemoryCachedJson(`day_summary:${currentUserId}`, groups);
-      const serverViewed = summary.flatMap((g) =>
-        g.days.filter((d) => d.viewedByMe).map((d) => d.id),
-      );
-      if (serverViewed.length > 0) {
-        setViewedDayIds((prev) => {
-          const merged = Array.from(new Set([...prev, ...serverViewed]));
-          if (merged.length === prev.length) return prev;
-          void saveViewedDayIds(currentUserId, merged);
-          return merged;
-        });
-      }
-    } catch {
-      // Offline or older backend without the summary endpoint: keep the
-      // cached summary (if any) or the feed-derived fallback groups.
-    }
-  }, [showDayStrip, currentUserId]);
-
-  useEffect(() => {
-    if (!showDayStrip || !currentUserId) return;
-    let active = true;
-    void loadViewedDayIds(currentUserId).then((ids) => {
-      if (active) setViewedDayIds(ids);
-    });
-    void loadCachedProfile(currentUserId).then((profile) => {
-      if (active && profile) {
-        setMyDayProfile({
-          name: profile.name || "You",
-          avatarUrl: profile.avatarUrl ?? null,
-        });
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [showDayStrip, currentUserId]);
-
-  // Initial Day-summary fetch (deferred out of the effect body; refreshes
-  // also happen on pull-to-refresh, after posting, and on viewer close).
-  useEffect(() => {
-    if (!showDayStrip || !currentUserId) return;
-    const timer = setTimeout(() => {
-      void refreshDaySummary();
-    }, 0);
-    return () => clearTimeout(timer);
-  }, [showDayStrip, currentUserId, refreshDaySummary]);
-
-  // Cross-screen live caption edit sync (Status, Search results, Profile, and Day strip).
-  useEffect(() => {
-    return subscribeStatusEdits((edited) => {
-      setItems((prev) =>
-        prev.map((s) =>
-          s.id === edited.id
-            ? { ...s, textContent: edited.textContent ?? null }
-            : s,
-        ),
-      );
-      setDaySummaryGroups((prev) => {
-        if (!prev) return prev;
-        let touched = false;
-        const next = prev.map((group) => {
-          if (!group.days.some((d) => d.id === edited.id)) return group;
-          touched = true;
-          return {
-            ...group,
-            days: group.days.map((d) =>
-              d.id === edited.id
-                ? { ...d, textContent: edited.textContent ?? null }
-                : d,
-            ),
-          };
-        });
-        if (touched && currentUserId) {
-          setMemoryCachedJson(`day_summary:${currentUserId}`, next);
-        }
-        return touched ? next : prev;
-      });
-    });
-  }, [currentUserId]);
-
-  const feedDayGroups = useMemo(
-    () =>
-      showDayStrip && !isAuthorFilterMode
-        ? buildDayGroups(items, currentUserId)
-        : [],
-    [showDayStrip, isAuthorFilterMode, items, currentUserId],
-  );
-  const dayGroups = useMemo(
-    () =>
-      showDayStrip && !isAuthorFilterMode
-        ? (daySummaryGroups ?? feedDayGroups)
-        : [],
-    [showDayStrip, isAuthorFilterMode, daySummaryGroups, feedDayGroups],
-  );
-
-  const handleDayViewed = useCallback(
-    (dayId: string) => {
-      setViewedDayIds((prev) => {
-        if (prev.includes(dayId)) return prev;
-        const next = [...prev, dayId];
-        void saveViewedDayIds(currentUserId, next);
-        return next;
-      });
-      // Persist server-side too (once per Day per session); on failure the
-      // local ring still updates and the next view retries the write.
-      if (!dayViewApiCalledRef.current.has(dayId)) {
-        dayViewApiCalledRef.current.add(dayId);
-        void markStatusViewed(dayId).catch(() => {
-          dayViewApiCalledRef.current.delete(dayId);
-        });
-      }
-    },
-    [currentUserId],
-  );
-
   // Memoized FlatList chrome: rebuilding these elements inline caused the
   // header/footer/refresh control to re-render on every parent render
   // (scroll-driven active-video changes, notification badge polls, etc.).
-  // Pull-to-refresh also revalidates the Day summary so rings/authors
-  // reflect the latest server state.
   const feedRefreshControl = useMemo(
     () => (
       <RefreshControl
         refreshing={refreshing}
         onRefresh={() => {
           void fetchStatuses(true);
-          void refreshDaySummary();
         }}
         tintColor={Brand.colors.primary}
       />
     ),
-    [refreshing, fetchStatuses, refreshDaySummary],
+    [refreshing, fetchStatuses],
   );
 
   const feedHeader = useMemo(
@@ -2466,48 +2299,47 @@ function StatusPanelInner({
     Math.max(MENU_MARGIN, windowHeight - menuVisibleHeight - MENU_MARGIN),
   );
 
-  const handleOpenCreateDay = useCallback(() => setDayComposerOpen(true), []);
-  const handleOpenDay = useCallback(
-    (authorId: string) => setDayViewerAuthorId(authorId),
-    [],
-  );
-
-  const dayStripElement = useMemo(
-    () =>
-      showDayStrip ? (
-        <DayStoryStrip
-          currentUserId={currentUserId}
-          myName={myDayProfile.name}
-          myAvatarUrl={myDayProfile.avatarUrl}
-          groups={dayGroups}
-          viewedIds={viewedDayIds}
-          onCreateDay={handleOpenCreateDay}
-          onOpenDay={handleOpenDay}
+  const composerElement = useMemo(() => {
+    if (hideFeedHeader) return null;
+    const profile = getMemoryCachedProfile(currentUserId);
+    return (
+      <Pressable
+        accessibilityLabel="Create post"
+        accessibilityRole="button"
+        hitSlop={8}
+        onPress={onOpenComposer}
+        style={[
+          styles.composerContainer,
+          { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.border },
+        ]}
+      >
+        <AvatarBadge
+          uri={profile?.avatarUrl}
+          name={profile?.name ?? ""}
+          size={36}
+          online
         />
-      ) : null,
-    [
-      showDayStrip,
-      currentUserId,
-      myDayProfile.name,
-      myDayProfile.avatarUrl,
-      dayGroups,
-      viewedDayIds,
-      handleOpenCreateDay,
-      handleOpenDay,
-    ],
-  );
+        <View style={styles.composerInfo}>
+          <Text style={[styles.composerName, { color: theme.text }]}>
+            {profile?.name ?? ""}
+          </Text>
+          <Text style={[styles.composerPlaceholder, { color: theme.textSecondary }]}>
+            What's happening?
+          </Text>
+        </View>
+      </Pressable>
+    );
+  }, [hideFeedHeader, currentUserId, onOpenComposer, theme]);
 
   const listHeader = useMemo(
-    () =>
-      showDayStrip ? (
-        <>
-          {listHeaderComponent ?? feedHeader}
-          {dayStripElement}
-        </>
-      ) : (
-        (listHeaderComponent ?? feedHeader)
-      ),
-    [showDayStrip, listHeaderComponent, feedHeader, dayStripElement],
+    () => (
+      <>
+        {feedHeader}
+        {composerElement}
+        {listHeaderComponent}
+      </>
+    ),
+    [feedHeader, composerElement, listHeaderComponent],
   );
 
   return (
@@ -2515,7 +2347,6 @@ function StatusPanelInner({
       <OfflineBanner visible={effectiveOffline} />
       {loading && items.length === 0 ? (
         <>
-          {dayStripElement}
           {listHeaderComponent}
           <View style={styles.centered}>
             <ActivityIndicator color={Brand.colors.primary} />
@@ -2523,7 +2354,6 @@ function StatusPanelInner({
         </>
       ) : error && items.length === 0 ? (
         <>
-          {dayStripElement}
           {listHeaderComponent}
           <View style={styles.centered}>
             <Text style={[styles.emptyTitle, { color: theme.error }]}>
@@ -2709,29 +2539,6 @@ function StatusPanelInner({
         currentUserId={currentUserId}
         onClose={() => setEditTarget(null)}
       />
-
-      {showDayStrip ? (
-        <>
-          <DayComposerModal
-            visible={dayComposerOpen}
-            onClose={() => setDayComposerOpen(false)}
-            onPosted={() => {
-              void fetchStatuses();
-              void refreshDaySummary();
-            }}
-          />
-          <DayStoryViewer
-            visible={dayViewerAuthorId !== null}
-            groups={dayGroups}
-            initialAuthorId={dayViewerAuthorId}
-            onClose={() => {
-              setDayViewerAuthorId(null);
-              void refreshDaySummary();
-            }}
-            onMarkViewed={handleDayViewed}
-          />
-        </>
-      ) : null}
     </View>
   );
 }
@@ -2810,6 +2617,31 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: 18,
     justifyContent: "flex-end",
+  },
+
+  composerContainer: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+
+  composerInfo: {
+    flex: 1,
+    marginLeft: 10,
+    marginRight: 10,
+  },
+
+  composerName: {
+    fontSize: 15,
+    fontWeight: "600",
+    lineHeight: 20,
+  },
+
+  composerPlaceholder: {
+    fontSize: 14,
+    lineHeight: 18,
+    marginTop: 2,
   },
 
   notificationBadgeWrap: {

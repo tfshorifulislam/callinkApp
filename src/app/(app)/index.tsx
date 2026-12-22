@@ -1030,10 +1030,10 @@ export default function HomeScreen() {
               refreshKey={statusRefreshKey}
               isOffline={isOffline}
               focusStatus={focusStatus}
-              showDayStrip
               isPaneActive={!viewingUser && activeTab === "status"}
               onOpenAuthorProfile={openViewedProfile}
               onOpenMedia={handleOpenMedia}
+              onOpenComposer={handleNavPost}
             />
           </View>
         ) : null}
