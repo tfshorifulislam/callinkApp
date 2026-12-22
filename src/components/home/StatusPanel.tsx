@@ -2148,7 +2148,10 @@ function StatusPanelInner({
     () =>
       hideFeedHeader ? undefined : (
         <View style={styles.feedHeader}>
-          <Text style={[styles.feedTitle, { color: theme.text }]}>QMeet</Text>
+          <Text style={styles.feedTitle}>
+            <Text style={{ color: Brand.colors.primary }}>Q</Text>
+            <Text style={{ color: theme.text }}>Meet</Text>
+          </Text>
           <View style={styles.feedHeaderSideRight}>
             <Pressable
               accessibilityLabel={
