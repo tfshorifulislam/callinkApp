@@ -2,8 +2,8 @@ export const AUDIO_WAVEFORM_BAR_COUNT = 38;
 export const AUDIO_PLAYBACK_SPEEDS = [1, 1.5, 2] as const;
 export type AudioPlaybackSpeed = (typeof AUDIO_PLAYBACK_SPEEDS)[number];
 
-export const MAX_STATUS_AUDIO_BYTES = 5 * 1024 * 1024;
-export const MAX_STATUS_AUDIO_DURATION_SECONDS = 300;
+export const MAX_STATUS_AUDIO_BYTES = 3 * 1024 * 1024;
+export const MAX_STATUS_AUDIO_DURATION_SECONDS = 180;
 
 const ALLOWED_AUDIO_EXTENSIONS = new Set([
   'mp3',

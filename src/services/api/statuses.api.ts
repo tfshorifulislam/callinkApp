@@ -353,14 +353,15 @@ export async function toggleStatusReaction(
 }
 
 // Post video limits: up to 50 MB and 60 seconds per video, with no daily
-// upload count restriction. Enforced here before the backend authorize
+// Post video limits: up to 15 MB and 30 seconds per video.
+// Enforced here before the backend authorize
 // call, re-checked against the storage provider's response below, and
 // sent to the backend (`/statuses/video/authorize` and `/statuses/video`)
 // which enforces the same limits server-side.
-export const MAX_STATUS_VIDEO_BYTES = 25 * 1024 * 1024;
-export const MAX_STATUS_VIDEO_DURATION_SECONDS = 60;
-export const MAX_STATUS_AUDIO_BYTES = 5 * 1024 * 1024;
-export const MAX_STATUS_AUDIO_DURATION_SECONDS = 300;
+export const MAX_STATUS_VIDEO_BYTES = 15 * 1024 * 1024;
+export const MAX_STATUS_VIDEO_DURATION_SECONDS = 30;
+export const MAX_STATUS_AUDIO_BYTES = 3 * 1024 * 1024;
+export const MAX_STATUS_AUDIO_DURATION_SECONDS = 180;
 /** Status images are compressed to WebP and must not exceed 4 MB. */
 export const MAX_STATUS_IMAGE_BYTES = 4 * 1024 * 1024;
 

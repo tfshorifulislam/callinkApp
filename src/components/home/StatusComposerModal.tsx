@@ -37,6 +37,7 @@ import {
   MAX_STATUS_VIDEO_DURATION_SECONDS,
 } from '@/services/api/statuses.api';
 import { readLocalFileAsArrayBuffer } from '@/services/api/upload-utils';
+import { ApiError } from '@/services/api/client';
 import { StatusVideoPlayer } from '@/components/shared/video/StatusVideoPlayer';
 import {
   AUDIO_WAVEFORM_BAR_COUNT,
@@ -49,7 +50,7 @@ import {
 } from './audio-post-helpers';
 import { StatusAudioPlayer } from './StatusAudioPlayer';
 
-const MAX_TEXT_STATUS_LENGTH = 500;
+const MAX_TEXT_STATUS_LENGTH = 350;
 const MAX_IMAGE_CAPTION_LENGTH = 700;
 
 export const STATUS_BG_COLORS = [
@@ -605,6 +606,11 @@ export function StatusComposerModal({
       setError('Please enter some text or select media before publishing.');
       return;
     }
+    // Media posts always require a caption.
+    if (pickedMedia && !trimmed) {
+      setError('A caption is required for photo, video, and audio posts.');
+      return;
+    }
 
     publishingRef.current = true;
     setPosting(true);
@@ -618,14 +624,11 @@ export function StatusComposerModal({
             uri: pickedMedia.uri,
             fileName: pickedMedia.fileName,
             mimeType: pickedMedia.mimeType,
-            caption: trimmed || undefined,
+            caption: trimmed,
           },
           (pct) => setUploadProgress(pct)
         );
       } else if (mediaType === 'video' && pickedMedia) {
-        // No client-side quota pre-check and no daily video cap on the
-        // client: /authorize is the only gate, so a separate quota GET
-        // would add a redundant request on every publish.
         await createVideoStatus(
           {
             uri: pickedMedia.uri,
@@ -635,7 +638,7 @@ export function StatusComposerModal({
             durationSeconds: pickedMedia.durationSeconds ?? 0,
             width: pickedMedia.width,
             height: pickedMedia.height,
-            caption: trimmed || undefined,
+            caption: trimmed,
           },
           (pct) => setUploadProgress(pct)
         );
@@ -647,7 +650,7 @@ export function StatusComposerModal({
             mimeType: pickedMedia.mimeType,
             byteSize: pickedMedia.byteSize ?? 0,
             durationSeconds: pickedMedia.durationSeconds ?? 0,
-            caption: trimmed || undefined,
+            caption: trimmed,
             waveform: pickedMedia.waveform,
           },
           (pct) => setUploadProgress(pct)
@@ -668,6 +671,14 @@ export function StatusComposerModal({
       onStatusPosted?.();
     } catch (err) {
       setUploadProgress(0);
+      if (err instanceof ApiError && err.code === 'DAILY_POST_LIMIT_REACHED') {
+        Alert.alert(
+          'Daily Post Limit Reached',
+          'You have already published 3 posts today. You can publish again tomorrow.',
+          [{ text: 'OK', style: 'cancel' }]
+        );
+        return;
+      }
       setError(
         err instanceof Error ? err.message : 'Could not publish status. Please try again.'
       );
@@ -954,8 +965,8 @@ export function StatusComposerModal({
                 </View>
                 <Text
                   style={[styles.videoLimitHint, { color: theme.textSecondary }]}>
-                  Videos up to {MAX_STATUS_VIDEO_BYTES / (1024 * 1024)} MB (60s) ·
-                  Audio up to {MAX_STATUS_AUDIO_BYTES / (1024 * 1024)} MB (5m).
+                  Videos up to {MAX_STATUS_VIDEO_BYTES / (1024 * 1024)} MB (30s) ·
+                  Audio up to {MAX_STATUS_AUDIO_BYTES / (1024 * 1024)} MB (3m).
                 </Text>
               </>
             ) : null}
@@ -972,7 +983,7 @@ export function StatusComposerModal({
                 maxLength={maxChars}
                 placeholder={
                   pickedMedia
-                    ? 'Add a caption (optional)...'
+                    ? 'Add a caption (required)...'
                     : "Share what's on your mind..."
                 }
                 placeholderTextColor={composerPlaceholderColor}
