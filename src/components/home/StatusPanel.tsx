@@ -403,23 +403,13 @@ export const StatusPostCard = memo(function StatusPostCard({
               style={styles.authorMeta}
             >
               <View style={styles.authorNameRow}>
-                <View style={styles.authorNameLine}>
-                  <Text
-                    numberOfLines={1}
-                    style={[styles.authorName, { color: theme.text }]}
-                  >
-                    {item.author?.name}
-                  </Text>
-                  {item.author?.isVerified ? <VerifiedSeal size={15} /> : null}
-                  <Text
-                    style={[
-                      styles.authorTimestamp,
-                      { color: theme.textSecondary },
-                    ]}
-                  >
-                    · {formatRelativeTime(item.createdAt)}
-                  </Text>
-                </View>
+                <Text
+                  numberOfLines={1}
+                  style={[styles.authorName, { color: theme.text }]}
+                >
+                  {item.author?.name}
+                </Text>
+                {item.author?.isVerified ? <VerifiedSeal size={15} /> : null}
                 <Text
                   numberOfLines={1}
                   style={[
@@ -428,6 +418,15 @@ export const StatusPostCard = memo(function StatusPostCard({
                   ]}
                 >
                   @{item.author?.username}
+                </Text>
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.authorTimestamp,
+                    { color: theme.textSecondary },
+                  ]}
+                >
+                  · {formatRelativeTime(item.createdAt)}
                 </Text>
               </View>
             </Pressable>
@@ -2724,7 +2723,10 @@ const styles = StyleSheet.create({
   },
 
   authorNameRow: {
-    gap: 0,
+    alignItems: "center",
+    flexDirection: "row",
+    flexWrap: "nowrap",
+    gap: 6,
     minWidth: 0,
   },
 

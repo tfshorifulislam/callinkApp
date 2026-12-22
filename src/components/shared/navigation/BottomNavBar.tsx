@@ -119,7 +119,7 @@ export const BottomNavBar = memo(function BottomNavBar({
               ]}
             >
               <TabIcon
-                size={22}
+                size={20}
                 color={active ? theme.text : theme.textSecondary}
               />
             </View>
@@ -138,7 +138,7 @@ export const BottomNavBar = memo(function BottomNavBar({
         >
           <SymbolView
             name={{ ios: "plus", android: "add", web: "add" }}
-            size={22}
+            size={20}
             tintColor={theme.primaryForeground}
           />
         </View>
@@ -162,7 +162,7 @@ export const BottomNavBar = memo(function BottomNavBar({
           ]}
         >
           <Send
-            size={22}
+            size={20}
             color={
               effectiveActiveTab === "chat" ? theme.text : theme.textSecondary
             }
@@ -201,7 +201,7 @@ export const BottomNavBar = memo(function BottomNavBar({
             },
           ]}
         >
-          <AvatarBadge uri={avatarUrl} name={name} size={26} online={online} />
+          <AvatarBadge uri={avatarUrl} name={name} size={24} online={online} />
         </View>
       </Pressable>
     </View>
@@ -254,32 +254,32 @@ const styles = StyleSheet.create({
     alignItems: "center",
     borderTopWidth: StyleSheet.hairlineWidth,
     flexDirection: "row",
-    paddingBottom: 14,
+    paddingBottom: 10,
     paddingHorizontal: 6,
-    paddingTop: 14,
-    minHeight: 68,
+    paddingTop: 10,
+    minHeight: 60,
   },
   item: {
     alignItems: "center",
     flex: 1,
-    height: 44,
+    height: 40,
     justifyContent: "center",
   },
   iconWrap: {
     alignItems: "center",
     borderRadius: 999,
-    height: 36,
+    height: 32,
     justifyContent: "center",
     position: "relative",
-    width: 52,
+    width: 48,
   },
 
   postButton: {
     alignItems: "center",
     borderRadius: 999,
-    height: 36,
+    height: 32,
     justifyContent: "center",
-    width: 52,
+    width: 48,
   },
 
   badge: {
