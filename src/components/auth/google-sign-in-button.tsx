@@ -8,40 +8,53 @@ type GoogleSignInButtonProps = {
   onPress: () => void;
   loading?: boolean;
   disabled?: boolean;
+  variant?: 'default' | 'white';
 };
 
 export function GoogleSignInButton({
   onPress,
   loading = false,
   disabled = false,
+  variant = 'default',
 }: GoogleSignInButtonProps) {
   const theme = useTheme();
   const isDisabled = disabled || loading;
+  const isWhite = variant === 'white';
+
+  const backgroundColor = isWhite ? Brand.colors.googleSurface : theme.card;
+  const borderColor = isWhite ? Brand.colors.googleBorder : theme.border;
+  const labelColor = isWhite ? Brand.colors.googleText : theme.text;
 
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel="Continue with Google"
       accessibilityState={{ disabled: isDisabled, busy: loading }}
-      android_ripple={{ color: theme.backgroundSelected }}
+      android_ripple={{
+        color: isWhite ? 'rgba(0, 0, 0, 0.08)' : theme.backgroundSelected,
+      }}
       disabled={isDisabled}
       onPress={onPress}
       style={({ pressed }) => [
         styles.button,
+        isWhite && styles.buttonWhite,
         {
-          backgroundColor: theme.card,
-          borderColor: theme.border,
-          shadowColor: theme.text,
+          backgroundColor,
+          borderColor,
+          shadowColor: isWhite ? '#000000' : theme.text,
         },
         isDisabled && styles.disabled,
         pressed && !isDisabled && styles.pressed,
       ]}>
       {loading ? (
-        <ActivityIndicator color={Brand.colors.primary} size="small" />
+        <ActivityIndicator
+          color={isWhite ? Brand.colors.googleText : Brand.colors.primary}
+          size="small"
+        />
       ) : (
-        <GoogleIcon size={20} />
+        <GoogleIcon size={22} />
       )}
-      <Text style={[styles.label, { color: theme.text }]}>
+      <Text style={[styles.label, { color: labelColor }]}>
         {loading ? 'Connecting…' : 'Continue with Google'}
       </Text>
     </Pressable>
@@ -63,6 +76,14 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.08,
     shadowRadius: 12,
+  },
+  buttonWhite: {
+    borderRadius: 999,
+    borderWidth: 0,
+    elevation: 4,
+    height: 56,
+    shadowOpacity: 0.22,
+    shadowRadius: 14,
   },
   label: {
     fontSize: 15,
