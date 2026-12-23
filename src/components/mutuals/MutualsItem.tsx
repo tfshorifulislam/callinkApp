@@ -114,7 +114,7 @@ export const MutualIncomingRow = memo(function MutualIncomingRow({
           <Text
             style={[
               styles.acceptButtonText,
-              { color: Brand.colors.primaryForeground },
+              { color: theme.primaryForeground },
             ]}
           >
             Accept

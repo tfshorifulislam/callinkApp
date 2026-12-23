@@ -1,5 +1,6 @@
 import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
 import { Brand } from "@/constants/brand";
+import { useTheme } from "@/hooks/use-theme";
 import { useCall } from "@/providers/call-provider";
 import { SymbolView } from "expo-symbols";
 import type { ComponentProps } from "react";
@@ -46,6 +47,7 @@ const getIconName = (icon: string): SymbolName => {
 };
 
 export function VideoCallOverlay() {
+  const theme = useTheme();
   const {
     callState,
     peer,
@@ -120,7 +122,7 @@ export function VideoCallOverlay() {
         <SymbolView
           name={getIconName(icon)}
           size={compact ? 20 : 22}
-          tintColor={active ? "#17232C" : "#FFFFFF"}
+          tintColor={active ? theme.primaryForeground : "#FFFFFF"}
         />
       </Pressable>
       <Text style={[styles.label, compact && styles.labelCompact]}>{name}</Text>
@@ -462,7 +464,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   status: {
-    color: "#BFD535",
+    color: Brand.colors.primary,
     fontSize: 15,
     fontWeight: "600",
     marginTop: 5,
@@ -506,7 +508,7 @@ const styles = StyleSheet.create({
     width: 7,
     height: 7,
     borderRadius: 4,
-    backgroundColor: "#BFD535",
+    backgroundColor: Brand.colors.primary,
   },
   participantPillName: {
     color: "#FFFFFF",
@@ -515,7 +517,7 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   participantPillTime: {
-    color: "#BFD535",
+    color: Brand.colors.primary,
     fontSize: 12,
     fontWeight: "700",
   },
@@ -591,7 +593,7 @@ const styles = StyleSheet.create({
     borderRadius: 22,
   },
   activeButton: {
-    backgroundColor: "#BFD535",
+    backgroundColor: Brand.colors.primary,
   },
   disabled: {
     opacity: 0.45,
@@ -607,7 +609,7 @@ const styles = StyleSheet.create({
     backgroundColor: "#EA4335",
   },
   acceptButton: {
-    backgroundColor: "#BFD535",
+    backgroundColor: Brand.colors.primary,
   },
   label: {
     color: "#FFFFFF",

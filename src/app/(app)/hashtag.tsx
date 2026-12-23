@@ -16,6 +16,7 @@ import {
   SearchPostItem,
   SearchPostListModals,
 } from '@/components/home/SearchPostItem';
+import { FeedSkeleton } from '@/components/shared/SkeletonLayouts';
 import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/providers/auth-provider';
@@ -170,9 +171,7 @@ export default function HashtagScreen() {
       </View>
 
       {loading ? (
-        <View style={styles.centered}>
-          <ActivityIndicator color={Brand.colors.primary} />
-        </View>
+        <FeedSkeleton />
       ) : error && items.length === 0 ? (
         <View style={styles.centered}>
           <Text style={[styles.emptyTitle, { color: theme.text }]}>

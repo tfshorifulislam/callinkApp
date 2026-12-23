@@ -31,6 +31,7 @@ import {
 import { SymbolView } from 'expo-symbols';
 
 import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
+import { FeedSkeleton } from '@/components/shared/SkeletonLayouts';
 import { Brand } from '@/constants/brand';
 import { usePostFriendships, type PostFriendshipStatus } from '@/hooks/use-post-friendships';
 import { useTheme } from '@/hooks/use-theme';
@@ -587,12 +588,12 @@ const handleShareConfirmed = useCallback(
   const confirmHideUser = useCallback((item: SparkItem) => {
     closeMenu();
     Alert.alert(
-      'Hide user?',
-      `Posts from @${item.author.username} will no longer appear in your feed.`,
+      'Block user?',
+      "You won't be able to see each other's posts or message and call this user.",
       [
         { text: 'Cancel', style: 'cancel' },
         {
-          text: 'Hide User',
+          text: 'Block User',
           style: 'destructive',
           onPress: () => {
             void (async () => {
@@ -600,12 +601,12 @@ const handleShareConfirmed = useCallback(
                 await blockUser(item.userId);
                 setItems((prev) => prev.filter((s) => s.userId !== item.userId));
                 Alert.alert(
-                  'User hidden',
-                  "You won't see this user's posts anymore."
+                  'User blocked',
+                  'This user has been blocked.'
                 );
               } catch (err) {
                 Alert.alert(
-                  'Could not hide user',
+                  'Could not block user',
                   err instanceof Error ? err.message : 'Please try again.'
                 );
               }
@@ -731,12 +732,7 @@ const showOfflineBanner = isOffline && items.length > 0;
       ) : null}
 
       {loading && items.length === 0 ? (
-        <View style={styles.centered}>
-          <ActivityIndicator color={Brand.colors.primary} />
-          <Text style={[styles.loadingText, { color: theme.textSecondary }]}>
-            Loading Sparks...
-          </Text>
-        </View>
+        <FeedSkeleton count={3} />
       ) : error && items.length === 0 ? (
         <View style={styles.centered}>
           <Text style={[styles.errorTitle, { color: theme.error }]}>
@@ -895,7 +891,7 @@ const showOfflineBanner = isOffline && items.length > 0;
                   style={styles.menuItem}
                 >
                   <Text style={[styles.menuItemDanger, { color: theme.error }]}>
-                    Hide User
+                    Block User
                   </Text>
                 </Pressable>
               </>

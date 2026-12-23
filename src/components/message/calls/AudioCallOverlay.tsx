@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
 import { Brand } from "@/constants/brand";
+import { useTheme } from "@/hooks/use-theme";
 import { useCall } from "@/providers/call-provider";
 
 function formatDuration(seconds: number) {
@@ -12,6 +13,7 @@ function formatDuration(seconds: number) {
 }
 
 export function AudioCallOverlay() {
+  const theme = useTheme();
   const {
     callState,
     peer,
@@ -52,7 +54,7 @@ export function AudioCallOverlay() {
         onPress={onPress}
         style={({ pressed }) => [
           styles.controlButton,
-          active && styles.activeButton,
+          { backgroundColor: active ? theme.primary : theme.backgroundElement },
           pressed && styles.pressed,
         ]}
       >
@@ -77,18 +79,22 @@ export function AudioCallOverlay() {
                     : "volume_off",
           }}
           size={24}
-          tintColor={active ? Brand.colors.primaryForegroundDark : "#FFFFFF"}
+          tintColor={active ? theme.primaryForeground : theme.text}
         />
       </Pressable>
-      <Text style={styles.label}>{name}</Text>
+      <Text style={[styles.label, { color: theme.textSecondary }]}>{name}</Text>
     </View>
   );
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: theme.background }]}>
       <View style={styles.top}>
-        <Text style={styles.badge}>{Brand.name.toUpperCase()}</Text>
-        <Text style={styles.callType}>Audio call</Text>
+        <Text style={[styles.badge, { color: theme.primary }]}>
+          {Brand.name.toUpperCase()}
+        </Text>
+        <Text style={[styles.callType, { color: theme.textSecondary }]}>
+          Audio call
+        </Text>
       </View>
 
       <View style={styles.center}>
@@ -102,17 +108,23 @@ export function AudioCallOverlay() {
           </View>
         </View>
 
-        <Text style={styles.name} numberOfLines={1}>
+        <Text style={[styles.name, { color: theme.text }]} numberOfLines={1}>
           {peerName}
         </Text>
 
         {peer?.username ? (
-          <Text style={styles.handle}>@{peer.username}</Text>
+          <Text style={[styles.handle, { color: theme.textSecondary }]}>
+            @{peer.username}
+          </Text>
         ) : null}
 
-        <Text style={styles.status}>{statusLine}</Text>
+        <Text style={[styles.status, { color: theme.textSecondary }]}>
+          {statusLine}
+        </Text>
 
-        {error ? <Text style={styles.error}>{error}</Text> : null}
+        {error ? (
+          <Text style={[styles.error, { color: theme.error }]}>{error}</Text>
+        ) : null}
       </View>
 
       <View style={styles.controls}>
@@ -139,7 +151,9 @@ export function AudioCallOverlay() {
                   tintColor="#FFFFFF"
                 />
               </Pressable>
-              <Text style={styles.label}>Decline</Text>
+              <Text style={[styles.label, { color: theme.textSecondary }]}>
+                Decline
+              </Text>
             </View>
 
             <View style={styles.controlItem}>
@@ -149,26 +163,33 @@ export function AudioCallOverlay() {
                 onPress={() => void acceptCall()}
                 style={({ pressed }) => [
                   styles.roundButton,
-                  styles.acceptButton,
+                  { backgroundColor: theme.primary },
                   pressed && styles.pressed,
                 ]}
               >
                 <SymbolView
                   name={{ ios: "phone.fill", android: "call", web: "call" }}
                   size={28}
-                  tintColor={Brand.colors.primaryForegroundDark}
+                  tintColor={theme.primaryForeground}
                 />
               </Pressable>
-              <Text style={styles.label}>Accept</Text>
+              <Text style={[styles.label, { color: theme.textSecondary }]}>
+                Accept
+              </Text>
             </View>
           </View>
         ) : callState === "ended" ? (
           <Pressable
             accessibilityRole="button"
             onPress={dismissEnded}
-            style={styles.dismiss}
+            style={[
+              styles.dismiss,
+              { backgroundColor: theme.backgroundElement },
+            ]}
           >
-            <Text style={styles.dismissText}>Close</Text>
+            <Text style={[styles.dismissText, { color: theme.text }]}>
+              Close
+            </Text>
           </Pressable>
         ) : (
           <View style={styles.activeControls}>

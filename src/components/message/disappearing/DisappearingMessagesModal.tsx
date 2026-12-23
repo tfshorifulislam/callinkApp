@@ -222,7 +222,7 @@ export function DisappearingMessagesModal({
                       styles.statusPillText,
                       {
                         color: isTimerActive
-                          ? Brand.colors.primaryForeground
+                          ? theme.primaryForeground
                           : theme.textSecondary,
                       },
                     ]}>
@@ -300,7 +300,7 @@ export function DisappearingMessagesModal({
                       {selected ? (
                         <Check
                           size={13}
-                          color={Brand.colors.primaryForeground}
+                          color={theme.primaryForeground}
                           strokeWidth={2.8}
                         />
                       ) : null}
@@ -359,7 +359,7 @@ export function DisappearingMessagesModal({
                       ]}>
                       <Check
                         size={13}
-                        color={Brand.colors.primaryForeground}
+                        color={theme.primaryForeground}
                         strokeWidth={2.8}
                       />
                     </View>
@@ -426,7 +426,7 @@ export function DisappearingMessagesModal({
                               styles.unitChipText,
                               {
                                 color: unitSelected
-                                  ? Brand.colors.primaryForeground
+                                  ? theme.primaryForeground
                                   : theme.text,
                               },
                             ]}>
@@ -476,10 +476,14 @@ export function DisappearingMessagesModal({
                       {busy ? (
                         <ActivityIndicator
                           size="small"
-                          color={Brand.colors.primaryForeground}
+                          color={theme.primaryForeground}
                         />
                       ) : null}
-                      <Text style={styles.primaryBtnText}>
+                      <Text
+                        style={[
+                          styles.primaryBtnText,
+                          { color: theme.primaryForeground },
+                        ]}>
                         {busy ? 'Saving…' : 'Set Custom Duration'}
                       </Text>
                     </Pressable>
@@ -656,7 +660,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
   },
   primaryBtnText: {
-    color: Brand.colors.primaryForeground,
     fontSize: 13,
     fontWeight: '700',
   },

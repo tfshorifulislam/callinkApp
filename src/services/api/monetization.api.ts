@@ -11,7 +11,7 @@ type DataResponse<T> = {
  * client state is display-only progress.
  */
 export type MonetizationCriterion = {
-  key: 'mutuals' | 'account_age' | 'reels' | 'verified';
+  key: 'mutuals' | 'account_age' | 'verified';
   label: string;
   current: number;
   required: number;
@@ -23,8 +23,6 @@ export type MonetizationEligibility = {
   requiredMutuals: number;
   accountAgeDays: number;
   requiredAccountAgeDays: number;
-  reelCount: number;
-  requiredReelCount: number;
   isVerified: boolean;
   eligible: boolean;
   criteria: MonetizationCriterion[];

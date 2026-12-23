@@ -14,7 +14,7 @@ import {
 import { ConversationRow } from "@/components/home/ConversationRow";
 import { FavoritesPanel } from "@/components/home/FavoritesPanel";
 import { EmptyState } from "@/components/shared/EmptyState";
-import { LoadingView } from "@/components/shared/LoadingView";
+import { ChatListSkeleton } from "@/components/shared/SkeletonLayouts";
 import { OfflineBanner } from "@/components/shared/OfflineBanner";
 import { Brand } from "@/constants/brand";
 import { useTheme } from "@/hooks/use-theme";
@@ -168,7 +168,7 @@ export const HomeConversationsPane = memo(function HomeConversationsPane({
                   web: "edit",
                 }}
                 size={16}
-                tintColor={Brand.colors.primaryForeground}
+                tintColor={theme.primaryForeground}
               />
             </Pressable>
           </View>
@@ -259,7 +259,7 @@ export const HomeConversationsPane = memo(function HomeConversationsPane({
                     styles.filterText,
                     {
                       color: active
-                        ? Brand.colors.primaryForeground
+                        ? theme.primaryForeground
                         : theme.textSecondary,
                     },
                   ]}
@@ -281,7 +281,7 @@ export const HomeConversationsPane = memo(function HomeConversationsPane({
           onOpenMenu={onConversationMenu}
         />
       ) : loadingChats && activeChats.length === 0 ? (
-        <LoadingView />
+        <ChatListSkeleton />
       ) : chatsError && activeChats.length === 0 ? (
         <EmptyState
           title={chatsError}

@@ -188,16 +188,20 @@ export function StatusAudioRecorderCard({
           {finalizingRecording ? (
             <ActivityIndicator
               size="small"
-              color={Brand.colors.primaryForeground}
+              color={theme.primaryForeground}
             />
           ) : (
             <>
               <Square
                 size={14}
-                color={Brand.colors.primaryForeground}
-                fill={Brand.colors.primaryForeground}
+                color={theme.primaryForeground}
+                fill={theme.primaryForeground}
               />
-              <Text style={styles.recStopText}>Stop</Text>
+              <Text
+                style={[styles.recStopText, { color: theme.primaryForeground }]}
+              >
+                Stop
+              </Text>
             </>
           )}
         </Pressable>
@@ -336,6 +340,5 @@ const styles = StyleSheet.create({
   recStopText: {
     fontSize: 12,
     fontWeight: '700',
-    color: Brand.colors.primaryForeground,
   },
 });

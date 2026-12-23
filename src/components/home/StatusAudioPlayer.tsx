@@ -5,7 +5,6 @@ import {
   Pressable,
   StyleSheet,
   Text,
-  useColorScheme,
   View,
 } from 'react-native';
 import {
@@ -19,6 +18,7 @@ import {
 } from 'expo-audio';
 import { Pause, Play, RotateCcw, Volume1, Volume2, VolumeX } from 'lucide-react-native';
 
+import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useTheme } from '@/hooks/use-theme';
 import {
   AUDIO_PLAYBACK_SPEEDS,
@@ -31,8 +31,6 @@ import {
   seekFractionToSeconds,
 } from './audio-post-helpers';
 
-const BRAND_LIME = '#BFD535';
-const BRAND_INK = '#17232C';
 const MAX_SAVED_POSITIONS = 200;
 const savedPositionsByPostId = new Map<string, number>();
 
@@ -531,8 +529,8 @@ export function StatusAudioPlayer({
   const activeVolume = muted ? 0 : volume;
   const activeBarIndex = Math.round(effectiveFraction * Math.max(0, bars.length - 1));
 
-  const cardSurfaceColor = isDark ? '#1E2D38' : '#F6F8F2';
-  const cardBorderColor = isDark ? 'rgba(191, 213, 53, 0.24)' : 'rgba(39, 58, 72, 0.12)';
+  const cardSurfaceColor = theme.backgroundElement;
+  const cardBorderColor = theme.border;
   const barInactiveColor = isDark ? 'rgba(226, 232, 240, 0.25)' : 'rgba(39, 58, 72, 0.18)';
   const controlPillBg = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(39, 58, 72, 0.07)';
   const VolumeIcon = activeVolume <= 0.02 ? VolumeX : activeVolume < 0.5 ? Volume1 : Volume2;
@@ -556,15 +554,16 @@ export function StatusAudioPlayer({
             accessibilityLabel={status.playing ? 'Pause audio' : 'Play audio'}
             style={({ pressed }) => [
               styles.playButton,
+              { backgroundColor: theme.primary },
               pressed ? styles.playButtonPressed : null,
             ]}
           >
             {isBufferingSource ? (
-              <ActivityIndicator size="small" color={BRAND_INK} />
+              <ActivityIndicator size="small" color={theme.primaryForeground} />
             ) : status.playing ? (
-              <Pause size={21} color={BRAND_INK} fill={BRAND_INK} />
+              <Pause size={21} color={theme.primaryForeground} fill={theme.primaryForeground} />
             ) : (
-              <Play size={21} color={BRAND_INK} fill={BRAND_INK} style={styles.playIconShift} />
+              <Play size={21} color={theme.primaryForeground} fill={theme.primaryForeground} style={styles.playIconShift} />
             )}
           </Pressable>
 
@@ -601,7 +600,7 @@ export function StatusAudioPlayer({
                       styles.waveBar,
                       {
                         height: heightPx,
-                        backgroundColor: isPlayed ? BRAND_LIME : barInactiveColor,
+                        backgroundColor: isPlayed ? theme.primary : barInactiveColor,
                         opacity: isNearHead ? 1 : isPlayed ? 0.96 : 0.85,
                       },
                     ]}
@@ -634,13 +633,13 @@ export function StatusAudioPlayer({
                   accessibilityLabel={`Playback speed ${option}x`}
                   style={[
                     styles.speedChip,
-                    selected ? styles.speedChipActive : null,
+                    selected ? { backgroundColor: theme.primary } : null,
                   ]}
                 >
                   <Text
                     style={[
                       styles.speedChipText,
-                      { color: selected ? BRAND_INK : theme.textSecondary },
+                      { color: selected ? theme.primaryForeground : theme.textSecondary },
                     ]}
                   >
                     {option}x
@@ -681,7 +680,10 @@ export function StatusAudioPlayer({
                 <View
                   style={[
                     styles.volumeTrackFill,
-                    { width: `${Math.round(activeVolume * 100)}%` },
+                    {
+                      backgroundColor: theme.primary,
+                      width: `${Math.round(activeVolume * 100)}%`,
+                    },
                   ]}
                 />
               </View>
@@ -689,6 +691,8 @@ export function StatusAudioPlayer({
                 style={[
                   styles.volumeThumb,
                   {
+                    backgroundColor: theme.primary,
+                    borderColor: theme.primaryForeground,
                     left: `${Math.round(activeVolume * 100)}%`,
                   },
                 ]}
@@ -752,7 +756,6 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 24,
-    backgroundColor: BRAND_LIME,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
@@ -811,9 +814,6 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     borderRadius: 999,
   },
-  speedChipActive: {
-    backgroundColor: BRAND_LIME,
-  },
   speedChipText: {
     fontSize: 12,
     fontWeight: '700',
@@ -845,7 +845,6 @@ const styles = StyleSheet.create({
   },
   volumeTrackFill: {
     height: '100%',
-    backgroundColor: BRAND_LIME,
     borderRadius: 2,
   },
   volumeThumb: {
@@ -853,11 +852,9 @@ const styles = StyleSheet.create({
     width: 12,
     height: 12,
     borderRadius: 6,
-    backgroundColor: BRAND_LIME,
     marginLeft: -6,
     top: 6,
     borderWidth: 1.5,
-    borderColor: BRAND_INK,
   },
   errorRow: {
     flexDirection: 'row',

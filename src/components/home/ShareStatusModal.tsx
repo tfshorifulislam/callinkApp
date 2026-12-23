@@ -183,9 +183,9 @@ export function ShareStatusModal({
               },
             ]}>
             {sharing ? (
-              <ActivityIndicator color={Brand.colors.primaryForeground} size="small" />
+              <ActivityIndicator color={theme.primaryForeground} size="small" />
             ) : (
-              <Text style={styles.sendText}>
+              <Text style={[styles.sendText, { color: theme.primaryForeground }]}>
                 Share{selectedIds.size > 0 ? ` (${selectedIds.size})` : ''}
               </Text>
             )}
@@ -244,7 +244,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   sendText: {
-    color: Brand.colors.primaryForeground,
     fontSize: 14,
     fontWeight: '700',
   },

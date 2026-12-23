@@ -1,7 +1,6 @@
 import { SymbolView } from 'expo-symbols';
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
   FlatList,
   Platform,
   Pressable,
@@ -12,6 +11,7 @@ import {
 } from 'react-native';
 
 import { Brand } from '@/constants/brand';
+import { ListSkeleton } from '@/components/shared/SkeletonLayouts';
 import { useTheme } from '@/hooks/use-theme';
 import { getStarredMessages, unstarMessage } from '@/services/api/messages.api';
 import type { Chat, Message } from '@/types/chat';
@@ -185,9 +185,7 @@ export function FavoritesPanel({
   const listEmpty = useMemo(
     () =>
       loading ? (
-        <View style={styles.centered}>
-          <ActivityIndicator color={Brand.colors.primary} />
-        </View>
+        <ListSkeleton count={6} showAvatar />
       ) : loadError ? (
         <View style={styles.centered}>
           <Text style={[styles.emptyTitle, { color: theme.text }]}>

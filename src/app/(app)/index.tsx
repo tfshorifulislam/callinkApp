@@ -607,8 +607,15 @@ export default function HomeScreen() {
           pointerEvents="none"
           style={[styles.exitToastWrap, { bottom: insets.bottom + 80 }]}
         >
-          <View style={styles.exitToast}>
-            <Text style={styles.exitToastText}>Tap again to exit</Text>
+          <View
+            style={[
+              styles.exitToast,
+              { backgroundColor: theme.card, borderColor: theme.border },
+            ]}
+          >
+            <Text style={[styles.exitToastText, { color: theme.text }]}>
+              Tap again to exit
+            </Text>
           </View>
         </View>
       ) : null}
@@ -665,12 +672,10 @@ const styles = StyleSheet.create({
     right: 0,
   },
   exitToast: {
-    backgroundColor: "#273A48",
-    borderColor: "rgba(255,255,255,0.18)",
     borderRadius: 999,
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 16,
     paddingVertical: 8,
   },
-  exitToastText: { color: "#FFFFFF", fontSize: 13, fontWeight: "600" },
+  exitToastText: { fontSize: 13, fontWeight: "600" },
 });

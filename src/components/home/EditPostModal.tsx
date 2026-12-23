@@ -349,11 +349,18 @@ function EditPostModalInner({
                 >
                   {saving ? (
                     <ActivityIndicator
-                      color={Brand.colors.primaryForeground}
+                      color={theme.primaryForeground}
                       size="small"
                     />
                   ) : (
-                    <Text style={styles.saveText}>Save</Text>
+                    <Text
+                      style={[
+                        styles.saveText,
+                        { color: theme.primaryForeground },
+                      ]}
+                    >
+                      Save
+                    </Text>
                   )}
                 </Pressable>
               </View>
@@ -472,7 +479,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   saveText: {
-    color: Brand.colors.primaryForeground,
     fontSize: 14,
     fontWeight: '700',
   },

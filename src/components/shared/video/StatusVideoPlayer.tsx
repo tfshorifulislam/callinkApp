@@ -13,6 +13,8 @@ import {
 } from "react-native";
 import type { StyleProp, ViewStyle } from "react-native";
 
+import { useTheme } from "@/hooks/use-theme";
+
 type StatusVideoPlayerProps = {
   uri: string;
   style?: StyleProp<ViewStyle>;
@@ -147,6 +149,7 @@ function VideoSeekBar({
     [duration, trackWidth, scrubValue, onSeek, onScrubStart, onScrubEnd]
   );
 
+  const theme = useTheme();
   return (
     <View key={positionRevision} style={styles.bottomBar}>
       <Text style={styles.timeText}>{formatTime(displayTime)}</Text>
@@ -158,7 +161,7 @@ function VideoSeekBar({
         <View
           style={[
             styles.seekFill,
-            { width: `${progressPercent}%` as never },
+            { backgroundColor: theme.primary, width: `${progressPercent}%` as never },
           ]}
         />
         <View
@@ -188,6 +191,7 @@ export function StatusVideoPlayer({
   onPlaybackStall,
   onPress,
 }: StatusVideoPlayerProps) {
+  const theme = useTheme();
   const player = useVideoPlayer(uri, (instance) => {
     instance.loop = loop;
     instance.muted = muted;
@@ -397,7 +401,13 @@ export function StatusVideoPlayer({
 
   if (statusEvent.status === "error") {
     return (
-      <View style={[style, styles.errorBox, wrapperAspectStyle]}>
+      <View
+        style={[
+          style,
+          styles.errorBox,
+          { backgroundColor: theme.card },
+          wrapperAspectStyle,
+        ]}>
         <SymbolView
           name={{
             ios: "exclamationmark.triangle",
@@ -405,9 +415,11 @@ export function StatusVideoPlayer({
             web: "warning",
           }}
           size={28}
-          tintColor="#FFFFFF"
+          tintColor={theme.text}
         />
-        <Text style={styles.errorText}>Video unavailable</Text>
+        <Text style={[styles.errorText, { color: theme.text }]}>
+          Video unavailable
+        </Text>
       </View>
     );
   }
@@ -588,7 +600,6 @@ const styles = StyleSheet.create({
     right: 0,
   },
   seekFill: {
-    backgroundColor: "#BFD535",
     borderRadius: 999,
     height: 4,
     left: 0,
@@ -604,12 +615,10 @@ const styles = StyleSheet.create({
   },
   errorBox: {
     alignItems: "center",
-    backgroundColor: "#273A48",
     gap: 8,
     justifyContent: "center",
   },
   errorText: {
-    color: "#FFFFFF",
     fontSize: 13,
     fontWeight: "600",
   },

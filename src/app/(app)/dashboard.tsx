@@ -11,7 +11,6 @@ import {
 } from "lucide-react-native";
 import { useCallback, useState } from "react";
 import {
-  ActivityIndicator,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -20,6 +19,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { DetailPageSkeleton } from "@/components/shared/SkeletonLayouts";
 import { useTheme } from "@/hooks/use-theme";
 import {
   getDashboardInsights,
@@ -130,9 +130,7 @@ export default function DashboardScreen() {
 
       {/* Loading */}
       {loading && !insights ? (
-        <View style={styles.centered}>
-          <ActivityIndicator color={theme.primary} />
-        </View>
+        <DetailPageSkeleton sections={3} />
       ) : error && !insights ? (
         <View style={styles.centered}>
           <Text style={[styles.emptyTitle, { color: theme.text }]}>

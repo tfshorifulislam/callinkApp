@@ -13,6 +13,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
 import { Brand } from '@/constants/brand';
+import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/providers/auth-provider';
 import { useCall } from '@/providers/call-provider';
 import { VideoView } from './LiveKitVideoView';
@@ -24,6 +25,7 @@ function formatDuration(seconds: number): string {
 }
 
 export function GroupCallOverlay() {
+  const theme = useTheme();
   const { session } = useAuth();
   const currentUserId = session?.user?.id ?? '';
   const {
@@ -348,7 +350,7 @@ export function GroupCallOverlay() {
                             : { ios: 'mic.fill', android: 'mic', web: 'mic' }
                         }
                         size={22}
-                        tintColor={isMuted ? '#17232C' : '#FFFFFF'}
+                        tintColor={isMuted ? theme.primaryForeground : '#FFFFFF'}
                       />
                     </Pressable>
                     <Text style={styles.controlLabel}>
@@ -373,7 +375,7 @@ export function GroupCallOverlay() {
                             : { ios: 'speaker.slash.fill', android: 'volume_off', web: 'volume_off' }
                         }
                         size={22}
-                        tintColor={isSpeakerOn ? '#17232C' : '#FFFFFF'}
+                        tintColor={isSpeakerOn ? theme.primaryForeground : '#FFFFFF'}
                       />
                     </Pressable>
                     <Text style={styles.controlLabel}>Speaker</Text>
@@ -402,7 +404,7 @@ export function GroupCallOverlay() {
                             : { ios: 'video.slash.fill', android: 'videocam_off', web: 'videocam_off' }
                         }
                         size={22}
-                        tintColor={isVideoEnabled ? '#17232C' : '#FFFFFF'}
+                        tintColor={isVideoEnabled ? theme.primaryForeground : '#FFFFFF'}
                       />
                     </Pressable>
                     <Text style={styles.controlLabel}>Camera</Text>

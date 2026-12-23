@@ -239,7 +239,11 @@ export function NewGroupModal({ visible, onClose, onCreated }: NewGroupModalProp
                 opacity: !name.trim() || selectedIds.size === 0 || creating ? 0.5 : 1,
               },
             ]}>
-            <Text style={styles.createBtnText}>
+            <Text
+              style={[
+                styles.createBtnText,
+                { color: theme.primaryForeground },
+              ]}>
               {creating
                 ? 'Creating…'
                 : `Create Group (${selectedIds.size} selected)`}
@@ -302,7 +306,6 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
   },
   createBtnText: {
-    color: Brand.colors.primaryForeground,
     fontSize: 14,
     fontWeight: '700',
   },

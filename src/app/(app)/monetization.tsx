@@ -14,6 +14,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { BadgeCheck } from "lucide-react-native";
 
+import { DetailPageSkeleton } from "@/components/shared/SkeletonLayouts";
 import { useTheme } from "@/hooks/use-theme";
 import {
   getMonetizationEligibility,
@@ -327,9 +328,7 @@ export default function MonetizationScreen() {
       </View>
 
       {loading && !eligibility ? (
-        <View style={styles.centered}>
-          <ActivityIndicator color={theme.primary} />
-        </View>
+        <DetailPageSkeleton sections={3} />
       ) : error && !eligibility ? (
         <View style={styles.centered}>
           <Text style={[styles.emptyTitle, { color: theme.text }]}>
@@ -356,11 +355,13 @@ export default function MonetizationScreen() {
             Eligibility Criteria
           </Text>
           <Text style={[styles.sectionSub, { color: theme.textSecondary }]}>
-            All four criteria must be met before you can request monetization.
+            All three criteria must be met before you can request monetization.
             Progress is verified by QMeet servers.
           </Text>
 
-          {eligibility?.criteria.map(renderCriterion)}
+          {eligibility?.criteria
+            .filter((criterion) => criterion.key === "mutuals" || criterion.key === "account_age" || criterion.key === "verified")
+            .map(renderCriterion)}
 
           {requestStatus ? (
             <View

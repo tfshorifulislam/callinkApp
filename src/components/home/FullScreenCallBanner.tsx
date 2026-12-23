@@ -72,7 +72,9 @@ export function FullScreenCallBanner({
           { backgroundColor: Brand.colors.primary },
         ]}
       >
-        <Text style={styles.enableText}>Enable</Text>
+        <Text style={[styles.enableText, { color: theme.primaryForeground }]}>
+          Enable
+        </Text>
       </Pressable>
       <Pressable
         accessibilityRole="button"
@@ -104,7 +106,6 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   enableText: {
-    color: Brand.colors.primaryForeground,
     fontSize: 12,
     fontWeight: "700",
   },

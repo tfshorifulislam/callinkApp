@@ -14,6 +14,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ManagedRemoteImage } from '@/components/shared/ManagedRemoteImage';
+import { DetailPageSkeleton } from '@/components/shared/SkeletonLayouts';
 import { useTheme } from '@/hooks/use-theme';
 import {
   cancelAdCampaign,
@@ -28,7 +29,7 @@ import { resolveStatusMediaUrl } from '@/services/api/statuses.api';
 
 type ThemeColors = ReturnType<typeof useTheme>;
 
-const PAGE_LIMIT = 20;
+const PAGE_LIMIT = 10;
 const DURATION_OPTIONS = [7, 14, 30] as const;
 
 function formatDate(iso: string): string {
@@ -638,9 +639,7 @@ export default function RunAdScreen() {
       </View>
 
       {loading && posts.length === 0 ? (
-        <View style={styles.centered}>
-          <ActivityIndicator color={theme.primary} />
-        </View>
+        <DetailPageSkeleton sections={3} />
       ) : error && posts.length === 0 ? (
         <View style={styles.centered}>
           <Text style={[styles.emptyTitle, { color: theme.text }]}>

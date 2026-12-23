@@ -109,7 +109,7 @@ export function VoiceMessageBubble({ voice }: VoiceMessageBubbleProps) {
               : { ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' }
           }
           size={16}
-          tintColor={Brand.colors.primaryForeground}
+          tintColor={theme.primaryForeground}
         />
       </Pressable>
 

@@ -136,7 +136,11 @@ export const ConversationRow = memo(function ConversationRow({
           <View style={styles.rightMeta}>
             {hasUnread ? (
               <View style={styles.unreadPill}>
-                <Text style={styles.unreadText}>
+                <Text
+                  style={[
+                    styles.unreadText,
+                    { color: theme.primaryForeground },
+                  ]}>
                   {chat.unreadCount > 99 ? '99+' : chat.unreadCount}
                 </Text>
               </View>
@@ -221,7 +225,6 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
   },
   unreadText: {
-    color: Brand.colors.primaryForeground,
     fontSize: 11,
     fontWeight: '700',
   },

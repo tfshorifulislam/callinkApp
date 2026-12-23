@@ -740,15 +740,27 @@ export function StatusComposerModal({
             {posting ? (
               <View style={styles.publishLoading}>
                 <ActivityIndicator
-                  color={Brand.colors.primaryForeground}
+                  color={theme.primaryForeground}
                   size={14}
                 />
                 {uploadProgress > 0 && uploadProgress < 100 ? (
-                  <Text style={styles.screenPostBtnText}>{uploadProgress}%</Text>
+                  <Text
+                    style={[
+                      styles.screenPostBtnText,
+                      { color: theme.primaryForeground },
+                    ]}>
+                    {uploadProgress}%
+                  </Text>
                 ) : null}
               </View>
             ) : (
-              <Text style={styles.screenPostBtnText}>Post</Text>
+              <Text
+                style={[
+                  styles.screenPostBtnText,
+                  { color: theme.primaryForeground },
+                ]}>
+                Post
+              </Text>
             )}
           </Pressable>
         </View>
@@ -1207,16 +1219,28 @@ export function StatusComposerModal({
               {posting ? (
                 <View style={styles.publishLoading}>
                   <ActivityIndicator
-                    color={Brand.colors.primaryForeground}
+                    color={theme.primaryForeground}
                     size={16}
                     style={styles.publishSpinner}
                   />
                   {uploadProgress > 0 && uploadProgress < 100 ? (
-                    <Text style={styles.publishText}>{uploadProgress}%</Text>
+                    <Text
+                      style={[
+                        styles.publishText,
+                        { color: theme.primaryForeground },
+                      ]}>
+                      {uploadProgress}%
+                    </Text>
                   ) : null}
                 </View>
               ) : (
-                <Text style={styles.publishText}>Publish</Text>
+                <Text
+                  style={[
+                    styles.publishText,
+                    { color: theme.primaryForeground },
+                  ]}>
+                  Publish
+                </Text>
               )}
             </Pressable>
 
@@ -1337,7 +1361,6 @@ const styles = StyleSheet.create({
     marginLeft: 0,
   },
   publishText: {
-    color: Brand.colors.primaryForeground,
     fontSize: 13,
     fontWeight: '700',
   },
@@ -1378,7 +1401,6 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   screenPostBtnText: {
-    color: Brand.colors.primaryForeground,
     fontSize: 14,
     fontWeight: '700',
   },

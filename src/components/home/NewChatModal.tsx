@@ -117,9 +117,15 @@ export function NewChatModal({
             <SymbolView
               name={{ ios: 'person.3.fill', android: 'groups', web: 'groups' }}
               size={18}
-              tintColor={Brand.colors.primaryForeground}
+              tintColor={theme.primaryForeground}
             />
-            <Text style={styles.groupShortcutText}>Create a New Group</Text>
+            <Text
+              style={[
+                styles.groupShortcutText,
+                { color: theme.primaryForeground },
+              ]}>
+              Create a New Group
+            </Text>
           </Pressable>
 
           <TextInput
@@ -228,7 +234,6 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   groupShortcutText: {
-    color: Brand.colors.primaryForeground,
     fontSize: 14,
     fontWeight: '700',
   },

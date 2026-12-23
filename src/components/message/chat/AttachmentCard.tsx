@@ -83,7 +83,7 @@ function getSurfacePalette(
   if (isMine) {
     return isDark
       ? {
-          cardBg: 'rgba(15, 23, 42, 0.50)',
+          cardBg: 'rgba(0, 0, 0, 0.34)',
           cardBorder: 'rgba(255, 255, 255, 0.14)',
           actionBg: 'rgba(255, 255, 255, 0.10)',
           pillBg: 'rgba(255, 255, 255, 0.10)',
@@ -99,8 +99,8 @@ function getSurfacePalette(
   }
   return isDark
     ? {
-        cardBg: 'rgba(15, 23, 42, 0.46)',
-        cardBorder: 'rgba(255, 255, 255, 0.10)',
+        cardBg: theme.backgroundElement,
+        cardBorder: theme.border,
         actionBg: 'rgba(255, 255, 255, 0.09)',
         pillBg: 'rgba(255, 255, 255, 0.09)',
         trackBg: 'rgba(255, 255, 255, 0.16)',
@@ -1264,7 +1264,7 @@ const styles = StyleSheet.create({
     right: 8,
   },
   videoFrameBg: {
-    backgroundColor: '#17232C',
+    backgroundColor: '#000000',
   },
   videoPlayCircle: {
     alignItems: 'center',

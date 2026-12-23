@@ -2,7 +2,6 @@ import { SymbolView } from 'expo-symbols';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import {
-  ActivityIndicator,
   AppState,
   Pressable,
   ScrollView,
@@ -14,6 +13,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
 import { OfflineBanner } from '@/components/shared/OfflineBanner';
+import { DetailPageSkeleton } from '@/components/shared/SkeletonLayouts';
 import { VerifiedSeal } from '@/components/shared/VerifiedSeal';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/providers/auth-provider';
@@ -173,9 +173,7 @@ export default function VerifiedProfileScreen() {
         </View>
 
         {loading && status === null ? (
-          <View style={styles.centered}>
-            <ActivityIndicator color={theme.primary} />
-          </View>
+          <DetailPageSkeleton sections={2} />
         ) : loadError && status === null ? (
           <View style={styles.centered}>
             <Text style={[styles.emptyTitle, { color: theme.text }]}>

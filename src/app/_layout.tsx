@@ -1,3 +1,4 @@
+import { FeedSkeleton } from "@/components/shared/SkeletonLayouts";
 import { Colors } from "@/constants/theme";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 import { useTheme } from "@/hooks/use-theme";
@@ -23,7 +24,8 @@ import {
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, AppState, Platform, StyleSheet, View } from "react-native";
+import { AppState, Platform, StyleSheet, View } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 
 // Side-effect import: registers Notifee's module-level background event
 // handler (incoming-call Reject/End from the notification shade) as
@@ -195,9 +197,12 @@ function RootNavigator() {
       />
 
       {isLoading ? (
-        <View style={styles.loading}>
-          <ActivityIndicator color={theme.primary} />
-        </View>
+        <SafeAreaView
+          edges={["top"]}
+          style={[styles.root, { backgroundColor: theme.background }]}
+        >
+          <FeedSkeleton />
+        </SafeAreaView>
       ) : (
         <Stack
           screenOptions={{
@@ -223,12 +228,5 @@ function RootNavigator() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: Colors.dark.background,
-  },
-  loading: {
-    alignItems: "center",
-    backgroundColor: Colors.dark.background,
-    flex: 1,
-    justifyContent: "center",
   },
 });

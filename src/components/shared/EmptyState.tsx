@@ -83,7 +83,7 @@ export function EmptyState({
               styles.retryText,
               {
                 color: isPrimary
-                  ? Brand.colors.primaryForeground
+                  ? theme.primaryForeground
                   : theme.text,
               },
             ]}

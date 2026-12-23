@@ -19,6 +19,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { ListSkeleton } from '@/components/shared/SkeletonLayouts';
 import { useTheme } from '@/hooks/use-theme';
 import {
   getDepositRequests,
@@ -224,11 +225,7 @@ export default function DepositHistoryScreen() {
 
   const renderEmpty = () => {
     if (loadingInitial) {
-      return (
-        <View style={styles.centered}>
-          <ActivityIndicator color={theme.primary} />
-        </View>
-      );
+      return <ListSkeleton count={6} showAvatar={false} showTrailing />;
     }
     if (error) {
       return (

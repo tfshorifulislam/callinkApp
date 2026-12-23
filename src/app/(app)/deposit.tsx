@@ -24,6 +24,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { DetailPageSkeleton } from "@/components/shared/SkeletonLayouts";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/services/api/client";
 import {
@@ -239,11 +240,7 @@ export default function DepositScreen() {
 
   const renderMethodsStep = () => {
     if (loading && methods.length === 0) {
-      return (
-        <View style={styles.centered}>
-          <ActivityIndicator color={theme.primary} />
-        </View>
-      );
+      return <DetailPageSkeleton sections={2} />;
     }
 
     if (loadError && methods.length === 0) {

@@ -1,7 +1,6 @@
 import { SymbolView } from 'expo-symbols';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   AppState,
   FlatList,
   Platform,
@@ -23,6 +22,7 @@ import type { PublicUser } from '@/types/chat';
 import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
 import { VerifiedSeal } from '@/components/shared/VerifiedSeal';
 import { OfflineBanner } from '@/components/shared/OfflineBanner';
+import { ListSkeleton } from '@/components/shared/SkeletonLayouts';
 
 type ContactsPanelProps = {
   onSelectUser: (user: PublicUser) => void;
@@ -255,9 +255,7 @@ export function ContactsPanel({ onSelectUser }: ContactsPanelProps) {
       <OfflineBanner visible={isOffline} />
 
       {loading && contacts.length === 0 ? (
-        <View style={styles.centered}>
-          <ActivityIndicator color={Brand.colors.primary} />
-        </View>
+        <ListSkeleton count={7} showAvatar />
       ) : error && contacts.length === 0 ? (
         <View style={styles.centered}>
           <Text style={[styles.emptyTitle, { color: theme.error }]}>{error}</Text>

@@ -1,7 +1,6 @@
 import { SymbolView } from 'expo-symbols';
 import { useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   FlatList,
   KeyboardAvoidingView,
   Modal,
@@ -19,6 +18,7 @@ import { useAppDispatch } from '@/store/hooks';
 import { baseApi } from '@/store/api/baseApi';
 import type { PublicUser } from '@/types/chat';
 import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
+import { SearchSkeleton } from '@/components/shared/SkeletonLayouts';
 import { VerifiedSeal } from '@/components/shared/VerifiedSeal';
 
 type StatusUserSearchModalProps = {
@@ -195,15 +195,19 @@ export function StatusUserSearchModal({
                 { backgroundColor: Brand.colors.primary },
               ]}
             >
-              <Text style={styles.aggregateBtnText}>{aggregateLabel}</Text>
+              <Text
+                style={[
+                  styles.aggregateBtnText,
+                  { color: theme.primaryForeground },
+                ]}
+              >
+                {aggregateLabel}
+              </Text>
             </Pressable>
           ) : null}
 
           {loading && searchTerm ? (
-            <ActivityIndicator
-              color={Brand.colors.primary}
-              style={styles.stateWrap}
-            />
+            <SearchSkeleton count={4} />
           ) : displayError ? (
             <View style={styles.stateWrap}>
               <Text style={[styles.errorText, { color: theme.error }]}>
@@ -312,7 +316,6 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
   },
   aggregateBtnText: {
-    color: Brand.colors.primaryForeground,
     fontSize: 14,
     fontWeight: '700',
   },

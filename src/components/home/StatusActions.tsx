@@ -60,8 +60,8 @@ export const StatusActions = memo(function StatusActions({
         {reacted ? (
           <Heart
             size={ACTION_ICON_SIZE}
-            color="#BFD535"
-            fill="#BFD535"
+            color={theme.primary}
+            fill={theme.primary}
             strokeWidth={ACTION_ICON_STROKE_WIDTH}
           />
         ) : (

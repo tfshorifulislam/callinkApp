@@ -23,7 +23,7 @@ import {
   statusVideoKey,
 } from "@/components/home/StatusMedia";
 import { EmptyState } from "@/components/shared/EmptyState";
-import { LoadingView } from "@/components/shared/LoadingView";
+import { FeedSkeleton } from "@/components/shared/SkeletonLayouts";
 import { OfflineBanner } from "@/components/shared/OfflineBanner";
 import { Brand } from "@/constants/brand";
 import { useStatusFeed } from "@/hooks/use-status-feed";
@@ -323,7 +323,7 @@ function StatusPanelInner({
       {loading && items.length === 0 ? (
         <>
           {listHeaderComponent}
-          <LoadingView />
+          <FeedSkeleton />
         </>
       ) : error && items.length === 0 ? (
         <>

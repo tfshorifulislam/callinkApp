@@ -60,6 +60,7 @@ import {
 } from '@/components/message/message-item/message-helpers';
 import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
 import { OfflineBanner } from '@/components/shared/OfflineBanner';
+import { ChatDetailSkeleton } from '@/components/shared/SkeletonLayouts';
 import { Brand } from '@/constants/brand';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useTheme } from '@/hooks/use-theme';
@@ -2314,9 +2315,7 @@ export default function ChatRoomScreen() {
             }
             ListEmptyComponent={
               loading ? (
-                <View style={styles.centered}>
-                  <ActivityIndicator color={Brand.colors.primary} />
-                </View>
+                <ChatDetailSkeleton />
               ) : (
                 <View style={styles.centered}>
                   <Text style={{ color: theme.textSecondary, fontSize: 13 }}>
@@ -2494,12 +2493,12 @@ export default function ChatRoomScreen() {
                 },
               ]}>
               {voiceUploading ? (
-                <ActivityIndicator color={Brand.colors.primaryForeground} size="small" />
+                <ActivityIndicator color={theme.primaryForeground} size="small" />
               ) : (
                 <SymbolView
                   name={{ ios: 'arrow.up', android: 'send', web: 'send' }}
                   size={18}
-                  tintColor={Brand.colors.primaryForeground}
+                  tintColor={theme.primaryForeground}
                 />
               )}
             </Pressable>
@@ -2579,7 +2578,7 @@ export default function ChatRoomScreen() {
                 <SymbolView
                   name={{ ios: 'arrow.up', android: 'send', web: 'send' }}
                   size={18}
-                  tintColor={Brand.colors.primaryForeground}
+                  tintColor={theme.primaryForeground}
                 />
               </Pressable>
             ) : (
@@ -2599,7 +2598,7 @@ export default function ChatRoomScreen() {
                 <SymbolView
                   name={{ ios: 'mic.fill', android: 'mic', web: 'mic' }}
                   size={18}
-                  tintColor={Brand.colors.primaryForeground}
+                  tintColor={theme.primaryForeground}
                 />
               </Pressable>
             )}
@@ -2933,7 +2932,7 @@ export default function ChatRoomScreen() {
                     <Text
                       style={{
                         color: selected
-                          ? Brand.colors.primaryForeground
+                          ? theme.primaryForeground
                           : theme.text,
                         fontSize: 12,
                         fontWeight: '600',
@@ -3072,7 +3071,6 @@ const styles = StyleSheet.create({
   requestActions: { flexDirection: 'row', gap: 8 },
   reqBtn: { borderRadius: 10, paddingHorizontal: 14, paddingVertical: 7 },
   reqBtnText: {
-    color: Brand.colors.primaryForeground,
     fontSize: 12,
     fontWeight: '700',
   },
@@ -3229,7 +3227,6 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
   },
   profileActionPrimaryText: {
-    color: Brand.colors.primaryForeground,
     fontSize: 13,
     fontWeight: '700',
   },

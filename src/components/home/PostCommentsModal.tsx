@@ -1105,7 +1105,7 @@ export function PostCommentsModal({
                 {sending ? (
                   <ActivityIndicator
                     size="small"
-                    color={Brand.colors.primaryForeground}
+                    color={theme.primaryForeground}
                   />
                 ) : (
                   <SymbolView
@@ -1115,7 +1115,7 @@ export function PostCommentsModal({
                       web: "send",
                     }}
                     size={18}
-                    tintColor={Brand.colors.primaryForeground}
+                    tintColor={theme.primaryForeground}
                   />
                 )}
               </Pressable>

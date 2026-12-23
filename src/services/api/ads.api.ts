@@ -58,7 +58,7 @@ export async function getMyAdPosts(params?: {
     method: 'GET',
     query: {
       page: params?.page ?? 1,
-      limit: params?.limit ?? 20,
+      limit: Math.min(10, Math.max(1, params?.limit ?? 10)),
     },
   });
   return {
@@ -90,7 +90,7 @@ export async function getMyAdCampaigns(params?: {
     method: 'GET',
     query: {
       page: params?.page ?? 1,
-      limit: params?.limit ?? 20,
+      limit: Math.min(10, Math.max(1, params?.limit ?? 10)),
     },
   });
   return {

@@ -558,9 +558,11 @@ export function ContributeModal({
                         <View
                           style={[
                             styles.recordingDot,
-                            recordPaused
-                              ? { backgroundColor: theme.textSecondary }
-                              : null,
+                            {
+                              backgroundColor: recordPaused
+                                ? theme.textSecondary
+                                : theme.error,
+                            },
                           ]}
                         />
                         <Text style={[styles.recordingLabel, { color: theme.text }]}>
@@ -626,16 +628,22 @@ export function ContributeModal({
                         {finalizingRecording ? (
                           <ActivityIndicator
                             size="small"
-                            color={Brand.colors.primaryForeground}
+                            color={theme.primaryForeground}
                           />
                         ) : (
                           <>
                             <Square
                               size={14}
-                              color={Brand.colors.primaryForeground}
-                              fill={Brand.colors.primaryForeground}
+                              color={theme.primaryForeground}
+                              fill={theme.primaryForeground}
                             />
-                            <Text style={styles.recStopText}>Stop</Text>
+                            <Text
+                              style={[
+                                styles.recStopText,
+                                { color: theme.primaryForeground },
+                              ]}>
+                              Stop
+                            </Text>
                           </>
                         )}
                       </Pressable>
@@ -756,16 +764,28 @@ export function ContributeModal({
                   {posting ? (
                     <View style={styles.publishLoading}>
                       <ActivityIndicator
-                        color={Brand.colors.primaryForeground}
+                        color={theme.primaryForeground}
                         size={16}
                         style={styles.publishSpinner}
                       />
                       {uploadProgress > 0 && uploadProgress < 100 ? (
-                        <Text style={styles.publishText}>{uploadProgress}%</Text>
+                        <Text
+                          style={[
+                            styles.publishText,
+                            { color: theme.primaryForeground },
+                          ]}>
+                          {uploadProgress}%
+                        </Text>
                       ) : null}
                     </View>
                   ) : (
-                    <Text style={styles.publishText}>Contribute</Text>
+                    <Text
+                      style={[
+                        styles.publishText,
+                        { color: theme.primaryForeground },
+                      ]}>
+                      Contribute
+                    </Text>
                   )}
                 </Pressable>
               </ScrollView>
@@ -870,7 +890,6 @@ const styles = StyleSheet.create({
     width: 10,
     height: 10,
     borderRadius: 5,
-    backgroundColor: Brand.colors.error,
   },
   recordingLabel: {
     fontSize: 13,
@@ -939,7 +958,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   recStopText: {
-    color: Brand.colors.primaryForeground,
     fontSize: 12,
     fontWeight: '700',
   },
@@ -1028,7 +1046,6 @@ const styles = StyleSheet.create({
     marginRight: 2,
   },
   publishText: {
-    color: Brand.colors.primaryForeground,
     fontSize: 15,
     fontWeight: '700',
   },

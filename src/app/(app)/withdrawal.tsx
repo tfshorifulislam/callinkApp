@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { SkeletonBox } from '@/components/shared/Skeleton';
 import { useTheme } from '@/hooks/use-theme';
 import { ApiError } from '@/services/api/client';
 import {
@@ -263,7 +264,7 @@ export default function WithdrawalScreen() {
                 : formatBdtFromPoisha(wallet?.balancePoisha ?? 0)}
             </Text>
             {loadingWallet && !wallet ? (
-              <ActivityIndicator color={theme.primary} />
+              <SkeletonBox width={72} height={18} borderRadius={6} />
             ) : null}
           </View>
           <View

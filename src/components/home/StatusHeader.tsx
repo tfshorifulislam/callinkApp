@@ -11,9 +11,9 @@ import { useNotifications } from "@/providers/notifications-provider";
 import type { UserProfile } from "@/types/chat";
 
 /**
- * Top bar for the home Status feed: centered QMeet branding with Mutual and
- * Notifications shortcut badges on the right. Reads unread counts directly so
- * badge updates never re-render the feed list.
+ * Top bar for the home Status feed: left-aligned QMeet branding with Mutual
+ * and Notifications shortcut badges on the right. Reads unread counts directly
+ * so badge updates never re-render the feed list.
  */
 export const StatusHeader = memo(function StatusHeader() {
   const theme = useTheme();
@@ -23,11 +23,12 @@ export const StatusHeader = memo(function StatusHeader() {
 
   return (
     <View style={styles.feedHeader}>
-      <View style={styles.feedHeaderSideLeft} />
-      <Text style={styles.feedTitle}>
-        <Text style={{ color: Brand.colors.primary }}>Q</Text>
-        <Text style={{ color: theme.text }}>Meet</Text>
-      </Text>
+      <View style={styles.feedTitleWrap}>
+        <Text style={styles.feedTitle}>
+          <Text style={{ color: Brand.colors.primary }}>Q</Text>
+          <Text style={{ color: theme.text }}>Meet</Text>
+        </Text>
+      </View>
       <View style={styles.feedHeaderSideRight}>
         <Pressable
           accessibilityLabel={
@@ -36,12 +37,15 @@ export const StatusHeader = memo(function StatusHeader() {
               : "Mutual"
           }
           accessibilityRole="button"
-          hitSlop={8}
+          hitSlop={10}
           onPress={() => router.push("/mutual")}
-          style={({ pressed }) => (pressed ? styles.pressed : undefined)}
+          style={({ pressed }) => [
+            styles.headerIconButton,
+            pressed && styles.pressed,
+          ]}
         >
           <View style={styles.notificationBadgeWrap}>
-            <User size={21} color={theme.text} strokeWidth={1.9} />
+            <User size={20} color={theme.text} strokeWidth={1.85} />
             {mutualUnreadCount > 0 ? (
               <View
                 style={[
@@ -69,12 +73,15 @@ export const StatusHeader = memo(function StatusHeader() {
               : "Notifications"
           }
           accessibilityRole="button"
-          hitSlop={8}
+          hitSlop={10}
           onPress={() => router.push("/notifications")}
-          style={({ pressed }) => (pressed ? styles.pressed : undefined)}
+          style={({ pressed }) => [
+            styles.headerIconButton,
+            pressed && styles.pressed,
+          ]}
         >
           <View style={styles.notificationBadgeWrap}>
-            <Bell size={21} color={theme.text} strokeWidth={1.9} />
+            <Bell size={20} color={theme.text} strokeWidth={1.85} />
             {unreadNotificationCount > 0 ? (
               <View
                 style={[
@@ -88,7 +95,7 @@ export const StatusHeader = memo(function StatusHeader() {
                 <Text
                   style={[
                     styles.notificationBadgeText,
-                    { color: Brand.colors.primaryForeground },
+                    { color: theme.primaryForeground },
                   ]}
                 >
                   {unreadNotificationCount > 99
@@ -156,27 +163,38 @@ export const StatusComposerPrompt = memo(function StatusComposerPrompt({
 
 const styles = StyleSheet.create({
   feedHeader: {
-    flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
+    flexDirection: "row",
+    justifyContent: "space-between",
+    minHeight: 44,
+    paddingBottom: 8,
     paddingHorizontal: 16,
     paddingTop: 4,
-    paddingBottom: 8,
   },
-  feedHeaderSideLeft: {
-    flex: 1,
+  feedTitleWrap: {
+    height: 34,
+    justifyContent: "center",
   },
   feedHeaderSideRight: {
     alignItems: "center",
-    flex: 1,
     flexDirection: "row",
-    gap: 18,
+    gap: 6,
     justifyContent: "flex-end",
+    marginRight: -4,
+  },
+  headerIconButton: {
+    alignItems: "center",
+    height: 34,
+    justifyContent: "center",
+    width: 28,
   },
   feedTitle: {
-    fontSize: 22,
+    fontSize: 23,
     fontWeight: "800",
-    letterSpacing: -0.4,
+    includeFontPadding: false,
+    letterSpacing: -0.6,
+    lineHeight: 28,
+    textAlignVertical: "center",
   },
   notificationBadgeWrap: {
     position: "relative",
@@ -185,13 +203,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     borderRadius: 999,
     borderWidth: 1.5,
-    height: 18,
+    height: 16,
     justifyContent: "center",
-    minWidth: 18,
-    paddingHorizontal: 4,
+    minWidth: 16,
+    paddingHorizontal: 3.5,
     position: "absolute",
-    right: -7,
-    top: -6,
+    right: -6,
+    top: -5,
   },
   notificationBadgeText: {
     fontSize: 9,

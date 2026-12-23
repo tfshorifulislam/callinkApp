@@ -13,6 +13,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { WalletTransactionRow } from '@/components/home/WalletTransactionRow';
+import { ListSkeleton } from '@/components/shared/SkeletonLayouts';
 import { useTheme } from '@/hooks/use-theme';
 import {
   getWalletTransactions,
@@ -172,9 +173,7 @@ export default function WalletTransactionsScreen() {
       </View>
 
       {loadingInitial && transactions.length === 0 ? (
-        <View style={styles.centered}>
-          <ActivityIndicator color={theme.primary} />
-        </View>
+        <ListSkeleton count={7} showAvatar={false} showTrailing />
       ) : error && transactions.length === 0 ? (
         <View style={styles.centered}>
           <Text style={[styles.stateTitle, { color: theme.text }]}>

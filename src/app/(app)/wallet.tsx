@@ -2,7 +2,6 @@ import { SymbolView } from 'expo-symbols';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useState, type ComponentProps } from 'react';
 import {
-  ActivityIndicator,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -13,6 +12,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { WalletTransactionRow } from '@/components/home/WalletTransactionRow';
+import { DetailPageSkeleton } from '@/components/shared/SkeletonLayouts';
 import { useTheme } from '@/hooks/use-theme';
 import {
   getWallet,
@@ -78,9 +78,7 @@ export default function WalletScreen() {
         edges={['top', 'bottom']}
         style={[styles.screen, { backgroundColor: theme.background }]}>
         <Header title="Wallet" />
-        <View style={styles.centered}>
-          <ActivityIndicator color={theme.primary} />
-        </View>
+        <DetailPageSkeleton sections={2} />
       </SafeAreaView>
     );
   }
@@ -102,7 +100,11 @@ export default function WalletScreen() {
           />
         }
         showsVerticalScrollIndicator={false}>
-        <View style={styles.balanceCard}>
+        <View
+          style={[
+            styles.balanceCard,
+            { backgroundColor: theme.card, borderColor: theme.border },
+          ]}>
           <View
             pointerEvents="none"
             style={[
@@ -131,9 +133,13 @@ export default function WalletScreen() {
                   tintColor={theme.primaryForeground}
                 />
               </View>
-              <Text style={styles.cardBrand}>QMeet Wallet</Text>
+              <Text style={[styles.cardBrand, { color: theme.text }]}>
+                QMeet Wallet
+              </Text>
             </View>
-            <Text style={styles.cardCurrency}>BDT</Text>
+            <Text style={[styles.cardCurrency, { color: theme.primary }]}>
+              BDT
+            </Text>
           </View>
 
           <View style={styles.chip}>
@@ -143,11 +149,13 @@ export default function WalletScreen() {
           </View>
 
           <View style={styles.balanceTextWrap}>
-            <Text style={styles.balanceLabel}>Balance</Text>
+            <Text style={[styles.balanceLabel, { color: theme.textSecondary }]}>
+              Balance
+            </Text>
             <Text
               adjustsFontSizeToFit
               numberOfLines={1}
-              style={styles.balanceAmount}>
+              style={[styles.balanceAmount, { color: theme.text }]}>
               {walletError && !wallet
                 ? '—'
                 : formatBdtFromPoisha(wallet?.balancePoisha ?? 0)}
@@ -162,7 +170,7 @@ export default function WalletScreen() {
                   styles.balanceRetry,
                   pressed && styles.pressed,
                 ]}>
-                <Text style={styles.balanceRetryText}>
+                <Text style={[styles.balanceRetryText, { color: theme.primary }]}>
                   Balance unavailable · Retry
                 </Text>
               </Pressable>
@@ -170,8 +178,12 @@ export default function WalletScreen() {
           </View>
 
           <View style={styles.balanceCardBottom}>
-            <Text style={styles.cardDots}>••••  ••••  ••••</Text>
-            <Text style={styles.cardType}>WALLET</Text>
+            <Text style={[styles.cardDots, { color: theme.textSecondary }]}>
+              ••••  ••••  ••••
+            </Text>
+            <Text style={[styles.cardType, { color: theme.textSecondary }]}>
+              WALLET
+            </Text>
           </View>
         </View>
 
@@ -380,8 +392,8 @@ const styles = StyleSheet.create({
   },
   content: { gap: 18, padding: 16, paddingBottom: 32 },
   balanceCard: {
-    backgroundColor: '#273A48',
     borderRadius: 24,
+    borderWidth: StyleSheet.hairlineWidth,
     minHeight: 188,
     overflow: 'hidden',
     padding: 20,
@@ -415,9 +427,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     width: 36,
   },
-  cardBrand: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
+  cardBrand: { fontSize: 15, fontWeight: '700' },
   cardCurrency: {
-    color: '#BFD535',
     fontSize: 12,
     fontWeight: '800',
     letterSpacing: 1.4,
@@ -437,24 +448,22 @@ const styles = StyleSheet.create({
   chipLineBottom: { bottom: 9, height: 1.5, left: 0, right: 0 },
   balanceTextWrap: { gap: 4, marginTop: 16 },
   balanceLabel: {
-    color: '#CBD5E1',
     fontSize: 13,
     fontWeight: '700',
     letterSpacing: 0.4,
     textTransform: 'uppercase',
   },
-  balanceAmount: { color: '#FFFFFF', fontSize: 36, fontWeight: '800' },
+  balanceAmount: { fontSize: 36, fontWeight: '800' },
   balanceRetry: { alignSelf: 'flex-start', marginTop: 2 },
-  balanceRetryText: { color: '#BFD535', fontSize: 12, fontWeight: '700' },
+  balanceRetryText: { fontSize: 12, fontWeight: '700' },
   balanceCardBottom: {
     alignItems: 'center',
     flexDirection: 'row',
     justifyContent: 'space-between',
     marginTop: 18,
   },
-  cardDots: { color: '#CBD5E1', fontSize: 13, letterSpacing: 2 },
+  cardDots: { fontSize: 13, letterSpacing: 2 },
   cardType: {
-    color: '#CBD5E1',
     fontSize: 11,
     fontWeight: '800',
     letterSpacing: 1.6,

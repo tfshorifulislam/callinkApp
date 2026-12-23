@@ -148,12 +148,12 @@ export function StatusActionSheet({
     (item: StatusItem) => {
       onClose();
       Alert.alert(
-        "Hide user?",
-        `Posts from @${item.author.username} will no longer appear in your feed.`,
+        "Block user?",
+        "You won't be able to see each other's posts or message and call this user.",
         [
           { text: "Cancel", style: "cancel" },
           {
-            text: "Hide User",
+            text: "Block User",
             style: "destructive",
             onPress: () => {
               void (async () => {
@@ -161,12 +161,12 @@ export function StatusActionSheet({
                   await blockUser(item.userId);
                   onUserBlocked(item.userId);
                   Alert.alert(
-                    "User hidden",
-                    "You won't see this user's posts anymore.",
+                    "User blocked",
+                    "This user has been blocked.",
                   );
                 } catch (err) {
                   Alert.alert(
-                    "Could not hide user",
+                    "Could not block user",
                     err instanceof Error ? err.message : "Please try again.",
                   );
                 }
@@ -424,7 +424,7 @@ export function StatusActionSheet({
                       <Text
                         style={[styles.menuItemDanger, { color: theme.error }]}
                       >
-                        Hide User
+                        Block User
                       </Text>
                       <EyeOff size={18} color={theme.error} />
                     </Pressable>

@@ -104,7 +104,6 @@ const styles = StyleSheet.create({
     gap: 14,
   },
   error: {
-    color: Brand.colors.error,
     fontSize: 13,
     lineHeight: 18,
     paddingHorizontal: 8,

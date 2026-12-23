@@ -14,6 +14,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
+import { ListSkeleton } from '@/components/shared/SkeletonLayouts';
 import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
 import type { SparkItem, StatusItem } from '@/types/chat';
@@ -279,12 +280,7 @@ export default function StatusSparkResponsesScreen() {
       </View>
 
       {loading && items.length === 0 ? (
-        <View style={styles.centered}>
-          <ActivityIndicator color={Brand.colors.primary} />
-          <Text style={[styles.loadingText, { color: theme.textSecondary }]}>
-            Loading responses...
-          </Text>
-        </View>
+        <ListSkeleton count={6} showAvatar />
       ) : error && items.length === 0 ? (
         <View style={styles.centered}>
           <Text style={[styles.errorTitle, { color: theme.error }]}>

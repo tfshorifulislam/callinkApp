@@ -12,6 +12,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { DetailPageSkeleton } from "@/components/shared/SkeletonLayouts";
 import { useTheme } from "@/hooks/use-theme";
 import {
   getSubscriptionPlan,
@@ -135,9 +136,7 @@ export default function SubscriptionScreen() {
         edges={["top", "bottom"]}
         style={[styles.screen, { backgroundColor: theme.background }]}
       >
-        <View style={styles.centered}>
-          <ActivityIndicator color={theme.primary} />
-        </View>
+        <DetailPageSkeleton sections={2} />
       </SafeAreaView>
     );
   }

@@ -7,6 +7,7 @@ import { StatusAudioPlayer } from "@/components/home/StatusAudioPlayer";
 import { StatusMusicBadge } from "@/components/home/StatusMusicBadge";
 import { ManagedRemoteImage } from "@/components/shared/ManagedRemoteImage";
 import { StatusVideoPlayer } from "@/components/shared/video/StatusVideoPlayer";
+import { useTheme } from "@/hooks/use-theme";
 import type { StatusItem } from "@/types/chat";
 
 const imageAspectRatioCache = new Map<string, number>();
@@ -68,6 +69,7 @@ export const StatusMedia = memo(function StatusMedia({
   onOpenMedia,
   onVideoAspectRatio,
 }: StatusMediaProps) {
+  const theme = useTheme();
   const [imageRatioEntry, setImageRatioEntry] = useState<{
     id: string;
     ratio: number;
@@ -100,13 +102,23 @@ export const StatusMedia = memo(function StatusMedia({
     imageAspectRatioCache.get(item.id) ??
     (imageRatioEntry?.id === item.id ? imageRatioEntry.ratio : null);
 
+  const mediaSurfaceStyle = {
+    backgroundColor: theme.backgroundElement,
+    borderColor: theme.border,
+  };
+
   const imageBoxStyle = imageAspectRatio
-    ? [styles.mediaBox, { aspectRatio: imageAspectRatio }]
-    : [styles.mediaBox, { aspectRatio: 4 / 5 }];
+    ? [styles.mediaBox, mediaSurfaceStyle, { aspectRatio: imageAspectRatio }]
+    : [styles.mediaBox, mediaSurfaceStyle, { aspectRatio: 4 / 5 }];
 
   const unavailableMediaPlaceholder = (
     <View style={imageBoxStyle}>
-      <View style={styles.videoPlaceholder}>
+      <View
+        style={[
+          styles.videoPlaceholder,
+          { backgroundColor: theme.backgroundElement },
+        ]}
+      >
         <SymbolView
           name={{
             ios: "exclamationmark.triangle",
@@ -114,7 +126,7 @@ export const StatusMedia = memo(function StatusMedia({
             web: "warning",
           }}
           size={28}
-          tintColor="#FFFFFF"
+          tintColor={theme.textSecondary}
         />
       </View>
     </View>
@@ -132,7 +144,7 @@ export const StatusMedia = memo(function StatusMedia({
     mediaContent = mediaUnavailableOffline ? (
       unavailableMediaPlaceholder
     ) : shouldMountVideo ? (
-      <View style={styles.videoMediaBox}>
+      <View style={[styles.videoMediaBox, mediaSurfaceStyle]}>
         <StatusVideoPlayer
           uri={localVideoUri ?? remoteVideoUrl ?? item.videoUrl}
           style={styles.videoFill}
@@ -171,13 +183,19 @@ export const StatusMedia = memo(function StatusMedia({
       <View
         style={[
           styles.mediaBox,
+          mediaSurfaceStyle,
           cachedVideoAspectRatio
             ? { aspectRatio: cachedVideoAspectRatio }
             : null,
         ]}
       >
-        <View style={styles.videoPlaceholder}>
-          <ActivityIndicator color="#FFFFFF" />
+        <View
+          style={[
+            styles.videoPlaceholder,
+            { backgroundColor: theme.backgroundElement },
+          ]}
+        >
+          <ActivityIndicator color={theme.textSecondary} />
         </View>
       </View>
     );
@@ -281,8 +299,6 @@ export const StatusMedia = memo(function StatusMedia({
 
 const styles = StyleSheet.create({
   mediaBox: {
-    backgroundColor: "#0F172A",
-    borderColor: "rgba(148, 163, 184, 0.16)",
     borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
     marginTop: 10,
@@ -294,8 +310,6 @@ const styles = StyleSheet.create({
     width: "100%",
   },
   videoMediaBox: {
-    backgroundColor: "#0F172A",
-    borderColor: "rgba(148, 163, 184, 0.16)",
     borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
     marginTop: 10,
@@ -329,7 +343,6 @@ const styles = StyleSheet.create({
   },
   videoPlaceholder: {
     alignItems: "center",
-    backgroundColor: "#273A48",
     flex: 1,
     justifyContent: "center",
   },

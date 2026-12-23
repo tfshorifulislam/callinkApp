@@ -20,6 +20,7 @@ import {
 } from '@/components/home/SearchPostItem';
 import { StatusPanel } from '@/components/home/StatusPanel';
 import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
+import { SearchSkeleton } from '@/components/shared/SkeletonLayouts';
 import { VerifiedSeal } from '@/components/shared/VerifiedSeal';
 import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
@@ -441,9 +442,7 @@ export default function StatusSearchScreen() {
       </View>
 
       {loading ? (
-        <View style={styles.centered}>
-          <ActivityIndicator color={Brand.colors.primary} />
-        </View>
+        <SearchSkeleton />
       ) : error && rows.length === 0 ? (
         <View style={styles.centered}>
           <Text style={[styles.emptyTitle, { color: theme.text }]}>
