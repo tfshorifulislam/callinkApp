@@ -1,9 +1,7 @@
-import { useRouter } from "expo-router";
 import { memo, useCallback, useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { StatusMediaViewer } from "@/components/home/StatusMediaViewer";
-import { StatusUserSearchModal } from "@/components/home/StatusUserSearchModal";
 import { ProfileHeader } from "@/components/profile/ProfileHeader";
 import { ProfileInfo } from "@/components/profile/ProfileInfo";
 import { ProfilePosts } from "@/components/profile/ProfilePosts";
@@ -23,7 +21,6 @@ import { baseApi } from "@/store/api/baseApi";
 import { useAppDispatch } from "@/store/hooks";
 import type {
   Chat,
-  PublicUser,
   StatusAuthor,
   StatusItem,
   UserProfile,
@@ -67,9 +64,7 @@ function ProfilePanelInner({
   onOpenAuthorProfile,
 }: ProfilePanelProps) {
   const theme = useTheme();
-  const router = useRouter();
   const dispatch = useAppDispatch();
-  const [searchOpen, setSearchOpen] = useState(false);
   const [mediaViewerItem, setMediaViewerItem] = useState<StatusItem | null>(
     null,
   );
@@ -207,31 +202,11 @@ function ProfilePanelInner({
     setMediaViewerItem(item);
   }, []);
 
-  const handleOpenSearch = useCallback(() => {
-    setSearchOpen(true);
-  }, []);
-
-  const handleOpenUserPosts = useCallback(
-    (users: PublicUser[]) => {
-      const valid = users.filter((u) => u?.id);
-      if (valid.length === 0) return;
-      setSearchOpen(false);
-      const label =
-        valid.length === 1
-          ? `Posts by ${valid[0].name} (@${valid[0].username})`
-          : `Posts from ${valid.length} users`;
-      router.push({
-        pathname: "/status-search",
-        params: { userIds: valid.map((u) => u.id).join(","), label },
-      } as never);
-    },
-    [router],
-  );
-
   const profileInfoHeader = (
     <ProfileInfo
       isOwnProfile={isOwnProfile}
       name={shownName}
+      username={shownUsername}
       avatarUrl={shownAvatarUrl}
       bio={shownBio}
       isVerified={shownIsVerified}
@@ -255,10 +230,7 @@ function ProfilePanelInner({
 
   return (
     <View style={[styles.screen, { backgroundColor: theme.background }]}>
-      <ProfileHeader
-        username={shownUsername}
-        onSearchPress={handleOpenSearch}
-      />
+      <ProfileHeader username={shownUsername} />
 
       <ProfilePosts
         currentUserId={currentUserId}
@@ -269,12 +241,6 @@ function ProfilePanelInner({
         headerElement={profileInfoHeader}
         onOpenAuthorProfile={onOpenAuthorProfile}
         onOpenMedia={handleOpenMedia}
-      />
-
-      <StatusUserSearchModal
-        visible={searchOpen}
-        onClose={() => setSearchOpen(false)}
-        onOpenPosts={handleOpenUserPosts}
       />
 
       <StatusMediaViewer

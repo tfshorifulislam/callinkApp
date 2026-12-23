@@ -23,6 +23,7 @@ export const StatusHeader = memo(function StatusHeader() {
 
   return (
     <View style={styles.feedHeader}>
+      <View style={styles.feedHeaderSideLeft} />
       <Text style={styles.feedTitle}>
         <Text style={{ color: Brand.colors.primary }}>Q</Text>
         <Text style={{ color: theme.text }}>Meet</Text>
@@ -37,9 +38,10 @@ export const StatusHeader = memo(function StatusHeader() {
           accessibilityRole="button"
           hitSlop={8}
           onPress={() => router.push("/mutual")}
+          style={({ pressed }) => (pressed ? styles.pressed : undefined)}
         >
           <View style={styles.notificationBadgeWrap}>
-            <User size={22} color={theme.text} />
+            <User size={21} color={theme.text} strokeWidth={1.9} />
             {mutualUnreadCount > 0 ? (
               <View
                 style={[
@@ -69,9 +71,10 @@ export const StatusHeader = memo(function StatusHeader() {
           accessibilityRole="button"
           hitSlop={8}
           onPress={() => router.push("/notifications")}
+          style={({ pressed }) => (pressed ? styles.pressed : undefined)}
         >
           <View style={styles.notificationBadgeWrap}>
-            <Bell size={22} color={theme.text} />
+            <Bell size={21} color={theme.text} strokeWidth={1.9} />
             {unreadNotificationCount > 0 ? (
               <View
                 style={[
@@ -122,18 +125,19 @@ export const StatusComposerPrompt = memo(function StatusComposerPrompt({
       accessibilityRole="button"
       hitSlop={8}
       onPress={onPress}
-      style={[
+      style={({ pressed }) => [
         styles.composerContainer,
         {
           borderBottomWidth: StyleSheet.hairlineWidth,
           borderBottomColor: theme.border,
         },
+        pressed && styles.composerPressed,
       ]}
     >
       <AvatarBadge
         uri={profile?.avatarUrl}
         name={profile?.name ?? ""}
-        size={36}
+        size={40}
         online
       />
       <View style={styles.composerInfo}>
@@ -155,7 +159,12 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 14,
+    paddingHorizontal: 16,
+    paddingTop: 4,
+    paddingBottom: 8,
+  },
+  feedHeaderSideLeft: {
+    flex: 1,
   },
   feedHeaderSideRight: {
     alignItems: "center",
@@ -167,6 +176,7 @@ const styles = StyleSheet.create({
   feedTitle: {
     fontSize: 22,
     fontWeight: "800",
+    letterSpacing: -0.4,
   },
   notificationBadgeWrap: {
     position: "relative",
@@ -190,22 +200,29 @@ const styles = StyleSheet.create({
   composerContainer: {
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
   },
   composerInfo: {
     flex: 1,
-    marginLeft: 10,
-    marginRight: 10,
+    marginLeft: 12,
+    marginRight: 8,
   },
   composerName: {
     fontSize: 15,
     fontWeight: "600",
+    letterSpacing: -0.2,
     lineHeight: 20,
   },
   composerPlaceholder: {
     fontSize: 14,
-    lineHeight: 18,
+    lineHeight: 19,
     marginTop: 2,
+  },
+  composerPressed: {
+    opacity: 0.72,
+  },
+  pressed: {
+    opacity: 0.6,
   },
 });

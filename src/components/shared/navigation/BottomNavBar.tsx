@@ -1,6 +1,5 @@
 import { usePathname } from "expo-router";
-import { SymbolView } from "expo-symbols";
-import { House, Search, Send, type LucideIcon } from "lucide-react-native";
+import { House, Plus, Search, Send, type LucideIcon } from "lucide-react-native";
 import { memo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
@@ -42,36 +41,38 @@ export const BottomNavBar = memo(function BottomNavBar({
 }: BottomNavBarProps) {
   const theme = useTheme();
   const pathname = usePathname();
-  // Route is the source of truth on the Mutual page: this bar is also
-  // rendered there, where no home-shell tab is current. Deriving the
-  // active tab from the actual pathname prevents a stale/hardcoded
-  // activeTab prop from highlighting the wrong icon.
-  const effectiveActiveTab: HomeBottomTab =
-    pathname === "/mutual" ? "mutual" : activeTab;
+  // Derive active tab from the actual Expo Router pathname so dedicated
+  // routes (e.g. /mutual, /status-search) never inherit a stale tab.
+  const effectiveActiveTab: HomeBottomTab | null =
+    pathname === "/mutual"
+      ? "mutual"
+      : pathname === "/status-search"
+        ? "search"
+        : pathname === "/"
+          ? activeTab
+          : null;
   const tabs: {
     id: HomeBottomTab;
     label: string;
     Icon: LucideIcon;
+    filledWhenActive: boolean;
   }[] = [
     {
       id: "status",
       label: "Status",
       Icon: House,
+      filledWhenActive: true,
     },
     {
       id: "search",
       label: "Search",
       Icon: Search,
+      filledWhenActive: false,
     },
   ];
 
   return (
-    <View
-      style={[
-        styles.bar,
-        { backgroundColor: theme.background, borderTopColor: theme.border },
-      ]}
-    >
+    <View style={[styles.bar, { backgroundColor: theme.background }]}>
       {tabs.map((item) => {
         const active = effectiveActiveTab === item.id;
         const TabIcon = item.Icon;
@@ -84,18 +85,12 @@ export const BottomNavBar = memo(function BottomNavBar({
             onPress={() => onSelectTab(item.id)}
             style={({ pressed }) => [styles.item, pressed && styles.pressed]}
           >
-            <View
-              style={[
-                styles.iconWrap,
-                active && {
-                  backgroundColor: theme.backgroundSelected,
-                  borderRadius: 999,
-                },
-              ]}
-            >
+            <View style={styles.iconWrap}>
               <TabIcon
-                size={20}
+                size={24}
                 color={active ? theme.text : theme.textSecondary}
+                fill={active && item.filledWhenActive ? theme.text : "none"}
+                strokeWidth={active ? 2.4 : 1.8}
               />
             </View>
           </Pressable>
@@ -108,14 +103,8 @@ export const BottomNavBar = memo(function BottomNavBar({
         onPress={onPost}
         style={({ pressed }) => [styles.item, pressed && styles.pressed]}
       >
-        <View
-          style={[styles.postButton, { backgroundColor: theme.primary }]}
-        >
-          <SymbolView
-            name={{ ios: "plus", android: "add", web: "add" }}
-            size={20}
-            tintColor={theme.primaryForeground}
-          />
+        <View style={styles.iconWrap}>
+          <Plus size={24} color={theme.primary} strokeWidth={2.3} />
         </View>
       </Pressable>
 
@@ -127,20 +116,14 @@ export const BottomNavBar = memo(function BottomNavBar({
         onPress={() => onSelectTab("chat")}
         style={({ pressed }) => [styles.item, pressed && styles.pressed]}
       >
-        <View
-          style={[
-            styles.iconWrap,
-            effectiveActiveTab === "chat" && {
-              backgroundColor: theme.backgroundSelected,
-              borderRadius: 999,
-            },
-          ]}
-        >
+        <View style={styles.iconWrap}>
           <Send
-            size={20}
+            size={24}
             color={
               effectiveActiveTab === "chat" ? theme.text : theme.textSecondary
             }
+            fill={effectiveActiveTab === "chat" ? theme.text : "none"}
+            strokeWidth={effectiveActiveTab === "chat" ? 2.2 : 1.8}
           />
           {unreadTotal > 0 ? (
             <View
@@ -169,10 +152,10 @@ export const BottomNavBar = memo(function BottomNavBar({
       >
         <View
           style={[
-            styles.iconWrap,
-            effectiveActiveTab === "profile" && {
-              backgroundColor: theme.backgroundSelected,
-              borderRadius: 999,
+            styles.profileRing,
+            {
+              borderColor:
+                effectiveActiveTab === "profile" ? theme.text : "transparent",
             },
           ]}
         >
@@ -186,10 +169,9 @@ export const BottomNavBar = memo(function BottomNavBar({
 const styles = StyleSheet.create({
   bar: {
     alignItems: "center",
-    borderTopWidth: StyleSheet.hairlineWidth,
     flexDirection: "row",
     paddingBottom: 10,
-    paddingHorizontal: 12,
+    paddingHorizontal: 8,
     paddingTop: 8,
     minHeight: 54,
   },
@@ -201,32 +183,30 @@ const styles = StyleSheet.create({
   },
   iconWrap: {
     alignItems: "center",
-    borderRadius: 999,
-    height: 32,
+    height: 28,
     justifyContent: "center",
     position: "relative",
-    width: 48,
+    width: 28,
   },
-
-  postButton: {
+  profileRing: {
     alignItems: "center",
-    borderRadius: 999,
-    height: 32,
+    borderRadius: 15,
+    borderWidth: 1.5,
+    height: 30,
     justifyContent: "center",
-    width: 48,
+    width: 30,
   },
-
   badge: {
     alignItems: "center",
     borderRadius: 999,
     borderWidth: 2,
-    height: 20,
+    height: 18,
     justifyContent: "center",
-    minWidth: 20,
+    minWidth: 18,
     paddingHorizontal: 4,
     position: "absolute",
-    right: 2,
-    top: -6,
+    right: -8,
+    top: -5,
   },
   badgeText: {
     color: "#FFFFFF",

@@ -150,7 +150,10 @@ export const StatusMedia = memo(function StatusMedia({
           accessibilityLabel={videoMuted ? "Unmute video" : "Mute video"}
           accessibilityRole="button"
           onPress={onToggleMute}
-          style={styles.muteButton}
+          style={({ pressed }) => [
+            styles.muteButton,
+            pressed && styles.mutePressed,
+          ]}
           hitSlop={8}
         >
           <SymbolView
@@ -207,6 +210,7 @@ export const StatusMedia = memo(function StatusMedia({
           accessibilityLabel="Open image viewer"
           accessibilityRole="button"
           onPress={onOpenMedia ? () => onOpenMedia(item) : undefined}
+          style={({ pressed }) => (pressed ? styles.mediaPressed : undefined)}
         >
           <View style={imageBoxStyle}>
             <ManagedRemoteImage
@@ -234,6 +238,7 @@ export const StatusMedia = memo(function StatusMedia({
           accessibilityLabel="Open image viewer"
           accessibilityRole="button"
           onPress={onOpenMedia ? () => onOpenMedia(item) : undefined}
+          style={({ pressed }) => (pressed ? styles.mediaPressed : undefined)}
         >
           <View style={imageBoxStyle}>
             <Image
@@ -276,23 +281,24 @@ export const StatusMedia = memo(function StatusMedia({
 
 const styles = StyleSheet.create({
   mediaBox: {
-    backgroundColor: "#000000",
-    borderColor: "rgba(128, 128, 128, 0.22)",
-    borderRadius: 12,
+    backgroundColor: "#0F172A",
+    borderColor: "rgba(148, 163, 184, 0.16)",
+    borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
-    marginTop: 8,
+    marginTop: 10,
     overflow: "hidden",
     width: "100%",
   },
   audioMediaBox: {
+    marginTop: 6,
     width: "100%",
   },
   videoMediaBox: {
-    backgroundColor: "#000000",
-    borderColor: "rgba(128, 128, 128, 0.22)",
-    borderRadius: 12,
+    backgroundColor: "#0F172A",
+    borderColor: "rgba(148, 163, 184, 0.16)",
+    borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
-    marginTop: 8,
+    marginTop: 10,
     overflow: "hidden",
     width: "100%",
   },
@@ -300,12 +306,18 @@ const styles = StyleSheet.create({
     width: "100%",
   },
   muteButton: {
-    backgroundColor: "rgba(0, 0, 0, 0.6)",
+    backgroundColor: "rgba(15, 23, 42, 0.72)",
     borderRadius: 999,
     bottom: 10,
-    padding: 6,
+    padding: 7,
     position: "absolute",
     right: 10,
+  },
+  mutePressed: {
+    opacity: 0.75,
+  },
+  mediaPressed: {
+    opacity: 0.92,
   },
   mediaFill: {
     flex: 1,

@@ -21,6 +21,7 @@ function formatCount(value: number | null): string {
 export interface ProfileInfoProps {
   isOwnProfile: boolean;
   name: string;
+  username?: string;
   avatarUrl: string | null;
   bio: string;
   isVerified: boolean;
@@ -43,12 +44,13 @@ export interface ProfileInfoProps {
 
 /**
  * Scrollable Profile summary section (rendered as the profile feed list's
- * header): avatar, display name & verification badge, Posts/Mutual counts, bio,
- * and owner/visitor action buttons.
+ * header): Threads-inspired identity header, bio, inline Posts/Mutual stats,
+ * owner/visitor action buttons, and active Posts feed indicator.
  */
 export const ProfileInfo = memo(function ProfileInfo({
   isOwnProfile,
   name,
+  username,
   avatarUrl,
   bio,
   isVerified,
@@ -59,13 +61,14 @@ export const ProfileInfo = memo(function ProfileInfo({
 }: ProfileInfoProps) {
   const theme = useTheme();
   const router = useRouter();
+  const cleanUsername = username?.trim().replace(/^@/, "") ?? "";
+  const trimmedBio = bio.trim();
 
   return (
     <>
       <View style={styles.infoSection}>
-        <View style={styles.infoRow}>
-          <AvatarBadge uri={avatarUrl} name={name} size={64} />
-          <View style={styles.infoRight}>
+        <View style={styles.heroRow}>
+          <View style={styles.identityCol}>
             <View style={styles.displayNameRow}>
               <Text
                 numberOfLines={1}
@@ -75,57 +78,73 @@ export const ProfileInfo = memo(function ProfileInfo({
               </Text>
               {isVerified ? <VerifiedSeal size={19} /> : null}
             </View>
-            <View style={styles.statsRow}>
-              <View style={styles.stat}>
-                <Text style={[styles.statValue, { color: theme.text }]}>
-                  {formatCount(postCount)}
-                </Text>
-                <Text
-                  style={[styles.statLabel, { color: theme.textSecondary }]}
-                >
-                  Posts
-                </Text>
-              </View>
-              <Pressable
-                accessibilityRole={isOwnProfile ? "button" : undefined}
-                accessibilityLabel={isOwnProfile ? "All Mutual" : undefined}
-                accessibilityState={
-                  isOwnProfile ? { disabled: false } : undefined
-                }
-                disabled={!isOwnProfile}
-                hitSlop={10}
-                onPress={
-                  isOwnProfile
-                    ? () =>
-                        router.push({
-                          pathname: "/mutual",
-                          params: { initialTab: "all", from: "profile" },
-                        } as never)
-                    : undefined
-                }
-                style={({ pressed }) => [
-                  styles.stat,
-                  isOwnProfile && pressed && styles.pressed,
-                ]}
+            {cleanUsername ? (
+              <Text
+                numberOfLines={1}
+                style={[styles.usernameText, { color: theme.textSecondary }]}
               >
-                <Text style={[styles.statValue, { color: theme.text }]}>
-                  {formatCount(mutualCount)}
-                </Text>
-                <Text
-                  style={[styles.statLabel, { color: theme.textSecondary }]}
-                >
-                  Mutual
-                </Text>
-              </Pressable>
-            </View>
+                @{cleanUsername}
+              </Text>
+            ) : null}
+          </View>
+
+          <View style={styles.avatarRing}>
+            <AvatarBadge uri={avatarUrl} name={name} size={68} />
           </View>
         </View>
 
-        {bio.trim().length > 0 ? (
+        {trimmedBio.length > 0 ? (
           <Text style={[styles.bioText, { color: theme.text }]}>
-            {bio.trim()}
+            {trimmedBio}
           </Text>
         ) : null}
+
+        <View style={styles.statsRow}>
+          <View style={styles.stat}>
+            <Text style={[styles.statValue, { color: theme.text }]}>
+              {formatCount(postCount)}
+            </Text>
+            <Text style={[styles.statLabel, { color: theme.textSecondary }]}>
+              Posts
+            </Text>
+          </View>
+
+          <Text
+            style={[styles.statSeparator, { color: theme.textSecondary }]}
+          >
+            ·
+          </Text>
+
+          <Pressable
+            accessibilityRole={isOwnProfile ? "button" : undefined}
+            accessibilityLabel={isOwnProfile ? "All Mutual" : undefined}
+            accessibilityState={
+              isOwnProfile ? { disabled: false } : undefined
+            }
+            disabled={!isOwnProfile}
+            hitSlop={10}
+            onPress={
+              isOwnProfile
+                ? () =>
+                    router.push({
+                      pathname: "/mutual",
+                      params: { initialTab: "all", from: "profile" },
+                    } as never)
+                : undefined
+            }
+            style={({ pressed }) => [
+              styles.stat,
+              isOwnProfile && pressed && styles.pressed,
+            ]}
+          >
+            <Text style={[styles.statValue, { color: theme.text }]}>
+              {formatCount(mutualCount)}
+            </Text>
+            <Text style={[styles.statLabel, { color: theme.textSecondary }]}>
+              Mutual
+            </Text>
+          </Pressable>
+        </View>
 
         <View style={styles.buttonsRow}>
           {isOwnProfile ? (
@@ -135,13 +154,16 @@ export const ProfileInfo = memo(function ProfileInfo({
               onPress={onEditProfile}
               style={({ pressed }) => [
                 styles.actionButton,
-                { backgroundColor: theme.primary },
-                pressed && styles.pressed,
+                {
+                  backgroundColor: theme.primary,
+                  borderColor: theme.primary,
+                },
+                pressed && styles.buttonPressed,
               ]}
             >
               <SymbolView
                 name={{ ios: "pencil", android: "edit", web: "edit" }}
-                size={16}
+                size={15}
                 tintColor={theme.primaryForeground}
               />
               <Text
@@ -166,9 +188,12 @@ export const ProfileInfo = memo(function ProfileInfo({
                   backgroundColor: relationship.isPrimary
                     ? theme.primary
                     : theme.backgroundElement,
+                  borderColor: relationship.isPrimary
+                    ? theme.primary
+                    : "rgba(148, 163, 184, 0.2)",
                   opacity: relationship.disabled ? 0.6 : 1,
                 },
-                !relationship.disabled && pressed && styles.pressed,
+                !relationship.disabled && pressed && styles.buttonPressed,
               ]}
             >
               {relationship.kind === "loading" || relationship.acting ? (
@@ -180,7 +205,7 @@ export const ProfileInfo = memo(function ProfileInfo({
                 <>
                   <SymbolView
                     name={relationship.iconName}
-                    size={16}
+                    size={15}
                     tintColor={relationship.foreground}
                   />
                   <Text
@@ -204,8 +229,9 @@ export const ProfileInfo = memo(function ProfileInfo({
               onPress={() => router.push("/dashboard")}
               style={({ pressed }) => [
                 styles.actionButton,
+                styles.secondaryButtonBorder,
                 { backgroundColor: theme.backgroundElement },
-                pressed && styles.pressed,
+                pressed && styles.buttonPressed,
               ]}
             >
               <SymbolView
@@ -214,7 +240,7 @@ export const ProfileInfo = memo(function ProfileInfo({
                   android: "bar_chart",
                   web: "bar_chart",
                 }}
-                size={16}
+                size={15}
                 tintColor={theme.text}
               />
               <Text style={[styles.actionButtonText, { color: theme.text }]}>
@@ -230,11 +256,12 @@ export const ProfileInfo = memo(function ProfileInfo({
               onPress={relationship.onMessagePress}
               style={({ pressed }) => [
                 styles.actionButton,
+                styles.secondaryButtonBorder,
                 {
                   backgroundColor: theme.backgroundElement,
                   opacity: relationship.openingChat ? 0.6 : 1,
                 },
-                !relationship.openingChat && pressed && styles.pressed,
+                !relationship.openingChat && pressed && styles.buttonPressed,
               ]}
             >
               <SymbolView
@@ -243,7 +270,7 @@ export const ProfileInfo = memo(function ProfileInfo({
                   android: "chat",
                   web: "chat",
                 }}
-                size={16}
+                size={15}
                 tintColor={theme.text}
               />
               <Text style={[styles.actionButtonText, { color: theme.text }]}>
@@ -254,26 +281,43 @@ export const ProfileInfo = memo(function ProfileInfo({
         </View>
       </View>
 
-      <View style={[styles.divider, { borderBottomColor: theme.border }]} />
-      <View style={styles.listHeaderBottomGap} />
+      <View style={styles.tabBarWrap}>
+        <View style={styles.tabBarTrack}>
+          <View style={styles.tabBarItem}>
+            <Text style={[styles.tabBarLabel, { color: theme.text }]}>
+              Posts
+            </Text>
+            <View
+              style={[
+                styles.tabActiveIndicator,
+                { backgroundColor: theme.text },
+              ]}
+            />
+          </View>
+        </View>
+        <View
+          style={[styles.tabBarDivider, { backgroundColor: theme.border }]}
+        />
+      </View>
     </>
   );
 });
 
 const styles = StyleSheet.create({
   infoSection: {
-    gap: 14,
+    paddingBottom: 16,
     paddingHorizontal: 16,
-    paddingVertical: 14,
+    paddingTop: 12,
   },
-  infoRow: {
+  heroRow: {
     alignItems: "center",
     flexDirection: "row",
-    gap: 14,
+    gap: 16,
+    justifyContent: "space-between",
   },
-  infoRight: {
+  identityCol: {
     flex: 1,
-    gap: 8,
+    gap: 2,
     minWidth: 0,
   },
   displayNameRow: {
@@ -283,54 +327,112 @@ const styles = StyleSheet.create({
   },
   displayName: {
     flexShrink: 1,
+    fontSize: 23,
+    fontWeight: "700",
     includeFontPadding: false,
-    fontSize: 18,
-    fontWeight: "700",
+    letterSpacing: -0.45,
+    lineHeight: 28,
   },
-  statsRow: {
-    flexDirection: "row",
-    gap: 28,
+  usernameText: {
+    fontSize: 14,
+    fontWeight: "400",
+    letterSpacing: -0.1,
+    lineHeight: 19,
   },
-  stat: {
-    gap: 1,
-  },
-  statValue: {
-    fontSize: 16,
-    fontWeight: "700",
-  },
-  statLabel: {
-    fontSize: 12,
+  avatarRing: {
+    borderColor: "rgba(148, 163, 184, 0.2)",
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    flexShrink: 0,
   },
   bioText: {
-    fontSize: 14,
-    lineHeight: 20,
+    fontSize: 15,
+    letterSpacing: -0.1,
+    lineHeight: 21,
+    marginTop: 12,
     textAlign: "left",
+  },
+  statsRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 10,
+    marginTop: 12,
+  },
+  stat: {
+    alignItems: "baseline",
+    flexDirection: "row",
+    gap: 5,
+  },
+  statValue: {
+    fontSize: 14,
+    fontVariant: ["tabular-nums"],
+    fontWeight: "600",
+  },
+  statLabel: {
+    fontSize: 14,
+    fontWeight: "400",
+  },
+  statSeparator: {
+    fontSize: 14,
+    opacity: 0.55,
   },
   buttonsRow: {
     flexDirection: "row",
     gap: 10,
+    marginTop: 16,
   },
   actionButton: {
     alignItems: "center",
-    borderRadius: 12,
+    borderRadius: 10,
+    borderWidth: 1,
     flex: 1,
     flexDirection: "row",
-    gap: 8,
-    minHeight: 38,
-    paddingVertical: 8,
+    gap: 7,
     justifyContent: "center",
+    minHeight: 36,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+  },
+  secondaryButtonBorder: {
+    borderColor: "rgba(148, 163, 184, 0.2)",
   },
   actionButtonText: {
     fontSize: 14,
-    fontWeight: "700",
+    fontWeight: "600",
+    letterSpacing: -0.1,
+  },
+  buttonPressed: {
+    opacity: 0.72,
+    transform: [{ scale: 0.985 }],
   },
   pressed: {
-    opacity: 0.8,
+    opacity: 0.6,
   },
-  divider: {
-    borderBottomWidth: StyleSheet.hairlineWidth,
+  tabBarWrap: {
+    width: "100%",
   },
-  listHeaderBottomGap: {
-    height: 8,
+  tabBarTrack: {
+    alignItems: "flex-start",
+    flexDirection: "row",
+    paddingHorizontal: 16,
+  },
+  tabBarItem: {
+    alignItems: "center",
+    paddingTop: 6,
+  },
+  tabBarLabel: {
+    fontSize: 14,
+    fontWeight: "600",
+    letterSpacing: -0.1,
+  },
+  tabActiveIndicator: {
+    alignSelf: "stretch",
+    borderRadius: 999,
+    height: 2,
+    marginTop: 9,
+  },
+  tabBarDivider: {
+    height: StyleSheet.hairlineWidth,
+    opacity: 0.6,
   },
 });

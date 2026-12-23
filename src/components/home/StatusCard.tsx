@@ -91,12 +91,12 @@ export const StatusCard = memo(function StatusCard({
           accessibilityRole="button"
           hitSlop={4}
           onPress={() => onAuthorPress(item.author)}
-          style={styles.avatarRail}
+          style={({ pressed }) => [styles.avatarRail, pressed && styles.pressed]}
         >
           <AvatarBadge
             uri={item.author?.avatarUrl}
             name={item.author?.name}
-            size={42}
+            size={40}
           />
         </Pressable>
 
@@ -107,7 +107,10 @@ export const StatusCard = memo(function StatusCard({
               accessibilityRole="button"
               hitSlop={4}
               onPress={() => onAuthorPress(item.author)}
-              style={styles.authorMeta}
+              style={({ pressed }) => [
+                styles.authorMeta,
+                pressed && styles.pressed,
+              ]}
             >
               <View style={styles.authorNameRow}>
                 <Text
@@ -143,9 +146,12 @@ export const StatusCard = memo(function StatusCard({
               accessibilityRole="button"
               hitSlop={10}
               onPress={() => onOpenMenu(item)}
-              style={styles.postMenuButton}
+              style={({ pressed }) => [
+                styles.postMenuButton,
+                pressed && styles.pressed,
+              ]}
             >
-              <Ellipsis size={22} color={theme.textSecondary} />
+              <Ellipsis size={18} color={theme.textSecondary} />
             </Pressable>
           </View>
 
@@ -168,6 +174,7 @@ export const StatusCard = memo(function StatusCard({
                 accessibilityLabel="Hide this suggested post"
                 hitSlop={8}
                 onPress={() => onHidePost(item)}
+                style={({ pressed }) => (pressed ? styles.pressed : undefined)}
               >
                 <Text
                   style={[
@@ -232,14 +239,14 @@ const styles = StyleSheet.create({
   postRow: {
     alignItems: "flex-start",
     flexDirection: "row",
-    gap: 3,
-    paddingHorizontal: 10,
-    paddingTop: 12,
-    paddingBottom: 10,
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    paddingBottom: 12,
   },
   avatarRail: {
     flexShrink: 0,
-    paddingTop: 1,
+    paddingTop: 2,
   },
   postContent: {
     flex: 1,
@@ -250,15 +257,16 @@ const styles = StyleSheet.create({
     alignItems: "center",
     flexDirection: "row",
     gap: 8,
-    minHeight: 34,
+    minHeight: 24,
     width: "100%",
   },
   postMenuButton: {
     alignItems: "center",
+    borderRadius: 14,
     flexShrink: 0,
+    height: 28,
     justifyContent: "center",
-    minHeight: 34,
-    minWidth: 34,
+    width: 28,
   },
   authorMeta: {
     flex: 1,
@@ -268,47 +276,51 @@ const styles = StyleSheet.create({
     alignItems: "center",
     flexDirection: "row",
     flexWrap: "nowrap",
-    gap: 6,
+    gap: 5,
     minWidth: 0,
   },
   authorName: {
     flexShrink: 1,
-    fontSize: 14,
-    fontWeight: "700",
+    fontSize: 15,
+    fontWeight: "600",
+    letterSpacing: -0.2,
   },
   authorUsername: {
     flexShrink: 1,
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: "400",
   },
   authorTimestamp: {
     flexShrink: 0,
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: "400",
   },
   suggestedRow: {
     alignItems: "center",
     flexDirection: "row",
     gap: 10,
-    marginTop: 0,
+    marginTop: 2,
   },
   suggestedLabel: {
-    fontSize: 11,
-    fontWeight: "600",
+    fontSize: 12,
+    fontWeight: "500",
   },
   suggestedHideText: {
-    fontSize: 11,
-    fontWeight: "700",
+    fontSize: 12,
+    fontWeight: "600",
     textDecorationLine: "underline",
   },
   captionText: {
     fontSize: 15,
-    lineHeight: 20,
-    paddingTop: 10,
-    paddingBottom: 5,
+    lineHeight: 22,
+    paddingTop: 4,
+    paddingBottom: 2,
   },
   postSeparator: {
     height: StyleSheet.hairlineWidth,
-    marginTop: 2,
+    opacity: 0.6,
+  },
+  pressed: {
+    opacity: 0.6,
   },
 });

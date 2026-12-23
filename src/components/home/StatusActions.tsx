@@ -13,8 +13,8 @@ import type { StatusItem } from "@/types/chat";
 
 type ThemeColors = ReturnType<typeof useTheme>;
 
-const ACTION_ICON_SIZE = 18;
-const ACTION_ICON_STROKE_WIDTH = 1.9;
+const ACTION_ICON_SIZE = 19;
+const ACTION_ICON_STROKE_WIDTH = 1.85;
 
 export interface StatusActionsProps {
   item: StatusItem;
@@ -101,7 +101,10 @@ export const StatusActions = memo(function StatusActions({
         accessibilityRole="button"
         onPress={() => onOpenComments(item)}
         hitSlop={8}
-        style={styles.actionBtn}
+        style={({ pressed }) => [
+          styles.actionBtn,
+          pressed && styles.actionPressed,
+        ]}
       >
         <MessageCircle
           size={ACTION_ICON_SIZE}
@@ -120,7 +123,10 @@ export const StatusActions = memo(function StatusActions({
         accessibilityRole="button"
         onPress={() => onShare(item)}
         hitSlop={8}
-        style={styles.actionBtn}
+        style={({ pressed }) => [
+          styles.actionBtn,
+          pressed && styles.actionPressed,
+        ]}
       >
         <Repeat2
           size={ACTION_ICON_SIZE}
@@ -137,21 +143,26 @@ const styles = StyleSheet.create({
     alignItems: "center",
     flexDirection: "row",
     justifyContent: "flex-start",
-    gap: 16,
-    minHeight: 32,
-    paddingTop: 2,
+    gap: 20,
+    minHeight: 34,
+    paddingTop: 10,
   },
   actionBtn: {
     alignItems: "center",
     flexDirection: "row",
-    gap: 3,
+    gap: 5,
     justifyContent: "center",
     minHeight: 30,
-    minWidth: 20,
+    minWidth: 22,
   },
   actionCount: {
-    fontSize: 12,
-    fontWeight: "600",
+    fontSize: 13,
+    fontVariant: ["tabular-nums"],
+    fontWeight: "500",
     includeFontPadding: false,
+  },
+  actionPressed: {
+    opacity: 0.55,
+    transform: [{ scale: 0.92 }],
   },
 });
