@@ -280,35 +280,38 @@ function toMutualFriend(item: Record<string, unknown>): MutualFriend | null {
 
 export async function getIncomingMutualRequests(
   page = 1,
-  limit = 20
+  limit = 10
 ): Promise<MutualListPage<MutualRequest>> {
+  const safeLimit = Math.min(10, Math.max(1, limit));
   const response = await apiRequest<ListResponse>(
     '/friendships/requests/incoming',
-    { method: 'GET', query: { page, limit } }
+    { method: 'GET', query: { page, limit: safeLimit } }
   );
-  return normalizeList(response, page, limit, toMutualRequest);
+  return normalizeList(response, page, safeLimit, toMutualRequest);
 }
 
 export async function getOutgoingMutualRequests(
   page = 1,
-  limit = 20
+  limit = 10
 ): Promise<MutualListPage<MutualRequest>> {
+  const safeLimit = Math.min(10, Math.max(1, limit));
   const response = await apiRequest<ListResponse>(
     '/friendships/requests/outgoing',
-    { method: 'GET', query: { page, limit } }
+    { method: 'GET', query: { page, limit: safeLimit } }
   );
-  return normalizeList(response, page, limit, toMutualRequest);
+  return normalizeList(response, page, safeLimit, toMutualRequest);
 }
 
 export async function getMutualFriends(
   page = 1,
-  limit = 20
+  limit = 10
 ): Promise<MutualListPage<MutualFriend>> {
+  const safeLimit = Math.min(10, Math.max(1, limit));
   const response = await apiRequest<ListResponse>('/friendships', {
     method: 'GET',
-    query: { page, limit },
+    query: { page, limit: safeLimit },
   });
-  return normalizeList(response, page, limit, toMutualFriend);
+  return normalizeList(response, page, safeLimit, toMutualFriend);
 }
 
 export async function acceptMutualRequest(requestId: string): Promise<void> {

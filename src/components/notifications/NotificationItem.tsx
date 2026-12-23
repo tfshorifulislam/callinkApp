@@ -1,0 +1,346 @@
+import { SymbolView } from "expo-symbols";
+import { memo } from "react";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+
+import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
+import { ManagedRemoteImage } from "@/components/shared/ManagedRemoteImage";
+import { Brand } from "@/constants/brand";
+import { useTheme } from "@/hooks/use-theme";
+import { resolveStatusMediaUrl } from "@/services/api/statuses.api";
+import type { AppNotification } from "@/store/api/baseApi";
+
+type NotificationThemeColors = ReturnType<typeof useTheme>;
+
+function formatRelativeTime(iso: string): string {
+  const time = Date.parse(iso);
+  if (Number.isNaN(time)) return "";
+  const diffMs = Date.now() - time;
+  const minutes = Math.floor(diffMs / 60000);
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days}d`;
+  return new Date(time).toLocaleDateString();
+}
+
+function NotificationThumbnail({
+  status,
+  theme,
+}: {
+  status: AppNotification["status"];
+  theme: NotificationThemeColors;
+}) {
+  if (!status) {
+    return (
+      <View
+        style={[
+          styles.thumb,
+          styles.thumbFallback,
+          { backgroundColor: theme.backgroundElement, borderColor: theme.border },
+        ]}
+      >
+        <SymbolView
+          name={{ ios: "photo", android: "image", web: "image" }}
+          size={18}
+          tintColor={theme.textSecondary}
+        />
+      </View>
+    );
+  }
+
+  const thumbUri = resolveStatusMediaUrl(
+    status.thumbnailUrl || (status.type === "image" ? status.mediaUrl : null),
+  );
+  if (thumbUri) {
+    return (
+      <ManagedRemoteImage
+        cacheKey={`status-image:${status.id}`}
+        url={thumbUri}
+        scope="status"
+        style={styles.thumb}
+      />
+    );
+  }
+
+  if (status.type === "video" || status.type === "audio") {
+    return (
+      <View
+        style={[
+          styles.thumb,
+          styles.thumbFallback,
+          { backgroundColor: theme.backgroundElement, borderColor: theme.border },
+        ]}
+      >
+        <SymbolView
+          name={
+            status.type === "audio"
+              ? { ios: "headphones", android: "headphones", web: "headphones" }
+              : { ios: "play.fill", android: "play_arrow", web: "play_arrow" }
+          }
+          size={18}
+          tintColor={theme.text}
+        />
+      </View>
+    );
+  }
+
+  return (
+    <View
+      style={[
+        styles.thumb,
+        styles.thumbFallback,
+        { backgroundColor: theme.backgroundElement, borderColor: theme.border },
+      ]}
+    >
+      <Text numberOfLines={3} style={[styles.thumbText, { color: theme.text }]}>
+        {status.text?.trim() || "Status"}
+      </Text>
+    </View>
+  );
+}
+
+export interface NotificationItemProps {
+  item: AppNotification;
+  theme: NotificationThemeColors;
+  onItemPress: (item: AppNotification) => void;
+  onOpenActorProfile: (item: AppNotification) => void;
+  onOpenPost: (item: AppNotification) => void;
+}
+
+/**
+ * Single notification row displaying actor avatar/name, action label, unread
+ * indicator, timestamp, and optional post thumbnail shortcut.
+ */
+export const NotificationItem = memo(function NotificationItem({
+  item,
+  theme,
+  onItemPress,
+  onOpenActorProfile,
+  onOpenPost,
+}: NotificationItemProps) {
+  const unread = !item.readAt;
+  const actorName = item.actor?.name || "Someone";
+  const actionText =
+    item.type === "status_like"
+      ? "liked your status"
+      : item.type === "post_comment"
+        ? "commented on your status"
+        : item.type === "comment_reply"
+          ? "replied to your comment"
+          : item.type === "comment_mention"
+            ? "mentioned you in a comment"
+            : "reacted to your status";
+  const subText = item.actor?.username
+    ? `@${item.actor.username} ${actionText}`
+    : actionText;
+
+  return (
+    <View
+      style={[
+        styles.rowCard,
+        {
+          backgroundColor: unread ? theme.backgroundSelected : theme.card,
+          borderColor: theme.border,
+        },
+      ]}
+    >
+      <Pressable
+        accessibilityLabel={`View profile of ${actorName}`}
+        accessibilityRole="button"
+        hitSlop={4}
+        onPress={() => onOpenActorProfile(item)}
+      >
+        <AvatarBadge uri={item.actor?.avatarUrl} name={actorName} size={44} />
+      </Pressable>
+      <Pressable
+        accessibilityLabel={`${actorName} ${subText}`}
+        accessibilityRole="button"
+        onPress={() => onItemPress(item)}
+        style={({ pressed }) => [
+          styles.meta,
+          pressed && unread ? styles.pressed : null,
+        ]}
+      >
+        <View style={styles.nameRow}>
+          <Pressable
+            accessibilityLabel={`View profile of ${actorName}`}
+            accessibilityRole="button"
+            hitSlop={2}
+            onPress={() => onOpenActorProfile(item)}
+          >
+            <Text numberOfLines={1} style={[styles.name, { color: theme.text }]}>
+              {actorName}
+            </Text>
+          </Pressable>
+          {unread ? (
+            <View
+              style={[
+                styles.unreadDot,
+                { backgroundColor: Brand.colors.primary },
+              ]}
+            />
+          ) : null}
+        </View>
+        <View style={styles.subRow}>
+          <Text style={[styles.sub, { color: theme.textSecondary }]}>
+            {actionText}
+          </Text>
+        </View>
+        <Text style={[styles.time, { color: theme.textSecondary }]}>
+          {formatRelativeTime(item.createdAt)}
+        </Text>
+      </Pressable>
+      {item.status?.id ? (
+        <Pressable
+          accessibilityLabel="Open post"
+          accessibilityRole="button"
+          onPress={() => onOpenPost(item)}
+        >
+          <NotificationThumbnail status={item.status} theme={theme} />
+        </Pressable>
+      ) : (
+        <NotificationThumbnail status={item.status} theme={theme} />
+      )}
+    </View>
+  );
+});
+
+/**
+ * Placeholder skeleton shown while the initial notifications page loads.
+ */
+export function NotificationSkeletonList() {
+  const theme = useTheme();
+
+  return (
+    <View style={styles.skeletonList}>
+      {Array.from({ length: 6 }).map((_, index) => (
+        <View
+          key={index}
+          style={[
+            styles.rowCard,
+            { backgroundColor: theme.card, borderColor: theme.border },
+          ]}
+        >
+          <View
+            style={[
+              styles.skeletonAvatar,
+              { backgroundColor: theme.backgroundElement },
+            ]}
+          />
+          <View style={styles.skeletonMeta}>
+            <View
+              style={[
+                styles.skeletonBar,
+                { backgroundColor: theme.backgroundElement, width: "55%" },
+              ]}
+            />
+            <View
+              style={[
+                styles.skeletonBar,
+                { backgroundColor: theme.backgroundElement, width: "35%" },
+              ]}
+            />
+          </View>
+          <View
+            style={[
+              styles.skeletonThumb,
+              { backgroundColor: theme.backgroundElement },
+            ]}
+          />
+        </View>
+      ))}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  rowCard: {
+    alignItems: "center",
+    borderRadius: 16,
+    borderWidth: 1,
+    flexDirection: "row",
+    gap: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  meta: {
+    flex: 1,
+    flexShrink: 1,
+    gap: 2,
+    minWidth: 0,
+  },
+  nameRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 6,
+  },
+  name: {
+    flexShrink: 1,
+    fontSize: 14,
+    fontWeight: "700",
+  },
+  unreadDot: {
+    borderRadius: 999,
+    height: 8,
+    width: 8,
+  },
+  sub: {
+    flex: 1,
+    flexShrink: 1,
+    fontSize: 13,
+  },
+  subRow: {
+    alignItems: "flex-start",
+    flexDirection: "row",
+    minWidth: 0,
+  },
+  pressed: {
+    opacity: 0.85,
+  },
+  time: {
+    fontSize: 11,
+    fontWeight: "600",
+  },
+  thumb: {
+    borderRadius: 10,
+    height: 44,
+    width: 44,
+  },
+  thumbFallback: {
+    alignItems: "center",
+    borderWidth: 1,
+    justifyContent: "center",
+    overflow: "hidden",
+    paddingHorizontal: 4,
+  },
+  thumbText: {
+    fontSize: 9,
+    fontWeight: "600",
+    textAlign: "center",
+  },
+  skeletonList: {
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingTop: 4,
+  },
+  skeletonAvatar: {
+    borderRadius: 22,
+    height: 44,
+    width: 44,
+  },
+  skeletonMeta: {
+    flex: 1,
+    gap: 8,
+  },
+  skeletonBar: {
+    borderRadius: 999,
+    height: 10,
+  },
+  skeletonThumb: {
+    borderRadius: 10,
+    height: 44,
+    width: 44,
+  },
+});

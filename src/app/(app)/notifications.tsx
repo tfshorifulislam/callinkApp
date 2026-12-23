@@ -1,6 +1,6 @@
-import { SymbolView } from 'expo-symbols';
-import { useFocusEffect, useRouter } from 'expo-router';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useFocusEffect, useRouter } from "expo-router";
+import { SymbolView } from "expo-symbols";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   AppState,
@@ -12,40 +12,28 @@ import {
   StyleSheet,
   Text,
   View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 
-import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
-import { OfflineBanner } from '@/components/shared/OfflineBanner';
-import { ManagedRemoteImage } from '@/components/shared/ManagedRemoteImage';
-import { PostCommentsModal } from '@/components/home/PostCommentsModal';
-import { Brand } from '@/constants/brand';
-import { useTheme } from '@/hooks/use-theme';
-import { useAuth } from '@/providers/auth-provider';
-import { useNotifications } from '@/providers/notifications-provider';
-import { useAppDispatch } from '@/store/hooks';
-import { baseApi, type AppNotification } from '@/store/api/baseApi';
-import { resolveStatusMediaUrl } from '@/services/api/statuses.api';
-import type { PostCommentAuthor } from '@/services/api/comments.api';
-import { isNetworkError } from '@/services/cache/offline-cache';
+import { PostCommentsModal } from "@/components/home/PostCommentsModal";
+import {
+  NotificationItem,
+  NotificationSkeletonList,
+} from "@/components/notifications/NotificationItem";
+import { EmptyState } from "@/components/shared/EmptyState";
+import { OfflineBanner } from "@/components/shared/OfflineBanner";
+import { Brand } from "@/constants/brand";
+import { useTheme } from "@/hooks/use-theme";
+import { useAuth } from "@/providers/auth-provider";
+import { useNotifications } from "@/providers/notifications-provider";
+import type { PostCommentAuthor } from "@/services/api/comments.api";
+import { isNetworkError } from "@/services/cache/offline-cache";
+import { type AppNotification, baseApi } from "@/store/api/baseApi";
+import { useAppDispatch } from "@/store/hooks";
 
 const PAGE_LIMIT = 10;
 
-type LoadMode = 'initial' | 'refresh' | 'more' | 'mergeFirstPage';
-
-function formatRelativeTime(iso: string): string {
-  const time = Date.parse(iso);
-  if (Number.isNaN(time)) return '';
-  const diffMs = Date.now() - time;
-  const minutes = Math.floor(diffMs / 60000);
-  if (minutes < 1) return 'now';
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h`;
-  const days = Math.floor(hours / 24);
-  if (days < 7) return `${days}d`;
-  return new Date(time).toLocaleDateString();
-}
+type LoadMode = "initial" | "refresh" | "more" | "mergeFirstPage";
 
 function sortNotifications(items: AppNotification[]): AppNotification[] {
   const seen = new Set<string>();
@@ -62,7 +50,7 @@ function sortNotifications(items: AppNotification[]): AppNotification[] {
 }
 
 function displayError(err: unknown): string {
-  if (isNetworkError(err)) return 'Check your connection and try again.';
+  if (isNetworkError(err)) return "Check your connection and try again.";
   if (
     err instanceof Error &&
     err.message &&
@@ -70,196 +58,8 @@ function displayError(err: unknown): string {
   ) {
     return err.message;
   }
-  return 'Please try again.';
+  return "Please try again.";
 }
-
-type NotificationThemeColors = ReturnType<typeof useTheme>;
-
-function NotificationThumbnail({
-  status,
-  theme,
-}: {
-  status: AppNotification['status'];
-  theme: NotificationThemeColors;
-}) {
-    if (!status) {
-      return (
-        <View
-          style={[
-            styles.thumb,
-            styles.thumbFallback,
-            { backgroundColor: theme.backgroundElement, borderColor: theme.border },
-          ]}>
-          <SymbolView
-            name={{ ios: 'photo', android: 'image', web: 'image' }}
-            size={18}
-            tintColor={theme.textSecondary}
-          />
-        </View>
-      );
-    }
-
-    const thumbUri = resolveStatusMediaUrl(
-      status.thumbnailUrl || (status.type === 'image' ? status.mediaUrl : null)
-    );
-    if (thumbUri) {
-      return (
-        <ManagedRemoteImage
-          cacheKey={`status-image:${status.id}`}
-          url={thumbUri}
-          scope="status"
-          style={styles.thumb}
-        />
-      );
-    }
-
-    if (status.type === 'video' || status.type === 'audio') {
-      return (
-        <View
-          style={[
-            styles.thumb,
-            styles.thumbFallback,
-            { backgroundColor: theme.backgroundElement, borderColor: theme.border },
-          ]}>
-          <SymbolView
-            name={
-              status.type === 'audio'
-                ? { ios: 'headphones', android: 'headphones', web: 'headphones' }
-                : { ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' }
-            }
-            size={18}
-            tintColor={theme.text}
-          />
-        </View>
-      );
-    }
-
-    return (
-      <View
-        style={[
-          styles.thumb,
-          styles.thumbFallback,
-          { backgroundColor: theme.backgroundElement, borderColor: theme.border },
-        ]}>
-        <Text
-          numberOfLines={3}
-          style={[styles.thumbText, { color: theme.text }]}>
-          {status.text?.trim() || 'Status'}
-        </Text>
-      </View>
-    );
-}
-
-type NotificationRowProps = {
-  item: AppNotification;
-  theme: NotificationThemeColors;
-  onItemPress: (item: AppNotification) => void;
-  onOpenActorProfile: (item: AppNotification) => void;
-  onOpenPost: (item: AppNotification) => void;
-};
-
-const NotificationRow = memo(function NotificationRow({
-  item,
-  theme,
-  onItemPress,
-  onOpenActorProfile,
-  onOpenPost,
-}: NotificationRowProps) {
-    const unread = !item.readAt;
-    const actorName = item.actor?.name || 'Someone';
-    const actionText =
-      item.type === 'status_like'
-        ? 'liked your status'
-        : item.type === 'post_comment'
-          ? 'commented on your status'
-          : item.type === 'comment_reply'
-            ? 'replied to your comment'
-            : item.type === 'comment_mention'
-              ? 'mentioned you in a comment'
-              : 'reacted to your status';
-    const subText = item.actor?.username
-      ? `@${item.actor.username} ${actionText}`
-      : actionText;
-    const restText = actionText;
-
-    return (
-      <View
-        style={[
-          styles.rowCard,
-          {
-            backgroundColor: unread ? theme.backgroundSelected : theme.card,
-            borderColor: theme.border,
-          },
-        ]}>
-        {/* Sender avatar/name/username -> sender profile. The inner
-            pressables win the touch over the meta mark-read pressable;
-            each nav handler also marks the notification read. */}
-        <Pressable
-          accessibilityLabel={`View profile of ${actorName}`}
-          accessibilityRole="button"
-          hitSlop={4}
-          onPress={() => onOpenActorProfile(item)}>
-          <AvatarBadge
-            uri={item.actor?.avatarUrl}
-            name={actorName}
-            size={44}
-          />
-        </Pressable>
-        <Pressable
-          accessibilityLabel={`${actorName} ${subText}`}
-          accessibilityRole="button"
-          onPress={() => onItemPress(item)}
-          style={({ pressed }) => [
-            styles.meta,
-            pressed && unread ? styles.pressed : null,
-          ]}>
-          <View style={styles.nameRow}>
-            <Pressable
-              accessibilityLabel={`View profile of ${actorName}`}
-              accessibilityRole="button"
-              hitSlop={2}
-              onPress={() => onOpenActorProfile(item)}>
-              <Text
-                numberOfLines={1}
-                style={[styles.name, { color: theme.text }]}>
-                {actorName}
-              </Text>
-            </Pressable>
-            {unread ? (
-              <View
-                style={[
-                  styles.unreadDot,
-                  { backgroundColor: Brand.colors.primary },
-                ]}
-              />
-            ) : null}
-          </View>
-          <View style={styles.subRow}>
-            <Text
-              style={[
-                styles.sub,
-                { color: theme.textSecondary, flex: 1 },
-              ]}>
-              {restText}
-            </Text>
-          </View>
-          <Text style={[styles.time, { color: theme.textSecondary }]}>
-            {formatRelativeTime(item.createdAt)}
-          </Text>
-        </Pressable>
-        {item.status?.id ? (
-          <Pressable
-            accessibilityLabel="Open post"
-            accessibilityRole="button"
-            onPress={() => onOpenPost(item)}>
-            {<NotificationThumbnail status={item.status} theme={theme} />}
-          </Pressable>
-        ) : (
-          <NotificationThumbnail status={item.status} theme={theme} />
-        )}
-      </View>
-    );
-});
 
 const notificationKeyExtractor = (item: AppNotification) => item.id;
 
@@ -267,13 +67,9 @@ export default function NotificationsScreen() {
   const theme = useTheme();
   const router = useRouter();
   const { session } = useAuth();
-  const userId = session?.user.id ?? '';
-  const {
-    refreshUnreadCount,
-    decrementUnreadCount,
-    lastNewNotification,
-  } = useNotifications();
-
+  const userId = session?.user.id ?? "";
+  const { refreshUnreadCount, decrementUnreadCount, lastNewNotification } =
+    useNotifications();
   const dispatch = useAppDispatch();
 
   const [items, setItems] = useState<AppNotification[]>([]);
@@ -285,6 +81,10 @@ export default function NotificationsScreen() {
   const [isOffline, setIsOffline] = useState(false);
   const [hasMore, setHasMore] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [commentsRequest, setCommentsRequest] = useState<{
+    postId: string;
+    commentId: string | null;
+  } | null>(null);
 
   const itemsRef = useRef<AppNotification[]>([]);
   const loadSeqRef = useRef(0);
@@ -293,46 +93,43 @@ export default function NotificationsScreen() {
   const paginationRef = useRef({ page: 1, totalPages: 1 });
   const lastNewSeqRef = useRef(0);
 
-  // Hardware back goes straight to Status Home (never Messages, never
-  // exits). Registered only while this screen is focused so it cannot
-  // fight the home screen's own back handling underneath the stack.
   const goToStatusHome = useCallback(() => {
     router.navigate({
-      pathname: '/',
-      params: { homeTab: 'status', homeTabAt: String(Date.now()) },
+      pathname: "/",
+      params: { homeTab: "status", homeTabAt: String(Date.now()) },
     } as never);
   }, [router]);
 
   useFocusEffect(
     useCallback(() => {
-      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      const sub = BackHandler.addEventListener("hardwareBackPress", () => {
         goToStatusHome();
         return true;
       });
       return () => sub.remove();
-    }, [goToStatusHome])
+    }, [goToStatusHome]),
   );
 
-  const updateItems = useCallback(
-    (next: AppNotification[]) => {
-      const sorted = sortNotifications(next);
-      itemsRef.current = sorted;
-      setItems(sorted);
-    },
-    []
-  );
+  const updateItems = useCallback((next: AppNotification[]) => {
+    const sorted = sortNotifications(next);
+    itemsRef.current = sorted;
+    setItems(sorted);
+  }, []);
 
   const loadPage = useCallback(
-    async (page: number, mode: LoadMode): Promise<AppNotification[] | null> => {
-      if (mode === 'more') {
+    async (
+      page: number,
+      mode: LoadMode,
+    ): Promise<AppNotification[] | null> => {
+      if (mode === "more") {
         if (loadingMoreRef.current) return null;
         loadingMoreRef.current = true;
         setLoadingMore(true);
         setLoadMoreError(null);
-      } else if (mode === 'initial') {
+      } else if (mode === "initial") {
         setLoading(true);
         setError(null);
-      } else if (mode === 'refresh') {
+      } else if (mode === "refresh") {
         setRefreshing(true);
         setError(null);
       }
@@ -340,7 +137,10 @@ export default function NotificationsScreen() {
       const seq = ++loadSeqRef.current;
       try {
         const result = await dispatch(
-          baseApi.endpoints.getNotifications.initiate({ page, limit: PAGE_LIMIT }),
+          baseApi.endpoints.getNotifications.initiate({
+            page,
+            limit: PAGE_LIMIT,
+          }),
         ).unwrap();
         if (loadSeqRef.current !== seq) return null;
 
@@ -351,9 +151,9 @@ export default function NotificationsScreen() {
         };
         setHasMore(result.pagination.page < result.pagination.totalPages);
 
-        if (mode === 'more') {
+        if (mode === "more") {
           updateItems([...itemsRef.current, ...result.items]);
-        } else if (mode === 'mergeFirstPage') {
+        } else if (mode === "mergeFirstPage") {
           updateItems([...result.items, ...itemsRef.current]);
         } else {
           updateItems(result.items);
@@ -362,8 +162,8 @@ export default function NotificationsScreen() {
       } catch (err) {
         if (loadSeqRef.current !== seq) return null;
         if (isNetworkError(err)) setIsOffline(true);
-        if (mode === 'more') {
-          setLoadMoreError('Couldn’t load more notifications.');
+        if (mode === "more") {
+          setLoadMoreError("Couldn’t load more notifications.");
         } else if (itemsRef.current.length === 0) {
           setError(displayError(err));
         }
@@ -378,23 +178,17 @@ export default function NotificationsScreen() {
         }
       }
     },
-    [updateItems]
+    [dispatch, updateItems],
   );
 
-  // On focus: show cached notifications instantly (offline), fetch the
-  // server list, then mark everything read exactly once for this focus.
-  // The local read-marking only applies to notifications that existed
-  // when mark-all-read started, and the final merge + authoritative
-  // unread-count refresh reconcile anything that arrived in between.
   useFocusEffect(
     useCallback(() => {
       let cancelled = false;
       markAllDoneRef.current = false;
 
       void (async () => {
-        const fresh = await loadPage(1, 'initial');
-        if (cancelled || !fresh) return;
-        if (markAllDoneRef.current) return;
+        const fresh = await loadPage(1, "initial");
+        if (cancelled || !fresh || markAllDoneRef.current) return;
 
         const hasUnread = fresh.some((n) => !n.readAt);
         if (!hasUnread) {
@@ -405,22 +199,22 @@ export default function NotificationsScreen() {
         markAllDoneRef.current = true;
         const startedAt = Date.now();
         try {
-          await dispatch(baseApi.endpoints.markAllNotificationsAsRead.initiate()).unwrap();
+          await dispatch(
+            baseApi.endpoints.markAllNotificationsAsRead.initiate(),
+          ).unwrap();
           if (cancelled) return;
           const nowIso = new Date().toISOString();
           updateItems(
             itemsRef.current.map((n) =>
               !n.readAt && (Date.parse(n.createdAt) || 0) <= startedAt
                 ? { ...n, readAt: nowIso }
-                : n
-            )
+                : n,
+            ),
           );
           await refreshUnreadCount();
           if (cancelled) return;
-          await loadPage(1, 'mergeFirstPage');
+          await loadPage(1, "mergeFirstPage");
         } catch {
-          // Not marked read on the server: keep the server state locally
-          // and retry on the next focus/refresh.
           markAllDoneRef.current = false;
           void refreshUnreadCount();
         }
@@ -430,27 +224,23 @@ export default function NotificationsScreen() {
         cancelled = true;
         markAllDoneRef.current = false;
       };
-    }, [loadPage, refreshUnreadCount, updateItems])
+    }, [dispatch, loadPage, refreshUnreadCount, updateItems]),
   );
 
-  // Auto-retry when the app returns to foreground while offline.
   useEffect(() => {
-    const sub = AppState.addEventListener('change', (nextState) => {
-      if (nextState === 'active' && isOffline) {
-        void loadPage(1, 'refresh');
+    const sub = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "active" && isOffline) {
+        void loadPage(1, "refresh");
       }
     });
     return () => sub.remove();
   }, [isOffline, loadPage]);
 
-  // Realtime: reconcile the first page when a new notification arrives
-  // while this page is open (the socket payload carries no actor/status
-  // display data, so the full item comes from the list endpoint).
   useEffect(() => {
     if (!lastNewNotification) return;
     if (lastNewNotification.seq === lastNewSeqRef.current) return;
     lastNewSeqRef.current = lastNewNotification.seq;
-    void loadPage(1, 'mergeFirstPage');
+    void loadPage(1, "mergeFirstPage");
   }, [lastNewNotification, loadPage]);
 
   const handleItemPress = useCallback(
@@ -459,70 +249,56 @@ export default function NotificationsScreen() {
       const previous = itemsRef.current;
       const nowIso = new Date().toISOString();
       updateItems(
-        previous.map((n) => (n.id === item.id ? { ...n, readAt: nowIso } : n))
+        previous.map((n) => (n.id === item.id ? { ...n, readAt: nowIso } : n)),
       );
       decrementUnreadCount();
       void dispatch(baseApi.endpoints.markNotificationAsRead.initiate(item.id))
         .unwrap()
         .catch(() => {
-        updateItems(previous);
-        void refreshUnreadCount();
-      });
+          updateItems(previous);
+          void refreshUnreadCount();
+        });
     },
-    [decrementUnreadCount, refreshUnreadCount, updateItems]
+    [decrementUnreadCount, dispatch, refreshUnreadCount, updateItems],
   );
 
-  // Sender taps (avatar/name/username) open that sender's profile in the
-  // home shell via the existing viewUser* navigation (same contract the
-  // Mutual screen and Status author taps use). Never the signed-in user.
-  // The tap also marks the notification read (existing row behavior).
   const openActorProfile = useCallback(
     (item: AppNotification) => {
       handleItemPress(item);
       const actor = item.actor;
       if (!actor?.id || actor.id === userId) return;
       router.navigate({
-        pathname: '/',
+        pathname: "/",
         params: {
-          homeTab: 'profile',
+          homeTab: "profile",
           viewUserId: actor.id,
-          viewUsername: actor.username ?? '',
-          viewName: actor.name ?? '',
-          viewAvatarUrl: actor.avatarUrl ?? '',
+          viewUsername: actor.username ?? "",
+          viewName: actor.name ?? "",
+          viewAvatarUrl: actor.avatarUrl ?? "",
           viewUserAt: String(Date.now()),
         },
       } as never);
     },
-    [handleItemPress, router, userId]
+    [handleItemPress, router, userId],
   );
 
-  // Post-preview taps open the exact post (status.id) pinned at the top
-  // of the Status feed via the home shell's focusStatus* params.
   const openNotificationPost = useCallback(
     (item: AppNotification) => {
       handleItemPress(item);
       const statusId = item.status?.id;
       if (!statusId) return;
       router.navigate({
-        pathname: '/',
+        pathname: "/",
         params: {
-          homeTab: 'status',
+          homeTab: "status",
           homeTabAt: String(Date.now()),
           focusStatusId: statusId,
           focusStatusAt: String(Date.now()),
         },
       } as never);
     },
-    [handleItemPress, router]
+    [handleItemPress, router],
   );
-
-  // Comment notifications (post_comment / comment_reply / comment_mention)
-  // deep-link straight into the post's comments, highlighting the exact
-  // comment when the payload carries one.
-  const [commentsRequest, setCommentsRequest] = useState<{
-    postId: string;
-    commentId: string | null;
-  } | null>(null);
 
   const openNotificationComments = useCallback(
     (item: AppNotification) => {
@@ -531,7 +307,7 @@ export default function NotificationsScreen() {
       if (!postId) return;
       setCommentsRequest({ postId, commentId: item.commentId ?? null });
     },
-    [handleItemPress]
+    [handleItemPress],
   );
 
   const handleRowItemPress = useCallback(
@@ -542,7 +318,7 @@ export default function NotificationsScreen() {
         handleItemPress(item);
       }
     },
-    [handleItemPress, openNotificationComments]
+    [handleItemPress, openNotificationComments],
   );
 
   const handleRowOpenPost = useCallback(
@@ -553,72 +329,30 @@ export default function NotificationsScreen() {
         openNotificationPost(item);
       }
     },
-    [openNotificationComments, openNotificationPost]
+    [openNotificationComments, openNotificationPost],
   );
 
   const openCommentAuthorProfile = useCallback(
     (author: PostCommentAuthor) => {
       if (!author?.id || author.id === userId) return;
       router.navigate({
-        pathname: '/',
+        pathname: "/",
         params: {
-          homeTab: 'profile',
+          homeTab: "profile",
           viewUserId: author.id,
-          viewUsername: author.username ?? '',
-          viewName: author.name ?? '',
-          viewAvatarUrl: author.avatarUrl ?? '',
+          viewUsername: author.username ?? "",
+          viewName: author.name ?? "",
+          viewAvatarUrl: author.avatarUrl ?? "",
           viewUserAt: String(Date.now()),
         },
       } as never);
     },
-    [router, userId]
-  );
-
-
-
-  const renderSkeleton = () => (
-    <View style={styles.skeletonList}>
-      {Array.from({ length: 6 }).map((_, index) => (
-        <View
-          key={index}
-          style={[
-            styles.rowCard,
-            { backgroundColor: theme.card, borderColor: theme.border },
-          ]}>
-          <View
-            style={[
-              styles.skeletonAvatar,
-              { backgroundColor: theme.backgroundElement },
-            ]}
-          />
-          <View style={styles.skeletonMeta}>
-            <View
-              style={[
-                styles.skeletonBar,
-                { backgroundColor: theme.backgroundElement, width: '55%' },
-              ]}
-            />
-            <View
-              style={[
-                styles.skeletonBar,
-                { backgroundColor: theme.backgroundElement, width: '35%' },
-              ]}
-            />
-          </View>
-          <View
-            style={[
-              styles.skeletonThumb,
-              { backgroundColor: theme.backgroundElement },
-            ]}
-          />
-        </View>
-      ))}
-    </View>
+    [router, userId],
   );
 
   const renderNotificationItem = useCallback(
     ({ item }: { item: AppNotification }) => (
-      <NotificationRow
+      <NotificationItem
         item={item}
         theme={theme}
         onItemPress={handleRowItemPress}
@@ -626,12 +360,12 @@ export default function NotificationsScreen() {
         onOpenPost={handleRowOpenPost}
       />
     ),
-    [theme, handleRowItemPress, openActorProfile, handleRowOpenPost]
+    [theme, handleRowItemPress, openActorProfile, handleRowOpenPost],
   );
 
   const handleEndReached = useCallback(() => {
     if (hasMore && !loadingMoreRef.current) {
-      void loadPage(paginationRef.current.page + 1, 'more');
+      void loadPage(paginationRef.current.page + 1, "more");
     }
   }, [hasMore, loadPage]);
 
@@ -639,26 +373,23 @@ export default function NotificationsScreen() {
     () => (
       <RefreshControl
         refreshing={refreshing}
-        onRefresh={() => void loadPage(1, 'refresh')}
+        onRefresh={() => void loadPage(1, "refresh")}
         tintColor={Brand.colors.primary}
       />
     ),
-    [refreshing, loadPage]
+    [refreshing, loadPage],
   );
 
   const notificationsEmpty = useMemo(
     () =>
       loaded ? (
-        <View style={styles.centered}>
-          <Text style={[styles.emptyTitle, { color: theme.text }]}>
-            No notifications yet
-          </Text>
-          <Text style={[styles.emptySub, { color: theme.textSecondary }]}>
-            When someone likes your status, you’ll see it here.
-          </Text>
-        </View>
+        <EmptyState
+          title="No notifications yet"
+          subtitle="When someone likes your status, you’ll see it here."
+          titleStyle={styles.emptyTitle}
+        />
       ) : undefined,
-    [loaded, theme]
+    [loaded],
   );
 
   const notificationsFooter = useMemo(
@@ -675,38 +406,41 @@ export default function NotificationsScreen() {
           <Pressable
             accessibilityLabel="Retry loading more notifications"
             hitSlop={8}
-            onPress={() => void loadPage(paginationRef.current.page + 1, 'more')}
-            style={styles.footerRetry}>
+            onPress={() => void loadPage(paginationRef.current.page + 1, "more")}
+            style={styles.footerRetry}
+          >
             <Text style={[styles.footerRetryText, { color: theme.text }]}>
               Retry
             </Text>
           </Pressable>
         </View>
       ) : undefined,
-    [loadingMore, loadMoreError, theme, loadPage]
+    [loadingMore, loadMoreError, theme, loadPage],
   );
 
   return (
     <SafeAreaView
-      edges={['top', 'bottom']}
-      style={[styles.screen, { backgroundColor: theme.background }]}>
+      edges={["top", "bottom"]}
+      style={[styles.screen, { backgroundColor: theme.background }]}
+    >
       <View style={styles.header}>
         <Pressable
           accessibilityLabel="Go back"
           hitSlop={8}
-          onPress={() => goToStatusHome()}
+          onPress={goToStatusHome}
           style={[
             styles.backButton,
             {
               backgroundColor: theme.backgroundElement,
               borderColor: theme.border,
             },
-          ]}>
+          ]}
+        >
           <SymbolView
             name={{
-              ios: 'chevron.left',
-              android: 'arrow_back',
-              web: 'arrow_back',
+              ios: "chevron.left",
+              android: "arrow_back",
+              web: "arrow_back",
             }}
             size={18}
             tintColor={theme.text}
@@ -718,31 +452,15 @@ export default function NotificationsScreen() {
       <OfflineBanner visible={isOffline} />
 
       {loading && items.length === 0 ? (
-        renderSkeleton()
+        <NotificationSkeletonList />
       ) : error && items.length === 0 ? (
-        <View style={styles.centered}>
-          <Text style={[styles.emptyTitle, { color: theme.text }]}>
-            Couldn’t load notifications
-          </Text>
-          <Text style={[styles.emptySub, { color: theme.textSecondary }]}>{error}</Text>
-          <Pressable
-            onPress={() => void loadPage(1, 'refresh')}
-            style={[
-              styles.retryButton,
-              {
-                backgroundColor: Brand.colors.primary,
-                borderColor: theme.border,
-              },
-            ]}>
-            <Text
-              style={[
-                styles.retryButtonText,
-                { color: Brand.colors.primaryForeground },
-              ]}>
-              Retry
-            </Text>
-          </Pressable>
-        </View>
+        <EmptyState
+          title="Couldn’t load notifications"
+          subtitle={error}
+          retryVariant="primary"
+          onRetry={() => void loadPage(1, "refresh")}
+          titleStyle={styles.emptyTitle}
+        />
       ) : (
         <FlatList
           data={items}
@@ -751,7 +469,7 @@ export default function NotificationsScreen() {
           initialNumToRender={8}
           windowSize={7}
           maxToRenderPerBatch={6}
-          removeClippedSubviews={Platform.OS === 'android'}
+          removeClippedSubviews={Platform.OS === "android"}
           renderItem={renderNotificationItem}
           onEndReached={handleEndReached}
           onEndReachedThreshold={0.4}
@@ -760,6 +478,7 @@ export default function NotificationsScreen() {
           ListFooterComponent={notificationsFooter}
         />
       )}
+
       <PostCommentsModal
         visible={Boolean(commentsRequest)}
         postId={commentsRequest?.postId ?? null}
@@ -776,23 +495,23 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   header: {
-    alignItems: 'center',
-    flexDirection: 'row',
+    alignItems: "center",
+    flexDirection: "row",
     gap: 12,
     paddingHorizontal: 14,
     paddingVertical: 12,
   },
   backButton: {
-    alignItems: 'center',
+    alignItems: "center",
     borderRadius: 999,
     borderWidth: 1,
     height: 36,
-    justifyContent: 'center',
+    justifyContent: "center",
     width: 36,
   },
   title: {
     fontSize: 20,
-    fontWeight: '700',
+    fontWeight: "700",
     letterSpacing: -0.3,
   },
   listContent: {
@@ -801,104 +520,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingTop: 4,
   },
-  rowCard: {
-    alignItems: 'center',
-    borderRadius: 16,
-    borderWidth: 1,
-    flexDirection: 'row',
-    gap: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-  },
-  meta: {
-    flex: 1,
-    flexShrink: 1,
-    gap: 2,
-    minWidth: 0,
-  },
-  nameRow: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: 6,
-  },
-  name: {
-    flexShrink: 1,
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  unreadDot: {
-    borderRadius: 999,
-    height: 8,
-    width: 8,
-  },
-  sub: {
-    flexShrink: 1,
-    fontSize: 13,
-  },
-  subRow: {
-    alignItems: 'flex-start',
-    flexDirection: 'row',
-    minWidth: 0,
-  },
-  pressed: {
-    opacity: 0.85,
-  },
-  time: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  thumb: {
-    borderRadius: 10,
-    height: 44,
-    width: 44,
-  },
-  thumbFallback: {
-    alignItems: 'center',
-    borderWidth: 1,
-    justifyContent: 'center',
-    overflow: 'hidden',
-    paddingHorizontal: 4,
-  },
-  thumbText: {
-    fontSize: 9,
-    fontWeight: '600',
-    textAlign: 'center',
-  },
-  centered: {
-    alignItems: 'center',
-    flex: 1,
-    gap: 8,
-    justifyContent: 'center',
-    padding: 24,
-  },
   emptyTitle: {
     fontSize: 16,
-    fontWeight: '700',
-    textAlign: 'center',
-  },
-  emptySub: {
-    fontSize: 13,
-    textAlign: 'center',
-  },
-  retryButton: {
-    borderRadius: 999,
-    borderWidth: 1,
-    marginTop: 8,
-    paddingHorizontal: 20,
-    paddingVertical: 9,
-  },
-  retryButtonText: {
-    fontSize: 13,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   inlineError: {
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: "600",
     paddingHorizontal: 14,
-    textAlign: 'center',
+    textAlign: "center",
   },
   footer: {
-    alignItems: 'center',
+    alignItems: "center",
     gap: 4,
     paddingVertical: 16,
   },
@@ -908,29 +541,6 @@ const styles = StyleSheet.create({
   },
   footerRetryText: {
     fontSize: 13,
-    fontWeight: '700',
-  },
-  skeletonList: {
-    gap: 8,
-    paddingHorizontal: 14,
-    paddingTop: 4,
-  },
-  skeletonAvatar: {
-    borderRadius: 22,
-    height: 44,
-    width: 44,
-  },
-  skeletonMeta: {
-    flex: 1,
-    gap: 8,
-  },
-  skeletonBar: {
-    borderRadius: 999,
-    height: 10,
-  },
-  skeletonThumb: {
-    borderRadius: 10,
-    height: 44,
-    width: 44,
+    fontWeight: "700",
   },
 });

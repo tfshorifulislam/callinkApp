@@ -1,0 +1,1107 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Alert, AppState, type FlatList } from "react-native";
+
+import {
+  statusAudioKey,
+  statusImageKey,
+  statusVideoKey,
+} from "@/components/home/StatusMedia";
+import { usePostFriendships } from "@/hooks/use-post-friendships";
+import { recordAdClick, recordAdImpression } from "@/services/api/ads.api";
+import {
+  appendFeedItems,
+  FeedSessionController,
+  replaceFeedItems,
+} from "@/services/api/feed-session";
+import {
+  createFeedRefreshSeed,
+  getPersonalizedFeed,
+  hideFeedPost,
+} from "@/services/api/feed.api";
+import {
+  getPublicStatuses,
+  getStatusById,
+  resolveStatusMediaUrl,
+} from "@/services/api/statuses.api";
+import {
+  cacheMediaFile,
+  getCachedMediaUri,
+  getMemoryCachedFeed,
+  getMemoryCachedProfile,
+  getStatusEditEpoch,
+  isNetworkError,
+  loadCachedFeed,
+  loadCachedProfile,
+  reconcileStatusEdits,
+  runDeduped,
+  saveCachedFeed,
+  saveCachedProfile,
+  setCachedMediaInUse,
+  subscribeProfileUpdates,
+  subscribeStatusEdits,
+} from "@/services/cache/offline-cache";
+import { getSocket, SOCKET_EVENTS } from "@/services/socket";
+import {
+  useGetMyProfileQuery,
+  useToggleStatusReactionMutation,
+} from "@/store/api/baseApi";
+import type { StatusItem, UserProfile } from "@/types/chat";
+
+const FEED_PAGE_SIZE = 20;
+
+export interface UseStatusFeedOptions {
+  currentUserId: string;
+  authorFilterUserIds?: string[];
+  refreshKey?: number;
+  isOfflineProp?: boolean;
+  isPaneActive?: boolean;
+  focusStatus?: { id: string; nonce: string; commentId?: string } | null;
+  onFocusComments?: (target: {
+    postId: string;
+    postAuthorId?: string;
+    focusCommentId?: string | null;
+  }) => void;
+}
+
+/**
+ * Coordinates Status feed fetching, session-scoped pagination, offline cache
+ * hydration, optimistic reaction queuing, viewability media caching, and
+ * cross-screen live edits/friendship state.
+ */
+export function useStatusFeed({
+  currentUserId,
+  authorFilterUserIds,
+  refreshKey,
+  isOfflineProp,
+  isPaneActive = true,
+  focusStatus,
+  onFocusComments,
+}: UseStatusFeedOptions) {
+  const authorFilterKey = (authorFilterUserIds ?? [])
+    .filter((id) => typeof id === "string" && id.length > 0)
+    .join(",");
+  const isAuthorFilterMode = authorFilterKey.length > 0;
+
+  const feedListRef = useRef<FlatList<StatusItem>>(null);
+  const authorPagesRef = useRef<
+    Record<string, { page: number; totalPages: number }>
+  >({});
+
+  const [initialFeedPreview] = useState(() =>
+    isAuthorFilterMode ? null : getMemoryCachedFeed(currentUserId),
+  );
+  const [items, setItems] = useState<StatusItem[]>(
+    initialFeedPreview?.items ?? [],
+  );
+  const [nextCursor, setNextCursor] = useState<string | null>(
+    initialFeedPreview?.nextCursor ?? null,
+  );
+  const [hasMore, setHasMore] = useState(initialFeedPreview?.hasMore ?? false);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const [ownProfile, setOwnProfile] = useState<UserProfile | null>(() =>
+    currentUserId ? getMemoryCachedProfile(currentUserId) : null,
+  );
+  const { data: myProfileData } = useGetMyProfileQuery(undefined, {
+    skip: !currentUserId,
+  });
+  const [toggleStatusReactionMutation] = useToggleStatusReactionMutation();
+
+  const [activeVideoId, setActiveVideoId] = useState<string | null>(null);
+  const [activeAudioId, setActiveAudioId] = useState<string | null>(null);
+  const [viewableRange, setViewableRange] = useState<{
+    min: number;
+    max: number;
+  }>({ min: 0, max: 2 });
+  const [videoAspectRatios, setVideoAspectRatios] = useState<
+    Record<string, number>
+  >({});
+  const [videoMuted, setVideoMuted] = useState(true);
+  const [isAppActive, setIsAppActive] = useState(
+    AppState.currentState === "active",
+  );
+  const [ownOffline, setOwnOffline] = useState(false);
+  const [localMedia, setLocalMedia] = useState<Record<string, string>>({});
+  const [mediaChecked, setMediaChecked] = useState<Record<string, boolean>>({});
+
+  const authorIds = useMemo(() => items.map((item) => item.userId), [items]);
+  const {
+    friendshipByUser,
+    friendshipActingIds,
+    handleFriendshipPress: handlePostFriendshipPress,
+    requestUnmutual,
+  } = usePostFriendships({
+    currentUserId,
+    authorIds,
+    isActive: isPaneActive && isAppActive,
+  });
+  const effectiveOffline = ownOffline || Boolean(isOfflineProp);
+
+  useEffect(() => {
+    if (!currentUserId) return;
+    let active = true;
+    void loadCachedProfile(currentUserId).then((cached) => {
+      if (active && cached) setOwnProfile(cached);
+    });
+    const unsub = subscribeProfileUpdates(currentUserId, (updated) => {
+      if (active) setOwnProfile(updated);
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [currentUserId]);
+
+  useEffect(() => {
+    if (!myProfileData || !currentUserId) return;
+    if (myProfileData.id !== currentUserId) return;
+    void saveCachedProfile(currentUserId, myProfileData, {
+      authoritative: false,
+    });
+    setTimeout(() => setOwnProfile(myProfileData), 0);
+  }, [myProfileData, currentUserId]);
+
+  const feedSessionRef = useRef(new FeedSessionController());
+  const itemsRef = useRef<StatusItem[]>(initialFeedPreview?.items ?? []);
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
+
+  const isMountedRef = useRef(true);
+  const activeVideoIdRef = useRef<string | null>(null);
+  const activeVideoKeyRef = useRef<string | null>(null);
+  const activeAudioIdRef = useRef<string | null>(null);
+  const pendingLocalMediaRef = useRef<Record<string, string>>({});
+  const checkedMediaKeysRef = useRef<Set<string>>(new Set());
+
+  const likeSeqRef = useRef<Map<string, number>>(new Map());
+  const likePendingRef = useRef<Map<string, number>>(new Map());
+  const likeChainRef = useRef<Map<string, Promise<void>>>(new Map());
+  const likeOptimisticRef = useRef<
+    Map<string, { reacted: boolean; count: number }>
+  >(new Map());
+  const likeBaseRef = useRef<Map<string, { reacted: boolean; count: number }>>(
+    new Map(),
+  );
+
+  const hiddenFeedIdsRef = useRef<Set<string>>(new Set());
+  const adImpressionSeenRef = useRef<Set<string>>(new Set());
+  const adClickSeenRef = useRef<Set<string>>(new Set());
+
+  const recordAdImpressionOnce = useCallback((item: StatusItem) => {
+    const campaignId = item.sponsoredCampaignId;
+    if (!campaignId) return;
+    const key = `${campaignId}:${item.id}`;
+    if (adImpressionSeenRef.current.has(key)) return;
+    adImpressionSeenRef.current.add(key);
+    void recordAdImpression({ campaignId, postId: item.id }).catch(
+      () => undefined,
+    );
+  }, []);
+
+  const recordAdClickOnce = useCallback((item: StatusItem) => {
+    const campaignId = item.sponsoredCampaignId;
+    if (!campaignId) return;
+    const key = `${campaignId}:${item.id}`;
+    if (adClickSeenRef.current.has(key)) return;
+    adClickSeenRef.current.add(key);
+    void recordAdClick({ campaignId, postId: item.id }).catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) =>
+      setIsAppActive(state === "active"),
+    );
+    return () => sub.remove();
+  }, []);
+
+  const paneTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (paneTimerRef.current) {
+      clearTimeout(paneTimerRef.current);
+      paneTimerRef.current = null;
+    }
+    if (!isPaneActive) {
+      paneTimerRef.current = setTimeout(() => {
+        paneTimerRef.current = null;
+        setActiveVideoId(null);
+        activeVideoIdRef.current = null;
+        setActiveAudioId(null);
+        activeAudioIdRef.current = null;
+      }, 0);
+    }
+    return () => {
+      if (paneTimerRef.current) {
+        clearTimeout(paneTimerRef.current);
+        paneTimerRef.current = null;
+      }
+    };
+  }, [isPaneActive]);
+
+  const handleViewableItemsChanged = useCallback(
+    ({
+      viewableItems,
+    }: {
+      viewableItems: {
+        isViewable: boolean;
+        item: StatusItem;
+        index?: number | null;
+      }[];
+    }) => {
+      let minIdx = Infinity;
+      let maxIdx = -1;
+      for (const entry of viewableItems) {
+        if (entry.isViewable && typeof entry.index === "number") {
+          if (entry.index < minIdx) minIdx = entry.index;
+          if (entry.index > maxIdx) maxIdx = entry.index;
+        }
+      }
+      if (maxIdx >= 0) {
+        setViewableRange((prev) =>
+          prev.min === minIdx && prev.max === maxIdx
+            ? prev
+            : { min: minIdx, max: maxIdx },
+        );
+      }
+
+      const firstViewable = viewableItems.find((v) => v.isViewable);
+      const topItem = firstViewable?.item as StatusItem | undefined;
+      const nextActiveId = topItem?.type === "video" ? topItem.id : null;
+      activeVideoIdRef.current = nextActiveId;
+      setActiveVideoId((prev) => (prev === nextActiveId ? prev : nextActiveId));
+
+      const nextVideoKey = nextActiveId ? statusVideoKey(nextActiveId) : null;
+      if (activeVideoKeyRef.current !== nextVideoKey) {
+        if (activeVideoKeyRef.current) {
+          setCachedMediaInUse(activeVideoKeyRef.current, false);
+        }
+        if (nextVideoKey) {
+          setCachedMediaInUse(nextVideoKey, true);
+        }
+        activeVideoKeyRef.current = nextVideoKey;
+      }
+
+      const pending = pendingLocalMediaRef.current;
+      const activeAudioKey = activeAudioIdRef.current
+        ? statusAudioKey(activeAudioIdRef.current)
+        : null;
+      const flushedKeys = Object.keys(pending).filter(
+        (key) => key !== nextVideoKey && key !== activeAudioKey,
+      );
+      if (flushedKeys.length > 0) {
+        const updates: Record<string, string> = {};
+        for (const key of flushedKeys) {
+          updates[key] = pending[key];
+          delete pending[key];
+        }
+        setLocalMedia((prev) => ({ ...prev, ...updates }));
+      }
+
+      if (topItem?.type === "video" && topItem.videoUrl) {
+        const remoteUrl =
+          resolveStatusMediaUrl(topItem.videoUrl) ?? topItem.videoUrl;
+        const expiresAt = Date.parse(topItem.expiresAt);
+        const key = statusVideoKey(topItem.id);
+        void cacheMediaFile({
+          key,
+          url: remoteUrl,
+          kind: "video",
+          scope: "status",
+          expiresAt: Number.isFinite(expiresAt) ? expiresAt : null,
+        }).then((uri) => {
+          if (!uri) return;
+          pendingLocalMediaRef.current[key] = uri;
+          if (activeVideoIdRef.current !== topItem.id) {
+            const ready = pendingLocalMediaRef.current[key];
+            delete pendingLocalMediaRef.current[key];
+            if (ready) {
+              setLocalMedia((prev) =>
+                prev[key] === ready ? prev : { ...prev, [key]: ready },
+              );
+            }
+          }
+        });
+      }
+
+      for (const entry of viewableItems) {
+        if (!entry.isViewable) continue;
+        const viewedItem = entry.item as StatusItem | undefined;
+        if (viewedItem?.feedSource === "sponsored") {
+          recordAdImpressionOnce(viewedItem);
+        }
+      }
+    },
+    [recordAdImpressionOnce],
+  );
+
+  const dedupeStatuses = useCallback((list: StatusItem[]): StatusItem[] => {
+    const seen = new Set<string>();
+    return list.filter((s) => {
+      if (!s?.id || seen.has(s.id)) return false;
+      seen.add(s.id);
+      return true;
+    });
+  }, []);
+
+  const withoutHiddenFeedPosts = useCallback(
+    (list: StatusItem[]): StatusItem[] => {
+      if (hiddenFeedIdsRef.current.size === 0) return list;
+      return list.filter((s) => !hiddenFeedIdsRef.current.has(s.id));
+    },
+    [],
+  );
+
+  const fetchAuthorPosts = useCallback(
+    async (
+      userIds: string[],
+      pageForUser: (userId: string) => number,
+    ): Promise<
+      {
+        userId: string;
+        page: number;
+        totalPages: number;
+        items: StatusItem[];
+      }[]
+    > => {
+      const settled = await Promise.allSettled(
+        userIds.map((userId) => {
+          const page = pageForUser(userId);
+          return runDeduped(
+            `statuses:author:${userId}:${page}:${FEED_PAGE_SIZE}`,
+            () => getPublicStatuses({ userId, page, limit: FEED_PAGE_SIZE }),
+          );
+        }),
+      );
+      const results: {
+        userId: string;
+        page: number;
+        totalPages: number;
+        items: StatusItem[];
+      }[] = [];
+      let firstError: unknown = null;
+      settled.forEach((result, index) => {
+        if (result.status === "fulfilled") {
+          results.push({
+            userId: userIds[index],
+            page: result.value.pagination.page,
+            totalPages: result.value.pagination.totalPages,
+            items: result.value.items,
+          });
+        } else if (!firstError) {
+          firstError = result.reason;
+        }
+      });
+      if (results.length === 0 && firstError) throw firstError;
+      return results;
+    },
+    [],
+  );
+
+  const sortByCreatedDesc = useCallback((list: StatusItem[]): StatusItem[] => {
+    return [...list].sort((a, b) => {
+      const diff = Date.parse(b.createdAt) - Date.parse(a.createdAt);
+      return Number.isFinite(diff) ? diff : 0;
+    });
+  }, []);
+
+  const fetchStatuses = useCallback(
+    async (isRefresh = false) => {
+      const seq = feedSessionRef.current.beginFirstPageLoad(isRefresh);
+      setLoadingMore(false);
+      const editEpochAtStart = getStatusEditEpoch();
+      if (isRefresh) {
+        setRefreshing(true);
+        setNextCursor(null);
+        setHasMore(false);
+      } else {
+        setLoading(true);
+        if (!isAuthorFilterMode) {
+          setNextCursor(null);
+          setHasMore(false);
+        }
+      }
+      setError(null);
+      try {
+        if (isAuthorFilterMode) {
+          const userIds = authorFilterKey.split(",").filter(Boolean);
+          const results = await fetchAuthorPosts(userIds, () => 1);
+          if (!feedSessionRef.current.canCommitFirstPage(seq)) return;
+          authorPagesRef.current = Object.fromEntries(
+            results.map((r) => [
+              r.userId,
+              { page: r.page, totalPages: r.totalPages },
+            ]),
+          );
+          setOwnOffline(false);
+          setItems(
+            replaceFeedItems(
+              reconcileStatusEdits(
+                sortByCreatedDesc(results.flatMap((r) => r.items)),
+                editEpochAtStart,
+              ),
+              hiddenFeedIdsRef.current,
+            ),
+          );
+          return;
+        }
+        const refreshSeed = createFeedRefreshSeed();
+        const res = await getPersonalizedFeed({
+          limit: FEED_PAGE_SIZE,
+          seed: refreshSeed,
+        });
+        if (!feedSessionRef.current.canCommitFirstPage(seq)) return;
+        setOwnOffline(false);
+        setItems(
+          replaceFeedItems(
+            reconcileStatusEdits(res.items, editEpochAtStart),
+            hiddenFeedIdsRef.current,
+          ),
+        );
+        feedSessionRef.current.markCursorBoundToSession(seq);
+        setNextCursor(res.nextCursor);
+        setHasMore(res.hasMore);
+      } catch (err) {
+        if (!feedSessionRef.current.canCommitFirstPage(seq)) return;
+        if (isAuthorFilterMode) {
+          if (isNetworkError(err)) setOwnOffline(true);
+          if (itemsRef.current.length === 0) setError("Couldn't load posts");
+          return;
+        }
+        if (isNetworkError(err)) {
+          setOwnOffline(true);
+          if (!isRefresh && itemsRef.current.length === 0) {
+            const cached = await loadCachedFeed(currentUserId);
+            if (cached && cached.items.length > 0) {
+              if (!feedSessionRef.current.canCommitFirstPage(seq)) return;
+              feedSessionRef.current.markCursorBoundToSession(seq);
+              setItems(
+                replaceFeedItems(
+                  reconcileStatusEdits(cached.items),
+                  hiddenFeedIdsRef.current,
+                ),
+              );
+              setNextCursor(cached.nextCursor);
+              setHasMore(cached.hasMore);
+              setError(null);
+              return;
+            }
+          }
+        }
+        if (itemsRef.current.length === 0) {
+          setError("Couldn't load posts");
+        }
+      } finally {
+        if (feedSessionRef.current.finishFirstPageLoad(seq)) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      }
+    },
+    [
+      authorFilterKey,
+      currentUserId,
+      fetchAuthorPosts,
+      isAuthorFilterMode,
+      sortByCreatedDesc,
+    ],
+  );
+
+  useEffect(() => {
+    if (!isAuthorFilterMode) return;
+    let active = true;
+    const seq = feedSessionRef.current.beginFirstPageLoad(false);
+    const editEpochAtStart = getStatusEditEpoch();
+    const userIds = authorFilterKey.split(",").filter(Boolean);
+    void fetchAuthorPosts(userIds, () => 1)
+      .then((results) => {
+        if (!active || !feedSessionRef.current.canCommitFirstPage(seq)) return;
+        authorPagesRef.current = Object.fromEntries(
+          results.map((r) => [
+            r.userId,
+            { page: r.page, totalPages: r.totalPages },
+          ]),
+        );
+        setOwnOffline(false);
+        setItems(
+          replaceFeedItems(
+            reconcileStatusEdits(
+              sortByCreatedDesc(results.flatMap((r) => r.items)),
+              editEpochAtStart,
+            ),
+            hiddenFeedIdsRef.current,
+          ),
+        );
+      })
+      .catch((err) => {
+        if (!active || !feedSessionRef.current.canCommitFirstPage(seq)) return;
+        if (isNetworkError(err)) setOwnOffline(true);
+        setError("Couldn't load posts");
+      })
+      .finally(() => {
+        if (active && feedSessionRef.current.finishFirstPageLoad(seq)) {
+          setLoading(false);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [
+    authorFilterKey,
+    fetchAuthorPosts,
+    isAuthorFilterMode,
+    refreshKey,
+    sortByCreatedDesc,
+  ]);
+
+  useEffect(() => {
+    if (isAuthorFilterMode) return;
+    let active = true;
+    let fetched = false;
+    const seq = feedSessionRef.current.beginFirstPageLoad(false);
+    const editEpochAtStart = getStatusEditEpoch();
+    const initialSeed = createFeedRefreshSeed();
+
+    if (itemsRef.current.length === 0) {
+      void loadCachedFeed(currentUserId).then((cached) => {
+        if (
+          !active ||
+          fetched ||
+          !feedSessionRef.current.canCommitFirstPage(seq) ||
+          itemsRef.current.length > 0 ||
+          !cached ||
+          cached.items.length === 0
+        ) {
+          return;
+        }
+        setItems(
+          replaceFeedItems(
+            reconcileStatusEdits(cached.items),
+            hiddenFeedIdsRef.current,
+          ),
+        );
+        feedSessionRef.current.markCursorBoundToSession(seq);
+        setNextCursor(cached.nextCursor);
+        setHasMore(cached.hasMore);
+        setLoading(false);
+      });
+    }
+
+    void runDeduped(
+      `feed:${currentUserId}:init:${refreshKey ?? 0}:${seq}:${FEED_PAGE_SIZE}`,
+      () =>
+        getPersonalizedFeed({
+          limit: FEED_PAGE_SIZE,
+          seed: initialSeed,
+        }),
+    )
+      .then((res) => {
+        fetched = true;
+        if (!active || !feedSessionRef.current.canCommitFirstPage(seq)) return;
+        setOwnOffline(false);
+        setItems(
+          replaceFeedItems(
+            reconcileStatusEdits(res.items, editEpochAtStart),
+            hiddenFeedIdsRef.current,
+          ),
+        );
+        feedSessionRef.current.markCursorBoundToSession(seq);
+        setNextCursor(res.nextCursor);
+        setHasMore(res.hasMore);
+      })
+      .catch(async (err) => {
+        fetched = true;
+        if (!active || !feedSessionRef.current.canCommitFirstPage(seq)) return;
+        if (isNetworkError(err)) {
+          setOwnOffline(true);
+          if (itemsRef.current.length === 0) {
+            const cached = await loadCachedFeed(currentUserId);
+            if (!active || !feedSessionRef.current.canCommitFirstPage(seq)) {
+              return;
+            }
+            if (cached && cached.items.length > 0) {
+              setItems(
+                replaceFeedItems(
+                  reconcileStatusEdits(cached.items),
+                  hiddenFeedIdsRef.current,
+                ),
+              );
+              feedSessionRef.current.markCursorBoundToSession(seq);
+              setNextCursor(cached.nextCursor);
+              setHasMore(cached.hasMore);
+              setError(null);
+              return;
+            }
+          }
+        }
+        if (itemsRef.current.length === 0) {
+          setError("Couldn't load posts");
+        }
+      })
+      .finally(() => {
+        if (active && feedSessionRef.current.finishFirstPageLoad(seq)) {
+          setLoading(false);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [currentUserId, isAuthorFilterMode, refreshKey]);
+
+  useEffect(() => {
+    const focus = focusStatus;
+    if (!focus?.id || isAuthorFilterMode) return;
+    let active = true;
+    const editEpochAtStart = getStatusEditEpoch();
+    void runDeduped(`status:focus:${focus.id}:${focus.nonce}`, () =>
+      getStatusById(focus.id),
+    )
+      .then((post) => {
+        if (!active || !post?.id) return;
+        const reconciled =
+          reconcileStatusEdits([post], editEpochAtStart)[0] ?? post;
+        setOwnOffline(false);
+        setItems((prev) =>
+          dedupeStatuses([reconciled, ...withoutHiddenFeedPosts(prev)]),
+        );
+        if (focus.commentId) {
+          onFocusComments?.({
+            postId: post.id,
+            postAuthorId: post.userId,
+            focusCommentId: focus.commentId,
+          });
+        }
+        requestAnimationFrame(() => {
+          feedListRef.current?.scrollToOffset({ offset: 0, animated: false });
+        });
+      })
+      .catch((err) => {
+        if (active && isNetworkError(err)) setOwnOffline(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [
+    focusStatus,
+    isAuthorFilterMode,
+    dedupeStatuses,
+    withoutHiddenFeedPosts,
+    onFocusComments,
+  ]);
+
+  useEffect(() => {
+    if (items.length === 0 || isAuthorFilterMode) return;
+    const timer = setTimeout(() => {
+      void saveCachedFeed(currentUserId, items, nextCursor, hasMore);
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [currentUserId, isAuthorFilterMode, items, nextCursor, hasMore]);
+
+  useEffect(() => {
+    if (items.length === 0) return;
+    const uncheckedKeys: string[] = [];
+    for (const item of items) {
+      const key =
+        item.type === "video" && item.videoUrl
+          ? statusVideoKey(item.id)
+          : item.type === "audio" && item.audioUrl
+            ? statusAudioKey(item.id)
+            : item.type === "image" && item.imageUrl
+              ? statusImageKey(item.id)
+              : null;
+      if (!key || checkedMediaKeysRef.current.has(key)) continue;
+      checkedMediaKeysRef.current.add(key);
+      uncheckedKeys.push(key);
+    }
+    if (uncheckedKeys.length === 0) return;
+    void Promise.all(
+      uncheckedKeys.map(async (key) => ({
+        key,
+        uri: await getCachedMediaUri(key),
+      })),
+    ).then((results) => {
+      if (!isMountedRef.current) return;
+      setMediaChecked((prev) => {
+        const next = { ...prev };
+        let changed = false;
+        for (const { key } of results) {
+          if (!next[key]) {
+            next[key] = true;
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+      setLocalMedia((prev) => {
+        let next: Record<string, string> | null = null;
+        for (const { key, uri } of results) {
+          if (uri && prev[key] !== uri) {
+            if (!next) next = { ...prev };
+            next[key] = uri;
+          }
+        }
+        return next ?? prev;
+      });
+    });
+  }, [items]);
+
+  const handleHideFeedPost = useCallback((post: StatusItem) => {
+    const current = itemsRef.current;
+    const index = current.findIndex((s) => s.id === post.id);
+    if (index < 0) return;
+    const removed = current[index];
+    hiddenFeedIdsRef.current.add(post.id);
+    setItems((prev) => prev.filter((s) => s.id !== post.id));
+    void hideFeedPost(post.id).catch((err) => {
+      hiddenFeedIdsRef.current.delete(post.id);
+      setItems((prev) =>
+        prev.some((s) => s.id === removed.id)
+          ? prev
+          : [...prev.slice(0, index), removed, ...prev.slice(index)],
+      );
+      Alert.alert(
+        "Feed",
+        err instanceof Error
+          ? err.message
+          : "Couldn't hide this post. Please try again.",
+      );
+    });
+  }, []);
+
+  const handleLoadMore = useCallback(async () => {
+    if (
+      loadingMore ||
+      feedSessionRef.current.isLoadingMore ||
+      feedSessionRef.current.isRefreshing
+    ) {
+      return;
+    }
+    if (isAuthorFilterMode) {
+      const userIds = authorFilterKey.split(",").filter(Boolean);
+      const moreUserIds = userIds.filter((userId) => {
+        const state = authorPagesRef.current[userId];
+        return !state || state.page < state.totalPages;
+      });
+      if (moreUserIds.length === 0) return;
+      const { feedSeq: seq, moreSeq } = feedSessionRef.current.beginLoadMore();
+      const editEpochAtStart = getStatusEditEpoch();
+      setLoadingMore(true);
+      try {
+        const results = await fetchAuthorPosts(
+          moreUserIds,
+          (userId) => (authorPagesRef.current[userId]?.page ?? 0) + 1,
+        );
+        if (!feedSessionRef.current.canCommitLoadMore(seq, moreSeq)) return;
+        for (const result of results) {
+          authorPagesRef.current[result.userId] = {
+            page: result.page,
+            totalPages: result.totalPages,
+          };
+        }
+        const batch = reconcileStatusEdits(
+          sortByCreatedDesc(results.flatMap((r) => r.items)),
+          editEpochAtStart,
+        );
+        setItems((prev) =>
+          appendFeedItems(prev, batch, hiddenFeedIdsRef.current),
+        );
+        setOwnOffline(false);
+      } catch (err) {
+        if (
+          feedSessionRef.current.canCommitLoadMore(seq, moreSeq) &&
+          isNetworkError(err)
+        ) {
+          setOwnOffline(true);
+        }
+      } finally {
+        if (feedSessionRef.current.finishLoadMore(moreSeq)) {
+          setLoadingMore(false);
+        }
+      }
+      return;
+    }
+    if (!feedSessionRef.current.canStartLoadMore(hasMore, nextCursor)) {
+      return;
+    }
+    const cursor = nextCursor!;
+    const { feedSeq: seq, moreSeq } = feedSessionRef.current.beginLoadMore();
+    const editEpochAtStart = getStatusEditEpoch();
+    setLoadingMore(true);
+    try {
+      const res = await runDeduped(
+        `feed:${currentUserId}:${seq}:${cursor}:${FEED_PAGE_SIZE}`,
+        () => getPersonalizedFeed({ cursor, limit: FEED_PAGE_SIZE }),
+      );
+      if (!feedSessionRef.current.canCommitLoadMore(seq, moreSeq)) {
+        return;
+      }
+      const nextItems = reconcileStatusEdits(res.items, editEpochAtStart);
+      setItems((prev) =>
+        appendFeedItems(prev, nextItems, hiddenFeedIdsRef.current),
+      );
+      setNextCursor(res.nextCursor);
+      setHasMore(res.hasMore);
+      setOwnOffline(false);
+    } catch (err) {
+      if (
+        feedSessionRef.current.canCommitLoadMore(seq, moreSeq) &&
+        isNetworkError(err)
+      ) {
+        setOwnOffline(true);
+      }
+    } finally {
+      if (feedSessionRef.current.finishLoadMore(moreSeq)) {
+        setLoadingMore(false);
+      }
+    }
+  }, [
+    authorFilterKey,
+    currentUserId,
+    fetchAuthorPosts,
+    hasMore,
+    isAuthorFilterMode,
+    loadingMore,
+    nextCursor,
+    sortByCreatedDesc,
+  ]);
+
+  useEffect(() => {
+    const socket = getSocket();
+    if (!socket) return;
+    const handler = (payload: {
+      statusId: string;
+      reactionCount: number;
+      reactedByMe: boolean;
+    }) => {
+      if (!payload?.statusId) return;
+      if ((likePendingRef.current.get(payload.statusId) ?? 0) > 0) return;
+      likeOptimisticRef.current.set(payload.statusId, {
+        reacted: payload.reactedByMe,
+        count: payload.reactionCount,
+      });
+      setItems((prev) =>
+        prev.map((s) =>
+          s.id === payload.statusId
+            ? {
+                ...s,
+                reactionCount: payload.reactionCount,
+                reactedByMe: payload.reactedByMe,
+              }
+            : s,
+        ),
+      );
+    };
+    socket.on(SOCKET_EVENTS.STATUS_REACTION_UPDATED, handler);
+    return () => {
+      socket.off(SOCKET_EVENTS.STATUS_REACTION_UPDATED, handler);
+    };
+  }, []);
+
+  useEffect(() => {
+    return subscribeStatusEdits((edited) => {
+      setItems((prev) =>
+        prev.map((s) =>
+          s.id === edited.id
+            ? { ...s, textContent: edited.textContent ?? null }
+            : s,
+        ),
+      );
+    });
+  }, []);
+
+  const handleToggleLike = useCallback(
+    (item: StatusItem) => {
+      const id = item.id;
+      if (item.feedSource === "sponsored") recordAdClickOnce(item);
+      const current = likeOptimisticRef.current.get(id) ?? {
+        reacted: Boolean(item.reactedByMe),
+        count: item.reactionCount ?? 0,
+      };
+      const desired = !current.reacted;
+      const nextCount = Math.max(0, current.count + (desired ? 1 : -1));
+
+      const pending = likePendingRef.current.get(id) ?? 0;
+      if (pending === 0) {
+        likeBaseRef.current.set(id, current);
+      }
+      const seq = (likeSeqRef.current.get(id) ?? 0) + 1;
+      likeSeqRef.current.set(id, seq);
+      likePendingRef.current.set(id, pending + 1);
+      likeOptimisticRef.current.set(id, { reacted: desired, count: nextCount });
+
+      setItems((prev) =>
+        prev.map((s) =>
+          s.id === id
+            ? { ...s, reactedByMe: desired, reactionCount: nextCount }
+            : s,
+        ),
+      );
+
+      const previous = likeChainRef.current.get(id) ?? Promise.resolve();
+      let run: Promise<void>;
+      run = previous.then(async () => {
+        try {
+          const res = await toggleStatusReactionMutation({
+            statusId: id,
+            reacted: desired,
+          }).unwrap();
+          if (likeSeqRef.current.get(id) === seq) {
+            const authoritative = {
+              reacted: res.reactedByMe,
+              count: res.reactionCount,
+            };
+            likeOptimisticRef.current.set(id, authoritative);
+            setItems((prev) =>
+              prev.map((s) =>
+                s.id === id
+                  ? {
+                      ...s,
+                      reactedByMe: authoritative.reacted,
+                      reactionCount: authoritative.count,
+                    }
+                  : s,
+              ),
+            );
+          }
+        } catch {
+          if (likeSeqRef.current.get(id) === seq) {
+            const base = likeBaseRef.current.get(id) ?? current;
+            likeOptimisticRef.current.set(id, base);
+            setItems((prev) =>
+              prev.map((s) =>
+                s.id === id
+                  ? {
+                      ...s,
+                      reactedByMe: base.reacted,
+                      reactionCount: base.count,
+                    }
+                  : s,
+              ),
+            );
+          }
+        } finally {
+          const remaining = (likePendingRef.current.get(id) ?? 1) - 1;
+          if (remaining <= 0) {
+            likePendingRef.current.delete(id);
+            likeBaseRef.current.delete(id);
+          } else {
+            likePendingRef.current.set(id, remaining);
+          }
+          if (likeChainRef.current.get(id) === run) {
+            likeChainRef.current.delete(id);
+          }
+        }
+      });
+      likeChainRef.current.set(id, run);
+    },
+    [recordAdClickOnce, toggleStatusReactionMutation],
+  );
+
+  const toggleVideoMute = useCallback(() => {
+    setVideoMuted((m) => !m);
+  }, []);
+
+  const handleAudioPlaybackStart = useCallback((item: StatusItem) => {
+    activeAudioIdRef.current = item.id;
+    setActiveAudioId(item.id);
+    if (activeVideoIdRef.current !== null) {
+      activeVideoIdRef.current = null;
+      setActiveVideoId(null);
+    }
+    if (item.audioUrl) {
+      const remoteUrl = resolveStatusMediaUrl(item.audioUrl) ?? item.audioUrl;
+      const key = statusAudioKey(item.id);
+      const expiresAt = Date.parse(item.expiresAt);
+      void cacheMediaFile({
+        key,
+        url: remoteUrl,
+        kind: "audio",
+        scope: "status",
+        expiresAt: Number.isFinite(expiresAt) ? expiresAt : null,
+      }).then((uri) => {
+        if (!uri) return;
+        pendingLocalMediaRef.current[key] = uri;
+        if (activeAudioIdRef.current !== item.id && isMountedRef.current) {
+          const ready = pendingLocalMediaRef.current[key];
+          delete pendingLocalMediaRef.current[key];
+          if (ready) {
+            setLocalMedia((prev) =>
+              prev[key] === ready ? prev : { ...prev, [key]: ready },
+            );
+          }
+        }
+      });
+    }
+  }, []);
+
+  const handleVideoAspectRatio = useCallback(
+    (postId: string, ratio: number) => {
+      setVideoAspectRatios((prev) =>
+        prev[postId] === ratio ? prev : { ...prev, [postId]: ratio },
+      );
+    },
+    [],
+  );
+
+  const removeStatusLocal = useCallback((statusId: string) => {
+    setItems((prev) => prev.filter((s) => s.id !== statusId));
+  }, []);
+
+  const removeAuthorStatusesLocal = useCallback((userId: string) => {
+    setItems((prev) => prev.filter((s) => s.userId !== userId));
+  }, []);
+
+  const handleCommentCountChange = useCallback(
+    (postId: string, commentCount: number) => {
+      setItems((prev) =>
+        prev.map((s) => (s.id === postId ? { ...s, commentCount } : s)),
+      );
+    },
+    [],
+  );
+
+  return {
+    authorFilterKey,
+    isAuthorFilterMode,
+    feedListRef,
+    items,
+    loading,
+    loadingMore,
+    refreshing,
+    error,
+    ownProfile,
+    activeVideoId,
+    activeAudioId,
+    viewableRange,
+    videoAspectRatios,
+    videoMuted,
+    isAppActive,
+    effectiveOffline,
+    localMedia,
+    mediaChecked,
+    friendshipByUser,
+    friendshipActingIds,
+    handlePostFriendshipPress,
+    requestUnmutual,
+    fetchStatuses,
+    handleLoadMore,
+    handleViewableItemsChanged,
+    handleToggleLike,
+    handleHideFeedPost,
+    removeStatusLocal,
+    removeAuthorStatusesLocal,
+    handleCommentCountChange,
+    toggleVideoMute,
+    handleAudioPlaybackStart,
+    handleVideoAspectRatio,
+  };
+}

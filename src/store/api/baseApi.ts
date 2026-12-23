@@ -407,9 +407,9 @@ export const baseApi = createApi({
       { items: MutualRequest[]; pagination: PaginationMeta },
       { page?: number; limit?: number }
     >({
-      query: ({ page = 1, limit = 20 } = {}) => ({
+      query: ({ page = 1, limit = 10 } = {}) => ({
         url: '/friendships/requests/incoming',
-        params: { page, limit },
+        params: { page, limit: Math.min(10, Math.max(1, limit)) },
       }),
       transformResponse: (response: PaginatedResponse<unknown>) => {
         const items = Array.isArray(response.data) ? response.data : [];
@@ -434,9 +434,9 @@ export const baseApi = createApi({
       { items: MutualRequest[]; pagination: PaginationMeta },
       { page?: number; limit?: number }
     >({
-      query: ({ page = 1, limit = 20 } = {}) => ({
+      query: ({ page = 1, limit = 10 } = {}) => ({
         url: '/friendships/requests/outgoing',
-        params: { page, limit },
+        params: { page, limit: Math.min(10, Math.max(1, limit)) },
       }),
       transformResponse: (response: PaginatedResponse<unknown>) => {
         const items = Array.isArray(response.data) ? response.data : [];
@@ -461,9 +461,9 @@ export const baseApi = createApi({
       { items: MutualFriend[]; pagination: PaginationMeta },
       { page?: number; limit?: number }
     >({
-      query: ({ page = 1, limit = 20 } = {}) => ({
+      query: ({ page = 1, limit = 10 } = {}) => ({
         url: '/friendships',
-        params: { page, limit },
+        params: { page, limit: Math.min(10, Math.max(1, limit)) },
       }),
       transformResponse: (response: PaginatedResponse<unknown>) => {
         const items = Array.isArray(response.data) ? response.data : [];

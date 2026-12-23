@@ -1,0 +1,327 @@
+import { Image, type ImageLoadEventData } from "expo-image";
+import { SymbolView } from "expo-symbols";
+import { memo, useCallback, useState } from "react";
+import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
+
+import { StatusAudioPlayer } from "@/components/home/StatusAudioPlayer";
+import { StatusMusicBadge } from "@/components/home/StatusMusicBadge";
+import { ManagedRemoteImage } from "@/components/shared/ManagedRemoteImage";
+import { StatusVideoPlayer } from "@/components/shared/video/StatusVideoPlayer";
+import type { StatusItem } from "@/types/chat";
+
+const imageAspectRatioCache = new Map<string, number>();
+export const FEED_VIDEO_BUFFER_SECONDS = 15;
+
+export function statusImageKey(statusId: string): string {
+  return `status-image:${statusId}`;
+}
+
+export function statusVideoKey(statusId: string): string {
+  return `status-video:${statusId}`;
+}
+
+export function statusAudioKey(statusId: string): string {
+  return `status-audio:${statusId}`;
+}
+
+export interface StatusMediaProps {
+  item: StatusItem;
+  localVideoUri?: string;
+  localImageUri?: string;
+  localAudioUri?: string;
+  remoteVideoUrl?: string;
+  remoteImageUrl?: string;
+  remoteAudioUrl?: string;
+  mediaUnavailableOffline: boolean;
+  isActiveVideo: boolean;
+  isActiveAudio: boolean;
+  shouldMountVideo: boolean;
+  cachedVideoAspectRatio?: number;
+  videoMuted: boolean;
+  onToggleMute: () => void;
+  onAudioPlaybackStart: (item: StatusItem) => void;
+  onOpenMedia?: (item: StatusItem) => void;
+  onVideoAspectRatio?: (postId: string, ratio: number) => void;
+}
+
+/**
+ * Renders the visual/audio attachment of a Status post: adaptive-ratio image,
+ * bounded feed video player with mute toggle, custom audio waveform player, and
+ * attached music badge.
+ */
+export const StatusMedia = memo(function StatusMedia({
+  item,
+  localVideoUri,
+  localImageUri,
+  localAudioUri,
+  remoteVideoUrl,
+  remoteImageUrl,
+  remoteAudioUrl,
+  mediaUnavailableOffline,
+  isActiveVideo,
+  isActiveAudio,
+  shouldMountVideo,
+  cachedVideoAspectRatio,
+  videoMuted,
+  onToggleMute,
+  onAudioPlaybackStart,
+  onOpenMedia,
+  onVideoAspectRatio,
+}: StatusMediaProps) {
+  const [imageRatioEntry, setImageRatioEntry] = useState<{
+    id: string;
+    ratio: number;
+  } | null>(null);
+
+  const handleAspectRatioResolved = useCallback(
+    (ratio: number) => {
+      onVideoAspectRatio?.(item.id, ratio);
+    },
+    [item.id, onVideoAspectRatio],
+  );
+
+  const handleAudioStart = useCallback(() => {
+    onAudioPlaybackStart(item);
+  }, [item, onAudioPlaybackStart]);
+
+  const handleImageLoad = useCallback(
+    (event: ImageLoadEventData) => {
+      const { width, height } = event.source ?? {};
+      if (!width || !height) return;
+      const ratio = width / height;
+      const nextRatio = ratio < 1 ? Math.max(ratio, 4 / 5) : ratio;
+      imageAspectRatioCache.set(item.id, nextRatio);
+      setImageRatioEntry({ id: item.id, ratio: nextRatio });
+    },
+    [item.id],
+  );
+
+  const imageAspectRatio =
+    imageAspectRatioCache.get(item.id) ??
+    (imageRatioEntry?.id === item.id ? imageRatioEntry.ratio : null);
+
+  const imageBoxStyle = imageAspectRatio
+    ? [styles.mediaBox, { aspectRatio: imageAspectRatio }]
+    : [styles.mediaBox, { aspectRatio: 4 / 5 }];
+
+  const unavailableMediaPlaceholder = (
+    <View style={imageBoxStyle}>
+      <View style={styles.videoPlaceholder}>
+        <SymbolView
+          name={{
+            ios: "exclamationmark.triangle",
+            android: "warning",
+            web: "warning",
+          }}
+          size={28}
+          tintColor="#FFFFFF"
+        />
+      </View>
+    </View>
+  );
+
+  const imageExpiresAt = Date.parse(item.expiresAt);
+  const imageKey =
+    item.type === "image" && item.imageUrl ? statusImageKey(item.id) : null;
+
+  let mediaContent: React.ReactNode = null;
+
+  if (item.type === "text") {
+    mediaContent = null;
+  } else if (item.type === "video" && item.videoUrl) {
+    mediaContent = mediaUnavailableOffline ? (
+      unavailableMediaPlaceholder
+    ) : shouldMountVideo ? (
+      <View style={styles.videoMediaBox}>
+        <StatusVideoPlayer
+          uri={localVideoUri ?? remoteVideoUrl ?? item.videoUrl}
+          style={styles.videoFill}
+          loop={false}
+          muted={videoMuted}
+          isActive={isActiveVideo}
+          contentFit="contain"
+          forwardBufferSeconds={FEED_VIDEO_BUFFER_SECONDS}
+          dynamicAspectRatio
+          initialAspectRatio={cachedVideoAspectRatio ?? null}
+          onAspectRatioResolved={handleAspectRatioResolved}
+          onPress={onOpenMedia ? () => onOpenMedia(item) : undefined}
+        />
+        <Pressable
+          accessibilityLabel={videoMuted ? "Unmute video" : "Mute video"}
+          accessibilityRole="button"
+          onPress={onToggleMute}
+          style={styles.muteButton}
+          hitSlop={8}
+        >
+          <SymbolView
+            name={{
+              ios: videoMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+              android: videoMuted ? "volume_off" : "volume_up",
+              web: videoMuted ? "volume_off" : "volume_up",
+            }}
+            size={18}
+            tintColor="#FFFFFF"
+          />
+        </Pressable>
+      </View>
+    ) : (
+      <View
+        style={[
+          styles.mediaBox,
+          cachedVideoAspectRatio
+            ? { aspectRatio: cachedVideoAspectRatio }
+            : null,
+        ]}
+      >
+        <View style={styles.videoPlaceholder}>
+          <ActivityIndicator color="#FFFFFF" />
+        </View>
+      </View>
+    );
+  } else if (
+    item.type === "audio" &&
+    (localAudioUri || remoteAudioUrl || item.audioUrl)
+  ) {
+    mediaContent = (
+      <View style={styles.audioMediaBox}>
+        <StatusAudioPlayer
+          postId={item.id}
+          audioUrl={remoteAudioUrl ?? item.audioUrl ?? ""}
+          localUri={localAudioUri}
+          durationSeconds={item.audioDurationSeconds}
+          waveform={item.audioWaveform}
+          isActive={isActiveAudio}
+          offlineError={
+            mediaUnavailableOffline ? "Audio unavailable offline" : null
+          }
+          onPlaybackStart={handleAudioStart}
+        />
+      </View>
+    );
+  } else if (item.imageUrl) {
+    if (mediaUnavailableOffline) {
+      mediaContent = unavailableMediaPlaceholder;
+    } else if (remoteImageUrl && imageKey) {
+      mediaContent = (
+        <Pressable
+          accessibilityLabel="Open image viewer"
+          accessibilityRole="button"
+          onPress={onOpenMedia ? () => onOpenMedia(item) : undefined}
+        >
+          <View style={imageBoxStyle}>
+            <ManagedRemoteImage
+              cacheKey={imageKey}
+              url={remoteImageUrl}
+              scope="status"
+              expiresAt={
+                Number.isFinite(imageExpiresAt) ? imageExpiresAt : null
+              }
+              preloadedLocalUri={localImageUri}
+              style={[
+                styles.mediaFill,
+                !imageAspectRatio && styles.hiddenBeforeMeasure,
+              ]}
+              contentFit="cover"
+              recyclingKey={item.id}
+              onLoad={handleImageLoad}
+            />
+          </View>
+        </Pressable>
+      );
+    } else if (localImageUri) {
+      mediaContent = (
+        <Pressable
+          accessibilityLabel="Open image viewer"
+          accessibilityRole="button"
+          onPress={onOpenMedia ? () => onOpenMedia(item) : undefined}
+        >
+          <View style={imageBoxStyle}>
+            <Image
+              source={{ uri: localImageUri }}
+              style={[
+                styles.mediaFill,
+                !imageAspectRatio && styles.hiddenBeforeMeasure,
+              ]}
+              contentFit="cover"
+              cachePolicy="memory-disk"
+              transition={0}
+              recyclingKey={item.id}
+              onLoad={handleImageLoad}
+            />
+          </View>
+        </Pressable>
+      );
+    } else {
+      mediaContent = unavailableMediaPlaceholder;
+    }
+  } else {
+    mediaContent = unavailableMediaPlaceholder;
+  }
+
+  return (
+    <>
+      {mediaContent}
+      {item.music ? (
+        <View style={styles.musicRow}>
+          <StatusMusicBadge
+            track={item.music.track}
+            startSeconds={item.music.startSeconds}
+            endSeconds={item.music.endSeconds}
+          />
+        </View>
+      ) : null}
+    </>
+  );
+});
+
+const styles = StyleSheet.create({
+  mediaBox: {
+    backgroundColor: "#000000",
+    borderColor: "rgba(128, 128, 128, 0.22)",
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    marginTop: 8,
+    overflow: "hidden",
+    width: "100%",
+  },
+  audioMediaBox: {
+    width: "100%",
+  },
+  videoMediaBox: {
+    backgroundColor: "#000000",
+    borderColor: "rgba(128, 128, 128, 0.22)",
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    marginTop: 8,
+    overflow: "hidden",
+    width: "100%",
+  },
+  videoFill: {
+    width: "100%",
+  },
+  muteButton: {
+    backgroundColor: "rgba(0, 0, 0, 0.6)",
+    borderRadius: 999,
+    bottom: 10,
+    padding: 6,
+    position: "absolute",
+    right: 10,
+  },
+  mediaFill: {
+    flex: 1,
+    height: "100%",
+    width: "100%",
+  },
+  hiddenBeforeMeasure: {
+    opacity: 0,
+  },
+  videoPlaceholder: {
+    alignItems: "center",
+    backgroundColor: "#273A48",
+    flex: 1,
+    justifyContent: "center",
+  },
+  musicRow: {
+    paddingTop: 10,
+  },
+});

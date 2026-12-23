@@ -6,10 +6,9 @@ import {
   useAudioRecorder,
 } from 'expo-audio';
 import * as DocumentPicker from 'expo-document-picker';
-import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { SymbolView } from 'expo-symbols';
-import { Mic, Pause, Play, Square, Upload, X } from 'lucide-react-native';
+import { Mic, Upload, X } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -27,6 +26,10 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import {
+  StatusAudioRecorderCard,
+  StatusPickedMediaPreview,
+} from '@/components/home/StatusComposerPreview';
 import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
 import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
@@ -43,17 +46,14 @@ import {
 } from '@/services/api/statuses.api';
 import { readLocalFileAsArrayBuffer } from '@/services/api/upload-utils';
 import { ApiError } from '@/services/api/client';
-import { StatusVideoPlayer } from '@/components/shared/video/StatusVideoPlayer';
 import {
   AUDIO_WAVEFORM_BAR_COUNT,
   buildFallbackAudioWaveform,
   extractWaveformFromAudioBytes,
-  formatAudioClock,
   meteringDbToAmplitude,
   resampleWaveform,
   validateSelectedAudioFile,
 } from './audio-post-helpers';
-import { StatusAudioPlayer } from './StatusAudioPlayer';
 
 const MAX_TEXT_STATUS_LENGTH = 350;
 const MAX_IMAGE_CAPTION_LENGTH = 700;
@@ -814,154 +814,25 @@ export function StatusComposerModal({
                 />
 
                 {pickedMedia ? (
-                  mediaType === 'audio' ? (
-                    <View style={styles.pickedAudioWrap}>
-                      <StatusAudioPlayer
-                        key={pickedMedia.uri}
-                        postId={`composer:${pickedMedia.uri}`}
-                        audioUrl={pickedMedia.uri}
-                        localUri={pickedMedia.uri}
-                        durationSeconds={pickedMedia.durationSeconds}
-                        waveform={pickedMedia.waveform}
-                        eagerLoad
-                      />
-                      <Pressable
-                        onPress={handleRemoveMedia}
-                        style={styles.removeAudioBtn}>
-                        <X size={15} color="#FFFFFF" />
-                      </Pressable>
-                    </View>
-                  ) : (
-                    <View style={styles.pickedWrap}>
-                      {mediaType === 'video' ? (
-                        <StatusVideoPlayer
-                          uri={pickedMedia.uri}
-                          style={styles.pickedPreview}
-                          loop
-                        />
-                      ) : (
-                        <Image
-                          source={{ uri: pickedMedia.uri }}
-                          style={styles.pickedPreview}
-                          contentFit="cover"
-                        />
-                      )}
-                      <Pressable
-                        onPress={handleRemoveMedia}
-                        style={styles.removeImgBtn}>
-                        <SymbolView
-                          name={{ ios: 'xmark', android: 'close', web: 'close' }}
-                          size={16}
-                          tintColor="#FFFFFF"
-                        />
-                      </Pressable>
-                    </View>
-                  )
+                  <StatusPickedMediaPreview
+                    mediaType={mediaType}
+                    uri={pickedMedia.uri}
+                    durationSeconds={pickedMedia.durationSeconds}
+                    waveform={pickedMedia.waveform}
+                    onRemove={handleRemoveMedia}
+                  />
                 ) : null}
 
                 {recordMode ? (
-                  <View
-                    style={[
-                      styles.recordingCard,
-                      {
-                        backgroundColor: theme.backgroundElement,
-                        borderColor: theme.border,
-                      },
-                    ]}>
-                    <View style={styles.recordingTopRow}>
-                      <View style={styles.recordingStatusGroup}>
-                        <View
-                          style={[
-                            styles.recordingDot,
-                            recordPaused ? styles.recordingDotPaused : null,
-                          ]}
-                        />
-                        <Text style={[styles.recordingLabel, { color: theme.text }]}>
-                          {recordPaused ? 'Paused' : 'Recording'}
-                        </Text>
-                      </View>
-                      <Text style={[styles.recordingTimer, { color: theme.text }]}>
-                        {formatAudioClock(recordElapsedMs / 1000)} /{' '}
-                        {formatAudioClock(MAX_STATUS_AUDIO_DURATION_SECONDS)}
-                      </Text>
-                    </View>
-
-                    <View style={styles.recordingWaveRow}>
-                      {Array.from({ length: AUDIO_WAVEFORM_BAR_COUNT }).map((_, i) => {
-                        const offset =
-                          AUDIO_WAVEFORM_BAR_COUNT - liveRecordBars.length;
-                        const amp =
-                          i >= offset ? liveRecordBars[i - offset] : 0.14;
-                        const barHeight = Math.max(5, Math.round(amp * 34));
-                        return (
-                          <View
-                            key={i}
-                            style={[
-                              styles.recordingWaveBar,
-                              {
-                                height: barHeight,
-                                backgroundColor:
-                                  i >= offset
-                                    ? Brand.colors.primary
-                                    : theme.border,
-                              },
-                            ]}
-                          />
-                        );
-                      })}
-                    </View>
-
-                    <View style={styles.recordingActionsRow}>
-                      <Pressable
-                        onPress={() => void resetRecordingState()}
-                        disabled={finalizingRecording}
-                        style={[styles.recCancelBtn, { borderColor: theme.border }]}>
-                        <X size={16} color={theme.textSecondary} />
-                        <Text
-                          style={[
-                            styles.recActionText,
-                            { color: theme.textSecondary },
-                          ]}>
-                          Cancel
-                        </Text>
-                      </Pressable>
-
-                      <Pressable
-                        onPress={handleTogglePauseRecording}
-                        disabled={finalizingRecording}
-                        style={[styles.recPauseBtn, { borderColor: theme.border }]}>
-                        {recordPaused ? (
-                          <Play size={16} color={theme.text} fill={theme.text} />
-                        ) : (
-                          <Pause size={16} color={theme.text} fill={theme.text} />
-                        )}
-                        <Text style={[styles.recActionText, { color: theme.text }]}>
-                          {recordPaused ? 'Resume' : 'Pause'}
-                        </Text>
-                      </Pressable>
-
-                      <Pressable
-                        onPress={() => void finalizeRecording()}
-                        disabled={finalizingRecording}
-                        style={styles.recStopBtn}>
-                        {finalizingRecording ? (
-                          <ActivityIndicator
-                            size="small"
-                            color={Brand.colors.primaryForeground}
-                          />
-                        ) : (
-                          <>
-                            <Square
-                              size={14}
-                              color={Brand.colors.primaryForeground}
-                              fill={Brand.colors.primaryForeground}
-                            />
-                            <Text style={styles.recStopText}>Stop</Text>
-                          </>
-                        )}
-                      </Pressable>
-                    </View>
-                  </View>
+                  <StatusAudioRecorderCard
+                    recordPaused={recordPaused}
+                    recordElapsedMs={recordElapsedMs}
+                    liveRecordBars={liveRecordBars}
+                    finalizingRecording={finalizingRecording}
+                    onCancel={() => void resetRecordingState()}
+                    onTogglePause={handleTogglePauseRecording}
+                    onStop={() => void finalizeRecording()}
+                  />
                 ) : null}
 
                 {!pickedMedia && !recordMode ? (
@@ -1150,143 +1021,26 @@ export function StatusComposerModal({
             }}>
             {/* Media preview */}
             {pickedMedia ? (
-              mediaType === 'audio' ? (
-                <View style={styles.pickedAudioWrap}>
-                  <StatusAudioPlayer
-                    key={pickedMedia.uri}
-                    postId={`composer:${pickedMedia.uri}`}
-                    audioUrl={pickedMedia.uri}
-                    localUri={pickedMedia.uri}
-                    durationSeconds={pickedMedia.durationSeconds}
-                    waveform={pickedMedia.waveform}
-                    eagerLoad
-                  />
-                  <Pressable onPress={handleRemoveMedia} style={styles.removeAudioBtn}>
-                    <X size={15} color="#FFFFFF" />
-                  </Pressable>
-                </View>
-              ) : (
-                <View style={styles.pickedWrap}>
-                  {mediaType === 'video' ? (
-                    <StatusVideoPlayer
-                      uri={pickedMedia.uri}
-                      style={styles.pickedPreview}
-                      loop
-                    />
-                  ) : (
-                    <Image
-                      source={{ uri: pickedMedia.uri }}
-                      style={styles.pickedPreview}
-                      contentFit="cover"
-                    />
-                  )}
-                  <Pressable onPress={handleRemoveMedia} style={styles.removeImgBtn}>
-                    <SymbolView
-                      name={{ ios: 'xmark', android: 'close', web: 'close' }}
-                      size={16}
-                      tintColor="#FFFFFF"
-                    />
-                  </Pressable>
-                </View>
-              )
+              <StatusPickedMediaPreview
+                mediaType={mediaType}
+                uri={pickedMedia.uri}
+                durationSeconds={pickedMedia.durationSeconds}
+                waveform={pickedMedia.waveform}
+                onRemove={handleRemoveMedia}
+              />
             ) : null}
 
             {/* Live microphone recorder */}
             {recordMode ? (
-              <View
-                style={[
-                  styles.recordingCard,
-                  {
-                    backgroundColor: theme.backgroundElement,
-                    borderColor: theme.border,
-                  },
-                ]}>
-                <View style={styles.recordingTopRow}>
-                  <View style={styles.recordingStatusGroup}>
-                    <View
-                      style={[
-                        styles.recordingDot,
-                        recordPaused ? styles.recordingDotPaused : null,
-                      ]}
-                    />
-                    <Text style={[styles.recordingLabel, { color: theme.text }]}>
-                      {recordPaused ? 'Paused' : 'Recording'}
-                    </Text>
-                  </View>
-                  <Text style={[styles.recordingTimer, { color: theme.text }]}>
-                    {formatAudioClock(recordElapsedMs / 1000)} /{' '}
-                    {formatAudioClock(MAX_STATUS_AUDIO_DURATION_SECONDS)}
-                  </Text>
-                </View>
-
-                <View style={styles.recordingWaveRow}>
-                  {Array.from({ length: AUDIO_WAVEFORM_BAR_COUNT }).map((_, i) => {
-                    const offset = AUDIO_WAVEFORM_BAR_COUNT - liveRecordBars.length;
-                    const amp = i >= offset ? liveRecordBars[i - offset] : 0.14;
-                    const barHeight = Math.max(5, Math.round(amp * 34));
-                    return (
-                      <View
-                        key={i}
-                        style={[
-                          styles.recordingWaveBar,
-                          {
-                            height: barHeight,
-                            backgroundColor:
-                              i >= offset ? Brand.colors.primary : theme.border,
-                          },
-                        ]}
-                      />
-                    );
-                  })}
-                </View>
-
-                <View style={styles.recordingActionsRow}>
-                  <Pressable
-                    onPress={() => void resetRecordingState()}
-                    disabled={finalizingRecording}
-                    style={[styles.recCancelBtn, { borderColor: theme.border }]}>
-                    <X size={16} color={theme.textSecondary} />
-                    <Text style={[styles.recActionText, { color: theme.textSecondary }]}>
-                      Cancel
-                    </Text>
-                  </Pressable>
-
-                  <Pressable
-                    onPress={handleTogglePauseRecording}
-                    disabled={finalizingRecording}
-                    style={[styles.recPauseBtn, { borderColor: theme.border }]}>
-                    {recordPaused ? (
-                      <Play size={16} color={theme.text} fill={theme.text} />
-                    ) : (
-                      <Pause size={16} color={theme.text} fill={theme.text} />
-                    )}
-                    <Text style={[styles.recActionText, { color: theme.text }]}>
-                      {recordPaused ? 'Resume' : 'Pause'}
-                    </Text>
-                  </Pressable>
-
-                  <Pressable
-                    onPress={() => void finalizeRecording()}
-                    disabled={finalizingRecording}
-                    style={styles.recStopBtn}>
-                    {finalizingRecording ? (
-                      <ActivityIndicator
-                        size="small"
-                        color={Brand.colors.primaryForeground}
-                      />
-                    ) : (
-                      <>
-                        <Square
-                          size={14}
-                          color={Brand.colors.primaryForeground}
-                          fill={Brand.colors.primaryForeground}
-                        />
-                        <Text style={styles.recStopText}>Stop</Text>
-                      </>
-                    )}
-                  </Pressable>
-                </View>
-              </View>
+              <StatusAudioRecorderCard
+                recordPaused={recordPaused}
+                recordElapsedMs={recordElapsedMs}
+                liveRecordBars={liveRecordBars}
+                finalizingRecording={finalizingRecording}
+                onCancel={() => void resetRecordingState()}
+                onTogglePause={handleTogglePauseRecording}
+                onStop={() => void finalizeRecording()}
+              />
             ) : null}
 
             {/* Media picker buttons */}
@@ -1503,137 +1257,6 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingBottom: 20,
-  },
-  pickedWrap: {
-    borderRadius: 14,
-    height: 200,
-    overflow: 'hidden',
-    position: 'relative',
-    marginBottom: 10,
-  },
-  pickedPreview: {
-    backgroundColor: '#000000',
-    height: '100%',
-    width: '100%',
-  },
-  removeImgBtn: {
-    alignItems: 'center',
-    backgroundColor: 'rgba(0,0,0,0.65)',
-    borderRadius: 999,
-    height: 28,
-    justifyContent: 'center',
-    position: 'absolute',
-    right: 8,
-    top: 8,
-    width: 28,
-  },
-  pickedAudioWrap: {
-    position: 'relative',
-    marginBottom: 10,
-  },
-  removeAudioBtn: {
-    alignItems: 'center',
-    backgroundColor: 'rgba(0,0,0,0.65)',
-    borderRadius: 999,
-    height: 26,
-    justifyContent: 'center',
-    position: 'absolute',
-    right: 10,
-    top: 4,
-    width: 26,
-    zIndex: 4,
-  },
-  recordingCard: {
-    borderRadius: 16,
-    borderWidth: 1,
-    padding: 14,
-    gap: 12,
-    marginBottom: 10,
-  },
-  recordingTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  recordingStatusGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  recordingDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: '#EF4444',
-  },
-  recordingDotPaused: {
-    backgroundColor: '#94A3B8',
-  },
-  recordingLabel: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  recordingTimer: {
-    fontSize: 13,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
-  recordingWaveRow: {
-    height: 38,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 2,
-  },
-  recordingWaveBar: {
-    flex: 1,
-    maxWidth: 4,
-    minWidth: 2,
-    borderRadius: 2,
-  },
-  recordingActionsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  recCancelBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 5,
-    borderRadius: 10,
-    borderWidth: 1,
-    paddingVertical: 9,
-  },
-  recPauseBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 5,
-    borderRadius: 10,
-    borderWidth: 1,
-    paddingVertical: 9,
-  },
-  recStopBtn: {
-    flex: 1.2,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    borderRadius: 10,
-    backgroundColor: Brand.colors.primary,
-    paddingVertical: 9,
-  },
-  recActionText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  recStopText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: Brand.colors.primaryForeground,
   },
   mediaBtnsGrid: {
     flexDirection: 'row',

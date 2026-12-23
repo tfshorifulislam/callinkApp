@@ -1,102 +1,54 @@
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
-import { SymbolView } from "expo-symbols";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  ActivityIndicator,
-  Alert,
-  AppState,
-  BackHandler,
-  FlatList,
-  Modal,
-  Platform,
-  Pressable,
-  RefreshControl,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
+import { Alert, BackHandler, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { ContactsPanel } from "@/components/home/ContactsPanel";
+import { ConversationMenuModal } from "@/components/home/ConversationMenuModal";
+import { FullScreenCallBanner } from "@/components/home/FullScreenCallBanner";
+import { HomeConversationsPane } from "@/components/home/HomeConversationsPane";
+import { NewChatModal } from "@/components/home/NewChatModal";
+import { NewGroupModal } from "@/components/home/NewGroupModal";
+import { ProfilePanel } from "@/components/home/ProfilePanel";
+import { StatusMediaViewer } from "@/components/home/StatusMediaViewer";
+import { StatusPanel } from "@/components/home/StatusPanel";
+import { StatusUserSearchModal } from "@/components/home/StatusUserSearchModal";
 import {
   BottomNavBar,
   type HomeBottomTab,
 } from "@/components/shared/navigation/BottomNavBar";
-import {
-  useNavBarActions,
-  useNavBarScrollHandler,
-} from "@/components/shared/navigation/NavBarVisibility";
-import { ContactsPanel } from "@/components/home/ContactsPanel";
-import { ConversationRow } from "@/components/home/ConversationRow";
-import { FavoritesPanel } from "@/components/home/FavoritesPanel";
-import { NewChatModal } from "@/components/home/NewChatModal";
-import { NewGroupModal } from "@/components/home/NewGroupModal";
-import { OfflineBanner } from "@/components/shared/OfflineBanner";
-import { ProfilePanel } from "@/components/home/ProfilePanel";
-import { StatusComposerModal } from "@/components/home/StatusComposerModal";
-import { StatusMediaViewer } from "@/components/home/StatusMediaViewer";
-import { StatusPanel } from "@/components/home/StatusPanel";
-import { StatusUserSearchModal } from "@/components/home/StatusUserSearchModal";
-import { Brand } from "@/constants/brand";
+import { useNavBarActions } from "@/components/shared/navigation/NavBarVisibility";
+import { useHomeConversations } from "@/hooks/use-home-conversations";
 import {
   useHorizontalSwipe,
   type HorizontalSwipeInfo,
 } from "@/hooks/use-horizontal-swipe";
 import { useTheme } from "@/hooks/use-theme";
 import { useAuth } from "@/providers/auth-provider";
-import {
-  archiveConversation,
-  createConversation,
-  deleteConversation,
-  deleteGroup,
-  leaveGroup,
-  listConversations,
-  muteConversation,
-  pinConversation,
-} from "@/services/api/conversations.api";
-import { markConversationRead } from "@/services/api/messages.api";
-import {
-  useGetMyProfileQuery,
-  useGetPublicUserQuery as useGetPublicUserRTKQuery,
-} from "@/store/api/baseApi";
+import { createConversation } from "@/services/api/conversations.api";
 import {
   getMemoryCachedProfile,
   getPostEditQuotaVersion,
   getProfileCacheVersion,
-  isNetworkError,
   saveCachedProfile,
   setPostEditQuota,
   subscribeProfileUpdates,
 } from "@/services/cache/offline-cache";
 import {
-  getActivePushConversationId,
-  syncAppBadgeCount,
-} from "@/services/notifications/push-notifications";
-import {
-  canUseFullScreenIntent,
-  openFullScreenIntentSettings,
-} from "@/services/calls/native-call-service";
-import { connectMobileSocket, SOCKET_EVENTS } from "@/services/socket";
+  useGetMyProfileQuery,
+  useGetPublicUserQuery as useGetPublicUserRTKQuery,
+} from "@/store/api/baseApi";
 import type {
   Chat,
-  Message,
   PublicUser,
   StatusAuthor,
   StatusItem,
   UserProfile,
 } from "@/types/chat";
 
-type DmFilter = "all" | "unread" | "groups" | "favorites";
-
-/** Logical main-page order for horizontal swipe navigation. The center
- * Post button is an action, not a page, so Mutual sits between Chat and
- * Profile. */
+/** Logical main-page order for horizontal swipe navigation. */
 const MAIN_PAGE_ORDER = ["status", "search", "chat", "profile"] as const;
 type MainPageKey = (typeof MAIN_PAGE_ORDER)[number];
-const IS_ANDROID_14_PLUS =
-  Platform.OS === "android" &&
-  typeof Platform.Version === "number" &&
-  Platform.Version >= 34;
 
 /** Another user's profile being viewed in the home shell (post author tap). */
 type ViewingUser = {
@@ -107,84 +59,56 @@ type ViewingUser = {
   isVerified?: boolean;
 };
 
-const chatListKeyExtractor = (item: Chat) => item.id;
+const firstParam = (v: string | string[] | undefined) =>
+  Array.isArray(v) ? v[0] : v;
 
 export default function HomeScreen() {
   const { session } = useAuth();
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
+  const navBarActions = useNavBarActions();
   const currentUserId = session?.user.id ?? "";
 
   const [activeTab, setActiveTab] = useState<HomeBottomTab>("status");
-  const [dmFilter, setDmFilter] = useState<DmFilter>("all");
-  const [searchQuery, setSearchQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
-  // Full-screen media viewer (image with zoom/pan or video with playback
-  // controls) opened by tapping media in a post card.
-  const [mediaViewerItem, setMediaViewerItem] = useState<StatusItem | null>(null);
-
-  // Cache reads removed — home data loads fresh from the API on mount and
-  // via socket reconnect. The OfflineBanner indicates connectivity.
-  const [chats, setChats] = useState<Chat[]>([]);
-  const [loadingChats, setLoadingChats] = useState(true);
-  const [refreshingChats, setRefreshingChats] = useState(false);
-  const [chatsError, setChatsError] = useState<string | null>(null);
-
-  const [profile, setProfile] = useState<UserProfile | null>(() =>
-    currentUserId ? getMemoryCachedProfile(currentUserId) : null
+  const [mediaViewerItem, setMediaViewerItem] = useState<StatusItem | null>(
+    null,
   );
-  // Another user's profile shown in place of the active tab pane (bottom
-  // bar stays visible). Kept fully separate from `profile` above so
-  // viewing someone else never overwrites the viewer's own profile data.
+  const [profile, setProfile] = useState<UserProfile | null>(() =>
+    currentUserId ? getMemoryCachedProfile(currentUserId) : null,
+  );
   const [viewingUser, setViewingUser] = useState<ViewingUser | null>(null);
-  const viewingUserRef = useRef<ViewingUser | null>(null);
-  const [socketOnline, setSocketOnline] = useState(false);
-  const [isOffline, setIsOffline] = useState(false);
-
   const [newChatOpen, setNewChatOpen] = useState(false);
   const [newGroupOpen, setNewGroupOpen] = useState(false);
   const [menuChat, setMenuChat] = useState<Chat | null>(null);
-  const [writePostOpen, setWritePostOpen] = useState(false);
   const [statusRefreshKey, setStatusRefreshKey] = useState(0);
-  const [fullScreenCallAllowed, setFullScreenCallAllowed] = useState(true);
-  const [fullScreenPromptDismissed, setFullScreenPromptDismissed] =
-    useState(false);
+  const [showExitToast, setShowExitToast] = useState(false);
 
-  // RTK Query: own profile (reactive, cached — replaces getMyProfile() calls)
   const {
-    data: myProfileData,
-  } = useGetMyProfileQuery(undefined, { skip: !currentUserId });
-  // RTK Query: viewed user's public profile (replaces getPublicUser() call)
+    chats,
+    activeChats,
+    pinnedChats,
+    unreadTotal,
+    loadingChats,
+    refreshingChats,
+    chatsError,
+    socketOnline,
+    isOffline,
+    loadHomeData,
+    markConversationReadLocal,
+    upsertConversationLocal,
+  } = useHomeConversations(currentUserId);
+
+  // RTK Query: own profile & viewed user's public profile
+  const { data: myProfileData } = useGetMyProfileQuery(undefined, {
+    skip: !currentUserId,
+  });
   const { data: publicUserData } = useGetPublicUserRTKQuery(
     viewingUser?.username ?? "",
     { skip: !viewingUser?.username },
   );
 
-  useEffect(() => {
-    if (!IS_ANDROID_14_PLUS || !currentUserId) return;
-    let active = true;
-    const syncFsiStatus = () => {
-      void canUseFullScreenIntent()
-        .then((allowed) => {
-          if (active) setFullScreenCallAllowed(allowed);
-        })
-        .catch(() => {});
-    };
-    syncFsiStatus();
-    const sub = AppState.addEventListener("change", (nextState) => {
-      if (nextState === "active") syncFsiStatus();
-    });
-    return () => {
-      active = false;
-      sub.remove();
-    };
-  }, [currentUserId]);
-
-  const seenMessageIdsRef = useRef<Set<string>>(new Set());
-
-  // --- Android hardware back -------------------------------------------------
-  // Notifications/Mutual navigate here with `homeTab=status` (+ timestamp)
-  // when their hardware back is pressed, so this screen always lands on
-  // the Status tab rather than whichever tab was active before.
+  // Route param consumption (notifications/mutual/create-post/search redirects)
   const {
     homeTab,
     homeTabAt,
@@ -212,20 +136,15 @@ export default function HomeScreen() {
     focusStatusAt?: string | string[];
     focusCommentId?: string | string[];
   }>();
-  // Pushed screens (Mutual bottom bar / back) navigate here with
-  // homeTab+timestamp (and optionally openComposerAt for the Post
-  // button). Consumed via the prev-value adjustment pattern so each
-  // timestamp applies exactly once.
+
   const [prevHomeNav, setPrevHomeNav] = useState<{
     at: string | null;
     composerAt: string | null;
   }>({ at: null, composerAt: null });
-  const firstNavParam = (v: string | string[] | undefined) =>
-    Array.isArray(v) ? v[0] : v;
-  const homeTabAtValue = firstNavParam(homeTabAt);
+  const homeTabAtValue = firstParam(homeTabAt);
   if (homeTabAtValue && homeTabAtValue !== prevHomeNav.at) {
     setPrevHomeNav((prev) => ({ ...prev, at: homeTabAtValue }));
-    const tabParam = firstNavParam(homeTab);
+    const tabParam = firstParam(homeTab);
     if (tabParam === "profile") {
       setViewingUser(null);
       setActiveTab("profile");
@@ -239,29 +158,25 @@ export default function HomeScreen() {
       setActiveTab(tabParam);
     }
   }
-  const openComposerAtValue = firstNavParam(openComposerAt);
+
+  const openComposerAtValue = firstParam(openComposerAt);
   if (openComposerAtValue && openComposerAtValue !== prevHomeNav.composerAt) {
     setPrevHomeNav((prev) => ({ ...prev, composerAt: openComposerAtValue }));
     setViewingUser(null);
     setActiveTab("status");
     queueMicrotask(() => router.push("/create-post" as never));
   }
+
   const [prevStatusRefreshAt, setPrevStatusRefreshAt] = useState<string | null>(
-    null
+    null,
   );
-  const statusRefreshAtValue = firstNavParam(statusRefreshAt);
+  const statusRefreshAtValue = firstParam(statusRefreshAt);
   if (statusRefreshAtValue && statusRefreshAtValue !== prevStatusRefreshAt) {
     setPrevStatusRefreshAt(statusRefreshAtValue);
     setStatusRefreshKey((k) => k + 1);
   }
 
-  // Post author taps on pushed screens (e.g. search results) navigate
-  // here with viewUser* params: open that author's profile in the shell.
-  // Applied during render via the prev-value adjustment pattern so each
-  // navigation timestamp is consumed exactly once.
   const [prevViewUserAt, setPrevViewUserAt] = useState<string | null>(null);
-  const firstParam = (v: string | string[] | undefined) =>
-    Array.isArray(v) ? v[0] : v;
   const viewUserAtValue = firstParam(viewUserAt);
   if (viewUserAtValue && viewUserAtValue !== prevViewUserAt) {
     setPrevViewUserAt(viewUserAtValue);
@@ -279,11 +194,8 @@ export default function HomeScreen() {
     }
   }
 
-  // Notification post-preview taps navigate here with focusStatus* params:
-  // pin that exact post at the top of the Status feed. Same consume-once
-  // prev-value pattern as viewUser* above.
   const [prevFocusStatusAt, setPrevFocusStatusAt] = useState<string | null>(
-    null
+    null,
   );
   const [focusStatus, setFocusStatus] = useState<{
     id: string;
@@ -303,24 +215,11 @@ export default function HomeScreen() {
     }
   }
 
-  // Viewed profile derives from RTK Query data (cached, keyed by username).
-  const viewedProfileMemo = useMemo(() => {
-    if (!viewingUser) return null;
-    return publicUserData ?? null;
-  }, [publicUserData, viewingUser]);
-
-  // Hardware back per home tab:
-  // - Chat (Messages) / Contacts: go straight to the Status tab, consume
-  //   the press, no exit and no "Tap again to exit" toast.
-  // - Status: double-back-to-exit — first press shows a small toast and
-  //   arms a 2-second window; a second press inside the window exits (by
-  //   returning false and letting the default back behavior run); after the
-  //   window the next press starts a fresh toast/window.
-  const insets = useSafeAreaInsets();
-  const [showExitToast, setShowExitToast] = useState(false);
-  const exitToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const viewingUserRef = useRef<ViewingUser | null>(null);
   const activeTabRef = useRef<HomeBottomTab>("status");
   const anyModalOpenRef = useRef(false);
+  const currentUserIdRef = useRef(currentUserId);
+  const exitToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     activeTabRef.current = activeTab;
@@ -330,20 +229,38 @@ export default function HomeScreen() {
     viewingUserRef.current = viewingUser;
   }, [viewingUser]);
 
-  // Bottom navbar scroll visibility: report the active pane so only
-  // its primary scroller drives show/hide. Panes stay mounted hidden
-  // (display:'none'), so events from inactive panes are ignored by
-  // the shared mechanism; each switch resets to a visible bar.
-  const navBarActions = useNavBarActions();
-  const chatScrollHandler = useNavBarScrollHandler("chat");
+  useEffect(() => {
+    anyModalOpenRef.current = newChatOpen || newGroupOpen || menuChat !== null;
+  }, [menuChat, newChatOpen, newGroupOpen]);
+
   useEffect(() => {
     navBarActions?.activateSource(viewingUser ? "profile" : activeTab);
   }, [activeTab, viewingUser, navBarActions]);
 
   useEffect(() => {
-    anyModalOpenRef.current =
-      newChatOpen || newGroupOpen || writePostOpen || menuChat !== null;
-  }, [menuChat, newChatOpen, newGroupOpen, writePostOpen]);
+    currentUserIdRef.current = currentUserId;
+    if (!currentUserId) return;
+    return subscribeProfileUpdates(currentUserId, setProfile);
+  }, [currentUserId]);
+
+  useEffect(() => {
+    if (!myProfileData || !currentUserId) return;
+    const profileVersionAtStart = getProfileCacheVersion(currentUserId);
+    const quotaVersionAtStart = getPostEditQuotaVersion(currentUserId);
+
+    if (myProfileData.postEditQuota) {
+      setPostEditQuota(currentUserId, myProfileData.postEditQuota, {
+        authoritative: false,
+        expectedVersion: quotaVersionAtStart,
+      });
+    }
+    if (getProfileCacheVersion(currentUserId) === profileVersionAtStart) {
+      void saveCachedProfile(currentUserId, myProfileData, {
+        authoritative: false,
+      });
+      setTimeout(() => setProfile(myProfileData), 0);
+    }
+  }, [myProfileData, currentUserId]);
 
   const disarmExitToast = useCallback(() => {
     if (exitToastTimerRef.current) {
@@ -366,11 +283,6 @@ export default function HomeScreen() {
     [disarmExitToast],
   );
 
-  // Horizontal page swipes: Status ⇄ Search ⇄ Messages ⇄ Profile.
-  // Passive touch tracking on the pane container only (the bottom bar,
-  // including the Post action, sits outside it), so buttons, inputs,
-  // list scrolling and media controls are unaffected. viewingUser counts
-  // as Profile (last page); contacts counts as Messages (its entry point).
   const handleMainPageSwipe = useCallback(
     (info: HorizontalSwipeInfo) => {
       const current: MainPageKey = viewingUser
@@ -381,85 +293,12 @@ export default function HomeScreen() {
       const idx = MAIN_PAGE_ORDER.indexOf(current);
       const targetIdx = info.direction === "left" ? idx + 1 : idx - 1;
       if (targetIdx < 0 || targetIdx >= MAIN_PAGE_ORDER.length) return;
-      const target = MAIN_PAGE_ORDER[targetIdx];
-      handleSelectTab(target);
+      handleSelectTab(MAIN_PAGE_ORDER[targetIdx]);
     },
     [viewingUser, activeTab, handleSelectTab],
   );
   const mainPageSwipeHandlers = useHorizontalSwipe(handleMainPageSwipe);
 
-  // Post author tap inside the shell: own author -> own Profile tab,
-  // anyone else -> their profile pane replacing the active tab content.
-  const openViewedProfile = useCallback(
-    (author: StatusAuthor | undefined) => {
-      if (!author?.id) return;
-      if (author.id === currentUserId) {
-        setViewingUser(null);
-        setActiveTab("profile");
-        return;
-      }
-      setViewingUser({
-        id: author.id,
-        username: author.username ?? "",
-        name: author.name ?? "",
-        avatarUrl: author.avatarUrl ?? null,
-        isVerified: author.isVerified,
-      });
-    },
-    [currentUserId],
-  );
-
-  // Opens the full-screen media viewer for a tapped image/video.
-  const handleOpenMedia = useCallback((item: StatusItem) => {
-    setMediaViewerItem(item);
-  }, []);
-
-  // Opens the dedicated search-results page for the selected user(s).
-  const handleOpenUserPosts = (users: PublicUser[]) => {
-    const valid = users.filter((u) => u?.id);
-    if (valid.length === 0) return;
-    setSearchOpen(false);
-    const label =
-      valid.length === 1
-        ? `Posts by ${valid[0].name} (@${valid[0].username})`
-        : `Posts from ${valid.length} users`;
-    router.push({
-      pathname: "/status-search",
-      params: { userIds: valid.map((u) => u.id).join(","), label },
-    } as never);
-  };
-
-  const currentUserIdRef = useRef(currentUserId);
-  useEffect(() => {
-    currentUserIdRef.current = currentUserId;
-    if (!currentUserId) return;
-    return subscribeProfileUpdates(currentUserId, setProfile);
-  }, [currentUserId]);
-
-  // Sync RTK Query own-profile data into local state + offline cache.
-  useEffect(() => {
-    if (!myProfileData || !currentUserId) return;
-    const profileVersionAtStart = getProfileCacheVersion(currentUserId);
-    const quotaVersionAtStart = getPostEditQuotaVersion(currentUserId);
-
-    if (myProfileData.postEditQuota) {
-      setPostEditQuota(currentUserId, myProfileData.postEditQuota, {
-        authoritative: false,
-        expectedVersion: quotaVersionAtStart,
-      });
-    }
-    if (getProfileCacheVersion(currentUserId) === profileVersionAtStart) {
-      void saveCachedProfile(currentUserId, myProfileData, {
-        authoritative: false,
-      });
-      setTimeout(() => setProfile(myProfileData), 0);
-    }
-  }, [myProfileData, currentUserId]);
-
-  // Focus-scoped: while Notifications/Mutual (or any pushed screen) covers
-  // this screen, this handler is removed and theirs takes over.
-  // Returning from pushed screens (e.g. the Settings page, which writes
-  // the RAM/disk profile cache): resync own profile state from cache.
   useFocusEffect(
     useCallback(() => {
       if (currentUserIdRef.current) {
@@ -471,7 +310,6 @@ export default function HomeScreen() {
       const sub = BackHandler.addEventListener("hardwareBackPress", () => {
         if (anyModalOpenRef.current) return false;
         if (viewingUserRef.current) {
-          // Viewing another user's profile: back to the previous tab.
           setViewingUser(null);
           return true;
         }
@@ -481,8 +319,6 @@ export default function HomeScreen() {
           activeTabRef.current === "contacts" ||
           activeTabRef.current === "profile"
         ) {
-          // Search/Messages/Contacts/Profile -> Status Home: switch tab and consume the
-          // press. No exit, no toast, and make sure no exit window is armed.
           if (exitToastTimerRef.current) {
             clearTimeout(exitToastTimerRef.current);
             exitToastTimerRef.current = null;
@@ -517,282 +353,50 @@ export default function HomeScreen() {
     }, []),
   );
 
-  const loadHomeData = useCallback(
-    async (isRefresh = false) => {
-      if (isRefresh) setRefreshingChats(true);
-      else setLoadingChats(true);
-      setChatsError(null);
-
-      try {
-        const convRes = await listConversations({ page: 1, limit: 50 });
-        setChats(convRes.items);
-        setIsOffline(false);
-        setChatsError(null);
-      } catch (err) {
-        if (isNetworkError(err)) {
-          setIsOffline(true);
-          setChatsError(null);
-        } else {
-          setChatsError(
-            err instanceof Error
-              ? err.message
-              : "Failed to load conversations",
-          );
-        }
-      } finally {
-        setLoadingChats(false);
-        setRefreshingChats(false);
+  const openViewedProfile = useCallback(
+    (author: StatusAuthor | undefined) => {
+      if (!author?.id) return;
+      if (author.id === currentUserId) {
+        setViewingUser(null);
+        setActiveTab("profile");
+        return;
       }
+      setViewingUser({
+        id: author.id,
+        username: author.username ?? "",
+        name: author.name ?? "",
+        avatarUrl: author.avatarUrl ?? null,
+        isVerified: author.isVerified,
+      });
     },
     [currentUserId],
   );
 
-  useEffect(() => {
-    let active = true;
-
-    void listConversations({ page: 1, limit: 50 })
-      .then((convRes) => {
-        if (!active) return;
-        setChats(convRes.items);
-        setIsOffline(false);
-      })
-      .catch((err) => {
-        if (!active) return;
-        if (isNetworkError(err)) {
-          setIsOffline(true);
-          setChatsError(null);
-        } else {
-          setChatsError(
-            err instanceof Error ? err.message : "Failed to load conversations",
-          );
-        }
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [currentUserId]);
-
-  useEffect(() => {
-    if (!currentUserId) return;
-    let mounted = true;
-    let activeSocket: Awaited<ReturnType<typeof connectMobileSocket>> = null;
-
-    const handleConnect = () => {
-      if (!mounted) return;
-      setSocketOnline(true);
-      setIsOffline(false);
-      void loadHomeData(true);
-    };
-    const handleDisconnect = () => {
-      if (!mounted) return;
-      setSocketOnline(false);
-      // The shared banner debounces this, so brief socket dropouts do not
-      // flash the offline message; a sustained disconnect shows it.
-      setIsOffline(true);
-    };
-
-    const handleMessageNew = (msg: Message) => {
-      // Dedupe: same message:new delivered twice must not double-increment.
-      if (seenMessageIdsRef.current.has(msg.id)) return;
-      seenMessageIdsRef.current.add(msg.id);
-      if (seenMessageIdsRef.current.size > 200) {
-        const oldest = seenMessageIdsRef.current.values().next().value;
-        if (oldest) seenMessageIdsRef.current.delete(oldest);
-      }
-
-      setChats((prev) => {
-        const exists = prev.some((c) => c.id === msg.conversationId);
-        if (!exists) {
-          void loadHomeData(true);
-          return prev;
-        }
-        const isCurrentChat =
-          getActivePushConversationId() === msg.conversationId;
-        const isFromOther = msg.senderId !== currentUserId;
-        return prev
-          .map((c) => {
-            if (c.id !== msg.conversationId) return c;
-            return {
-              ...c,
-              lastMessage: msg.content || `[${msg.messageType}]`,
-              lastMessageAt: msg.createdAt,
-              // Same rule as the website: no badge for the open chat or own messages.
-              unreadCount:
-                isCurrentChat || !isFromOther ? 0 : c.unreadCount + 1,
-            };
-          })
-          .sort((a, b) => {
-            if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-            const ta = new Date(a.lastMessageAt ?? a.updatedAt).getTime();
-            const tb = new Date(b.lastMessageAt ?? b.updatedAt).getTime();
-            return tb - ta;
-          });
-      });
-    };
-
-    const handleConvRead = (payload: {
-      conversationId: string;
-      userId: string;
-    }) => {
-      if (payload.userId !== currentUserId) return;
-      setChats((prev) =>
-        prev.map((c) =>
-          c.id === payload.conversationId ? { ...c, unreadCount: 0 } : c,
-        ),
-      );
-    };
-
-    const handleConvDeleted = (payload: { conversationId: string }) => {
-      setChats((prev) => prev.filter((c) => c.id !== payload.conversationId));
-    };
-
-    const handleMuteUpdated = (payload: {
-      conversationId: string;
-      muted: boolean;
-    }) => {
-      setChats((prev) =>
-        prev.map((c) =>
-          c.id === payload.conversationId ? { ...c, muted: payload.muted } : c,
-        ),
-      );
-    };
-
-    const handleArchiveUpdated = (payload: {
-      conversationId: string;
-      archived: boolean;
-    }) => {
-      setChats((prev) =>
-        prev.map((c) =>
-          c.id === payload.conversationId
-            ? { ...c, archived: payload.archived }
-            : c,
-        ),
-      );
-    };
-
-    const handleUserOnline = (payload: { userId: string }) => {
-      setChats((prev) =>
-        prev.map((c) =>
-          c.participant?.id === payload.userId
-            ? {
-                ...c,
-                online: true,
-                participant: { ...c.participant, online: true },
-              }
-            : c,
-        ),
-      );
-    };
-
-    const handleUserOffline = (payload: {
-      userId: string;
-      lastSeen: string;
-    }) => {
-      setChats((prev) =>
-        prev.map((c) =>
-          c.participant?.id === payload.userId
-            ? {
-                ...c,
-                online: false,
-                participant: {
-                  ...c.participant,
-                  online: false,
-                  lastSeen: payload.lastSeen,
-                },
-              }
-            : c,
-        ),
-      );
-    };
-
-    void connectMobileSocket().then((sock) => {
-      if (!sock || !mounted) return;
-      activeSocket = sock;
-      setSocketOnline(sock.connected);
-      sock.on("connect", handleConnect);
-      sock.on("disconnect", handleDisconnect);
-      sock.on(SOCKET_EVENTS.MESSAGE_NEW, handleMessageNew);
-      sock.on(SOCKET_EVENTS.CONVERSATION_READ, handleConvRead);
-      sock.on(SOCKET_EVENTS.CONVERSATION_DELETED, handleConvDeleted);
-      sock.on(SOCKET_EVENTS.CONVERSATION_MUTE_UPDATED, handleMuteUpdated);
-      sock.on(SOCKET_EVENTS.CONVERSATION_ARCHIVE_UPDATED, handleArchiveUpdated);
-      sock.on(SOCKET_EVENTS.USER_ONLINE, handleUserOnline);
-      sock.on(SOCKET_EVENTS.USER_OFFLINE, handleUserOffline);
-    });
-
-    // Foreground: re-kick the socket (token may have expired) and resync
-    // conversations/unread counts missed while backgrounded.
-    const appStateSub = AppState.addEventListener("change", (nextState) => {
-      if (nextState !== "active" || !mounted) return;
-      void connectMobileSocket().then((sock) => {
-        if (sock && mounted) setSocketOnline(sock.connected);
-      });
-      void loadHomeData();
-    });
-
-    return () => {
-      mounted = false;
-      appStateSub.remove();
-      if (activeSocket) {
-        activeSocket.off("connect", handleConnect);
-        activeSocket.off("disconnect", handleDisconnect);
-        activeSocket.off(SOCKET_EVENTS.MESSAGE_NEW, handleMessageNew);
-        activeSocket.off(SOCKET_EVENTS.CONVERSATION_READ, handleConvRead);
-        activeSocket.off(SOCKET_EVENTS.CONVERSATION_DELETED, handleConvDeleted);
-        activeSocket.off(
-          SOCKET_EVENTS.CONVERSATION_MUTE_UPDATED,
-          handleMuteUpdated,
-        );
-        activeSocket.off(
-          SOCKET_EVENTS.CONVERSATION_ARCHIVE_UPDATED,
-          handleArchiveUpdated,
-        );
-        activeSocket.off(SOCKET_EVENTS.USER_ONLINE, handleUserOnline);
-        activeSocket.off(SOCKET_EVENTS.USER_OFFLINE, handleUserOffline);
-      }
-    };
-  }, [currentUserId, loadHomeData]);
-
-  const activeChats = useMemo(() => chats.filter((c) => !c.archived), [chats]);
-
-  const unreadTotal = useMemo(
-    () => activeChats.reduce((sum, c) => sum + (c.unreadCount || 0), 0),
-    [activeChats],
-  );
-
-  // Keep the OS app-icon badge in sync with the in-app unread total.
-  useEffect(() => {
-    void syncAppBadgeCount(unreadTotal);
-  }, [unreadTotal]);
-
-  const pinnedChats = useMemo(
-    () => activeChats.filter((c) => c.pinned),
-    [activeChats],
-  );
-
-  const effectiveFilter: DmFilter = dmFilter;
-
-  const filteredChats = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return activeChats.filter((c) => {
-      if (effectiveFilter === "unread" && c.unreadCount <= 0) return false;
-      if (effectiveFilter === "groups" && c.type !== "group") return false;
-      if (!q) return true;
-      return (
-        c.name.toLowerCase().includes(q) ||
-        c.username.toLowerCase().includes(q) ||
-        (c.lastMessage || "").toLowerCase().includes(q)
-      );
-    });
-  }, [activeChats, effectiveFilter, searchQuery]);
-
-  const openChatById = useCallback((conversationId: string) => {
-    setChats((prev) =>
-      prev.map((c) => (c.id === conversationId ? { ...c, unreadCount: 0 } : c)),
-    );
-    router.push(`/(app)/chat/${conversationId}` as never);
+  const handleOpenMedia = useCallback((item: StatusItem) => {
+    setMediaViewerItem(item);
   }, []);
+
+  const handleOpenUserPosts = useCallback((users: PublicUser[]) => {
+    const valid = users.filter((u) => u?.id);
+    if (valid.length === 0) return;
+    setSearchOpen(false);
+    const label =
+      valid.length === 1
+        ? `Posts by ${valid[0].name} (@${valid[0].username})`
+        : `Posts from ${valid.length} users`;
+    router.push({
+      pathname: "/status-search",
+      params: { userIds: valid.map((u) => u.id).join(","), label },
+    } as never);
+  }, []);
+
+  const openChatById = useCallback(
+    (conversationId: string) => {
+      markConversationReadLocal(conversationId);
+      router.push(`/(app)/chat/${conversationId}` as never);
+    },
+    [markConversationReadLocal],
+  );
 
   const handleOpenUserChat = useCallback(
     async (user: PublicUser | { id: string }) => {
@@ -801,10 +405,7 @@ export default function HomeScreen() {
           participantId: user.id,
         });
         setNewChatOpen(false);
-        setChats((prev) => [
-          conversation,
-          ...prev.filter((c) => c.id !== conversation.id),
-        ]);
+        upsertConversationLocal(conversation);
         openChatById(conversation.id);
       } catch (err) {
         Alert.alert(
@@ -813,22 +414,15 @@ export default function HomeScreen() {
         );
       }
     },
-    [openChatById],
+    [openChatById, upsertConversationLocal],
   );
 
-  // Stable callback identities for the memoized tab panes below (the
-  // panes re-render only when their data actually changes, not on every
-  // home-shell update such as socket/search state changes).
   const openSettings = useCallback(() => {
     router.push("/settings" as never);
   }, []);
-
-  // Stable row handlers + memoized chat-list chrome (same pattern as the
-  // Status feed): ConversationRow is memoized, so these identities must
-  // not change per render or every row re-renders on socket/search updates.
   const handleConversationPress = useCallback(
     (chat: Chat) => openChatById(chat.id),
-    [openChatById]
+    [openChatById],
   );
   const handleConversationMenu = useCallback((chat: Chat) => {
     setMenuChat(chat);
@@ -837,48 +431,21 @@ export default function HomeScreen() {
     setViewingUser(null);
     router.push("/create-post" as never);
   }, []);
-
-  const renderChatItem = useCallback(
-    ({ item }: { item: Chat }) => (
-      <ConversationRow
-        chat={item}
-        onPress={handleConversationPress}
-        onOpenMenu={handleConversationMenu}
-      />
-    ),
-    [handleConversationPress, handleConversationMenu]
-  );
-
-  const chatRefreshControl = useMemo(
-    () => (
-      <RefreshControl
-        refreshing={refreshingChats}
-        onRefresh={() => void loadHomeData(true)}
-        tintColor={Brand.colors.primary}
-      />
-    ),
-    [refreshingChats, loadHomeData]
-  );
-
-  const chatListEmpty = useMemo(
-    () => (
-      <View style={styles.centered}>
-        <Text style={[styles.emptyTitle, { color: theme.text }]}>
-          {searchQuery.trim()
-            ? "No matching conversations"
-            : effectiveFilter === "unread"
-              ? "All caught up!"
-              : effectiveFilter === "groups"
-                ? "No groups yet"
-                : "No conversations yet"}
-        </Text>
-        <Text style={[styles.emptySub, { color: theme.textSecondary }]}>
-          Tap the compose icon to start messaging on QMeet.
-        </Text>
-      </View>
-    ),
-    [searchQuery, effectiveFilter, theme]
-  );
+  const handleRefreshChats = useCallback(() => {
+    void loadHomeData(true);
+  }, [loadHomeData]);
+  const handleRetryChats = useCallback(() => {
+    void loadHomeData();
+  }, [loadHomeData]);
+  const handleOpenContacts = useCallback(() => {
+    setActiveTab("contacts");
+  }, []);
+  const handleNewChat = useCallback(() => {
+    setNewChatOpen(true);
+  }, []);
+  const handleNewGroup = useCallback(() => {
+    setNewGroupOpen(true);
+  }, []);
 
   const activeOwnProfile =
     profile && profile.id === currentUserId
@@ -890,13 +457,12 @@ export default function HomeScreen() {
     activeOwnProfile?.name || session?.user.name || "QMeet User";
   const displayAvatar =
     activeOwnProfile?.avatarUrl ?? session?.user.avatarUrl ?? null;
-  const viewedProfile = viewingUser ? viewedProfileMemo : null;
+  const viewedProfile = useMemo(
+    () => (viewingUser ? (publicUserData ?? null) : null),
+    [publicUserData, viewingUser],
+  );
 
-  // Keep-mounted tab panes: a pane mounts on its first visit and then
-  // stays mounted (hidden with display:'none' when inactive), so tab
-  // switches never remount screens, lose scroll/state, or repeat
-  // mount-time API work. Prev-value adjustment (same pattern as the
-  // viewUser* params above) records each visited tab exactly once.
+  // Keep-mounted tab panes so switches preserve scroll/state cleanly
   const [visitedState, setVisitedState] = useState<{
     tab: string;
     visited: ReadonlySet<string>;
@@ -908,71 +474,18 @@ export default function HomeScreen() {
   }
   const visitedTabs = new Set(visitedState.visited);
   visitedTabs.add(activeTab);
-  // Explicit match like the other panes: an exclusion list here would
-  // also show the chat pane on the Search tab, splitting the screen.
-  const showChat = !viewingUser && activeTab === "chat";
 
   return (
     <SafeAreaView
       style={[styles.screen, { backgroundColor: theme.background }]}
       edges={["top", "bottom"]}
     >
-      {IS_ANDROID_14_PLUS &&
-      !fullScreenCallAllowed &&
-      !fullScreenPromptDismissed ? (
-        <View
-          style={[
-            styles.fsiBanner,
-            {
-              backgroundColor: theme.backgroundElement,
-              borderColor: theme.border,
-            },
-          ]}
-        >
-          <Text style={[styles.fsiBannerText, { color: theme.text }]}>
-            Enable full-screen incoming calls so calls appear over your lock screen.
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Enable full-screen incoming calls"
-            onPress={() => void openFullScreenIntentSettings()}
-            style={[
-              styles.fsiEnableBtn,
-              { backgroundColor: Brand.colors.primary },
-            ]}
-          >
-            <Text
-              style={{
-                color: Brand.colors.primaryForeground,
-                fontSize: 12,
-                fontWeight: "700",
-              }}
-            >
-              Enable
-            </Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Dismiss full-screen call prompt"
-            onPress={() => setFullScreenPromptDismissed(true)}
-            hitSlop={8}
-          >
-            <Text style={{ color: theme.textSecondary, fontSize: 12, fontWeight: "600" }}>
-              Dismiss
-            </Text>
-          </Pressable>
-        </View>
-      ) : null}
-      {/* Main content area (passive horizontal page-swipe tracking) */}
+      <FullScreenCallBanner currentUserId={currentUserId} />
+
       <View
         style={[styles.mainPane, { backgroundColor: theme.background }]}
         {...mainPageSwipeHandlers}
       >
-        {/* Tab panes: mounted on first visit, then kept mounted and
-            toggled with display:'none' (see visitedTabs above) so tab
-            switches are instant and state/scroll/data survive. The
-            viewed-user pane still mounts per user (its identity is the
-            viewed user, not a tab). */}
         {viewingUser ? (
           <ProfilePanel
             currentUserId={currentUserId}
@@ -990,6 +503,7 @@ export default function HomeScreen() {
             onOpenAuthorProfile={openViewedProfile}
           />
         ) : null}
+
         {visitedTabs.has("status") ? (
           <View
             style={[
@@ -997,7 +511,8 @@ export default function HomeScreen() {
               !viewingUser && activeTab === "status"
                 ? styles.paneVisible
                 : styles.paneHidden,
-            ]}>
+            ]}
+          >
             <StatusPanel
               currentUserId={currentUserId}
               chats={chats}
@@ -1011,218 +526,36 @@ export default function HomeScreen() {
             />
           </View>
         ) : null}
+
         {visitedTabs.has("chat") ? (
           <View
             style={[
               styles.flex,
-              showChat ? styles.paneVisible : styles.paneHidden,
-            ]}>
-            {/* Conversation Header with Search */}
-            <View
-              style={[styles.convHeader, { borderBottomColor: theme.border }]}
-            >
-              <View style={styles.convHeaderTop}>
-                <Text style={[styles.convTitle, { color: theme.text }]}>
-                  Message
-                </Text>
-                <View style={styles.convHeaderActions}>
-                  <Pressable
-                    accessibilityLabel="Contacts"
-                    accessibilityRole="button"
-                    hitSlop={4}
-                    onPress={() => setActiveTab("contacts")}
-                    style={({ pressed }) => [
-                      styles.headerIconBtn,
-                      {
-                        backgroundColor: theme.backgroundElement,
-                        borderColor: theme.border,
-                        opacity: pressed ? 0.85 : 1,
-                      },
-                    ]}
-                  >
-                    <SymbolView
-                      name={{
-                        ios: "person.2.fill",
-                        android: "people",
-                        web: "people",
-                      }}
-                      size={17}
-                      tintColor={theme.text}
-                    />
-                  </Pressable>
-                  <Pressable
-                    accessibilityLabel="New conversation"
-                    onPress={() =>
-                      dmFilter === "groups"
-                        ? setNewGroupOpen(true)
-                        : setNewChatOpen(true)
-                    }
-                    style={({ pressed }) => [
-                      styles.headerPlusBtn,
-                      { backgroundColor: Brand.colors.primary },
-                      pressed && { opacity: 0.85 },
-                    ]}
-                  >
-                    <SymbolView
-                      name={{
-                        ios: "square.and.pencil",
-                        android: "edit",
-                        web: "edit",
-                      }}
-                      size={16}
-                      tintColor={Brand.colors.primaryForeground}
-                    />
-                  </Pressable>
-                </View>
-              </View>
-
-              {dmFilter !== "favorites" ? (
-                <View
-                  style={[
-                    styles.searchBox,
-                    { backgroundColor: theme.card, borderColor: theme.border },
-                  ]}
-                >
-                  <SymbolView
-                    name={{
-                      ios: "magnifyingglass",
-                      android: "search",
-                      web: "search",
-                    }}
-                    size={16}
-                    tintColor={theme.textSecondary}
-                  />
-                  <TextInput
-                    value={searchQuery}
-                    onChangeText={setSearchQuery}
-                    placeholder="Search conversations..."
-                    placeholderTextColor={theme.textSecondary}
-                    style={[styles.searchInput, { color: theme.text }]}
-                  />
-                  {searchQuery ? (
-                    <Pressable onPress={() => setSearchQuery("")} hitSlop={8}>
-                      <SymbolView
-                        name={{
-                          ios: "xmark.circle.fill",
-                          android: "close",
-                          web: "close",
-                        }}
-                        size={16}
-                        tintColor={theme.textSecondary}
-                      />
-                    </Pressable>
-                  ) : null}
-                </View>
-              ) : null}
-
-              {/* Direct Messages Section & Filter Pills */}
-              <View style={styles.sectionHeader}>
-                <Text
-                  style={[styles.sectionLabel, { color: theme.textSecondary }]}
-                >
-                  {dmFilter === "favorites"
-                    ? "FAVORITES"
-                    : dmFilter === "groups"
-                      ? "GROUP CHANNELS"
-                      : "DIRECT MESSAGES"}
-                </Text>
-              </View>
-
-              <OfflineBanner visible={isOffline} />
-
-              <View style={styles.filterRow}>
-                {(
-                  [
-                    { id: "all", label: "All" },
-                    {
-                      id: "unread",
-                      label:
-                        unreadTotal > 0 ? `Unread (${unreadTotal})` : "Unread",
-                    },
-                    { id: "groups", label: "Groups" },
-                    { id: "favorites", label: "Favorites" },
-                  ] as const
-                ).map((f) => {
-                  const active = dmFilter === f.id;
-                  return (
-                    <Pressable
-                      key={f.id}
-                      onPress={() => setDmFilter(f.id)}
-                      style={[
-                        styles.filterPill,
-                        {
-                          backgroundColor: active
-                            ? Brand.colors.primary
-                            : theme.backgroundElement,
-                          borderColor: active
-                            ? Brand.colors.primaryRing
-                            : theme.border,
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.filterText,
-                          {
-                            color: active
-                              ? Brand.colors.primaryForeground
-                              : theme.textSecondary,
-                          },
-                        ]}
-                      >
-                        {f.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </View>
-
-            {/* Conversation List / Favorites */}
-            {dmFilter === "favorites" ? (
-              <FavoritesPanel
-                hideHeader
-                pinnedChats={pinnedChats}
-                onOpenChat={handleConversationPress}
-                onOpenChatById={openChatById}
-                onOpenMenu={handleConversationMenu}
-              />
-            ) : loadingChats && chats.length === 0 ? (
-              <View style={styles.centered}>
-                <ActivityIndicator color={Brand.colors.primary} />
-              </View>
-            ) : chatsError && chats.length === 0 ? (
-              <View style={styles.centered}>
-                <Text style={[styles.errorText, { color: theme.error }]}>
-                  {chatsError}
-                </Text>
-                <Pressable
-                  onPress={() => void loadHomeData()}
-                  style={[styles.retryBtn, { borderColor: theme.border }]}
-                >
-                  <Text style={{ color: theme.text, fontWeight: "600" }}>
-                    Retry
-                  </Text>
-                </Pressable>
-              </View>
-            ) : (
-              <FlatList
-                data={filteredChats}
-                keyExtractor={chatListKeyExtractor}
-                contentContainerStyle={styles.listContent}
-                initialNumToRender={10}
-                windowSize={7}
-                maxToRenderPerBatch={6}
-                removeClippedSubviews={Platform.OS === "android"}
-                onScroll={chatScrollHandler}
-                scrollEventThrottle={16}
-                refreshControl={chatRefreshControl}
-                ListEmptyComponent={chatListEmpty}
-                renderItem={renderChatItem}
-              />
-            )}
+              !viewingUser && activeTab === "chat"
+                ? styles.paneVisible
+                : styles.paneHidden,
+            ]}
+          >
+            <HomeConversationsPane
+              activeChats={activeChats}
+              pinnedChats={pinnedChats}
+              loadingChats={loadingChats}
+              refreshingChats={refreshingChats}
+              chatsError={chatsError}
+              isOffline={isOffline}
+              unreadTotal={unreadTotal}
+              onRefresh={handleRefreshChats}
+              onRetryLoad={handleRetryChats}
+              onOpenContacts={handleOpenContacts}
+              onNewChat={handleNewChat}
+              onNewGroup={handleNewGroup}
+              onConversationPress={handleConversationPress}
+              onOpenChatById={openChatById}
+              onConversationMenu={handleConversationMenu}
+            />
           </View>
         ) : null}
+
         {visitedTabs.has("contacts") ? (
           <View
             style={[
@@ -1230,10 +563,12 @@ export default function HomeScreen() {
               !viewingUser && activeTab === "contacts"
                 ? styles.paneVisible
                 : styles.paneHidden,
-            ]}>
+            ]}
+          >
             <ContactsPanel onSelectUser={handleOpenUserChat} />
           </View>
         ) : null}
+
         {visitedTabs.has("profile") ? (
           <View
             style={[
@@ -1241,7 +576,8 @@ export default function HomeScreen() {
               !viewingUser && activeTab === "profile"
                 ? styles.paneVisible
                 : styles.paneHidden,
-            ]}>
+            ]}
+          >
             <ProfilePanel
               currentUserId={currentUserId}
               viewedUserId={currentUserId}
@@ -1283,133 +619,12 @@ export default function HomeScreen() {
         </View>
       ) : null}
 
-      {/* Conversation Menu Modal */}
-      <Modal
-        visible={Boolean(menuChat)}
-        animationType="fade"
-        transparent
-        onRequestClose={() => setMenuChat(null)}
-      >
-        <View style={styles.menuBackdrop}>
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            onPress={() => setMenuChat(null)}
-            accessibilityRole="button"
-            accessibilityLabel="Close menu"
-          />
-          {menuChat ? (
-            <View
-              style={[
-                styles.menuCard,
-                { backgroundColor: theme.card, borderColor: theme.border },
-              ]}
-            >
-              <Text
-                numberOfLines={1}
-                style={[styles.menuTitle, { color: theme.text }]}
-              >
-                {menuChat.name}
-              </Text>
-
-              <Pressable
-                onPress={() => {
-                  const target = menuChat;
-                  setMenuChat(null);
-                  void pinConversation(target.id, !target.pinned).then(() =>
-                    loadHomeData(true),
-                  );
-                }}
-                style={styles.menuAction}
-              >
-                <Text style={[styles.menuActionText, { color: theme.text }]}>
-                  {menuChat.pinned ? "Unpin conversation" : "Pin conversation"}
-                </Text>
-              </Pressable>
-
-              <Pressable
-                onPress={() => {
-                  const target = menuChat;
-                  setMenuChat(null);
-                  void muteConversation(target.id, !target.muted).then(() =>
-                    loadHomeData(true),
-                  );
-                }}
-                style={styles.menuAction}
-              >
-                <Text style={[styles.menuActionText, { color: theme.text }]}>
-                  {menuChat.muted
-                    ? "Unmute notifications"
-                    : "Mute notifications"}
-                </Text>
-              </Pressable>
-
-              {menuChat.unreadCount > 0 ? (
-                <Pressable
-                  onPress={() => {
-                    const target = menuChat;
-                    setMenuChat(null);
-                    void markConversationRead(target.id).then(() =>
-                      setChats((prev) =>
-                        prev.map((c) =>
-                          c.id === target.id ? { ...c, unreadCount: 0 } : c,
-                        ),
-                      ),
-                    );
-                  }}
-                  style={styles.menuAction}
-                >
-                  <Text style={[styles.menuActionText, { color: theme.text }]}>
-                    Mark as read
-                  </Text>
-                </Pressable>
-              ) : null}
-
-              <Pressable
-                onPress={() => {
-                  const target = menuChat;
-                  setMenuChat(null);
-                  void archiveConversation(target.id, !target.archived).then(
-                    () => loadHomeData(true),
-                  );
-                }}
-                style={styles.menuAction}
-              >
-                <Text style={[styles.menuActionText, { color: theme.text }]}>
-                  {menuChat.archived ? "Unarchive" : "Archive conversation"}
-                </Text>
-              </Pressable>
-
-              <Pressable
-                onPress={() => {
-                  const target = menuChat;
-                  setMenuChat(null);
-                  if (
-                    target.type === "group" &&
-                    target.currentUserRole === "admin"
-                  ) {
-                    void deleteGroup(target.id).then(() => loadHomeData(true));
-                  } else if (target.type === "group") {
-                    void leaveGroup(target.id).then(() => loadHomeData(true));
-                  } else {
-                    void deleteConversation(target.id).then(() =>
-                      loadHomeData(true),
-                    );
-                  }
-                }}
-                style={styles.menuAction}
-              >
-                <Text style={[styles.menuActionText, { color: theme.error }]}>
-                  {menuChat.type === "group"
-                    ? menuChat.currentUserRole === "admin"
-                      ? "Delete group"
-                      : "Leave group"
-                    : "Delete conversation"}
-                </Text>
-              </Pressable>
-            </View>
-          ) : null}
-        </View>
-      </Modal>
+      <ConversationMenuModal
+        chat={menuChat}
+        onClose={() => setMenuChat(null)}
+        onRefreshConversations={handleRefreshChats}
+        onMarkedRead={markConversationReadLocal}
+      />
 
       <NewChatModal
         visible={newChatOpen}
@@ -1423,7 +638,7 @@ export default function HomeScreen() {
         onClose={() => setNewGroupOpen(false)}
         onCreated={(group) => {
           setNewGroupOpen(false);
-          setChats((prev) => [group, ...prev.filter((c) => c.id !== group.id)]);
+          upsertConversationLocal(group);
           openChatById(group.id);
         }}
       />
@@ -1434,21 +649,11 @@ export default function HomeScreen() {
         onOpenPosts={handleOpenUserPosts}
       />
 
-      <StatusComposerModal
-        visible={writePostOpen}
-        onClose={() => setWritePostOpen(false)}
-        onStatusPosted={() => {
-          setWritePostOpen(false);
-          setStatusRefreshKey((k) => k + 1);
-        }}
-      />
-
       <StatusMediaViewer
         visible={mediaViewerItem !== null}
         item={mediaViewerItem as StatusItem}
         onClose={() => setMediaViewerItem(null)}
       />
-
     </SafeAreaView>
   );
 }
@@ -1459,128 +664,6 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   paneVisible: { display: "flex" },
   paneHidden: { display: "none" },
-  convHeader: {
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    gap: 10,
-    paddingBottom: 10,
-    paddingHorizontal: 14,
-    paddingTop: 12,
-  },
-  convHeaderTop: {
-    alignItems: "center",
-    flexDirection: "row",
-    justifyContent: "space-between",
-  },
-  convTitle: { fontSize: 20, fontWeight: "700", letterSpacing: -0.3 },
-  convHeaderActions: {
-    alignItems: "center",
-    flexDirection: "row",
-    gap: 8,
-  },
-  headerIconBtn: {
-    alignItems: "center",
-    borderRadius: 12,
-    borderWidth: 1,
-    height: 34,
-    justifyContent: "center",
-    width: 34,
-  },
-  headerPlusBtn: {
-    alignItems: "center",
-    borderRadius: 12,
-    height: 34,
-    justifyContent: "center",
-    width: 34,
-  },
-  searchBox: {
-    alignItems: "center",
-    borderRadius: 12,
-    borderWidth: 1,
-    flexDirection: "row",
-    gap: 8,
-    height: 40,
-    paddingHorizontal: 12,
-  },
-  searchInput: { flex: 1, fontSize: 13, paddingVertical: 0 },
-  sectionHeader: { paddingTop: 2 },
-  sectionLabel: {
-    fontSize: 11,
-    fontWeight: "700",
-    letterSpacing: 0.6,
-  },
-  filterRow: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-  filterPill: {
-    borderRadius: 999,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-  },
-  filterText: { fontSize: 12, fontWeight: "700" },
-  listContent: { gap: 4, padding: 10 },
-  centered: {
-    alignItems: "center",
-    flex: 1,
-    gap: 8,
-    justifyContent: "center",
-    padding: 24,
-  },
-  emptyTitle: { fontSize: 16, fontWeight: "700", textAlign: "center" },
-  emptySub: { fontSize: 13, textAlign: "center" },
-  errorText: { fontSize: 13, textAlign: "center" },
-  retryBtn: {
-    borderRadius: 999,
-    borderWidth: 1,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-  },
-  menuBackdrop: {
-    backgroundColor: "rgba(0,0,0,0.45)",
-    flex: 1,
-    justifyContent: "center",
-    padding: 24,
-  },
-  menuCard: {
-    borderRadius: 18,
-    borderWidth: 1,
-    gap: 4,
-    padding: 14,
-  },
-  menuTitle: {
-    fontSize: 15,
-    fontWeight: "700",
-    marginBottom: 6,
-    paddingHorizontal: 6,
-  },
-  menuAction: {
-    borderRadius: 10,
-    paddingHorizontal: 8,
-    paddingVertical: 11,
-  },
-  menuActionText: { fontSize: 14, fontWeight: "600" },
-  offlineBanner: {
-    alignItems: "center",
-    borderRadius: 10,
-    borderWidth: 1,
-    flexDirection: "row",
-    gap: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-  },
-  offlineText: { fontSize: 12, fontWeight: "600" },
-  fsiBanner: {
-    alignItems: "center",
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    flexDirection: "row",
-    gap: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-  },
-  fsiBannerText: { flex: 1, fontSize: 12, fontWeight: "600" },
-  fsiEnableBtn: {
-    borderRadius: 999,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-  },
   exitToastWrap: {
     alignItems: "center",
     left: 0,
