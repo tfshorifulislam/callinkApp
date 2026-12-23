@@ -24,7 +24,6 @@ import {
 } from "@/components/home/StatusMedia";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { LoadingView } from "@/components/shared/LoadingView";
-import { useNavBarScrollHandler } from "@/components/shared/navigation/NavBarVisibility";
 import { OfflineBanner } from "@/components/shared/OfflineBanner";
 import { Brand } from "@/constants/brand";
 import { useStatusFeed } from "@/hooks/use-status-feed";
@@ -48,8 +47,6 @@ export type StatusPanelProps = {
   hideFeedHeader?: boolean;
   /** External header rendered as the list header (e.g. ProfileInfo). */
   listHeaderComponent?: ReactElement;
-  /** Bottom-navbar scroll source for the feed list. */
-  navBarSourceId?: string;
   onOpenAuthorProfile?: (author: StatusAuthor) => void;
   focusStatus?: { id: string; nonce: string; commentId?: string } | null;
   isPaneActive?: boolean;
@@ -67,14 +64,12 @@ function StatusPanelInner({
   listHeaderComponent,
   onOpenAuthorProfile,
   focusStatus,
-  navBarSourceId = "status",
   isPaneActive = true,
   onOpenMedia,
   onOpenComposer,
 }: StatusPanelProps) {
   const theme = useTheme();
   const router = useRouter();
-  const navScrollHandler = useNavBarScrollHandler(navBarSourceId);
 
   const [menuTarget, setMenuTarget] = useState<StatusItem | null>(null);
   const [editTarget, setEditTarget] = useState<StatusItem | null>(null);
@@ -358,8 +353,7 @@ function StatusPanelInner({
           onViewableItemsChanged={handleViewableItemsChanged}
           onEndReached={handleEndReached}
           onEndReachedThreshold={1.5}
-          onScroll={navScrollHandler}
-          scrollEventThrottle={16}
+          showsVerticalScrollIndicator={false}
           refreshControl={feedRefreshControl}
           ListHeaderComponent={listHeader}
           ListEmptyComponent={feedEmpty}

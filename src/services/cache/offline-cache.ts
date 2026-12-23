@@ -4,6 +4,10 @@ import { Platform } from 'react-native';
 import { mergeEncryptedMessageRecord } from '@/components/message/chat/attachment-helpers';
 import { ApiError } from '@/services/api/client';
 import type { AppNotification } from '@/services/api/notifications.api';
+import {
+  clearStatusViewMemoryState,
+  type PersistedStatusViewQueue,
+} from '@/services/api/status-views';
 import type {
   Chat,
   Message,
@@ -62,6 +66,7 @@ export function clearAllMemoryCaches(): void {
   postEditQuotaByUser.clear();
   postEditQuotaVersions.clear();
   editedStatusesById.clear();
+  clearStatusViewMemoryState();
 }
 
 /** Drops every RAM entry owned by `userId` (other users' entries remain). */
@@ -1825,4 +1830,41 @@ export function setPostEditQuota(
       listener(quota);
     }
   }
+}
+
+const PENDING_STATUS_VIEWS_PREFIX = 'status_views_pending';
+
+function pendingStatusViewsFileName(userId: string): string {
+  return `${PENDING_STATUS_VIEWS_PREFIX}_${sanitizeKey(userId)}.json`;
+}
+
+export async function loadPendingStatusViews(
+  userId: string
+): Promise<PersistedStatusViewQueue | string[] | null> {
+  if (!userId) return null;
+  const cached = getMemoryCachedJson<PersistedStatusViewQueue | string[]>(
+    memoryKey(PENDING_STATUS_VIEWS_PREFIX, userId)
+  );
+  if (cached) return cached;
+  const persisted = await readJson<PersistedStatusViewQueue | string[]>(
+    pendingStatusViewsFileName(userId)
+  );
+  if (persisted) {
+    setMemoryCachedJson(memoryKey(PENDING_STATUS_VIEWS_PREFIX, userId), persisted);
+  }
+  return persisted;
+}
+
+export async function savePendingStatusViews(
+  userId: string,
+  snapshot: PersistedStatusViewQueue
+): Promise<void> {
+  if (!userId) return;
+  const memKey = memoryKey(PENDING_STATUS_VIEWS_PREFIX, userId);
+  if (snapshot.postIds.length === 0 && !snapshot.retryPending) {
+    setMemoryCachedJson(memKey, null);
+  } else {
+    setMemoryCachedJson(memKey, snapshot);
+  }
+  await writeJson(pendingStatusViewsFileName(userId), snapshot);
 }

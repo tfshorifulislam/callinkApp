@@ -17,7 +17,6 @@ import {
   BottomNavBar,
   type HomeBottomTab,
 } from "@/components/shared/navigation/BottomNavBar";
-import { useNavBarActions } from "@/components/shared/navigation/NavBarVisibility";
 import { useHomeConversations } from "@/hooks/use-home-conversations";
 import {
   useHorizontalSwipe,
@@ -66,7 +65,6 @@ export default function HomeScreen() {
   const { session } = useAuth();
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const navBarActions = useNavBarActions();
   const currentUserId = session?.user.id ?? "";
 
   const [activeTab, setActiveTab] = useState<HomeBottomTab>("status");
@@ -234,10 +232,6 @@ export default function HomeScreen() {
   }, [menuChat, newChatOpen, newGroupOpen]);
 
   useEffect(() => {
-    navBarActions?.activateSource(viewingUser ? "profile" : activeTab);
-  }, [activeTab, viewingUser, navBarActions]);
-
-  useEffect(() => {
     currentUserIdRef.current = currentUserId;
     if (!currentUserId) return;
     return subscribeProfileUpdates(currentUserId, setProfile);
@@ -274,7 +268,7 @@ export default function HomeScreen() {
     (tab: HomeBottomTab) => {
       setViewingUser(null);
       if (tab === "search") {
-        setSearchOpen(true);
+        router.push("/status-search" as never);
         return;
       }
       if (tab !== "status") disarmExitToast();

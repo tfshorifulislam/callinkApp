@@ -48,7 +48,6 @@ export const ProfilePosts = memo(function ProfilePosts({
       onOpenAuthorProfile={onOpenAuthorProfile}
       authorFilterUserIds={[viewedUserId]}
       hideFeedHeader
-      navBarSourceId="profile"
       onOpenMedia={onOpenMedia}
       listHeaderComponent={headerElement}
     />

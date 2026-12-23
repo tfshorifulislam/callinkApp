@@ -15,7 +15,6 @@ import {
   mutualRowStyles,
 } from "@/components/mutuals/MutualsItem";
 import { EmptyState } from "@/components/shared/EmptyState";
-import { useNavBarScrollHandler } from "@/components/shared/navigation/NavBarVisibility";
 import { Brand } from "@/constants/brand";
 import type { MutualListState, MutualTabKey } from "@/hooks/use-mutuals-data";
 import { useTheme } from "@/hooks/use-theme";
@@ -60,7 +59,6 @@ export const MutualsList = memo(function MutualsList({
   onUnmutual,
 }: MutualsListProps) {
   const theme = useTheme();
-  const mutualScrollHandler = useNavBarScrollHandler("mutual");
 
   const emptyText =
     activeTab === "incoming"
@@ -211,8 +209,6 @@ export const MutualsList = memo(function MutualsList({
           : styles.listContent
       }
       refreshControl={mutualRefreshControl}
-      onScroll={mutualScrollHandler}
-      scrollEventThrottle={16}
       onEndReached={onLoadMore}
       onEndReachedThreshold={0.4}
       ListEmptyComponent={mutualListEmpty}

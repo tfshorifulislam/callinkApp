@@ -1,5 +1,8 @@
-import { memo } from "react";
+import { useRouter } from "expo-router";
+import { memo, useMemo } from "react";
 import { StyleSheet, Text, View } from "react-native";
+
+import { Brand } from "@/constants/brand";
 
 type ExpandableTextProps = {
   text: string;
@@ -12,6 +15,41 @@ type ExpandableTextProps = {
   };
 };
 
+type TextPart =
+  | { type: "text"; value: string }
+  | { type: "hashtag"; value: string; tag: string };
+
+const HASHTAG_SPLIT_REGEX = /(#[A-Za-z0-9_]{1,64})/g;
+
+function parseTextWithHashtags(raw: string): TextPart[] {
+  const parts: TextPart[] = [];
+  let lastIndex = 0;
+  HASHTAG_SPLIT_REGEX.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = HASHTAG_SPLIT_REGEX.exec(raw)) !== null) {
+    const idx = match.index;
+    const prevChar = idx > 0 ? raw[idx - 1] : "";
+    // Only treat '#' as a hashtag when preceded by start of string or non-word char
+    if (prevChar && /[A-Za-z0-9_]/.test(prevChar)) {
+      continue;
+    }
+    if (idx > lastIndex) {
+      parts.push({ type: "text", value: raw.slice(lastIndex, idx) });
+    }
+    const token = match[1];
+    parts.push({
+      type: "hashtag",
+      value: token,
+      tag: token.slice(1).toLowerCase(),
+    });
+    lastIndex = idx + token.length;
+  }
+  if (lastIndex < raw.length) {
+    parts.push({ type: "text", value: raw.slice(lastIndex) });
+  }
+  return parts;
+}
+
 const ExpandableText = memo(function ExpandableText({
   text,
   authorName,
@@ -19,13 +57,33 @@ const ExpandableText = memo(function ExpandableText({
   textStyle,
   theme,
 }: ExpandableTextProps) {
+  const router = useRouter();
+  const parts = useMemo(() => parseTextWithHashtags(text ?? ""), [text]);
+
   if (!text?.trim()) return null;
 
   return (
     <View style={styles.container}>
       <Text style={[styles.visibleText, { color: theme?.text }, textStyle]}>
         {authorName && <Text style={authorStyle}>{authorName} </Text>}
-        {text}
+        {parts.map((part, i) =>
+          part.type === "hashtag" ? (
+            <Text
+              key={`${i}-${part.tag}`}
+              style={styles.hashtag}
+              onPress={() =>
+                router.push({
+                  pathname: "/hashtag",
+                  params: { tag: part.tag },
+                } as never)
+              }
+            >
+              {part.value}
+            </Text>
+          ) : (
+            part.value
+          ),
+        )}
       </Text>
     </View>
   );
@@ -36,6 +94,10 @@ const styles = StyleSheet.create({
     position: "relative",
   },
   visibleText: {},
+  hashtag: {
+    color: Brand.colors.primary,
+    fontWeight: "600",
+  },
 });
 
-export { ExpandableText };
+export { ExpandableText, parseTextWithHashtags };

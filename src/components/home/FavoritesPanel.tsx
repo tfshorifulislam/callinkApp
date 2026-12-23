@@ -13,7 +13,6 @@ import {
 
 import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
-import { useNavBarScrollHandler } from '@/components/shared/navigation/NavBarVisibility';
 import { getStarredMessages, unstarMessage } from '@/services/api/messages.api';
 import type { Chat, Message } from '@/types/chat';
 import { ConversationRow } from './ConversationRow';
@@ -80,7 +79,6 @@ export function FavoritesPanel({
   hideHeader = false,
 }: FavoritesPanelProps) {
   const theme = useTheme();
-  const favoritesScrollHandler = useNavBarScrollHandler('chat');
   const [starred, setStarred] = useState<Message[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -235,8 +233,6 @@ export function FavoritesPanel({
         windowSize={7}
         maxToRenderPerBatch={6}
         removeClippedSubviews={Platform.OS === 'android'}
-        onScroll={favoritesScrollHandler}
-        scrollEventThrottle={16}
         refreshControl={refreshControl}
         ListHeaderComponent={listHeader}
         ListEmptyComponent={listEmpty}

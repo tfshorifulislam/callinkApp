@@ -16,7 +16,6 @@ import { FavoritesPanel } from "@/components/home/FavoritesPanel";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { LoadingView } from "@/components/shared/LoadingView";
 import { OfflineBanner } from "@/components/shared/OfflineBanner";
-import { useNavBarScrollHandler } from "@/components/shared/navigation/NavBarVisibility";
 import { Brand } from "@/constants/brand";
 import { useTheme } from "@/hooks/use-theme";
 import type { Chat } from "@/types/chat";
@@ -65,7 +64,6 @@ export const HomeConversationsPane = memo(function HomeConversationsPane({
   onConversationMenu,
 }: HomeConversationsPaneProps) {
   const theme = useTheme();
-  const chatScrollHandler = useNavBarScrollHandler("chat");
   const [dmFilter, setDmFilter] = useState<DmFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -300,8 +298,6 @@ export const HomeConversationsPane = memo(function HomeConversationsPane({
           windowSize={7}
           maxToRenderPerBatch={6}
           removeClippedSubviews={Platform.OS === "android"}
-          onScroll={chatScrollHandler}
-          scrollEventThrottle={16}
           refreshControl={chatRefreshControl}
           ListEmptyComponent={chatListEmpty}
           renderItem={renderChatItem}

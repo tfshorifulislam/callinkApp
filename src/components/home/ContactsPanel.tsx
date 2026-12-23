@@ -15,7 +15,6 @@ import {
 
 import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
-import { useNavBarScrollHandler } from '@/components/shared/navigation/NavBarVisibility';
 import { useAuth } from '@/providers/auth-provider';
 import { useAppDispatch } from '@/store/hooks';
 import { baseApi } from '@/store/api/baseApi';
@@ -73,7 +72,6 @@ const ContactRow = memo(function ContactRow({
 
 export function ContactsPanel({ onSelectUser }: ContactsPanelProps) {
   const theme = useTheme();
-  const contactsScrollHandler = useNavBarScrollHandler('contacts');
   const { session } = useAuth();
   const userId = session?.user.id ?? '';
   const dispatch = useAppDispatch();
@@ -278,8 +276,6 @@ export function ContactsPanel({ onSelectUser }: ContactsPanelProps) {
           windowSize={7}
           maxToRenderPerBatch={6}
           removeClippedSubviews={Platform.OS === 'android'}
-          onScroll={contactsScrollHandler}
-          scrollEventThrottle={16}
           refreshControl={refreshControl}
           ListEmptyComponent={listEmpty}
           renderItem={renderContactItem}

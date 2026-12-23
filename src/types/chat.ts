@@ -274,6 +274,8 @@ export type StatusItem = {
   reactionCount?: number;
   /** Active comment count (top-level + replies) from the durable post counter. */
   commentCount?: number;
+  /** Unique post view count returned by feed and profile APIs. */
+  viewCount?: number;
   reactedByMe?: boolean;
   music?: StatusMusicSelection | null;
   author: StatusAuthor;

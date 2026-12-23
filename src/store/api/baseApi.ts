@@ -6,6 +6,10 @@ import {
 } from '@reduxjs/toolkit/query/react';
 import { API_BASE_URL } from '@/constants/api';
 import { getApiAccessToken } from '@/services/api/client';
+import {
+  normalizeBatchViewResponse,
+  type StatusViewCountMap,
+} from '@/services/api/status-views';
 import type {
   PublicUser,
   UserProfile,
@@ -785,6 +789,20 @@ export const baseApi = createApi({
       ],
     }),
 
+    recordStatusViewsBatch: builder.mutation<
+      { viewCounts: StatusViewCountMap },
+      { postIds: string[] }
+    >({
+      query: ({ postIds }) => ({
+        url: '/statuses/views/batch',
+        method: 'POST',
+        body: { postIds },
+      }),
+      transformResponse: (response: unknown) => ({
+        viewCounts: normalizeBatchViewResponse(response),
+      }),
+    }),
+
     // ── Personalized Feed ────────────────────────────────────────
 
     getPersonalizedFeed: builder.query<
@@ -891,6 +909,7 @@ export const {
   useMarkStatusViewedMutation,
   useShareStatusMutation,
   useToggleStatusReactionMutation,
+  useRecordStatusViewsBatchMutation,
   useGetPersonalizedFeedQuery,
   useHideFeedPostMutation,
   useGetFeedPreferencesQuery,
