@@ -15,7 +15,7 @@ import { clearAllMemoryCaches } from '@/services/cache/offline-cache';
 import { stopAllCallTones } from '@/services/calls/call-ringtone';
 import {
   completeOAuthFromCallbackUrl,
-  fetchCurrentUser,
+  fetchSessionUser,
   isAuthCallbackUrl,
   logoutFromServer,
   signInWithGoogle as requestGoogleSignIn,
@@ -26,6 +26,10 @@ import {
   unregisterDevicePushToken,
 } from '@/services/notifications/push-notifications';
 import { disconnectMobileSocket } from '@/services/socket';
+import { useAppDispatch } from '@/store/hooks';
+import { clearAuth, setSession as setReduxSession, setAuthUser } from '@/store/slices/authSlice';
+import { clearUser } from '@/store/slices/userSlice';
+import { baseApi } from '@/store/api/baseApi';
 import type { AuthSession, AuthStatus, AuthUser } from '@/types/auth';
 import { AuthError } from '@/types/auth';
 
@@ -59,6 +63,8 @@ export function AuthProvider({ children }: PropsWithChildren) {
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const dispatch = useAppDispatch();
+
   const signingInRef = useRef(false);
   const handledCallbackUrlsRef = useRef<Set<string>>(new Set());
   const accessTokenRef = useRef<string | null>(null);
@@ -72,6 +78,24 @@ export function AuthProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     registerApiTokenGetter(() => accessTokenRef.current);
   }, []);
+
+  // Sync auth session to Redux store so RTK Query and other consumers
+  // can read authenticated user state without touching SecureStore.
+  useEffect(() => {
+    if (session) {
+      dispatch(setReduxSession(session));
+    } else {
+      dispatch(clearAuth());
+      dispatch(clearUser());
+    }
+  }, [dispatch, session]);
+
+  // Sync profile updates to Redux user slice.
+  useEffect(() => {
+    if (session?.user) {
+      dispatch(setAuthUser(session.user));
+    }
+  }, [dispatch, session?.user]);
 
   useEffect(() => {
     let isMounted = true;
@@ -95,7 +119,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
 
         // Verify stored token against callink-server in background
         try {
-          const { user } = await fetchCurrentUser(storedSession.accessToken);
+          const user = await fetchSessionUser(storedSession.accessToken);
           if (!isMounted) return;
           const refreshedSession: AuthSession = {
             ...storedSession,
@@ -137,9 +161,13 @@ export function AuthProvider({ children }: PropsWithChildren) {
     console.info('[CallinkAuth] Session persisted to SecureStore', {
       userId: nextSession.user.id,
     });
+    // Drop any cached data from a previous account before activating the
+    // new authenticated user's backend profile.
+    dispatch(clearUser());
+    dispatch(baseApi.util.resetApiState());
     applySession(nextSession);
     setStatus('authenticated');
-  }, [applySession]);
+  }, [applySession, dispatch]);
 
   const handleOAuthCallbackUrl = useCallback(
     async (url: string) => {
@@ -228,10 +256,12 @@ export function AuthProvider({ children }: PropsWithChildren) {
       // be rendered for the next sign-in. Per-user persistent files stay
       // on disk, keyed by user id, for later offline use by that account.
       clearAllMemoryCaches();
+      dispatch(clearUser());
+      dispatch(baseApi.util.resetApiState());
       applySession(null);
       setStatus('unauthenticated');
     }
-  }, [applySession, session?.accessToken]);
+  }, [applySession, dispatch, session?.accessToken]);
 
   const clearError = useCallback(() => {
     setError(null);

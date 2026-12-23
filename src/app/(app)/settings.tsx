@@ -23,13 +23,16 @@ import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/providers/auth-provider';
 import { useE2ee } from '@/providers/e2ee-provider';
 import { useThemePreference } from '@/providers/theme-preference-provider';
+import { uploadProfileAvatar } from '@/services/api/users.api';
 import {
-  getContacts,
-  getMyProfile,
-  updateMyProfile,
-  updateMySettings,
-  uploadProfileAvatar,
-} from '@/services/api/users.api';
+  baseApi,
+  useGetContactsQuery,
+  useGetMyProfileQuery,
+  useUpdateMyProfileMutation,
+  useUpdateMySettingsMutation,
+} from '@/store/api/baseApi';
+import { useAppDispatch } from '@/store/hooks';
+import { setProfile as setProfileAction } from '@/store/slices/userSlice';
 import {
   MAX_SHARED_CACHE_BYTES,
   clearAllAppCaches,
@@ -115,6 +118,7 @@ export default function SettingsScreen() {
   const themePref = useThemePreference();
   const router = useRouter();
   const { session, signOut, updateSessionUser } = useAuth();
+  const dispatch = useAppDispatch();
   const userId = session?.user.id ?? '';
   const {
     deviceId: currentDeviceId,
@@ -140,6 +144,10 @@ export default function SettingsScreen() {
     if (userId) {
       void saveCachedProfile(userId, next);
     }
+    dispatch(setProfileAction(next));
+    dispatch(
+      baseApi.util.updateQueryData('getMyProfile', undefined, () => next)
+    );
     updateSessionUser({
       name: next.name,
       avatarUrl: next.avatarUrl ?? undefined,
@@ -166,6 +174,18 @@ export default function SettingsScreen() {
   const [ringtoneMode, setRingtoneModeState] = useState<RingtoneMode>('normal');
   const [fullScreenCallAllowed, setFullScreenCallAllowed] = useState(true);
   const [overlayCallAllowed, setOverlayCallAllowed] = useState(false);
+
+  // RTK Query: own profile (reactive, cached — replaces getMyProfile())
+  const {
+    data: myProfileData,
+  } = useGetMyProfileQuery(undefined, { skip: !userId });
+  // RTK Query: contacts list (replaces getContacts())
+  const {
+    data: contactsData,
+  } = useGetContactsQuery(undefined, { skip: !userId });
+  // RTK Query mutations: profile + settings updates
+  const [updateMyProfileMutation] = useUpdateMyProfileMutation();
+  const [updateMySettingsMutation] = useUpdateMySettingsMutation();
 
   useEffect(() => {
     let cancelled = false;
@@ -291,34 +311,27 @@ export default function SettingsScreen() {
     );
   };
 
-  // Mount init: devices/contacts refresh plus profile load from API.
+  // Mount init: devices refresh only. Profile + contacts come from RTK Query.
   useEffect(() => {
     void refreshDevices().catch(() => {});
-    void getContacts()
-      .then((list) => setContacts(list))
-      .catch(() => {});
-    if (!userId) return;
-    let cancelled = false;
-    const versionAtStart = getProfileCacheVersion(userId);
-    void getMyProfile()
-      .then((next) => {
-        if (cancelled) return;
-        if (userId && getProfileCacheVersion(userId) !== versionAtStart) {
-          return;
-        }
-        setProfile(next);
-        if (userId) {
-          void saveCachedProfile(userId, next, { authoritative: false });
-        }
-        if (!bioDirtyRef.current) {
-          setBio(next.bio || '');
-        }
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
   }, [userId, refreshDevices]);
+
+  // Sync RTK Query own-profile data into local state + offline cache.
+  useEffect(() => {
+    if (!myProfileData || !userId) return;
+    const versionAtStart = getProfileCacheVersion(userId);
+    if (getProfileCacheVersion(userId) !== versionAtStart) return;
+    setTimeout(() => setProfile(myProfileData), 0);
+    void saveCachedProfile(userId, myProfileData, { authoritative: false });
+    if (!bioDirtyRef.current) {
+      setTimeout(() => setBio(myProfileData.bio || ''), 0);
+    }
+  }, [myProfileData, userId]);
+
+  // Sync RTK Query contacts into local state.
+  useEffect(() => {
+    if (contactsData) setTimeout(() => setContacts(contactsData), 0);
+  }, [contactsData]);
 
   // Sync form fields once when the profile first becomes available
   // (the RAM seed already feeds the initializers; this covers the
@@ -445,7 +458,8 @@ export default function SettingsScreen() {
         style: 'destructive',
         onPress: () => {
           setAvatarBusy(true);
-          void updateMyProfile({ avatarUrl: null })
+          void updateMyProfileMutation({ avatarUrl: null })
+            .unwrap()
             .then((updated) => {
               handleProfileUpdated(updated);
             })
@@ -484,11 +498,11 @@ export default function SettingsScreen() {
     }
     setSaving(true);
     try {
-      const updated = await updateMyProfile({
+      const updated = await updateMyProfileMutation({
         name: trimmedName,
         username: trimmedUsername,
         bio: trimmedBio,
-      });
+      }).unwrap();
       bioDirtyRef.current = false;
       setBio(updated.bio || '');
       handleProfileUpdated(updated);
@@ -507,7 +521,7 @@ export default function SettingsScreen() {
     const next = { ...settings, [key]: val };
     setSettings(next);
     try {
-      const saved = await updateMySettings({ [key]: val });
+      const saved = await updateMySettingsMutation({ [key]: val }).unwrap();
       setSettings(saved);
       if (profile) {
         handleProfileUpdated({ ...profile, settings: saved });

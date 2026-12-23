@@ -97,16 +97,18 @@ async function fetchWithTimeout(
   }
 }
 
-export async function fetchCurrentUser(
-  accessToken: string
+async function fetchMe(
+  accessToken: string,
+  path: '/auth/me' | '/users/me',
+  endpointLabel: string
 ): Promise<{ user: AuthUser; status: number }> {
-  console.info('[CallinkAuth] Verifying session with /api/auth/me', {
+  console.info('[CallinkAuth] Verifying session with ' + endpointLabel, {
     apiBaseUrl: API_BASE_URL,
   });
 
   let response: Response;
   try {
-    response = await fetchWithTimeout(`${API_BASE_URL}/auth/me`, {
+    response = await fetchWithTimeout(`${API_BASE_URL}${path}`, {
       method: 'GET',
       headers: {
         Accept: 'application/json',
@@ -115,7 +117,7 @@ export async function fetchCurrentUser(
     });
   } catch (err) {
     const isTimeout = err instanceof Error && err.name === 'AbortError';
-    console.warn('[CallinkAuth] /api/auth/me request failed', {
+    console.warn('[CallinkAuth] ' + endpointLabel + ' request failed', {
       isTimeout,
       error: err instanceof Error ? err.message : String(err),
     });
@@ -135,7 +137,7 @@ export async function fetchCurrentUser(
   }
 
   if (!response.ok || !body?.data?.id) {
-    console.warn('[CallinkAuth] /api/auth/me rejected token', {
+    console.warn('[CallinkAuth] ' + endpointLabel + ' rejected token', {
       status: response.status,
       message: body?.message ?? null,
     });
@@ -151,7 +153,7 @@ export async function fetchCurrentUser(
     );
   }
 
-  console.info('[CallinkAuth] /api/auth/me succeeded', {
+  console.info('[CallinkAuth] ' + endpointLabel + ' succeeded', {
     userId: body.data.id,
   });
 
@@ -164,6 +166,24 @@ export async function fetchCurrentUser(
       avatarUrl: body.data.avatarUrl ?? undefined,
     },
   };
+}
+
+/** Auth/session probe. Used as a fallback when the profile endpoint is unavailable. */
+export async function fetchCurrentUser(
+  accessToken: string
+): Promise<{ user: AuthUser; status: number }> {
+  return fetchMe(accessToken, '/auth/me', '/api/auth/me');
+}
+
+/**
+ * Authoritative profile for the session. /users/me is the endpoint that
+ * returns the saved database profile (name/avatar/username), so the mobile
+ * must hydrate from it instead of trusting any other source.
+ */
+export async function fetchUserProfile(
+  accessToken: string
+): Promise<{ user: AuthUser; status: number }> {
+  return fetchMe(accessToken, '/users/me', '/api/users/me');
 }
 
 export async function logoutFromServer(accessToken?: string): Promise<void> {
@@ -181,6 +201,19 @@ export async function logoutFromServer(accessToken?: string): Promise<void> {
     );
   } catch {
     // Best-effort server logout; local SecureStore session is still cleared
+  }
+}
+
+export async function fetchSessionUser(
+  accessToken: string
+): Promise<AuthUser> {
+  try {
+    return (await fetchUserProfile(accessToken)).user;
+  } catch (err) {
+    if (err instanceof AuthError && err.code === 'invalid_session') throw err;
+    // Profile endpoint unavailable: fall back to the auth probe so a
+    // transient /users/me failure doesn't block sign-in.
+    return (await fetchCurrentUser(accessToken)).user;
   }
 }
 
@@ -216,7 +249,7 @@ export async function completeOAuthFromCallbackUrl(
     );
   }
 
-  const { user } = await fetchCurrentUser(token);
+  const user = await fetchSessionUser(token);
   const expiresAt = decodeJwtExpiryMs(token);
 
   return {

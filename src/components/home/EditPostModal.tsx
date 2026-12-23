@@ -16,7 +16,8 @@ import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
 import { ApiError } from '@/services/api/client';
 import { editStatusCaption } from '@/services/api/statuses.api';
-import { getMyProfile } from '@/services/api/users.api';
+import { useAppDispatch } from '@/store/hooks';
+import { baseApi } from '@/store/api/baseApi';
 import {
   getMemoryPostEditQuota,
   getPostEditQuotaVersion,
@@ -64,6 +65,7 @@ function EditPostModalInner({
   onSaved?: (updated: StatusItem, quota: PostEditQuota) => void;
 }) {
   const theme = useTheme();
+  const dispatch = useAppDispatch();
   const isTextPost = post.type === 'text';
   const maxChars = isTextPost
     ? MAX_TEXT_POST_LENGTH
@@ -89,7 +91,8 @@ function EditPostModalInner({
     const profileVersionAtStart = getProfileCacheVersion(currentUserId);
     const quotaVersionAtStart = getPostEditQuotaVersion(currentUserId);
 
-    void getMyProfile()
+    void dispatch(baseApi.endpoints.getMyProfile.initiate())
+      .unwrap()
       .then((profile) => {
         if (cancelled) return;
         if (getProfileCacheVersion(currentUserId) === profileVersionAtStart) {

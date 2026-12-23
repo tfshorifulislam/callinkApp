@@ -4,10 +4,17 @@ import { SymbolView } from "expo-symbols";
 import {
   Bell,
   Ellipsis,
+  EyeOff,
+  Flag,
   Heart,
   MessageCircle,
+  Pencil,
   Repeat2,
+  Trash2,
   User,
+  UserCheck,
+  UserMinus,
+  UserPlus,
 } from "lucide-react-native";
 import {
   memo,
@@ -32,6 +39,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
 import { ExpandableText } from "@/components/shared/ExpandableText";
@@ -46,6 +54,8 @@ import {
   type PostFriendshipStatus,
 } from "@/hooks/use-post-friendships";
 import { useTheme } from "@/hooks/use-theme";
+
+const imageAspectRatioCache = new Map<string, number>();
 import { useMutualUnread } from "@/providers/mutual-unread-provider";
 import { useNotifications } from "@/providers/notifications-provider";
 import { recordAdClick, recordAdImpression } from "@/services/api/ads.api";
@@ -66,7 +76,11 @@ import {
   resolveStatusMediaUrl,
   toggleStatusReaction,
 } from "@/services/api/statuses.api";
-import { blockUser, getMyProfile, reportUser } from "@/services/api/users.api";
+import { blockUser, reportUser } from "@/services/api/users.api";
+import {
+  useGetMyProfileQuery,
+  useToggleStatusReactionMutation,
+} from "@/store/api/baseApi";
 import {
   cacheMediaFile,
   getCachedMediaUri,
@@ -358,22 +372,35 @@ export const StatusPostCard = memo(function StatusPostCard({
   // proportions, constraining very tall images to a 4:5 maximum and never
   // stretching or distorting. Landscape/square images render at their
   // natural ratio; the box height follows width × (height / width).
-  const [imageAspectRatio, setImageAspectRatio] = useState<number | null>(null);
+  const [imageRatioEntry, setImageRatioEntry] = useState<{
+    id: string;
+    ratio: number;
+  } | null>(null);
 
-  const handleImageLoad = useCallback((event: ImageLoadEventData) => {
-    const { width, height } = event.source ?? {};
-    if (!width || !height) return;
-    const ratio = width / height;
-    // Landscape: preserve original ratio. Square: 1:1. Portrait: preserve
-    // original ratio but cap height at 4:5 (aspectRatio floor = 4/5).
-    setImageAspectRatio(ratio < 1 ? Math.max(ratio, 4 / 5) : ratio);
-  }, []);
+  const imageAspectRatio =
+    imageAspectRatioCache.get(item.id) ??
+    (imageRatioEntry?.id === item.id ? imageRatioEntry.ratio : null);
 
-  // Adaptive image media box. Falls back to a neutral 1:1 transient ratio
-  // while decoding (never 0 height, never a forced fixed ratio).
+  const handleImageLoad = useCallback(
+    (event: ImageLoadEventData) => {
+      const { width, height } = event.source ?? {};
+      if (!width || !height) return;
+      const ratio = width / height;
+      // Landscape: preserve original ratio. Square: 1:1. Portrait: preserve
+      // original ratio but cap height at 4:5 (aspectRatio floor = 4/5).
+      const nextRatio = ratio < 1 ? Math.max(ratio, 4 / 5) : ratio;
+      imageAspectRatioCache.set(item.id, nextRatio);
+      setImageRatioEntry({ id: item.id, ratio: nextRatio });
+    },
+    [item.id]
+  );
+
+  // Adaptive image media box. Uses cached aspect ratio immediately when
+  // available; reserves a 4:5 container before first decode and fades/shows
+  // at full ratio once resolved so images never visibly resize from small.
   const imageBoxStyle = imageAspectRatio
     ? [styles.mediaBox, { aspectRatio: imageAspectRatio }]
-    : [styles.mediaBox, { aspectRatio: 1 }];
+    : [styles.mediaBox, { aspectRatio: 4 / 5 }];
 
   const unavailableMediaPlaceholder = (
     <View style={imageBoxStyle}>
@@ -594,7 +621,10 @@ export const StatusPostCard = memo(function StatusPostCard({
                       Number.isFinite(imageExpiresAt) ? imageExpiresAt : null
                     }
                     preloadedLocalUri={localImageUri}
-                    style={styles.mediaFill}
+                    style={[
+                      styles.mediaFill,
+                      !imageAspectRatio && styles.hiddenBeforeMeasure,
+                    ]}
                     contentFit="cover"
                     recyclingKey={item.id}
                     onLoad={handleImageLoad}
@@ -610,7 +640,10 @@ export const StatusPostCard = memo(function StatusPostCard({
                 <View style={imageBoxStyle}>
                   <Image
                     source={{ uri: localImageUri }}
-                    style={styles.mediaFill}
+                    style={[
+                      styles.mediaFill,
+                      !imageAspectRatio && styles.hiddenBeforeMeasure,
+                    ]}
                     contentFit="cover"
                     cachePolicy="memory-disk"
                     transition={0}
@@ -754,6 +787,19 @@ function StatusPanelInner({
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [menuTarget, setMenuTarget] = useState<StatusItem | null>(null);
+  const insets = useSafeAreaInsets();
+  const sheetTranslateY = useRef(new Animated.Value(320)).current;
+  useEffect(() => {
+    if (!menuTarget) return;
+    sheetTranslateY.setValue(320);
+    Animated.spring(sheetTranslateY, {
+      toValue: 0,
+      useNativeDriver: true,
+      damping: 26,
+      stiffness: 280,
+      mass: 0.9,
+    }).start();
+  }, [menuTarget, sheetTranslateY]);
   const [editTarget, setEditTarget] = useState<StatusItem | null>(null);
   const [menuAnchor, setMenuAnchor] = useState<{
     x: number;
@@ -774,6 +820,13 @@ function StatusPanelInner({
   const [ownProfile, setOwnProfile] = useState<UserProfile | null>(() =>
     currentUserId ? getMemoryCachedProfile(currentUserId) : null,
   );
+
+  // RTK Query: own profile (reactive, cached — replaces getMyProfile())
+  const {
+    data: myProfileData,
+  } = useGetMyProfileQuery(undefined, { skip: !currentUserId });
+  // RTK Query: toggle love reaction
+  const [toggleStatusReactionMutation] = useToggleStatusReactionMutation();
 
   // Feed video playback: only the topmost visible video plays, muted by
   // default; the mute preference is shared across all videos. Only videos
@@ -825,23 +878,21 @@ function StatusPanelInner({
       if (active) setOwnProfile(updated);
     });
 
-    // Background API refresh.
-    void getMyProfile()
-      .then((fresh) => {
-        if (active && fresh && fresh.id === currentUserId) {
-          void saveCachedProfile(currentUserId, fresh, {
-            authoritative: false,
-          });
-          setOwnProfile(fresh);
-        }
-      })
-      .catch(() => undefined);
-
     return () => {
       active = false;
       unsub();
     };
   }, [currentUserId]);
+
+  // Sync RTK Query own-profile data into local state + offline cache.
+  useEffect(() => {
+    if (!myProfileData || !currentUserId) return;
+    if (myProfileData.id !== currentUserId) return;
+    void saveCachedProfile(currentUserId, myProfileData, {
+      authoritative: false,
+    });
+    setTimeout(() => setOwnProfile(myProfileData), 0);
+  }, [myProfileData, currentUserId]);
 
   const feedSessionRef = useRef(new FeedSessionController());
   const itemsRef = useRef<StatusItem[]>(initialFeedPreview?.items ?? []);
@@ -1700,7 +1751,10 @@ function StatusPanelInner({
       let run: Promise<void>;
       run = previous.then(async () => {
         try {
-          const res = await toggleStatusReaction(id, desired);
+          const res = await toggleStatusReactionMutation({
+            statusId: id,
+            reacted: desired,
+          }).unwrap();
           if (likeSeqRef.current.get(id) === seq) {
             const authoritative = {
               reacted: res.reactedByMe,
@@ -2370,11 +2424,12 @@ function StatusPanelInner({
         />
       )}
 
-      {/* Post options: Hide Post / Edit Post / Delete Post (owner only); Report / Hide User (others) */}
+      {/* Post options: Threads-style bottom action sheet */}
       <Modal
         visible={Boolean(menuTarget)}
         animationType="fade"
         transparent
+        statusBarTranslucent
         onRequestClose={closeMenu}
       >
         <View style={styles.menuBackdrop}>
@@ -2384,141 +2439,264 @@ function StatusPanelInner({
             accessibilityRole="button"
             accessibilityLabel="Close menu"
           />
-          <View
+          <Animated.View
             style={[
-              styles.menuCard,
+              styles.bottomSheet,
               {
                 backgroundColor: theme.card,
                 borderColor: theme.border,
-                left: menuLeft,
-                top: menuTop,
-                width: MENU_WIDTH,
+                paddingBottom: Math.max(insets.bottom, 18),
+                transform: [{ translateY: sheetTranslateY }],
               },
             ]}
           >
+            <View style={styles.sheetHandleWrap}>
+              <View
+                style={[styles.sheetHandle, { backgroundColor: theme.border }]}
+              />
+            </View>
             {menuTarget ? (
-              <>
-                <Pressable
-                  onPress={() => handleHidePostFromMenu(menuTarget)}
-                  style={styles.menuItem}
-                >
-                  <Text style={[styles.menuItemText, { color: theme.text }]}>
-                    Hide Post
-                  </Text>
-                </Pressable>
+              <View style={styles.sheetGroups}>
                 {menuIsOwn ? (
                   <>
-                    <Pressable
-                      onPress={() => handleEditPost(menuTarget)}
-                      style={styles.menuItem}
+                    <View
+                      style={[
+                        styles.sheetGroup,
+                        { backgroundColor: theme.backgroundElement },
+                      ]}
                     >
-                      <Text
-                        style={[styles.menuItemText, { color: theme.text }]}
-                      >
-                        Edit Post
-                      </Text>
-                    </Pressable>
-                    <Pressable
-                      onPress={() => confirmDelete(menuTarget)}
-                      style={styles.menuItem}
-                    >
-                      <Text
-                        style={[styles.menuItemDanger, { color: theme.error }]}
-                      >
-                        Delete Post
-                      </Text>
-                    </Pressable>
-                  </>
-                ) : (
-                  <>
-                    {friendshipByUser[menuTarget.userId]?.status ===
-                      "mutual" && (
                       <Pressable
-                        disabled={friendshipActingIds.has(menuTarget.userId)}
-                        onPress={() =>
-                          handleUnmutual(
-                            menuTarget.userId,
-                            menuTarget.author?.name,
-                          )
-                        }
-                        style={styles.menuItem}
+                        onPress={() => handleEditPost(menuTarget)}
+                        style={({ pressed }) => [
+                          styles.menuItem,
+                          pressed && styles.menuItemPressed,
+                        ]}
+                      >
+                        <Text
+                          style={[styles.menuItemText, { color: theme.text }]}
+                        >
+                          Edit Post
+                        </Text>
+                        <Pencil size={18} color={theme.text} />
+                      </Pressable>
+                      <View
+                        style={[
+                          styles.sheetSeparator,
+                          { backgroundColor: theme.border },
+                        ]}
+                      />
+                      <Pressable
+                        onPress={() => handleHidePostFromMenu(menuTarget)}
+                        style={({ pressed }) => [
+                          styles.menuItem,
+                          pressed && styles.menuItemPressed,
+                        ]}
+                      >
+                        <Text
+                          style={[styles.menuItemText, { color: theme.text }]}
+                        >
+                          Hide Post
+                        </Text>
+                        <EyeOff size={18} color={theme.text} />
+                      </Pressable>
+                    </View>
+                    <View
+                      style={[
+                        styles.sheetGroup,
+                        { backgroundColor: theme.backgroundElement },
+                      ]}
+                    >
+                      <Pressable
+                        onPress={() => confirmDelete(menuTarget)}
+                        style={({ pressed }) => [
+                          styles.menuItem,
+                          pressed && styles.menuItemPressed,
+                        ]}
                       >
                         <Text
                           style={[
-                            styles.menuItemText,
-                            {
-                              color: theme.text,
-                              opacity: friendshipActingIds.has(
-                                menuTarget.userId,
-                              )
-                                ? 0.5
-                                : 1,
-                            },
+                            styles.menuItemDanger,
+                            { color: theme.error },
                           ]}
                         >
-                          Unmutual
+                          Delete Post
                         </Text>
+                        <Trash2 size={18} color={theme.error} />
                       </Pressable>
-                    )}
-                    {friendshipByUser[menuTarget.userId]?.status !==
-                      undefined &&
-                      friendshipByUser[menuTarget.userId]?.status !==
+                    </View>
+                  </>
+                ) : (
+                  <>
+                    <View
+                      style={[
+                        styles.sheetGroup,
+                        { backgroundColor: theme.backgroundElement },
+                      ]}
+                    >
+                      {friendshipByUser[menuTarget.userId]?.status ===
                         "mutual" && (
-                        <Pressable
-                          disabled={friendshipActingIds.has(menuTarget.userId)}
-                          onPress={() =>
-                            handleMutualFromMenu(menuTarget.userId)
-                          }
-                          style={styles.menuItem}
-                        >
-                          <Text
-                            style={[
-                              styles.menuItemText,
-                              {
-                                color: theme.text,
-                                opacity: friendshipActingIds.has(
-                                  menuTarget.userId,
-                                )
-                                  ? 0.5
-                                  : 1,
-                              },
+                        <>
+                          <Pressable
+                            disabled={friendshipActingIds.has(
+                              menuTarget.userId,
+                            )}
+                            onPress={() =>
+                              handleUnmutual(
+                                menuTarget.userId,
+                                menuTarget.author?.name,
+                              )
+                            }
+                            style={({ pressed }) => [
+                              styles.menuItem,
+                              pressed && styles.menuItemPressed,
                             ]}
                           >
-                            {friendshipByUser[menuTarget.userId]?.status ===
-                            "pending_outgoing"
-                              ? "Requested"
-                              : friendshipByUser[menuTarget.userId]?.status ===
-                                  "pending_incoming"
-                                ? "Accept"
-                                : "Mutual"}
-                          </Text>
-                        </Pressable>
+                            <Text
+                              style={[
+                                styles.menuItemText,
+                                {
+                                  color: theme.text,
+                                  opacity: friendshipActingIds.has(
+                                    menuTarget.userId,
+                                  )
+                                    ? 0.5
+                                    : 1,
+                                },
+                              ]}
+                            >
+                              Unmutual
+                            </Text>
+                            <UserMinus size={18} color={theme.text} />
+                          </Pressable>
+                          <View
+                            style={[
+                              styles.sheetSeparator,
+                              { backgroundColor: theme.border },
+                            ]}
+                          />
+                        </>
                       )}
-                    <Pressable
-                      onPress={() => handleReportPost(menuTarget)}
-                      style={styles.menuItem}
-                    >
-                      <Text
-                        style={[styles.menuItemText, { color: theme.text }]}
+                      {friendshipByUser[menuTarget.userId]?.status !==
+                        undefined &&
+                        friendshipByUser[menuTarget.userId]?.status !==
+                          "mutual" && (
+                          <>
+                            <Pressable
+                              disabled={friendshipActingIds.has(
+                                menuTarget.userId,
+                              )}
+                              onPress={() =>
+                                handleMutualFromMenu(menuTarget.userId)
+                              }
+                              style={({ pressed }) => [
+                                styles.menuItem,
+                                pressed && styles.menuItemPressed,
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.menuItemText,
+                                  {
+                                    color: theme.text,
+                                    opacity: friendshipActingIds.has(
+                                      menuTarget.userId,
+                                    )
+                                      ? 0.5
+                                      : 1,
+                                  },
+                                ]}
+                              >
+                                {friendshipByUser[menuTarget.userId]?.status ===
+                                "pending_outgoing"
+                                  ? "Requested"
+                                  : friendshipByUser[menuTarget.userId]
+                                        ?.status === "pending_incoming"
+                                    ? "Accept"
+                                    : "Mutual"}
+                              </Text>
+                              {friendshipByUser[menuTarget.userId]?.status ===
+                              "pending_outgoing" ? (
+                                <UserCheck size={18} color={theme.text} />
+                              ) : (
+                                <UserPlus size={18} color={theme.text} />
+                              )}
+                            </Pressable>
+                            <View
+                              style={[
+                                styles.sheetSeparator,
+                                { backgroundColor: theme.border },
+                              ]}
+                            />
+                          </>
+                        )}
+                      <Pressable
+                        onPress={() => handleHidePostFromMenu(menuTarget)}
+                        style={({ pressed }) => [
+                          styles.menuItem,
+                          pressed && styles.menuItemPressed,
+                        ]}
                       >
-                        Report
-                      </Text>
-                    </Pressable>
-                    <Pressable
-                      onPress={() => confirmHideUser(menuTarget)}
-                      style={styles.menuItem}
+                        <Text
+                          style={[styles.menuItemText, { color: theme.text }]}
+                        >
+                          Hide Post
+                        </Text>
+                        <EyeOff size={18} color={theme.text} />
+                      </Pressable>
+                    </View>
+
+                    <View
+                      style={[
+                        styles.sheetGroup,
+                        { backgroundColor: theme.backgroundElement },
+                      ]}
                     >
-                      <Text
-                        style={[styles.menuItemDanger, { color: theme.error }]}
+                      <Pressable
+                        onPress={() => handleReportPost(menuTarget)}
+                        style={({ pressed }) => [
+                          styles.menuItem,
+                          pressed && styles.menuItemPressed,
+                        ]}
                       >
-                        Hide User
-                      </Text>
-                    </Pressable>
+                        <Text
+                          style={[
+                            styles.menuItemDanger,
+                            { color: theme.error },
+                          ]}
+                        >
+                          Report
+                        </Text>
+                        <Flag size={18} color={theme.error} />
+                      </Pressable>
+                      <View
+                        style={[
+                          styles.sheetSeparator,
+                          { backgroundColor: theme.border },
+                        ]}
+                      />
+                      <Pressable
+                        onPress={() => confirmHideUser(menuTarget)}
+                        style={({ pressed }) => [
+                          styles.menuItem,
+                          pressed && styles.menuItemPressed,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.menuItemDanger,
+                            { color: theme.error },
+                          ]}
+                        >
+                          Hide User
+                        </Text>
+                        <EyeOff size={18} color={theme.error} />
+                      </Pressable>
+                    </View>
                   </>
                 )}
-              </>
+              </View>
             ) : null}
-          </View>
+          </Animated.View>
         </View>
       </Modal>
 
@@ -2700,6 +2878,7 @@ const styles = StyleSheet.create({
   postContent: {
     flex: 1,
     minWidth: 0,
+    overflow: "hidden",
   },
 
   // Author profile + existing right-side actions.
@@ -2803,7 +2982,10 @@ const styles = StyleSheet.create({
   // (width fixed to feed height scales proportionally via contentFit).
   mediaBox: {
     backgroundColor: "#000000",
-    borderRadius: 14,
+    borderColor: "rgba(128, 128, 128, 0.22)",
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    marginTop: 8,
     overflow: "hidden",
     width: "100%",
   },
@@ -2816,7 +2998,10 @@ const styles = StyleSheet.create({
   // ratio (set by StatusVideoPlayer via dynamicAspectRatio).
   videoMediaBox: {
     backgroundColor: "#000000",
-    borderRadius: 14,
+    borderColor: "rgba(128, 128, 128, 0.22)",
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    marginTop: 8,
     overflow: "hidden",
     width: "100%",
   },
@@ -2826,18 +3011,22 @@ const styles = StyleSheet.create({
   },
 
   muteButton: {
-    backgroundColor: "rgba(0, 0, 0, 0.55)",
+    backgroundColor: "rgba(0, 0, 0, 0.6)",
     borderRadius: 999,
-    padding: 8,
+    bottom: 10,
+    padding: 6,
     position: "absolute",
     right: 10,
-    top: 10,
   },
 
   mediaFill: {
     flex: 1,
     height: "100%",
     width: "100%",
+  },
+
+  hiddenBeforeMeasure: {
+    opacity: 0,
   },
 
   videoPlaceholder: {
@@ -2849,7 +3038,7 @@ const styles = StyleSheet.create({
 
   // Caption/title follows the author line in the content column.
   captionText: {
-    fontSize: 14,
+    fontSize: 15,
     lineHeight: 20,
     paddingTop: 10,
     paddingBottom: 5,
@@ -2908,26 +3097,55 @@ const styles = StyleSheet.create({
   // Delete menu: backdrop fills the modal; the card itself is absolutely
   // positioned from the measured ellipsis button (see menuLeft/menuTop).
   menuBackdrop: {
-    backgroundColor: "rgba(0,0,0,0.35)",
+    backgroundColor: "rgba(0,0,0,0.45)",
     flex: 1,
+    justifyContent: "flex-end",
   },
 
-  menuCard: {
-    borderRadius: 16,
-    borderWidth: StyleSheet.hairlineWidth,
-    elevation: 12,
+  bottomSheet: {
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    width: "100%",
+  },
+
+  sheetHandleWrap: {
+    alignItems: "center",
+    paddingBottom: 14,
+  },
+
+  sheetHandle: {
+    borderRadius: 999,
+    height: 4,
+    width: 36,
+  },
+
+  sheetGroups: {
+    gap: 12,
+  },
+
+  sheetGroup: {
+    borderRadius: 14,
     overflow: "hidden",
-    position: "absolute",
-    shadowColor: "#000000",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 10,
-    zIndex: 1000,
+  },
+
+  sheetSeparator: {
+    height: StyleSheet.hairlineWidth,
+    marginHorizontal: 16,
   },
 
   menuItem: {
+    alignItems: "center",
+    flexDirection: "row",
+    justifyContent: "space-between",
     paddingHorizontal: 16,
-    paddingVertical: 14,
+    paddingVertical: 15,
+  },
+
+  menuItemPressed: {
+    opacity: 0.65,
   },
 
   menuItemText: {

@@ -55,7 +55,10 @@ import {
   pinConversation,
 } from "@/services/api/conversations.api";
 import { markConversationRead } from "@/services/api/messages.api";
-import { getMyProfile, getPublicUser } from "@/services/api/users.api";
+import {
+  useGetMyProfileQuery,
+  useGetPublicUserQuery as useGetPublicUserRTKQuery,
+} from "@/store/api/baseApi";
 import {
   getMemoryCachedProfile,
   getPostEditQuotaVersion,
@@ -134,10 +137,6 @@ export default function HomeScreen() {
   // viewing someone else never overwrites the viewer's own profile data.
   const [viewingUser, setViewingUser] = useState<ViewingUser | null>(null);
   const viewingUserRef = useRef<ViewingUser | null>(null);
-  const [viewedProfileState, setViewedProfileState] = useState<{
-    id: string;
-    profile: PublicUser | null;
-  }>({ id: "", profile: null });
   const [socketOnline, setSocketOnline] = useState(false);
   const [isOffline, setIsOffline] = useState(false);
 
@@ -149,6 +148,16 @@ export default function HomeScreen() {
   const [fullScreenCallAllowed, setFullScreenCallAllowed] = useState(true);
   const [fullScreenPromptDismissed, setFullScreenPromptDismissed] =
     useState(false);
+
+  // RTK Query: own profile (reactive, cached — replaces getMyProfile() calls)
+  const {
+    data: myProfileData,
+  } = useGetMyProfileQuery(undefined, { skip: !currentUserId });
+  // RTK Query: viewed user's public profile (replaces getPublicUser() call)
+  const { data: publicUserData } = useGetPublicUserRTKQuery(
+    viewingUser?.username ?? "",
+    { skip: !viewingUser?.username },
+  );
 
   useEffect(() => {
     if (!IS_ANDROID_14_PLUS || !currentUserId) return;
@@ -180,6 +189,7 @@ export default function HomeScreen() {
     homeTab,
     homeTabAt,
     openComposerAt,
+    statusRefreshAt,
     viewUserId,
     viewUsername,
     viewName,
@@ -192,6 +202,7 @@ export default function HomeScreen() {
     homeTab?: string | string[];
     homeTabAt?: string | string[];
     openComposerAt?: string | string[];
+    statusRefreshAt?: string | string[];
     viewUserId?: string | string[];
     viewUsername?: string | string[];
     viewName?: string | string[];
@@ -233,7 +244,15 @@ export default function HomeScreen() {
     setPrevHomeNav((prev) => ({ ...prev, composerAt: openComposerAtValue }));
     setViewingUser(null);
     setActiveTab("status");
-    setWritePostOpen(true);
+    queueMicrotask(() => router.push("/create-post" as never));
+  }
+  const [prevStatusRefreshAt, setPrevStatusRefreshAt] = useState<string | null>(
+    null
+  );
+  const statusRefreshAtValue = firstNavParam(statusRefreshAt);
+  if (statusRefreshAtValue && statusRefreshAtValue !== prevStatusRefreshAt) {
+    setPrevStatusRefreshAt(statusRefreshAtValue);
+    setStatusRefreshKey((k) => k + 1);
   }
 
   // Post author taps on pushed screens (e.g. search results) navigate
@@ -284,33 +303,11 @@ export default function HomeScreen() {
     }
   }
 
-  // Viewed profile loads from the API (no cache). Responses arriving
-  // after switching users are discarded.
-  useEffect(() => {
-    if (!viewingUser) return;
-    let cancelled = false;
-    const targetId = viewingUser.id;
-
-    if (viewingUser.username) {
-      void getPublicUser(viewingUser.username)
-        .then((next) => {
-          if (cancelled) return;
-          setViewedProfileState({ id: targetId, profile: next });
-        })
-        .catch(() => {
-          if (cancelled) return;
-          setViewedProfileState((prev) =>
-            prev.id === targetId && !prev.profile
-              ? { id: targetId, profile: null }
-              : prev
-          );
-        });
-    }
-
-    return () => {
-      cancelled = true;
-    };
-  }, [viewingUser]);
+  // Viewed profile derives from RTK Query data (cached, keyed by username).
+  const viewedProfileMemo = useMemo(() => {
+    if (!viewingUser) return null;
+    return publicUserData ?? null;
+  }, [publicUserData, viewingUser]);
 
   // Hardware back per home tab:
   // - Chat (Messages) / Contacts: go straight to the Status tab, consume
@@ -439,6 +436,26 @@ export default function HomeScreen() {
     return subscribeProfileUpdates(currentUserId, setProfile);
   }, [currentUserId]);
 
+  // Sync RTK Query own-profile data into local state + offline cache.
+  useEffect(() => {
+    if (!myProfileData || !currentUserId) return;
+    const profileVersionAtStart = getProfileCacheVersion(currentUserId);
+    const quotaVersionAtStart = getPostEditQuotaVersion(currentUserId);
+
+    if (myProfileData.postEditQuota) {
+      setPostEditQuota(currentUserId, myProfileData.postEditQuota, {
+        authoritative: false,
+        expectedVersion: quotaVersionAtStart,
+      });
+    }
+    if (getProfileCacheVersion(currentUserId) === profileVersionAtStart) {
+      void saveCachedProfile(currentUserId, myProfileData, {
+        authoritative: false,
+      });
+      setTimeout(() => setProfile(myProfileData), 0);
+    }
+  }, [myProfileData, currentUserId]);
+
   // Focus-scoped: while Notifications/Mutual (or any pushed screen) covers
   // this screen, this handler is removed and theirs takes over.
   // Returning from pushed screens (e.g. the Settings page, which writes
@@ -507,28 +524,9 @@ export default function HomeScreen() {
       setChatsError(null);
 
       try {
-        const profileVersionAtStart = getProfileCacheVersion(currentUserId);
-        const quotaVersionAtStart = getPostEditQuotaVersion(currentUserId);
-        const [convRes, myProf] = await Promise.all([
-          listConversations({ page: 1, limit: 50 }),
-          getMyProfile().catch(() => null),
-        ]);
+        const convRes = await listConversations({ page: 1, limit: 50 });
         setChats(convRes.items);
         setIsOffline(false);
-        if (myProf && currentUserId) {
-          if (myProf.postEditQuota) {
-            setPostEditQuota(currentUserId, myProf.postEditQuota, {
-              authoritative: false,
-              expectedVersion: quotaVersionAtStart,
-            });
-          }
-          if (getProfileCacheVersion(currentUserId) === profileVersionAtStart) {
-            void saveCachedProfile(currentUserId, myProf, {
-              authoritative: false,
-            });
-            setProfile(myProf);
-          }
-        }
         setChatsError(null);
       } catch (err) {
         if (isNetworkError(err)) {
@@ -569,27 +567,6 @@ export default function HomeScreen() {
           );
         }
       });
-
-    const profileVersionAtStart = getProfileCacheVersion(currentUserId);
-    const quotaVersionAtStart = getPostEditQuotaVersion(currentUserId);
-    void getMyProfile()
-      .then((myProf) => {
-        if (!active || !myProf || !currentUserId) return;
-        if (myProf.postEditQuota) {
-          setPostEditQuota(currentUserId, myProf.postEditQuota, {
-            authoritative: false,
-            expectedVersion: quotaVersionAtStart,
-          });
-        }
-        if (getProfileCacheVersion(currentUserId) !== profileVersionAtStart) {
-          return;
-        }
-        void saveCachedProfile(currentUserId, myProf, {
-          authoritative: false,
-        });
-        setProfile(myProf);
-      })
-      .catch(() => {});
 
     return () => {
       active = false;
@@ -858,7 +835,7 @@ export default function HomeScreen() {
   }, []);
   const handleNavPost = useCallback(() => {
     setViewingUser(null);
-    setWritePostOpen(true);
+    router.push("/create-post" as never);
   }, []);
 
   const renderChatItem = useCallback(
@@ -913,10 +890,7 @@ export default function HomeScreen() {
     activeOwnProfile?.name || session?.user.name || "QMeet User";
   const displayAvatar =
     activeOwnProfile?.avatarUrl ?? session?.user.avatarUrl ?? null;
-  const viewedProfile =
-    viewingUser && viewedProfileState.id === viewingUser.id
-      ? viewedProfileState.profile
-      : null;
+  const viewedProfile = viewingUser ? viewedProfileMemo : null;
 
   // Keep-mounted tab panes: a pane mounts on its first visit and then
   // stays mounted (hidden with display:'none' when inactive), so tab

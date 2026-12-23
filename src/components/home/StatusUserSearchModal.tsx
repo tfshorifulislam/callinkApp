@@ -15,7 +15,8 @@ import {
 
 import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
-import { searchUsers } from '@/services/api/users.api';
+import { useAppDispatch } from '@/store/hooks';
+import { baseApi } from '@/store/api/baseApi';
 import type { PublicUser } from '@/types/chat';
 import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
 import { VerifiedSeal } from '@/components/shared/VerifiedSeal';
@@ -39,6 +40,7 @@ export function StatusUserSearchModal({
   onOpenPosts,
 }: StatusUserSearchModalProps) {
   const theme = useTheme();
+  const dispatch = useAppDispatch();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<PublicUser[]>([]);
   const [loading, setLoading] = useState(false);
@@ -64,7 +66,10 @@ export function StatusUserSearchModal({
     const timer = setTimeout(() => {
       setLoading(true);
       setError(null);
-      void searchUsers(searchTerm, 25)
+      void dispatch(
+        baseApi.endpoints.searchUsers.initiate({ query: searchTerm, limit: 25 }),
+      )
+        .unwrap()
         .then((users) => {
           if (seq !== searchSeqRef.current) return;
           const seen = new Set<string>();

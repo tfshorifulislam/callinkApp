@@ -33,8 +33,9 @@ import {
   type PostCommentAuthor,
   type PostCommentItem,
 } from "@/services/api/comments.api";
-import { searchUsers } from "@/services/api/users.api";
 import { isNetworkError } from "@/services/cache/offline-cache";
+import { useAppDispatch } from "@/store/hooks";
+import { baseApi } from "@/store/api/baseApi";
 import { getSocket } from "@/services/socket";
 import type { PublicUser } from "@/types/chat";
 
@@ -101,6 +102,7 @@ export function PostCommentsModal({
 }: PostCommentsModalProps) {
   const theme = useTheme();
   const { session } = useAuth();
+  const dispatch = useAppDispatch();
 
   const [items, setItems] = useState<PostCommentItem[]>([]);
   const [repliesByParent, setRepliesByParent] = useState<
@@ -571,7 +573,9 @@ export function PostCommentsModal({
     if (!token) return;
     const seq = ++suggestionSeqRef.current;
     const timer = setTimeout(() => {
-      void searchUsers(token, 6)
+      void dispatch(
+        baseApi.endpoints.searchUsers.initiate({ query: token, limit: 6 }),
+      ).unwrap()
         .then((users) => {
           if (seq !== suggestionSeqRef.current) return;
           const lower = token.toLowerCase();

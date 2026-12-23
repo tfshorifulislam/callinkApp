@@ -33,6 +33,10 @@ export default function AppLayout() {
                   of the default slide (tab-like responsiveness). Chat
                   detail keeps its native slide (drill-in pattern). */}
               <Stack.Screen name="notifications" options={{ animation: 'fade' }} />
+              <Stack.Screen
+                name="create-post"
+                options={{ animation: 'slide_from_bottom', gestureEnabled: false }}
+              />
               <Stack.Screen name="settings" options={{ animation: 'fade' }} />
               <Stack.Screen name="status-search" options={{ animation: 'fade' }} />
               <Stack.Screen name="dashboard" options={{ animation: 'fade' }} />

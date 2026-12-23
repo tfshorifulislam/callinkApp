@@ -3,6 +3,8 @@ import { useColorScheme } from "@/hooks/use-color-scheme";
 import { useTheme } from "@/hooks/use-theme";
 import { AuthProvider, useAuth } from "@/providers/auth-provider";
 import { ThemePreferenceProvider } from "@/providers/theme-preference-provider";
+import { Provider } from 'react-redux';
+import { store } from '@/store';
 import {
   configurePushNotificationHandler,
   ensurePushRegistration,
@@ -39,7 +41,9 @@ if (Platform.OS !== "web") {
 export default function RootLayout() {
   return (
     <ThemePreferenceProvider>
-      <ThemedRootLayout />
+      <Provider store={store}>
+        <ThemedRootLayout />
+      </Provider>
     </ThemePreferenceProvider>
   );
 }

@@ -15,7 +15,8 @@ import {
 
 import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
-import { getContacts, searchUsers } from '@/services/api/users.api';
+import { useAppDispatch } from '@/store/hooks';
+import { baseApi } from '@/store/api/baseApi';
 import type { PublicUser } from '@/types/chat';
 import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
 
@@ -33,6 +34,7 @@ export function NewChatModal({
   onSwitchToNewGroup,
 }: NewChatModalProps) {
   const theme = useTheme();
+  const dispatch = useAppDispatch();
   const [query, setQuery] = useState('');
   const [users, setUsers] = useState<PublicUser[]>([]);
   const [loading, setLoading] = useState(false);
@@ -45,7 +47,11 @@ export function NewChatModal({
     const timer = setTimeout(() => {
       setLoading(true);
       setLoadError(false);
-      const req = trimmed ? searchUsers(trimmed, 25) : getContacts();
+      const req = trimmed
+        ? dispatch(
+            baseApi.endpoints.searchUsers.initiate({ query: trimmed, limit: 25 }),
+          ).unwrap()
+        : dispatch(baseApi.endpoints.getContacts.initiate()).unwrap();
       void req
         .then((res) => setUsers(res))
         .catch(() => {

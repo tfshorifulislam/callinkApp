@@ -31,8 +31,8 @@ import {
   unmutualUser,
   type FriendshipStatus,
 } from "@/services/api/friendships.api";
-import { getPublicStatuses } from "@/services/api/statuses.api";
-import { getMyProfile } from "@/services/api/users.api";
+import { useAppDispatch } from "@/store/hooks";
+import { baseApi } from "@/store/api/baseApi";
 import {
   getFriendshipPairVersion,
   getMemoryCachedProfile,
@@ -102,6 +102,7 @@ function ProfilePanelInner({
 }: ProfilePanelProps) {
   const theme = useTheme();
   const router = useRouter();
+  const dispatch = useAppDispatch();
   const { unreadCount: unreadNotificationCount } = useNotifications();
   const [searchOpen, setSearchOpen] = useState(false);
   // Full-screen media preview (image/video) for posts shown on the
@@ -169,9 +170,15 @@ function ProfilePanelInner({
     void runDeduped(
       `profile:postcount:${viewedUserId}:${refreshKey ?? 0}`,
       () =>
-        getPublicStatuses({ userId: viewedUserId, page: 1, limit: 1 }).then(
-          (res) => res.pagination.total,
-        ),
+        dispatch(
+          baseApi.endpoints.getPublicStatuses.initiate({
+            userId: viewedUserId,
+            page: 1,
+            limit: 1,
+          }),
+        )
+          .unwrap()
+          .then((res) => res.pagination.total),
     )
       .then((total) => {
         if (!cancelled) setPostCountState({ key: fetchKey, value: total });
@@ -212,7 +219,9 @@ function ProfilePanelInner({
       }
     });
 
-    void runDeduped(`profile:me:${currentUserId}`, () => getMyProfile())
+    void runDeduped(`profile:me:${currentUserId}`, () =>
+      dispatch(baseApi.endpoints.getMyProfile.initiate()).unwrap(),
+    )
       .then((fresh) => {
         if (cancelled) return;
         if (fresh.postEditQuota) {
@@ -1016,6 +1025,7 @@ const styles = StyleSheet.create({
   },
   displayName: {
     flexShrink: 1,
+    includeFontPadding: false,
     fontSize: 18,
     fontWeight: "700",
   },

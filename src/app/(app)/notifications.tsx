@@ -23,12 +23,8 @@ import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/providers/auth-provider';
 import { useNotifications } from '@/providers/notifications-provider';
-import {
-  getNotifications,
-  markAllNotificationsAsRead,
-  markNotificationAsRead,
-  type AppNotification,
-} from '@/services/api/notifications.api';
+import { useAppDispatch } from '@/store/hooks';
+import { baseApi, type AppNotification } from '@/store/api/baseApi';
 import { resolveStatusMediaUrl } from '@/services/api/statuses.api';
 import type { PostCommentAuthor } from '@/services/api/comments.api';
 import { isNetworkError } from '@/services/cache/offline-cache';
@@ -278,6 +274,8 @@ export default function NotificationsScreen() {
     lastNewNotification,
   } = useNotifications();
 
+  const dispatch = useAppDispatch();
+
   const [items, setItems] = useState<AppNotification[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -341,7 +339,9 @@ export default function NotificationsScreen() {
 
       const seq = ++loadSeqRef.current;
       try {
-        const result = await getNotifications(page, PAGE_LIMIT);
+        const result = await dispatch(
+          baseApi.endpoints.getNotifications.initiate({ page, limit: PAGE_LIMIT }),
+        ).unwrap();
         if (loadSeqRef.current !== seq) return null;
 
         setIsOffline(false);
@@ -405,7 +405,7 @@ export default function NotificationsScreen() {
         markAllDoneRef.current = true;
         const startedAt = Date.now();
         try {
-          await markAllNotificationsAsRead();
+          await dispatch(baseApi.endpoints.markAllNotificationsAsRead.initiate()).unwrap();
           if (cancelled) return;
           const nowIso = new Date().toISOString();
           updateItems(
@@ -462,7 +462,9 @@ export default function NotificationsScreen() {
         previous.map((n) => (n.id === item.id ? { ...n, readAt: nowIso } : n))
       );
       decrementUnreadCount();
-      void markNotificationAsRead(item.id).catch(() => {
+      void dispatch(baseApi.endpoints.markNotificationAsRead.initiate(item.id))
+        .unwrap()
+        .catch(() => {
         updateItems(previous);
         void refreshUnreadCount();
       });

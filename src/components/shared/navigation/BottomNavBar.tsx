@@ -3,6 +3,7 @@ import { SymbolView } from "expo-symbols";
 import { House, Search, Send, type LucideIcon } from "lucide-react-native";
 import { memo, useEffect, useState } from "react";
 import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useTheme } from "@/hooks/use-theme";
 
@@ -42,6 +43,7 @@ export const BottomNavBar = memo(function BottomNavBar({
   onPost,
 }: BottomNavBarProps) {
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const pathname = usePathname();
   // Scroll-aware show/hide frame (shared mechanism, see
   // NavBarVisibility): present only under NavBarVisibilityProvider,
@@ -255,9 +257,9 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     flexDirection: "row",
     paddingBottom: 10,
-    paddingHorizontal: 6,
-    paddingTop: 10,
-    minHeight: 60,
+    paddingHorizontal: 12,
+    paddingTop: 8,
+    minHeight: 54,
   },
   item: {
     alignItems: "center",
@@ -300,6 +302,6 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   pressed: {
-    opacity: 0.75,
+    opacity: 0.6,
   },
 });

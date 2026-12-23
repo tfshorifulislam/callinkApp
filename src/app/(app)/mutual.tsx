@@ -28,24 +28,23 @@ import {
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/providers/auth-provider';
 import { useMutualUnread } from '@/providers/mutual-unread-provider';
+import { useAppDispatch } from '@/store/hooks';
+import { baseApi, type MutualFriend, type MutualRequest, type MutualUser } from '@/store/api/baseApi';
 import {
-  acceptMutualRequest,
-  cancelMutualRequest,
   getIncomingMutualRequests,
   getMutualFriends,
   getOutgoingMutualRequests,
-  rejectMutualRequest,
-  unmutualUser,
-  type MutualFriend,
-  type MutualRequest,
-  type MutualUser,
 } from '@/services/api/friendships.api';
 import { connectMobileSocket } from '@/services/socket';
 import type { Chat } from '@/types/chat';
 import {
   getMemoryCachedConversations,
+  getMemoryCachedMutualList,
   loadCachedConversations,
+  loadCachedMutualList,
   isNetworkError,
+  runDeduped,
+  saveCachedMutualList,
   upsertCachedFriendshipStatus,
 } from '@/services/cache/offline-cache';
 
@@ -322,6 +321,7 @@ export default function MutualScreen() {
   const { refreshMutualUnreadCount, markMutualRequestRead } =
     useMutualUnread();
   const userId = session?.user.id ?? '';
+  const dispatch = useAppDispatch();
 
   // Deep-link entry (e.g. Profile page taps the Mutual count with
   // initialTab=all&from=profile): start on that tab, and Back pops to
@@ -379,44 +379,93 @@ export default function MutualScreen() {
   const loadTab = useCallback(async (tab: TabKey, page: number, mode: LoadMode) => {
     const seq = ++loadSeqRefs.current[tab];
     const setState = setters[tab];
+    const keyOf = (item: MutualRequest) => item.requestId;
 
-    setState((prev) => ({
-      ...prev,
-      loading: mode === 'initial' || (mode === 'refresh' && !prev.loaded),
-      refreshing: mode === 'refresh' && prev.loaded,
-      loadingMore: mode === 'more',
-      error: null,
-    }));
-
-    // Cache-first seeding removed — data loads fresh from the API on every
-    // tab switch / refresh. The OfflineBanner indicates connectivity.
-
-    try {
-      const result =
-        tab === 'incoming'
-          ? await getIncomingMutualRequests(page, PAGE_LIMIT)
-          : await getOutgoingMutualRequests(page, PAGE_LIMIT);
-      if (seq !== loadSeqRefs.current[tab]) return;
-
-      setIsOffline(false);
-      setState((prev) => {
-        const keyOf = (item: MutualRequest) => item.requestId;
-        return {
+    let seededFromMemory = false;
+    if (page === 1 && userId) {
+      const mem = getMemoryCachedMutualList<MutualRequest>(userId, tab);
+      if (mem) {
+        seededFromMemory = true;
+        setState((prev) => ({
           ...prev,
-          items:
-            mode === 'more'
-              ? dedupeByKey([...prev.items, ...result.items], keyOf)
-              : dedupeByKey(result.items, keyOf),
-          page: result.pagination.page,
-          totalPages: result.pagination.totalPages,
-          total: result.pagination.total,
+          items: dedupeByKey(mem.items, keyOf),
+          page: mem.page,
+          totalPages: mem.totalPages,
+          total: mem.total,
           loading: false,
-          refreshing: false,
+          refreshing: mode === 'refresh',
           loadingMore: false,
           error: null,
           loaded: true,
-        };
-      });
+        }));
+      }
+    }
+
+    if (!seededFromMemory) {
+      setState((prev) => ({
+        ...prev,
+        loading:
+          mode === 'initial' ||
+          (mode === 'refresh' && !prev.loaded && prev.items.length === 0),
+        refreshing: mode === 'refresh' && (prev.loaded || prev.items.length > 0),
+        loadingMore: mode === 'more',
+        error: null,
+      }));
+    }
+
+    if (page === 1 && userId && !seededFromMemory) {
+      const disk = await loadCachedMutualList<MutualRequest>(userId, tab);
+      if (seq !== loadSeqRefs.current[tab]) return;
+      if (disk) {
+        setState((prev) => ({
+          ...prev,
+          items: prev.items.length > 0 ? prev.items : dedupeByKey(disk.items, keyOf),
+          page: prev.items.length > 0 ? prev.page : disk.page,
+          totalPages: prev.items.length > 0 ? prev.totalPages : disk.totalPages,
+          total: prev.items.length > 0 ? prev.total : disk.total,
+          loading: false,
+          refreshing: mode === 'refresh',
+          loadingMore: false,
+          error: null,
+          loaded: true,
+        }));
+      }
+    }
+
+    try {
+      const requestKey = `mutual:${userId || 'anon'}:${tab}:${page}`;
+      const result = await runDeduped(requestKey, () =>
+        tab === 'incoming'
+          ? getIncomingMutualRequests(page, PAGE_LIMIT)
+          : getOutgoingMutualRequests(page, PAGE_LIMIT)
+      );
+      if (seq !== loadSeqRefs.current[tab]) return;
+
+      const dedupedPageItems = dedupeByKey(result.items, keyOf);
+      setIsOffline(false);
+      setState((prev) => ({
+        ...prev,
+        items:
+          mode === 'more'
+            ? dedupeByKey([...prev.items, ...dedupedPageItems], keyOf)
+            : dedupedPageItems,
+        page: result.pagination.page,
+        totalPages: result.pagination.totalPages,
+        total: result.pagination.total,
+        loading: false,
+        refreshing: false,
+        loadingMore: false,
+        error: null,
+        loaded: true,
+      }));
+      if (page === 1 && userId) {
+        void saveCachedMutualList(userId, tab, {
+          items: dedupedPageItems,
+          page: result.pagination.page,
+          totalPages: result.pagination.totalPages,
+          total: result.pagination.total,
+        });
+      }
     } catch (err) {
       if (seq !== loadSeqRefs.current[tab]) return;
       setIsOffline(isNetworkError(err));
@@ -441,42 +490,91 @@ export default function MutualScreen() {
   const loadAllMutual = useCallback(
     async (page: number, mode: LoadMode) => {
       const seq = ++loadSeqRefs.current.all;
+      const keyOf = (item: MutualFriend) => item.user.id;
 
-      setAllMutual((prev) => ({
-        ...prev,
-        loading: mode === 'initial' || (mode === 'refresh' && !prev.loaded),
-        refreshing: mode === 'refresh' && prev.loaded,
-        loadingMore: mode === 'more',
-        error: null,
-      }));
-
+      let seededFromMemory = false;
       if (page === 1 && userId) {
-        // Cache-first seeding removed — data loads fresh from the API.
-      }
-
-      try {
-        const result = await getMutualFriends(page, PAGE_LIMIT);
-        if (seq !== loadSeqRefs.current.all) return;
-
-        setIsOffline(false);
-        setAllMutual((prev) => {
-          const keyOf = (item: MutualFriend) => item.user.id;
-          return {
+        const mem = getMemoryCachedMutualList<MutualFriend>(userId, 'all');
+        if (mem) {
+          seededFromMemory = true;
+          setAllMutual((prev) => ({
             ...prev,
-            items:
-              mode === 'more'
-                ? dedupeByKey([...prev.items, ...result.items], keyOf)
-                : dedupeByKey(result.items, keyOf),
-            page: result.pagination.page,
-            totalPages: result.pagination.totalPages,
-            total: result.pagination.total,
+            items: dedupeByKey(mem.items, keyOf),
+            page: mem.page,
+            totalPages: mem.totalPages,
+            total: mem.total,
             loading: false,
-            refreshing: false,
+            refreshing: mode === 'refresh',
             loadingMore: false,
             error: null,
             loaded: true,
-          };
-        });
+          }));
+        }
+      }
+
+      if (!seededFromMemory) {
+        setAllMutual((prev) => ({
+          ...prev,
+          loading:
+            mode === 'initial' ||
+            (mode === 'refresh' && !prev.loaded && prev.items.length === 0),
+          refreshing: mode === 'refresh' && (prev.loaded || prev.items.length > 0),
+          loadingMore: mode === 'more',
+          error: null,
+        }));
+      }
+
+      if (page === 1 && userId && !seededFromMemory) {
+        const disk = await loadCachedMutualList<MutualFriend>(userId, 'all');
+        if (seq !== loadSeqRefs.current.all) return;
+        if (disk) {
+          setAllMutual((prev) => ({
+            ...prev,
+            items: prev.items.length > 0 ? prev.items : dedupeByKey(disk.items, keyOf),
+            page: prev.items.length > 0 ? prev.page : disk.page,
+            totalPages: prev.items.length > 0 ? prev.totalPages : disk.totalPages,
+            total: prev.items.length > 0 ? prev.total : disk.total,
+            loading: false,
+            refreshing: mode === 'refresh',
+            loadingMore: false,
+            error: null,
+            loaded: true,
+          }));
+        }
+      }
+
+      try {
+        const requestKey = `mutual:${userId || 'anon'}:all:${page}`;
+        const result = await runDeduped(requestKey, () =>
+          getMutualFriends(page, PAGE_LIMIT)
+        );
+        if (seq !== loadSeqRefs.current.all) return;
+
+        const dedupedPageItems = dedupeByKey(result.items, keyOf);
+        setIsOffline(false);
+        setAllMutual((prev) => ({
+          ...prev,
+          items:
+            mode === 'more'
+              ? dedupeByKey([...prev.items, ...dedupedPageItems], keyOf)
+              : dedupedPageItems,
+          page: result.pagination.page,
+          totalPages: result.pagination.totalPages,
+          total: result.pagination.total,
+          loading: false,
+          refreshing: false,
+          loadingMore: false,
+          error: null,
+          loaded: true,
+        }));
+        if (page === 1 && userId) {
+          void saveCachedMutualList(userId, 'all', {
+            items: dedupedPageItems,
+            page: result.pagination.page,
+            totalPages: result.pagination.totalPages,
+            total: result.pagination.total,
+          });
+        }
       } catch (err) {
         if (seq !== loadSeqRefs.current.all) return;
         setIsOffline(isNetworkError(err));
@@ -640,7 +738,9 @@ export default function MutualScreen() {
 
   const handleAccept = (request: MutualRequest) => {
     void withActing(request.requestId, async () => {
-      await acceptMutualRequest(request.requestId);
+      await dispatch(
+        baseApi.endpoints.acceptMutualRequest.initiate(request.requestId),
+      ).unwrap();
       upsertCachedFriendshipStatus(
         userId,
         request.user.id,
@@ -658,7 +758,9 @@ export default function MutualScreen() {
 
   const handleReject = (request: MutualRequest) => {
     void withActing(request.requestId, async () => {
-      await rejectMutualRequest(request.requestId);
+      await dispatch(
+        baseApi.endpoints.rejectMutualRequest.initiate(request.requestId),
+      ).unwrap();
       upsertCachedFriendshipStatus(
         userId,
         request.user.id,
@@ -676,7 +778,9 @@ export default function MutualScreen() {
 
   const handleCancel = (request: MutualRequest) => {
     void withActing(request.requestId, async () => {
-      await cancelMutualRequest(request.requestId);
+      await dispatch(
+        baseApi.endpoints.cancelMutualRequest.initiate(request.requestId),
+      ).unwrap();
       upsertCachedFriendshipStatus(
         userId,
         request.user.id,
@@ -702,7 +806,9 @@ export default function MutualScreen() {
           style: 'destructive',
           onPress: () =>
             void withActing(friend.user.id, async () => {
-              await unmutualUser(friend.user.id);
+              await dispatch(
+                baseApi.endpoints.unmutualUser.initiate(friend.user.id),
+              ).unwrap();
               upsertCachedFriendshipStatus(
                 userId,
                 friend.user.id,

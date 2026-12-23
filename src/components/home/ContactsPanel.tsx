@@ -17,7 +17,8 @@ import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
 import { useNavBarScrollHandler } from '@/components/shared/navigation/NavBarVisibility';
 import { useAuth } from '@/providers/auth-provider';
-import { getContacts, searchUsers } from '@/services/api/users.api';
+import { useAppDispatch } from '@/store/hooks';
+import { baseApi } from '@/store/api/baseApi';
 import { isNetworkError } from '@/services/cache/offline-cache';
 import type { PublicUser } from '@/types/chat';
 import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
@@ -75,6 +76,7 @@ export function ContactsPanel({ onSelectUser }: ContactsPanelProps) {
   const contactsScrollHandler = useNavBarScrollHandler('contacts');
   const { session } = useAuth();
   const userId = session?.user.id ?? '';
+  const dispatch = useAppDispatch();
   const [query, setQuery] = useState('');
   const [contacts, setContacts] = useState<PublicUser[]>([]);
   const [results, setResults] = useState<PublicUser[]>([]);
@@ -100,7 +102,7 @@ export function ContactsPanel({ onSelectUser }: ContactsPanelProps) {
       else setLoading(true);
       setError(null);
       try {
-        const list = await getContacts();
+        const list = await dispatch(baseApi.endpoints.getContacts.initiate()).unwrap();
         if (!isMountedRef.current) return;
         setContacts(list);
         setIsOffline(false);
@@ -121,7 +123,7 @@ export function ContactsPanel({ onSelectUser }: ContactsPanelProps) {
   // Initial load: contacts load fresh from the API.
   useEffect(() => {
     let active = true;
-    void getContacts()
+    void dispatch(baseApi.endpoints.getContacts.initiate()).unwrap()
       .then((list) => {
         if (!active) return;
         setContacts(list);
@@ -156,7 +158,10 @@ export function ContactsPanel({ onSelectUser }: ContactsPanelProps) {
       return;
     }
     const timer = setTimeout(() => {
-      void searchUsers(trimmed, 25)
+      void dispatch(
+        baseApi.endpoints.searchUsers.initiate({ query: trimmed, limit: 25 }),
+      )
+        .unwrap()
         .then((users) => setResults(users))
         .catch(() => {
           // Clear stale results so the previous query's users are not

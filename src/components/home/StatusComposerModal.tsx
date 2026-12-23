@@ -14,8 +14,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  BackHandler,
   KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -23,9 +25,12 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
 import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
+import { useAuth } from '@/providers/auth-provider';
 import {
   createAudioStatus,
   createImageStatus,
@@ -57,6 +62,7 @@ type StatusComposerModalProps = {
   visible: boolean;
   onClose: () => void;
   onStatusPosted?: () => void;
+  asScreen?: boolean;
 };
 
 type MediaType = 'none' | 'image' | 'video' | 'audio';
@@ -154,8 +160,11 @@ export function StatusComposerModal({
   visible,
   onClose,
   onStatusPosted,
+  asScreen = false,
 }: StatusComposerModalProps) {
   const theme = useTheme();
+  const { session } = useAuth();
+  const user = session?.user;
   const [content, setContent] = useState('');
   const [mediaType, setMediaType] = useState<MediaType>('none');
   const [pickedMedia, setPickedMedia] = useState<PickedMedia | null>(null);
@@ -188,10 +197,8 @@ export function StatusComposerModal({
   const maxChars =
     pickedMedia || recordMode ? MAX_IMAGE_CAPTION_LENGTH : MAX_TEXT_STATUS_LENGTH;
 
-  const composerPlaceholderColor = pickedMedia
-    ? theme.textSecondary
-    : 'rgba(255,255,255,0.65)';
-  const composerTextColor = pickedMedia ? theme.text : '#FFFFFF';
+  const composerPlaceholderColor = theme.textSecondary;
+  const composerTextColor = theme.text;
 
   const handlePickImage = async () => {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -334,9 +341,39 @@ export function StatusComposerModal({
   }, [audioRecorder]);
 
   const handleCloseModal = useCallback(() => {
+    if (posting) return;
+    const hasDraft =
+      content.trim().length > 0 || Boolean(pickedMedia) || recordMode;
+    if (asScreen && hasDraft) {
+      Alert.alert(
+        'Discard post?',
+        'You have unsaved changes. Are you sure you want to leave?',
+        [
+          { text: 'Keep editing', style: 'cancel' },
+          {
+            text: 'Discard',
+            style: 'destructive',
+            onPress: () => {
+              void resetRecordingState();
+              onClose();
+            },
+          },
+        ]
+      );
+      return;
+    }
     void resetRecordingState();
     onClose();
-  }, [onClose, resetRecordingState]);
+  }, [asScreen, content, onClose, pickedMedia, posting, recordMode, resetRecordingState]);
+
+  useEffect(() => {
+    if (!asScreen || !visible) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      handleCloseModal();
+      return true;
+    });
+    return () => sub.remove();
+  }, [asScreen, handleCloseModal, visible]);
 
   const finalizeRecording = useCallback(async () => {
     if (stoppingRecordRef.current) return;
@@ -645,7 +682,7 @@ export function StatusComposerModal({
       if (err instanceof ApiError && err.code === 'DAILY_POST_LIMIT_REACHED') {
         Alert.alert(
           'Daily Post Limit Reached',
-          'You have already published 3 posts today. You can publish again tomorrow.',
+          err.message || "Today's post limit reached",
           [{ text: 'OK', style: 'cancel' }]
         );
         return;
@@ -658,6 +695,410 @@ export function StatusComposerModal({
       setPosting(false);
     }
   };
+
+  const canPublish =
+    (Boolean(content.trim()) || Boolean(pickedMedia)) &&
+    !posting &&
+    !recordMode &&
+    !preparingAudio;
+
+  if (asScreen) {
+    const authorDisplayName = user?.name?.trim() || 'You';
+    return (
+      <SafeAreaView
+        style={[styles.screenRoot, { backgroundColor: theme.background }]}
+        edges={['top', 'bottom']}>
+        <View
+          style={[
+            styles.screenHeader,
+            { borderBottomColor: theme.border },
+          ]}>
+          <Pressable
+            onPress={handleCloseModal}
+            hitSlop={10}
+            style={styles.screenHeaderBack}
+            accessibilityRole="button"
+            accessibilityLabel="Cancel post">
+            <X size={22} color={theme.text} />
+            <Text style={[styles.screenTitle, { color: theme.text }]}>
+              New post
+            </Text>
+          </Pressable>
+
+          <Pressable
+            disabled={!canPublish}
+            onPress={handlePublish}
+            accessibilityRole="button"
+            accessibilityLabel="Post"
+            style={[
+              styles.screenPostBtn,
+              {
+                backgroundColor: Brand.colors.primary,
+                opacity: canPublish ? 1 : 0.4,
+              },
+            ]}>
+            {posting ? (
+              <View style={styles.publishLoading}>
+                <ActivityIndicator
+                  color={Brand.colors.primaryForeground}
+                  size={14}
+                />
+                {uploadProgress > 0 && uploadProgress < 100 ? (
+                  <Text style={styles.screenPostBtnText}>{uploadProgress}%</Text>
+                ) : null}
+              </View>
+            ) : (
+              <Text style={styles.screenPostBtnText}>Post</Text>
+            )}
+          </Pressable>
+        </View>
+
+        <KeyboardAvoidingView
+          style={styles.screenFlex}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+          <ScrollView
+            ref={(node) => {
+              scrollRef.current = node;
+            }}
+            contentContainerStyle={styles.screenScrollContent}
+            keyboardShouldPersistTaps="handled"
+            onContentSizeChange={() => {
+              if (inputFocusedRef.current) {
+                scrollRef.current?.scrollToEnd({ animated: true });
+              }
+            }}>
+            <View style={styles.threadRow}>
+              <View style={styles.threadAvatarCol}>
+                <AvatarBadge
+                  uri={user?.avatarUrl ?? null}
+                  name={authorDisplayName}
+                  size={40}
+                />
+                <View
+                  style={[styles.threadLine, { backgroundColor: theme.border }]}
+                />
+              </View>
+
+              <View style={styles.threadBodyCol}>
+                <Text style={[styles.threadAuthorName, { color: theme.text }]}>
+                  {authorDisplayName}
+                </Text>
+
+                <TextInput
+                  multiline
+                  autoFocus
+                  maxLength={maxChars}
+                  placeholder={
+                    pickedMedia
+                      ? 'Add a caption (required)...'
+                      : "What's new?"
+                  }
+                  placeholderTextColor={composerPlaceholderColor}
+                  cursorColor={Brand.colors.primary}
+                  selectionColor={Brand.colors.primary}
+                  value={content}
+                  onChangeText={setContent}
+                  onFocus={() => {
+                    inputFocusedRef.current = true;
+                  }}
+                  onBlur={() => {
+                    inputFocusedRef.current = false;
+                  }}
+                  style={[
+                    styles.screenInput,
+                    {
+                      color: composerTextColor,
+                      minHeight: pickedMedia ? 48 : 88,
+                    },
+                  ]}
+                />
+
+                {pickedMedia ? (
+                  mediaType === 'audio' ? (
+                    <View style={styles.pickedAudioWrap}>
+                      <StatusAudioPlayer
+                        key={pickedMedia.uri}
+                        postId={`composer:${pickedMedia.uri}`}
+                        audioUrl={pickedMedia.uri}
+                        localUri={pickedMedia.uri}
+                        durationSeconds={pickedMedia.durationSeconds}
+                        waveform={pickedMedia.waveform}
+                        eagerLoad
+                      />
+                      <Pressable
+                        onPress={handleRemoveMedia}
+                        style={styles.removeAudioBtn}>
+                        <X size={15} color="#FFFFFF" />
+                      </Pressable>
+                    </View>
+                  ) : (
+                    <View style={styles.pickedWrap}>
+                      {mediaType === 'video' ? (
+                        <StatusVideoPlayer
+                          uri={pickedMedia.uri}
+                          style={styles.pickedPreview}
+                          loop
+                        />
+                      ) : (
+                        <Image
+                          source={{ uri: pickedMedia.uri }}
+                          style={styles.pickedPreview}
+                          contentFit="cover"
+                        />
+                      )}
+                      <Pressable
+                        onPress={handleRemoveMedia}
+                        style={styles.removeImgBtn}>
+                        <SymbolView
+                          name={{ ios: 'xmark', android: 'close', web: 'close' }}
+                          size={16}
+                          tintColor="#FFFFFF"
+                        />
+                      </Pressable>
+                    </View>
+                  )
+                ) : null}
+
+                {recordMode ? (
+                  <View
+                    style={[
+                      styles.recordingCard,
+                      {
+                        backgroundColor: theme.backgroundElement,
+                        borderColor: theme.border,
+                      },
+                    ]}>
+                    <View style={styles.recordingTopRow}>
+                      <View style={styles.recordingStatusGroup}>
+                        <View
+                          style={[
+                            styles.recordingDot,
+                            recordPaused ? styles.recordingDotPaused : null,
+                          ]}
+                        />
+                        <Text style={[styles.recordingLabel, { color: theme.text }]}>
+                          {recordPaused ? 'Paused' : 'Recording'}
+                        </Text>
+                      </View>
+                      <Text style={[styles.recordingTimer, { color: theme.text }]}>
+                        {formatAudioClock(recordElapsedMs / 1000)} /{' '}
+                        {formatAudioClock(MAX_STATUS_AUDIO_DURATION_SECONDS)}
+                      </Text>
+                    </View>
+
+                    <View style={styles.recordingWaveRow}>
+                      {Array.from({ length: AUDIO_WAVEFORM_BAR_COUNT }).map((_, i) => {
+                        const offset =
+                          AUDIO_WAVEFORM_BAR_COUNT - liveRecordBars.length;
+                        const amp =
+                          i >= offset ? liveRecordBars[i - offset] : 0.14;
+                        const barHeight = Math.max(5, Math.round(amp * 34));
+                        return (
+                          <View
+                            key={i}
+                            style={[
+                              styles.recordingWaveBar,
+                              {
+                                height: barHeight,
+                                backgroundColor:
+                                  i >= offset
+                                    ? Brand.colors.primary
+                                    : theme.border,
+                              },
+                            ]}
+                          />
+                        );
+                      })}
+                    </View>
+
+                    <View style={styles.recordingActionsRow}>
+                      <Pressable
+                        onPress={() => void resetRecordingState()}
+                        disabled={finalizingRecording}
+                        style={[styles.recCancelBtn, { borderColor: theme.border }]}>
+                        <X size={16} color={theme.textSecondary} />
+                        <Text
+                          style={[
+                            styles.recActionText,
+                            { color: theme.textSecondary },
+                          ]}>
+                          Cancel
+                        </Text>
+                      </Pressable>
+
+                      <Pressable
+                        onPress={handleTogglePauseRecording}
+                        disabled={finalizingRecording}
+                        style={[styles.recPauseBtn, { borderColor: theme.border }]}>
+                        {recordPaused ? (
+                          <Play size={16} color={theme.text} fill={theme.text} />
+                        ) : (
+                          <Pause size={16} color={theme.text} fill={theme.text} />
+                        )}
+                        <Text style={[styles.recActionText, { color: theme.text }]}>
+                          {recordPaused ? 'Resume' : 'Pause'}
+                        </Text>
+                      </Pressable>
+
+                      <Pressable
+                        onPress={() => void finalizeRecording()}
+                        disabled={finalizingRecording}
+                        style={styles.recStopBtn}>
+                        {finalizingRecording ? (
+                          <ActivityIndicator
+                            size="small"
+                            color={Brand.colors.primaryForeground}
+                          />
+                        ) : (
+                          <>
+                            <Square
+                              size={14}
+                              color={Brand.colors.primaryForeground}
+                              fill={Brand.colors.primaryForeground}
+                            />
+                            <Text style={styles.recStopText}>Stop</Text>
+                          </>
+                        )}
+                      </Pressable>
+                    </View>
+                  </View>
+                ) : null}
+
+                {!pickedMedia && !recordMode ? (
+                  <View style={styles.screenToolbar}>
+                    <Pressable
+                      onPress={handlePickImage}
+                      hitSlop={8}
+                      style={[
+                        styles.screenToolBtn,
+                        { backgroundColor: theme.backgroundElement },
+                      ]}>
+                      <SymbolView
+                        name={{ ios: 'photo.fill', android: 'image', web: 'image' }}
+                        size={18}
+                        tintColor={theme.textSecondary}
+                      />
+                      <Text
+                        style={[
+                          styles.screenToolText,
+                          { color: theme.textSecondary },
+                        ]}>
+                        Photo
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      onPress={handlePickVideo}
+                      hitSlop={8}
+                      style={[
+                        styles.screenToolBtn,
+                        { backgroundColor: theme.backgroundElement },
+                      ]}>
+                      <SymbolView
+                        name={{
+                          ios: 'video.fill',
+                          android: 'videocam',
+                          web: 'videocam',
+                        }}
+                        size={18}
+                        tintColor={theme.textSecondary}
+                      />
+                      <Text
+                        style={[
+                          styles.screenToolText,
+                          { color: theme.textSecondary },
+                        ]}>
+                        Video
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      onPress={() => void handlePickAudio()}
+                      disabled={preparingAudio}
+                      hitSlop={8}
+                      style={[
+                        styles.screenToolBtn,
+                        { backgroundColor: theme.backgroundElement },
+                      ]}>
+                      {preparingAudio ? (
+                        <ActivityIndicator
+                          size={15}
+                          color={theme.textSecondary}
+                        />
+                      ) : (
+                        <Upload size={16} color={theme.textSecondary} />
+                      )}
+                      <Text
+                        style={[
+                          styles.screenToolText,
+                          { color: theme.textSecondary },
+                        ]}>
+                        Audio
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      onPress={() => void handleStartRecording()}
+                      disabled={preparingAudio}
+                      hitSlop={8}
+                      style={[
+                        styles.screenToolBtn,
+                        { backgroundColor: theme.backgroundElement },
+                      ]}>
+                      <Mic size={16} color={theme.textSecondary} />
+                      <Text
+                        style={[
+                          styles.screenToolText,
+                          { color: theme.textSecondary },
+                        ]}>
+                        Record
+                      </Text>
+                    </Pressable>
+                  </View>
+                ) : null}
+
+                {error ? (
+                  <View style={styles.errorBanner}>
+                    <Text style={[styles.errorText, { color: theme.error }]}>
+                      {error}
+                    </Text>
+                  </View>
+                ) : null}
+
+                {uploadProgress > 0 && uploadProgress < 100 ? (
+                  <View
+                    style={[
+                      styles.progressTrack,
+                      { backgroundColor: theme.backgroundElement },
+                    ]}>
+                    <View
+                      style={[
+                        styles.progressFill,
+                        {
+                          width: `${uploadProgress}%`,
+                          backgroundColor: Brand.colors.primary,
+                        },
+                      ]}
+                    />
+                  </View>
+                ) : null}
+              </View>
+            </View>
+
+            <View style={styles.screenFooterMeta}>
+              <Text style={[styles.videoLimitHint, { color: theme.textSecondary }]}>
+                Videos up to {MAX_STATUS_VIDEO_BYTES / (1024 * 1024)} MB · Audio
+                up to {MAX_STATUS_AUDIO_BYTES / (1024 * 1024)} MB
+              </Text>
+              <Text style={[styles.charCounter, { color: theme.textSecondary }]}>
+                {content.length} / {maxChars}
+              </Text>
+            </View>
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <Modal
@@ -957,6 +1398,8 @@ export function StatusComposerModal({
                     : "Share what's on your mind..."
                 }
                 placeholderTextColor={composerPlaceholderColor}
+                cursorColor={Brand.colors.primary}
+                selectionColor={Brand.colors.primary}
                 value={content}
                 onChangeText={setContent}
                 onFocus={() => {
@@ -1279,5 +1722,101 @@ const styles = StyleSheet.create({
     fontSize: 11,
     alignSelf: 'flex-end',
     marginTop: 4,
+  },
+  screenRoot: {
+    flex: 1,
+  },
+  screenFlex: {
+    flex: 1,
+  },
+  screenHeader: {
+    alignItems: 'center',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+  },
+  screenHeaderBack: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 12,
+  },
+  screenTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+  },
+  screenPostBtn: {
+    alignItems: 'center',
+    borderRadius: 999,
+    justifyContent: 'center',
+    minWidth: 68,
+    paddingHorizontal: 18,
+    paddingVertical: 8,
+  },
+  screenPostBtnText: {
+    color: Brand.colors.primaryForeground,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  screenScrollContent: {
+    flexGrow: 1,
+    justifyContent: 'space-between',
+    padding: 16,
+  },
+  threadRow: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  threadAvatarCol: {
+    alignItems: 'center',
+    width: 40,
+  },
+  threadLine: {
+    borderRadius: 1,
+    flex: 1,
+    marginTop: 8,
+    minHeight: 24,
+    width: 2,
+  },
+  threadBodyCol: {
+    flex: 1,
+    paddingBottom: 8,
+  },
+  threadAuthorName: {
+    fontSize: 15,
+    fontWeight: '700',
+    marginBottom: 2,
+  },
+  screenInput: {
+    fontSize: 15,
+    lineHeight: 21,
+    paddingTop: 4,
+    paddingBottom: 10,
+    textAlignVertical: 'top',
+  },
+  screenToolbar: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 8,
+  },
+  screenToolBtn: {
+    alignItems: 'center',
+    borderRadius: 999,
+    flexDirection: 'row',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  screenToolText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  screenFooterMeta: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginTop: 16,
   },
 });
