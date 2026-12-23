@@ -83,7 +83,8 @@ import {
   forwardMessage,
   getMessages,
   markConversationRead,
-  MAX_ATTACHMENT_BYTES,
+  MAX_IMAGE_ATTACHMENT_BYTES,
+  getMessageAttachmentSizeLimit,
   pinMessage,
   resolveAttachmentUrl,
   sendMessage,
@@ -957,8 +958,8 @@ export default function ChatRoomScreen() {
         byteSize = 0;
       }
     }
-    if (byteSize > MAX_ATTACHMENT_BYTES) {
-      Alert.alert('File too large', 'Images must be 25 MB or smaller.');
+    if (byteSize > MAX_IMAGE_ATTACHMENT_BYTES) {
+      Alert.alert('File too large', 'Images must be 10 MB or smaller.');
       return;
     }
     setPendingAttachment({
@@ -978,11 +979,15 @@ export default function ChatRoomScreen() {
     if (result.canceled || !result.assets?.[0]) return;
     const asset = result.assets[0];
     const byteSize = typeof asset.size === 'number' ? asset.size : 0;
-    if (byteSize > MAX_ATTACHMENT_BYTES) {
-      Alert.alert('File too large', 'Files must be 25 MB or smaller.');
+    const mimeType = asset.mimeType || 'application/octet-stream';
+    const limit = getMessageAttachmentSizeLimit(mimeType);
+    if (byteSize > limit.maxBytes) {
+      Alert.alert(
+        'File too large',
+        `${limit.label === 'Attachment' ? 'Files' : `${limit.label}s`} must be ${limit.limitMb} MB or smaller.`
+      );
       return;
     }
-    const mimeType = asset.mimeType || 'application/octet-stream';
     setPendingAttachment({
       uri: asset.uri,
       fileName: asset.name || `file-${Date.now()}`,
@@ -1175,7 +1180,8 @@ export default function ChatRoomScreen() {
           attachmentToSend.fileName,
           (pct) => {
             setOptimisticProgress((prev) => ({ ...prev, [tempId]: pct }));
-          }
+          },
+          attachmentToSend.mimeType
         );
         ctx.uploadedToken = uploaded.attachmentToken;
         ctx.mediaDescriptor = mediaDescriptor;

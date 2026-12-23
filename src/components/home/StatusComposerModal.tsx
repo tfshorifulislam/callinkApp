@@ -55,8 +55,8 @@ import {
   validateSelectedAudioFile,
 } from './audio-post-helpers';
 
-const MAX_TEXT_STATUS_LENGTH = 350;
-const MAX_IMAGE_CAPTION_LENGTH = 700;
+const MAX_TEXT_STATUS_LENGTH = 300;
+const MAX_IMAGE_CAPTION_LENGTH = 300;
 
 type StatusComposerModalProps = {
   visible: boolean;
@@ -619,6 +619,10 @@ export function StatusComposerModal({
     // Media posts always require a caption.
     if (pickedMedia && !trimmed) {
       setError('A caption is required for photo, video, and audio posts.');
+      return;
+    }
+    if (trimmed.length > maxChars) {
+      setError(`Post cannot exceed ${maxChars} characters.`);
       return;
     }
 

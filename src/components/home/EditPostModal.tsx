@@ -29,8 +29,8 @@ import {
 } from '@/services/cache/offline-cache';
 import type { PostEditQuota, StatusItem } from '@/types/chat';
 
-const MAX_TEXT_POST_LENGTH = 500;
-const MAX_MEDIA_CAPTION_LENGTH = 700;
+const MAX_TEXT_POST_LENGTH = 300;
+const MAX_MEDIA_CAPTION_LENGTH = 300;
 
 type EditPostModalProps = {
   visible: boolean;
@@ -124,6 +124,10 @@ function EditPostModalInner({
     if (saveDisabled || savingRef.current) return;
     if (isTextPost && trimmed.length === 0) {
       setError('Status text cannot be empty.');
+      return;
+    }
+    if (trimmed.length > maxChars) {
+      setError(`Post cannot exceed ${maxChars} characters.`);
       return;
     }
 

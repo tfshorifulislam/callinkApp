@@ -1,6 +1,6 @@
 import { Image, type ImageLoadEventData } from "expo-image";
 import { SymbolView } from "expo-symbols";
-import { memo, useCallback, useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
 
 import { StatusAudioPlayer } from "@/components/home/StatusAudioPlayer";
@@ -98,18 +98,31 @@ export const StatusMedia = memo(function StatusMedia({
     [item.id],
   );
 
+  const handleOpenMedia = useMemo(
+    () => (onOpenMedia ? () => onOpenMedia(item) : undefined),
+    [item, onOpenMedia],
+  );
+
   const imageAspectRatio =
     imageAspectRatioCache.get(item.id) ??
     (imageRatioEntry?.id === item.id ? imageRatioEntry.ratio : null);
 
-  const mediaSurfaceStyle = {
-    backgroundColor: theme.backgroundElement,
-    borderColor: theme.border,
-  };
+  const mediaSurfaceStyle = useMemo(
+    () => ({
+      backgroundColor: theme.backgroundElement,
+      borderColor: theme.border,
+    }),
+    [theme.backgroundElement, theme.border],
+  );
 
-  const imageBoxStyle = imageAspectRatio
-    ? [styles.mediaBox, mediaSurfaceStyle, { aspectRatio: imageAspectRatio }]
-    : [styles.mediaBox, mediaSurfaceStyle, { aspectRatio: 4 / 5 }];
+  const imageBoxStyle = useMemo(
+    () => [
+      styles.mediaBox,
+      mediaSurfaceStyle,
+      { aspectRatio: imageAspectRatio ?? 4 / 5 },
+    ],
+    [imageAspectRatio, mediaSurfaceStyle],
+  );
 
   const unavailableMediaPlaceholder = (
     <View style={imageBoxStyle}>
@@ -156,7 +169,7 @@ export const StatusMedia = memo(function StatusMedia({
           dynamicAspectRatio
           initialAspectRatio={cachedVideoAspectRatio ?? null}
           onAspectRatioResolved={handleAspectRatioResolved}
-          onPress={onOpenMedia ? () => onOpenMedia(item) : undefined}
+          onPress={handleOpenMedia}
         />
         <Pressable
           accessibilityLabel={videoMuted ? "Unmute video" : "Mute video"}
@@ -184,9 +197,7 @@ export const StatusMedia = memo(function StatusMedia({
         style={[
           styles.mediaBox,
           mediaSurfaceStyle,
-          cachedVideoAspectRatio
-            ? { aspectRatio: cachedVideoAspectRatio }
-            : null,
+          { aspectRatio: cachedVideoAspectRatio ?? 4 / 5 },
         ]}
       >
         <View
@@ -227,7 +238,7 @@ export const StatusMedia = memo(function StatusMedia({
         <Pressable
           accessibilityLabel="Open image viewer"
           accessibilityRole="button"
-          onPress={onOpenMedia ? () => onOpenMedia(item) : undefined}
+          onPress={handleOpenMedia}
           style={({ pressed }) => (pressed ? styles.mediaPressed : undefined)}
         >
           <View style={imageBoxStyle}>
@@ -255,7 +266,7 @@ export const StatusMedia = memo(function StatusMedia({
         <Pressable
           accessibilityLabel="Open image viewer"
           accessibilityRole="button"
-          onPress={onOpenMedia ? () => onOpenMedia(item) : undefined}
+          onPress={handleOpenMedia}
           style={({ pressed }) => (pressed ? styles.mediaPressed : undefined)}
         >
           <View style={imageBoxStyle}>

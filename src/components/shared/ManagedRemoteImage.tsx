@@ -51,6 +51,8 @@ export const ManagedRemoteImage = memo(function ManagedRemoteImage({
         return;
       }
       if (/^https?:\/\//i.test(url)) {
+        // Warm offline file cache in the background without swapping the active
+        // <Image> source mid-scroll (avoids redundant re-decode/flash).
         void cacheMediaFile({
           key: cacheKey,
           url,
@@ -58,8 +60,6 @@ export const ManagedRemoteImage = memo(function ManagedRemoteImage({
           scope,
           headers,
           expiresAt: expiresAt ?? null,
-        }).then((downloadedUri) => {
-          if (active && downloadedUri) setLocalUri(downloadedUri);
         });
       }
     });

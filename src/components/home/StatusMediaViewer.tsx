@@ -1,16 +1,12 @@
 import { Image } from "expo-image";
-import { SymbolView } from "expo-symbols";
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import {
   Modal,
-  PanResponder,
-  Pressable,
   StyleSheet,
-  Text,
+  useWindowDimensions,
   View,
+  type GestureResponderEvent,
 } from "react-native";
-
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { StatusVideoPlayer } from "@/components/shared/video/StatusVideoPlayer";
 import { resolveStatusMediaUrl } from "@/services/api/statuses.api";
@@ -24,15 +20,186 @@ type StatusMediaViewerProps = {
 
 const ZOOM_MAX = 3;
 const ZOOM_MIN = 1;
-const ZOOM_STEP = 0.5;
+const SWIPE_CLOSE_DY = 80;
+
+function getTouchDistance(
+  t1: { pageX: number; pageY: number },
+  t2: { pageX: number; pageY: number },
+) {
+  return Math.hypot(t1.pageX - t2.pageX, t1.pageY - t2.pageY);
+}
+
+function getTouchMidpoint(
+  t1: { pageX: number; pageY: number },
+  t2: { pageX: number; pageY: number },
+) {
+  return {
+    x: (t1.pageX + t2.pageX) / 2,
+    y: (t1.pageY + t2.pageY) / 2,
+  };
+}
 
 export function StatusMediaViewer({
   visible,
   item,
   onClose,
 }: StatusMediaViewerProps) {
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
+
+  const [scale, setScale] = useState(ZOOM_MIN);
+  const [offsetX, setOffsetX] = useState(0);
+  const [offsetY, setOffsetY] = useState(0);
+
+  const isPinchingRef = useRef(false);
+  const singleTouchRef = useRef<{
+    x: number;
+    y: number;
+    time: number;
+  } | null>(null);
+  const startRef = useRef<{
+    scale: number;
+    ox: number;
+    oy: number;
+    dist: number;
+    mx: number;
+    my: number;
+  } | null>(null);
+
+  const handleClose = useCallback(() => {
+    setScale(ZOOM_MIN);
+    setOffsetX(0);
+    setOffsetY(0);
+    isPinchingRef.current = false;
+    singleTouchRef.current = null;
+    startRef.current = null;
+    onClose();
+  }, [onClose]);
+
+  const clampOffset = useCallback(
+    (x: number, y: number, activeScale: number) => {
+      if (activeScale <= ZOOM_MIN) return [0, 0] as const;
+      const maxPanX = (screenWidth * (activeScale - 1)) / 2;
+      const maxPanY = (screenHeight * (activeScale - 1)) / 2;
+      return [
+        Math.max(-maxPanX, Math.min(maxPanX, x)),
+        Math.max(-maxPanY, Math.min(maxPanY, y)),
+      ] as const;
+    },
+    [screenHeight, screenWidth],
+  );
+
+  const onTouchStart = useCallback(
+    (e: GestureResponderEvent) => {
+      const touches = e.nativeEvent.touches;
+      if (touches.length === 2) {
+        isPinchingRef.current = true;
+        singleTouchRef.current = null;
+        const [t1, t2] = touches;
+        const mid = getTouchMidpoint(t1, t2);
+        startRef.current = {
+          scale,
+          ox: offsetX,
+          oy: offsetY,
+          dist: getTouchDistance(t1, t2),
+          mx: mid.x,
+          my: mid.y,
+        };
+      } else if (touches.length === 1) {
+        isPinchingRef.current = false;
+        const [t] = touches;
+        singleTouchRef.current =
+          scale <= ZOOM_MIN
+            ? { x: t.pageX, y: t.pageY, time: Date.now() }
+            : null;
+        startRef.current = {
+          scale,
+          ox: offsetX,
+          oy: offsetY,
+          dist: 0,
+          mx: t.pageX,
+          my: t.pageY,
+        };
+      }
+    },
+    [scale, offsetX, offsetY],
+  );
+
+  const onTouchMove = useCallback(
+    (e: GestureResponderEvent) => {
+      const touches = e.nativeEvent.touches;
+      if (!startRef.current) return;
+
+      if (isPinchingRef.current && touches.length === 2) {
+        const [t1, t2] = touches;
+        const dist = getTouchDistance(t1, t2);
+        const nextScale = Math.max(
+          ZOOM_MIN,
+          Math.min(
+            ZOOM_MAX,
+            startRef.current.scale *
+              (dist / Math.max(1, startRef.current.dist)),
+          ),
+        );
+        setScale(nextScale);
+        const mid = getTouchMidpoint(t1, t2);
+        const [cx, cy] = clampOffset(
+          startRef.current.ox + (mid.x - startRef.current.mx),
+          startRef.current.oy + (mid.y - startRef.current.my),
+          nextScale,
+        );
+        setOffsetX(cx);
+        setOffsetY(cy);
+      } else if (
+        !isPinchingRef.current &&
+        touches.length === 1 &&
+        scale > ZOOM_MIN
+      ) {
+        const [t] = touches;
+        const [cx, cy] = clampOffset(
+          startRef.current.ox + (t.pageX - startRef.current.mx),
+          startRef.current.oy + (t.pageY - startRef.current.my),
+          scale,
+        );
+        setOffsetX(cx);
+        setOffsetY(cy);
+      }
+    },
+    [scale, clampOffset],
+  );
+
+  const onTouchEnd = useCallback(
+    (e: GestureResponderEvent) => {
+      if (e.nativeEvent.touches.length > 0) return;
+      const wasPinching = isPinchingRef.current;
+      const singleStart = singleTouchRef.current;
+      isPinchingRef.current = false;
+      singleTouchRef.current = null;
+      startRef.current = null;
+
+      if (scale <= ZOOM_MIN + 0.02) {
+        setScale(ZOOM_MIN);
+        setOffsetX(0);
+        setOffsetY(0);
+
+        if (!wasPinching && singleStart && e.nativeEvent.changedTouches[0]) {
+          const endTouch = e.nativeEvent.changedTouches[0];
+          const dx = endTouch.pageX - singleStart.x;
+          const dy = endTouch.pageY - singleStart.y;
+          const isTap =
+            Math.abs(dx) < 8 &&
+            Math.abs(dy) < 8 &&
+            Date.now() - singleStart.time < 300;
+          const isSwipeDown = dy > SWIPE_CLOSE_DY && Math.abs(dy) > Math.abs(dx);
+          if (isTap || isSwipeDown) {
+            handleClose();
+          }
+        }
+      }
+    },
+    [scale, handleClose],
+  );
+
   if (!visible) return null;
-  const insets = useSafeAreaInsets();
 
   const isImage = item.type === "image" && Boolean(item.imageUrl);
   const isVideo = item.type === "video" && Boolean(item.videoUrl);
@@ -40,66 +207,24 @@ export function StatusMediaViewer({
     (isImage ? item.imageUrl : isVideo ? item.videoUrl : null) ?? null;
   const resolvedUrl = mediaUrl ? resolveStatusMediaUrl(mediaUrl) : null;
 
-  // --- Image zoom/pan state -----------------------------------------------
-  const [scale, setScale] = useState(1);
-  const [offsetX, setOffsetX] = useState(0);
-  const [offsetY, setOffsetY] = useState(0);
-
-  const clampOffset = () => {
-    if (scale <= ZOOM_MIN) {
-      setOffsetX(0);
-      setOffsetY(0);
-      return;
-    }
-    const overshoot = (scale - 1) * 150;
-    setOffsetX((prev) => Math.max(-overshoot, Math.min(overshoot, prev)));
-    setOffsetY((prev) => Math.max(-overshoot, Math.min(overshoot, prev)));
-  };
-
-  const zoomIn = () => {
-    setScale((s) => {
-      const next = Math.min(s + ZOOM_STEP, ZOOM_MAX);
-      clampOffset();
-      return next;
-    });
-  };
-
-  const zoomOut = () => {
-    setScale((s) => {
-      const next = Math.max(s - ZOOM_STEP, ZOOM_MIN);
-      clampOffset();
-      return next;
-    });
-  };
-
-  const panResponder = PanResponder.create({
-    onStartShouldSetPanResponder: () => scale > ZOOM_MIN,
-    onMoveShouldSetPanResponder: (_evt, gesture) => {
-      if (scale <= ZOOM_MIN) return false;
-      return Math.abs(gesture.dx) > 5 || Math.abs(gesture.dy) > 5;
-    },
-    onPanResponderMove: (_evt, gesture) => {
-      setOffsetX(gesture.dx);
-      setOffsetY(gesture.dy);
-    },
-    onPanResponderRelease: (_evt, gesture) => {
-      setOffsetX((prev) => prev + gesture.dx);
-      setOffsetY((prev) => prev + gesture.dy);
-      clampOffset();
-    },
-  });
-
   return (
     <Modal
       visible
       animationType="fade"
       transparent
-      onRequestClose={onClose}
-      hardwareAccelerated>
+      onRequestClose={handleClose}
+      hardwareAccelerated
+    >
       <View style={styles.backdrop}>
-        <View style={styles.mediaWrap} {...panResponder.panHandlers}>
+        <View style={styles.mediaWrap}>
           {isImage && resolvedUrl ? (
-            <View style={styles.imageWrap}>
+            <View
+              style={styles.imageWrap}
+              onTouchStart={onTouchStart}
+              onTouchMove={onTouchMove}
+              onTouchEnd={onTouchEnd}
+              onTouchCancel={onTouchEnd}
+            >
               <Image
                 source={{ uri: resolvedUrl }}
                 style={[
@@ -127,88 +252,10 @@ export function StatusMediaViewer({
               isActive
               contentFit="contain"
               dynamicAspectRatio
-              onPress={onClose}
+              onPress={handleClose}
             />
           ) : null}
         </View>
-
-        {/* Caption below media */}
-        {item.textContent ? (
-          <View style={styles.captionWrap}>
-            <Text style={styles.captionText}>{item.textContent}</Text>
-          </View>
-        ) : null}
-
-        {/* Close button */}
-        <Pressable
-          accessibilityLabel="Close media viewer"
-          accessibilityRole="button"
-          hitSlop={10}
-          onPress={onClose}
-          style={[
-            styles.closeButton,
-            {
-              right: (insets?.right ?? 16) + 10,
-              top: (insets?.top ?? 16) + 10,
-            },
-          ]}
-        >
-          <SymbolView
-            name={{ ios: "xmark", android: "close", web: "close" }}
-            size={24}
-            tintColor="#FFFFFF"
-          />
-        </Pressable>
-
-        {/* Zoom controls for images */}
-        {isImage && (
-          <View style={styles.zoomControls}>
-            <Pressable
-              accessibilityLabel="Zoom out"
-              accessibilityRole="button"
-              disabled={scale <= ZOOM_MIN}
-              hitSlop={8}
-              onPress={zoomOut}
-              style={styles.zoomBtn}
-            >
-              <SymbolView
-                name={{
-                  ios: "minus.magnifyingglass",
-                  android: "zoom_out",
-                  web: "zoom_out",
-                }}
-                size={20}
-                tintColor={
-                  scale <= ZOOM_MIN
-                    ? "rgba(255,255,255,0.4)"
-                    : "#FFFFFF"
-                }
-              />
-            </Pressable>
-            <Pressable
-              accessibilityLabel="Zoom in"
-              accessibilityRole="button"
-              disabled={scale >= ZOOM_MAX}
-              hitSlop={8}
-              onPress={zoomIn}
-              style={styles.zoomBtn}
-            >
-              <SymbolView
-                name={{
-                  ios: "plus.magnifyingglass",
-                  android: "zoom_in",
-                  web: "zoom_in",
-                }}
-                size={20}
-                tintColor={
-                  scale >= ZOOM_MAX
-                    ? "rgba(255,255,255,0.4)"
-                    : "#FFFFFF"
-                }
-              />
-            </Pressable>
-          </View>
-        )}
       </View>
     </Modal>
   );
@@ -232,50 +279,5 @@ const styles = StyleSheet.create({
   mediaFill: {
     height: "100%",
     width: "100%",
-  },
-  captionWrap: {
-    alignSelf: "stretch",
-    backgroundColor: "rgba(0,0,0,0.35)",
-    bottom: 0,
-    left: 0,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    position: "absolute",
-    right: 0,
-  },
-  captionText: {
-    color: "#FFFFFF",
-    fontSize: 14,
-    fontWeight: "500",
-  },
-  closeButton: {
-    alignItems: "center",
-    backgroundColor: "rgba(0,0,0,0.5)",
-    borderRadius: 999,
-    height: 36,
-    justifyContent: "center",
-    position: "absolute",
-    right: 26,
-    top: 26,
-    width: 36,
-    zIndex: 10,
-  },
-  zoomControls: {
-    alignItems: "center",
-    bottom: 0,
-    flexDirection: "row",
-    gap: 12,
-    paddingBottom: 24,
-    position: "absolute",
-    width: "100%",
-    zIndex: 10,
-  },
-  zoomBtn: {
-    alignItems: "center",
-    backgroundColor: "rgba(0,0,0,0.5)",
-    borderRadius: 22,
-    height: 44,
-    justifyContent: "center",
-    width: 44,
   },
 });

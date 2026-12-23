@@ -812,7 +812,15 @@ export function useStatusFeed({
         });
       })
       .catch((err) => {
-        if (active && isNetworkError(err)) setOwnOffline(true);
+        if (!active) return;
+        if (isNetworkError(err)) {
+          setOwnOffline(true);
+        } else {
+          Alert.alert(
+            "Post unavailable",
+            "This post may have been deleted or is no longer available.",
+          );
+        }
       });
     return () => {
       active = false;

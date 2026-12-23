@@ -165,7 +165,29 @@ export async function forwardMessage(
   return response.data;
 }
 
+export const MAX_IMAGE_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+export const MAX_VIDEO_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+export const MAX_AUDIO_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+const E2EE_FRAMING_OVERHEAD_BYTES = 4096;
+
+export function getMessageAttachmentSizeLimit(mimeType?: string): {
+  maxBytes: number;
+  limitMb: number;
+  label: string;
+} {
+  const normalized = (mimeType ?? '').trim().toLowerCase();
+  if (normalized.startsWith('image/')) {
+    return { maxBytes: MAX_IMAGE_ATTACHMENT_BYTES, limitMb: 10, label: 'Image' };
+  }
+  if (normalized.startsWith('video/')) {
+    return { maxBytes: MAX_VIDEO_ATTACHMENT_BYTES, limitMb: 25, label: 'Video' };
+  }
+  if (normalized.startsWith('audio/')) {
+    return { maxBytes: MAX_AUDIO_ATTACHMENT_BYTES, limitMb: 10, label: 'Audio' };
+  }
+  return { maxBytes: MAX_ATTACHMENT_BYTES, limitMb: 25, label: 'Attachment' };
+}
 
 export type UploadedAttachmentResult = {
   attachmentToken: string;
@@ -193,8 +215,12 @@ export async function uploadMessageAttachment(
   },
   onProgress?: (percent: number) => void
 ): Promise<UploadedAttachmentResult> {
-  if (input.byteSize && input.byteSize > MAX_ATTACHMENT_BYTES) {
-    throw new ApiError('Attachment exceeds maximum size of 25 MB.', 413);
+  const preLimit = getMessageAttachmentSizeLimit(input.mimeType);
+  if (input.byteSize && input.byteSize > preLimit.maxBytes + E2EE_FRAMING_OVERHEAD_BYTES) {
+    throw new ApiError(
+      `${preLimit.label} exceeds maximum size of ${preLimit.limitMb} MB.`,
+      413
+    );
   }
 
   const fileRes = await fetch(input.uri);
@@ -202,12 +228,21 @@ export async function uploadMessageAttachment(
   if (blob.size <= 0) {
     throw new ApiError('Attachment file cannot be empty.', 400);
   }
-  if (blob.size > MAX_ATTACHMENT_BYTES) {
-    throw new ApiError('Attachment exceeds maximum size of 25 MB.', 413);
-  }
-
   const fileName = input.fileName || `attachment-${Date.now()}`;
   const mimeType = input.mimeType || blob.type || 'application/octet-stream';
+  const isEncryptedPayload =
+    mimeType === 'application/octet-stream' &&
+    fileName.toLowerCase().endsWith('.enc');
+  const limit = getMessageAttachmentSizeLimit(mimeType);
+  const maxAllowed = isEncryptedPayload
+    ? limit.maxBytes + E2EE_FRAMING_OVERHEAD_BYTES
+    : limit.maxBytes;
+  if (blob.size > maxAllowed) {
+    throw new ApiError(
+      `${limit.label} exceeds maximum size of ${limit.limitMb} MB.`,
+      413
+    );
+  }
 
   return new Promise((resolve, reject) => {
     const params = new URLSearchParams();
@@ -268,13 +303,18 @@ export async function uploadEncryptedMessageAttachment(
   conversationId: string,
   ciphertextBytes: Uint8Array,
   originalFileName: string,
-  onProgress?: (percent: number) => void
+  onProgress?: (percent: number) => void,
+  originalMimeType?: string
 ): Promise<UploadedAttachmentResult> {
   if (ciphertextBytes.byteLength <= 0) {
     throw new ApiError('Encrypted attachment cannot be empty.', 400);
   }
-  if (ciphertextBytes.byteLength > MAX_ATTACHMENT_BYTES) {
-    throw new ApiError('Attachment exceeds maximum size of 25 MB.', 413);
+  const limit = getMessageAttachmentSizeLimit(originalMimeType);
+  if (ciphertextBytes.byteLength > limit.maxBytes + E2EE_FRAMING_OVERHEAD_BYTES) {
+    throw new ApiError(
+      `${limit.label} exceeds maximum size of ${limit.limitMb} MB.`,
+      413
+    );
   }
 
   const tempFile = new File(
@@ -307,7 +347,7 @@ export async function uploadEncryptedMessageAttachment(
   }
 }
 
-export const MAX_VOICE_BYTES = 6 * 1024 * 1024;
+export const MAX_VOICE_BYTES = 10 * 1024 * 1024;
 
 export async function sendVoiceMessage(
   conversationId: string,
@@ -326,7 +366,7 @@ export async function sendVoiceMessage(
     throw new ApiError('Voice recording cannot be empty.', 400);
   }
   if (blob.size > MAX_VOICE_BYTES) {
-    throw new ApiError('Voice recording exceeds maximum size of 6 MB.', 413);
+    throw new ApiError('Voice recording exceeds maximum size of 10 MB.', 413);
   }
 
   const mimeType = input.mimeType || blob.type || 'audio/mp4';

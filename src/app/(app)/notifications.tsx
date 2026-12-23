@@ -3,6 +3,7 @@ import { SymbolView } from "expo-symbols";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   AppState,
   BackHandler,
   FlatList,
@@ -310,26 +311,56 @@ export default function NotificationsScreen() {
     [handleItemPress],
   );
 
+  const openMentionPostAndComment = useCallback(
+    (item: AppNotification) => {
+      handleItemPress(item);
+      const postId = item.postId ?? item.status?.id;
+      if (!postId) {
+        Alert.alert(
+          "Post unavailable",
+          "This post or comment is no longer available.",
+        );
+        return;
+      }
+      const now = String(Date.now());
+      router.navigate({
+        pathname: "/",
+        params: {
+          homeTab: "status",
+          homeTabAt: now,
+          focusStatusId: postId,
+          focusStatusAt: now,
+          focusCommentId: item.commentId ?? "",
+        },
+      } as never);
+    },
+    [handleItemPress, router],
+  );
+
   const handleRowItemPress = useCallback(
     (item: AppNotification) => {
-      if (item.commentId) {
+      if (item.type === "comment_mention") {
+        openMentionPostAndComment(item);
+      } else if (item.commentId) {
         openNotificationComments(item);
       } else {
         handleItemPress(item);
       }
     },
-    [handleItemPress, openNotificationComments],
+    [handleItemPress, openMentionPostAndComment, openNotificationComments],
   );
 
   const handleRowOpenPost = useCallback(
     (item: AppNotification) => {
-      if (item.commentId) {
+      if (item.type === "comment_mention") {
+        openMentionPostAndComment(item);
+      } else if (item.commentId) {
         openNotificationComments(item);
       } else {
         openNotificationPost(item);
       }
     },
-    [openNotificationComments, openNotificationPost],
+    [openMentionPostAndComment, openNotificationComments, openNotificationPost],
   );
 
   const openCommentAuthorProfile = useCallback(

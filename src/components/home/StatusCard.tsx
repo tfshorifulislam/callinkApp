@@ -1,5 +1,5 @@
 import { Ellipsis } from "lucide-react-native";
-import { memo } from "react";
+import { memo, useMemo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { StatusActions } from "@/components/home/StatusActions";
@@ -83,6 +83,11 @@ export const StatusCard = memo(function StatusCard({
   onOpenMedia,
   onVideoAspectRatio,
 }: StatusCardProps) {
+  const relativeTime = useMemo(
+    () => formatRelativeTime(item.createdAt),
+    [item.createdAt],
+  );
+
   return (
     <View style={styles.postItem}>
       <View style={styles.postRow}>
@@ -136,7 +141,7 @@ export const StatusCard = memo(function StatusCard({
                     { color: theme.textSecondary },
                   ]}
                 >
-                  · {formatRelativeTime(item.createdAt)}
+                  · {relativeTime}
                 </Text>
               </View>
             </Pressable>

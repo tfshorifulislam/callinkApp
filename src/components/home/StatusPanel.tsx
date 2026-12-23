@@ -3,6 +3,7 @@ import { memo, useCallback, useMemo, useState, type ReactElement } from "react";
 import {
   ActivityIndicator,
   FlatList,
+  Platform,
   RefreshControl,
   StyleSheet,
   View,
@@ -190,8 +191,9 @@ function StatusPanelInner({
       const shouldMountVideo =
         isVideo &&
         isPaneActive &&
-        index >= viewableRange.min - 1 &&
-        index <= viewableRange.max + 1;
+        isAppActive &&
+        (activeVideoId === item.id ||
+          (index >= viewableRange.min && index <= viewableRange.max));
 
       return (
         <StatusCard
@@ -344,11 +346,11 @@ function StatusPanelInner({
               ? styles.feedContentNoTopPadding
               : styles.feedContent
           }
-          initialNumToRender={3}
-          windowSize={5}
-          maxToRenderPerBatch={2}
+          initialNumToRender={4}
+          windowSize={7}
+          maxToRenderPerBatch={3}
           updateCellsBatchingPeriod={50}
-          removeClippedSubviews={false}
+          removeClippedSubviews={Platform.OS === "android"}
           viewabilityConfig={FEED_VIEWABILITY_CONFIG}
           onViewableItemsChanged={handleViewableItemsChanged}
           onEndReached={handleEndReached}
