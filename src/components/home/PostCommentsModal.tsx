@@ -972,6 +972,10 @@ export function PostCommentsModal({
                 data={items}
                 keyExtractor={(c) => c.id}
                 renderItem={({ item }) => renderComment(item)}
+                initialNumToRender={10}
+                windowSize={7}
+                maxToRenderPerBatch={8}
+                removeClippedSubviews={Platform.OS === "android"}
                 contentContainerStyle={styles.listContent}
                 keyboardShouldPersistTaps="handled"
                 onEndReached={() => {

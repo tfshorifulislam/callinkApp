@@ -14,6 +14,7 @@ export interface ProfilePostsProps {
   headerElement: ReactElement;
   onOpenAuthorProfile?: (author: StatusAuthor | undefined) => void;
   onOpenMedia: (item: StatusItem) => void;
+  onPostCountResolved?: (total: number) => void;
 }
 
 /**
@@ -29,6 +30,7 @@ export const ProfilePosts = memo(function ProfilePosts({
   headerElement,
   onOpenAuthorProfile,
   onOpenMedia,
+  onPostCountResolved,
 }: ProfilePostsProps) {
   if (!viewedUserId) {
     return (
@@ -50,6 +52,7 @@ export const ProfilePosts = memo(function ProfilePosts({
       hideFeedHeader
       onOpenMedia={onOpenMedia}
       listHeaderComponent={headerElement}
+      onAuthorTotalCount={onPostCountResolved}
     />
   );
 });

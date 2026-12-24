@@ -1,10 +1,11 @@
 import { Image, type ImageLoadEventData } from "expo-image";
-import { memo, useEffect, useMemo, useState } from "react";
-import type { StyleProp, ImageStyle } from "react-native";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ImageStyle, StyleProp } from "react-native";
 
+import { isHomeCacheScope } from "@/services/cache/cache-budget";
 import {
-  cacheMediaFile,
   getCachedMediaUri,
+  registerCachedMediaFile,
   type CacheMediaScope,
 } from "@/services/cache/offline-cache";
 
@@ -22,10 +23,9 @@ type ManagedRemoteImageProps = {
 };
 
 /**
- * Remote image that transparently uses the shared media cache when the file
- * is already stored locally, and downloads it into that cache in the
- * background after a successful online render. The displayed image is
- * identical either way.
+ * Remote image that uses the shared media cache when already stored locally
+ * and reuses expo-image's disk cache entry after load instead of issuing a
+ * duplicate network download.
  */
 export const ManagedRemoteImage = memo(function ManagedRemoteImage({
   cacheKey,
@@ -39,45 +39,65 @@ export const ManagedRemoteImage = memo(function ManagedRemoteImage({
   preloadedLocalUri,
   onLoad,
 }: ManagedRemoteImageProps) {
-  const [localUri, setLocalUri] = useState<string | null>(null);
+  const [localUriEntry, setLocalUriEntry] = useState<{
+    key: string;
+    uri: string;
+  } | null>(null);
+  const registeredKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (preloadedLocalUri) return;
     let active = true;
     void getCachedMediaUri(cacheKey).then((uri) => {
-      if (!active) return;
-      if (uri) {
-        setLocalUri(uri);
-        return;
-      }
-      if (/^https?:\/\//i.test(url)) {
-        // Warm offline file cache in the background without swapping the active
-        // <Image> source mid-scroll (avoids redundant re-decode/flash).
-        void cacheMediaFile({
-          key: cacheKey,
-          url,
-          kind: "image",
-          scope,
-          headers,
-          expiresAt: expiresAt ?? null,
-        });
-      }
+      if (!active || !uri) return;
+      registeredKeyRef.current = cacheKey;
+      setLocalUriEntry({ key: cacheKey, uri });
     });
     return () => {
       active = false;
     };
-    // headers are stable auth values for a given render cycle; the URL and
-    // key identify the media being managed.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cacheKey, scope, url, expiresAt, preloadedLocalUri]);
+  }, [cacheKey, preloadedLocalUri]);
 
+  const localUri = localUriEntry?.key === cacheKey ? localUriEntry.uri : null;
   const effectiveLocalUri = preloadedLocalUri ?? localUri;
   const source = useMemo(
     () => ({
       uri: effectiveLocalUri ?? url,
       headers: effectiveLocalUri ? undefined : headers,
     }),
-    [effectiveLocalUri, url, headers]
+    [effectiveLocalUri, url, headers],
+  );
+
+  const handleLoad = useCallback(
+    (event: ImageLoadEventData) => {
+      onLoad?.(event);
+      if (
+        effectiveLocalUri ||
+        registeredKeyRef.current === cacheKey ||
+        !isHomeCacheScope(scope) ||
+        !/^https?:\/\//i.test(url)
+      ) {
+        return;
+      }
+      registeredKeyRef.current = cacheKey;
+      void Image.getCachePathAsync(url)
+        .then((diskPath) => {
+          if (!diskPath) return;
+          const fileUri = diskPath.startsWith("file://")
+            ? diskPath
+            : `file://${diskPath}`;
+          return registerCachedMediaFile({
+            key: cacheKey,
+            localUri: fileUri,
+            kind: "image",
+            scope,
+            url,
+            expiresAt: expiresAt ?? null,
+          });
+        })
+        .catch(() => {});
+    },
+    [cacheKey, effectiveLocalUri, expiresAt, onLoad, scope, url],
   );
 
   return (
@@ -88,7 +108,7 @@ export const ManagedRemoteImage = memo(function ManagedRemoteImage({
       cachePolicy="memory-disk"
       transition={0}
       recyclingKey={recyclingKey ?? cacheKey}
-      onLoad={onLoad}
+      onLoad={handleLoad}
     />
   );
 });

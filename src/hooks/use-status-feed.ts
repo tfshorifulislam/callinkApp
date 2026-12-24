@@ -19,17 +19,14 @@ import {
   hideFeedPost,
 } from "@/services/api/feed.api";
 import {
-  subscribeStatusViewCounts,
   StatusViewBatchCoordinator,
+  subscribeStatusViewCounts,
 } from "@/services/api/status-views";
-import { useConnectivity } from "@/services/network/connectivity";
 import {
   getPublicStatuses,
   getStatusById,
-  resolveStatusMediaUrl,
 } from "@/services/api/statuses.api";
 import {
-  cacheMediaFile,
   getCachedMediaUri,
   getMemoryCachedFeed,
   getMemoryCachedProfile,
@@ -47,6 +44,7 @@ import {
   subscribeProfileUpdates,
   subscribeStatusEdits,
 } from "@/services/cache/offline-cache";
+import { useConnectivity } from "@/services/network/connectivity";
 import { getSocket, SOCKET_EVENTS } from "@/services/socket";
 import {
   useGetMyProfileQuery,
@@ -69,6 +67,7 @@ export interface UseStatusFeedOptions {
     postAuthorId?: string;
     focusCommentId?: string | null;
   }) => void;
+  onAuthorTotalCount?: (total: number) => void;
 }
 
 /**
@@ -84,7 +83,13 @@ export function useStatusFeed({
   isPaneActive = true,
   focusStatus,
   onFocusComments,
+  onAuthorTotalCount,
 }: UseStatusFeedOptions) {
+  const onAuthorTotalCountRef = useRef(onAuthorTotalCount);
+  useEffect(() => {
+    onAuthorTotalCountRef.current = onAuthorTotalCount;
+  }, [onAuthorTotalCount]);
+
   const authorFilterKey = (authorFilterUserIds ?? [])
     .filter((id) => typeof id === "string" && id.length > 0)
     .join(",");
@@ -433,18 +438,11 @@ export function useStatusFeed({
       }
 
       if (topItem?.type === "video" && topItem.videoUrl) {
-        const remoteUrl =
-          resolveStatusMediaUrl(topItem.videoUrl) ?? topItem.videoUrl;
-        const expiresAt = Date.parse(topItem.expiresAt);
         const key = statusVideoKey(topItem.id);
-        void cacheMediaFile({
-          key,
-          url: remoteUrl,
-          kind: "video",
-          scope: "status",
-          expiresAt: Number.isFinite(expiresAt) ? expiresAt : null,
-        }).then((uri) => {
-          if (!uri) return;
+        // Reuse already-cached local video if available; never pre-download
+        // full remote videos while expo-video is streaming them.
+        void getCachedMediaUri(key).then((uri) => {
+          if (!uri || !isMountedRef.current) return;
           pendingLocalMediaRef.current[key] = uri;
           if (activeVideoIdRef.current !== topItem.id) {
             const ready = pendingLocalMediaRef.current[key];
@@ -515,6 +513,7 @@ export function useStatusFeed({
         userId: string;
         page: number;
         totalPages: number;
+        total: number;
         items: StatusItem[];
       }[] = [];
       let firstError: unknown = null;
@@ -524,12 +523,16 @@ export function useStatusFeed({
             userId: userIds[index],
             page: result.value.pagination.page,
             totalPages: result.value.pagination.totalPages,
+            total: result.value.pagination.total,
             items: result.value.items,
           });
         } else if (!firstError) {
           firstError = result.reason;
         }
       });
+      if (results.length === 1 && typeof results[0]?.total === "number") {
+        onAuthorTotalCountRef.current?.(results[0].total);
+      }
       if (results.length === 0 && firstError) throw firstError;
       return results;
     },
@@ -1155,19 +1158,13 @@ export function useStatusFeed({
       setActiveVideoId(null);
     }
     if (item.audioUrl) {
-      const remoteUrl = resolveStatusMediaUrl(item.audioUrl) ?? item.audioUrl;
       const key = statusAudioKey(item.id);
-      const expiresAt = Date.parse(item.expiresAt);
-      void cacheMediaFile({
-        key,
-        url: remoteUrl,
-        kind: "audio",
-        scope: "status",
-        expiresAt: Number.isFinite(expiresAt) ? expiresAt : null,
-      }).then((uri) => {
-        if (!uri) return;
+      // Reuse already-cached local audio if available; avoid downloading a
+      // duplicate copy while StatusAudioPlayer streams the remote track.
+      void getCachedMediaUri(key).then((uri) => {
+        if (!uri || !isMountedRef.current) return;
         pendingLocalMediaRef.current[key] = uri;
-        if (activeAudioIdRef.current !== item.id && isMountedRef.current) {
+        if (activeAudioIdRef.current !== item.id) {
           const ready = pendingLocalMediaRef.current[key];
           delete pendingLocalMediaRef.current[key];
           if (ready) {

@@ -591,7 +591,7 @@ export default function ChatRoomScreen() {
     try {
       const [conv, msgRes] = await Promise.all([
         getConversation(conversationId),
-        getMessages(conversationId, { page: 1, limit: 50 }),
+        getMessages(conversationId, { page: 1, limit: 25 }),
       ]);
       // Progressive rendering: merge each message as its decryption
       // completes instead of blanking the page until the slowest item
@@ -606,7 +606,7 @@ export default function ChatRoomScreen() {
       olderPageRef.current = 1;
       hasOlderRef.current = msgRes.pagination?.totalPages
         ? msgRes.pagination.totalPages > 1
-        : msgRes.items.length >= 50;
+        : msgRes.items.length >= 25;
       setChat(conv);
       if (conv.type === 'group') {
         void getConversationParticipants(conversationId)
@@ -679,13 +679,13 @@ export default function ChatRoomScreen() {
       })
       .catch(() => {});
 
-    void getMessages(conversationId, { page: 1, limit: 50 })
+    void getMessages(conversationId, { page: 1, limit: 25 })
       .then(async (msgRes) => {
         if (!active) return;
         olderPageRef.current = 1;
         hasOlderRef.current = msgRes.pagination?.totalPages
           ? msgRes.pagination.totalPages > 1
-          : msgRes.items.length >= 50;
+          : msgRes.items.length >= 25;
         const decryptedItems = (
           await decryptMessages(msgRes.items, (m) => {
             if (!active || m.isKeyDistribution) return;
@@ -1594,7 +1594,7 @@ export default function ChatRoomScreen() {
   const handleForwardAction = (msg: Message) => {
     setForwardTarget(msg);
     setForwardSelectedIds([]);
-    void listConversations({ page: 1, limit: 50 })
+    void listConversations({ page: 1, limit: 25 })
       .then((res) => setForwardChats(res.items))
       .catch(() => {});
   };
@@ -1890,7 +1890,7 @@ export default function ChatRoomScreen() {
     loadingOlderRef.current = true;
     setLoadingOlder(true);
     try {
-      const res = await getMessages(conversationId, { page: nextPage, limit: 50 });
+      const res = await getMessages(conversationId, { page: nextPage, limit: 25 });
       // Progressive prepend: merge older items as they decrypt.
       const decrypted = (
         await decryptMessages(res.items, (m) => {
@@ -1907,7 +1907,7 @@ export default function ChatRoomScreen() {
         decrypted.length > 0 &&
         (res.pagination?.totalPages
           ? res.pagination.totalPages > nextPage
-          : res.items.length >= 50);
+          : res.items.length >= 25);
       if (decrypted.length > 0) {
         // Prepend-only union merge; maintainVisibleContentPosition on
         // the list keeps the reading position stable. Not written to

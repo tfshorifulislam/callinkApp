@@ -292,6 +292,40 @@ export type PaginatedStatuses<T = StatusItem> = {
   pagination: PaginationMeta;
 };
 
+export type SparkItem = StatusItem & {
+  type: 'image' | 'audio';
+  caption: string | null;
+  contributionCount: number;
+  contributedByMe: boolean;
+  sourceStatusId?: string | null;
+};
+
+export type SparkContribution = {
+  id: string;
+  sparkId: string;
+  userId: string;
+  type: 'image' | 'audio';
+  imageUrl?: string | null;
+  audioUrl?: string | null;
+  audioMimeType?: string | null;
+  audioByteSize?: number | null;
+  audioDurationSeconds?: number | null;
+  audioWaveform?: number[] | null;
+  caption?: string | null;
+  createdAt: string;
+  author: StatusAuthor;
+};
+
+export type SparkCursorPage<T> = {
+  items: T[];
+  nextCursor: string | null;
+  hasMore: boolean;
+};
+
+export type SparkContributionsPage = SparkCursorPage<SparkContribution> & {
+  totalContributions: number;
+};
+
 export type CallType = 'audio' | 'video';
 
 export type CallStatus =

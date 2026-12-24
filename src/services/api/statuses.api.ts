@@ -8,6 +8,10 @@ import type {
 } from '@/types/chat';
 import { ApiError, apiRequest, getApiAccessToken } from './client';
 import * as ImageManipulator from 'expo-image-manipulator';
+import {
+  buildImageResizeActions,
+  MAX_UPLOAD_IMAGE_WIDTH,
+} from '@/services/media/image-resize';
 
 type DataResponse<T> = {
   success: boolean;
@@ -138,6 +142,7 @@ export async function createImageStatus(
     uri: string;
     fileName: string;
     mimeType: string;
+    width?: number;
     caption?: string;
     musicTrackId?: string;
     musicStartSeconds?: number;
@@ -145,20 +150,40 @@ export async function createImageStatus(
   },
   onProgress?: (percent: number) => void
 ): Promise<StatusItem> {
-  // Compress the image to WebP, stepping down quality until it fits the
-  // 4 MB status image limit. Never upload a file exceeding its limit.
+  // Resize oversized images to max 1440px width before WebP compression,
+  // stepping down quality until it fits the 4 MB status image limit.
   const compressQualities = [0.85, 0.65, 0.5, 0.35];
   let optimizedUri = input.uri;
   let optimizedMimeType = input.mimeType;
   let optimizedFileName = input.fileName;
   let blob: Blob | null = null;
+  let detectedWidth = input.width;
 
   for (const quality of compressQualities) {
     try {
-      const manipulated = await ImageManipulator.manipulateAsync(input.uri, [], {
-        compress: quality,
-        format: ImageManipulator.SaveFormat.WEBP,
-      });
+      const resizeActions = buildImageResizeActions(detectedWidth);
+      let manipulated = await ImageManipulator.manipulateAsync(
+        input.uri,
+        resizeActions,
+        {
+          compress: quality,
+          format: ImageManipulator.SaveFormat.WEBP,
+        }
+      );
+      if (
+        resizeActions.length === 0 &&
+        manipulated.width > MAX_UPLOAD_IMAGE_WIDTH
+      ) {
+        detectedWidth = manipulated.width;
+        manipulated = await ImageManipulator.manipulateAsync(
+          input.uri,
+          buildImageResizeActions(detectedWidth),
+          {
+            compress: quality,
+            format: ImageManipulator.SaveFormat.WEBP,
+          }
+        );
+      }
       const res = await fetch(manipulated.uri);
       const candidate = await res.blob();
       if (candidate.size <= MAX_STATUS_IMAGE_BYTES && candidate.size > 0) {

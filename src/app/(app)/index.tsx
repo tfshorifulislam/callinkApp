@@ -570,28 +570,14 @@ export default function HomeScreen() {
           </View>
         ) : null}
 
-        {visitedTabs.has("contacts") ? (
-          <View
-            style={[
-              styles.flex,
-              !viewingUser && activeTab === "contacts"
-                ? styles.paneVisible
-                : styles.paneHidden,
-            ]}
-          >
+        {!viewingUser && activeTab === "contacts" ? (
+          <View style={[styles.flex, styles.paneVisible]}>
             <ContactsPanel onSelectUser={handleOpenUserChat} />
           </View>
         ) : null}
 
-        {visitedTabs.has("profile") ? (
-          <View
-            style={[
-              styles.flex,
-              !viewingUser && activeTab === "profile"
-                ? styles.paneVisible
-                : styles.paneHidden,
-            ]}
-          >
+        {!viewingUser && activeTab === "profile" ? (
+          <View style={[styles.flex, styles.paneVisible]}>
             <ProfilePanel
               currentUserId={currentUserId}
               viewedUserId={currentUserId}

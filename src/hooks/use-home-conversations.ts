@@ -11,6 +11,10 @@ import {
 import { connectMobileSocket, SOCKET_EVENTS } from "@/services/socket";
 import type { Chat, Message } from "@/types/chat";
 
+const CONVERSATION_PAGE_LIMIT = 25;
+const CONVERSATION_FRESH_MS = 10_000;
+const FOREGROUND_REFRESH_COOLDOWN_MS = 15_000;
+
 /**
  * Manages Home conversation list state, socket real-time synchronization,
  * foreground resyncs, unread totals, and OS app-icon badge updates.
@@ -23,32 +27,47 @@ export function useHomeConversations(currentUserId: string) {
   const [socketOnline, setSocketOnline] = useState(false);
   const { isOffline } = useConnectivity();
   const prevOfflineRef = useRef(isOffline);
+  const lastFetchedAtRef = useRef(0);
+  const loadInFlightRef = useRef<Promise<void> | null>(null);
 
   const seenMessageIdsRef = useRef<Set<string>>(new Set());
 
   const loadHomeData = useCallback(async (isRefresh = false) => {
+    if (loadInFlightRef.current) {
+      return loadInFlightRef.current;
+    }
     if (isRefresh) setRefreshingChats(true);
     else setLoadingChats(true);
     setChatsError(null);
 
-    try {
-      const convRes = await listConversations({ page: 1, limit: 50 });
-      setChats(convRes.items);
-      setChatsError(null);
-    } catch (err) {
-      if (isNetworkError(err)) {
+    const task = (async () => {
+      try {
+        const convRes = await listConversations({
+          page: 1,
+          limit: CONVERSATION_PAGE_LIMIT,
+        });
+        lastFetchedAtRef.current = Date.now();
+        setChats(convRes.items);
         setChatsError(null);
-      } else {
-        setChatsError(
-          err instanceof Error
-            ? err.message
-            : "Failed to load conversations",
-        );
+      } catch (err) {
+        if (isNetworkError(err)) {
+          setChatsError(null);
+        } else {
+          setChatsError(
+            err instanceof Error
+              ? err.message
+              : "Failed to load conversations",
+          );
+        }
+      } finally {
+        loadInFlightRef.current = null;
+        setLoadingChats(false);
+        setRefreshingChats(false);
       }
-    } finally {
-      setLoadingChats(false);
-      setRefreshingChats(false);
-    }
+    })();
+
+    loadInFlightRef.current = task;
+    return task;
   }, []);
 
   useEffect(() => {
@@ -60,10 +79,12 @@ export function useHomeConversations(currentUserId: string) {
 
   useEffect(() => {
     let active = true;
+    lastFetchedAtRef.current = 0;
 
-    void listConversations({ page: 1, limit: 50 })
+    void listConversations({ page: 1, limit: CONVERSATION_PAGE_LIMIT })
       .then((convRes) => {
         if (!active) return;
+        lastFetchedAtRef.current = Date.now();
         setChats(convRes.items);
       })
       .catch((err) => {
@@ -95,7 +116,10 @@ export function useHomeConversations(currentUserId: string) {
     const handleConnect = () => {
       if (!mounted) return;
       setSocketOnline(true);
-      void loadHomeData(true);
+      // Avoid duplicate conversation fetch when socket connects right after mount.
+      if (Date.now() - lastFetchedAtRef.current >= CONVERSATION_FRESH_MS) {
+        void loadHomeData(true);
+      }
     };
 
     const handleDisconnect = () => {
@@ -237,7 +261,12 @@ export function useHomeConversations(currentUserId: string) {
       void connectMobileSocket().then((sock) => {
         if (sock && mounted) setSocketOnline(sock.connected);
       });
-      void loadHomeData();
+      if (
+        Date.now() - lastFetchedAtRef.current >=
+        FOREGROUND_REFRESH_COOLDOWN_MS
+      ) {
+        void loadHomeData(true);
+      }
     });
 
     return () => {

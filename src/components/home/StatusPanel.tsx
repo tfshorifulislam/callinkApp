@@ -53,6 +53,7 @@ export type StatusPanelProps = {
   isPaneActive?: boolean;
   onOpenMedia?: (item: StatusItem) => void;
   onOpenComposer?: () => void;
+  onAuthorTotalCount?: (total: number) => void;
 };
 
 function StatusPanelInner({
@@ -68,6 +69,7 @@ function StatusPanelInner({
   isPaneActive = true,
   onOpenMedia,
   onOpenComposer,
+  onAuthorTotalCount,
 }: StatusPanelProps) {
   const theme = useTheme();
   const router = useRouter();
@@ -123,6 +125,7 @@ function StatusPanelInner({
     isPaneActive,
     focusStatus,
     onFocusComments: setCommentsTarget,
+    onAuthorTotalCount,
   });
 
   const handleAuthorPress = useCallback(

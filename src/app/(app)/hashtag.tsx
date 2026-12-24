@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  Platform,
   Pressable,
   RefreshControl,
   StyleSheet,
@@ -188,6 +189,11 @@ export default function HashtagScreen() {
         <FlatList
           data={items}
           keyExtractor={(item) => item.id}
+          initialNumToRender={5}
+          windowSize={7}
+          maxToRenderPerBatch={4}
+          updateCellsBatchingPeriod={50}
+          removeClippedSubviews={Platform.OS === 'android'}
           renderItem={({ item }) => (
             <SearchPostItem
               item={item}

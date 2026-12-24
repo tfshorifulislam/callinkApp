@@ -14,6 +14,7 @@ import {
   Alert,
   FlatList,
   Modal,
+  Platform,
   Pressable,
   RefreshControl,
   StyleSheet,
@@ -765,6 +766,11 @@ const showOfflineBanner = isOffline && items.length > 0;
           data={items}
           keyExtractor={keyExtractor}
           renderItem={renderItem}
+          initialNumToRender={5}
+          windowSize={7}
+          maxToRenderPerBatch={4}
+          updateCellsBatchingPeriod={50}
+          removeClippedSubviews={Platform.OS === 'android'}
           contentContainerStyle={styles.listContent}
           refreshControl={
             <RefreshControl

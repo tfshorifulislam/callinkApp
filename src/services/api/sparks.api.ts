@@ -1,4 +1,8 @@
 import * as ImageManipulator from 'expo-image-manipulator';
+import {
+  buildImageResizeActions,
+  MAX_UPLOAD_IMAGE_WIDTH,
+} from '@/services/media/image-resize';
 import { API_BASE_URL } from '@/constants/api';
 import type {
   SparkContribution,
@@ -288,10 +292,20 @@ export async function createSpark(
 
   if (kind === 'image') {
     try {
-      const manipulated = await ImageManipulator.manipulateAsync(uri, [], {
+      let manipulated = await ImageManipulator.manipulateAsync(uri, [], {
         compress: 0.85,
         format: ImageManipulator.SaveFormat.WEBP,
       });
+      if (manipulated.width > MAX_UPLOAD_IMAGE_WIDTH) {
+        manipulated = await ImageManipulator.manipulateAsync(
+          uri,
+          buildImageResizeActions(manipulated.width),
+          {
+            compress: 0.85,
+            format: ImageManipulator.SaveFormat.WEBP,
+          }
+        );
+      }
       uri = manipulated.uri;
       mimeType = 'image/webp';
       fileName = fileName.replace(/\.[^.]+$/, '') + '.webp';
@@ -386,10 +400,20 @@ export async function createSparkContribution(
 
   if (kind === 'image') {
     try {
-      const manipulated = await ImageManipulator.manipulateAsync(uri, [], {
+      let manipulated = await ImageManipulator.manipulateAsync(uri, [], {
         compress: 0.85,
         format: ImageManipulator.SaveFormat.WEBP,
       });
+      if (manipulated.width > MAX_UPLOAD_IMAGE_WIDTH) {
+        manipulated = await ImageManipulator.manipulateAsync(
+          uri,
+          buildImageResizeActions(manipulated.width),
+          {
+            compress: 0.85,
+            format: ImageManipulator.SaveFormat.WEBP,
+          }
+        );
+      }
       uri = manipulated.uri;
       mimeType = 'image/webp';
       fileName = fileName.replace(/\.[^.]+$/, '') + '.webp';
@@ -486,10 +510,20 @@ export async function createStatusSpark(
 
   if (kind === 'image') {
     try {
-      const manipulated = await ImageManipulator.manipulateAsync(uri, [], {
+      let manipulated = await ImageManipulator.manipulateAsync(uri, [], {
         compress: 0.85,
         format: ImageManipulator.SaveFormat.WEBP,
       });
+      if (manipulated.width > MAX_UPLOAD_IMAGE_WIDTH) {
+        manipulated = await ImageManipulator.manipulateAsync(
+          uri,
+          buildImageResizeActions(manipulated.width),
+          {
+            compress: 0.85,
+            format: ImageManipulator.SaveFormat.WEBP,
+          }
+        );
+      }
       uri = manipulated.uri;
       mimeType = 'image/webp';
       fileName = fileName.replace(/\.[^.]+$/, '') + '.webp';

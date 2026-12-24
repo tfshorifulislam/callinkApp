@@ -112,32 +112,12 @@ function ProfilePanelInner({
   const postCount =
     postCountState.key === fetchKey ? postCountState.value : null;
 
-  useEffect(() => {
-    if (!viewedUserId) return;
-    let cancelled = false;
-
-    void runDeduped(`profile:postcount:${fetchKey}`, () =>
-      dispatch(
-        baseApi.endpoints.getPublicStatuses.initiate({
-          userId: viewedUserId,
-          page: 1,
-          limit: 1,
-        }),
-      )
-        .unwrap()
-        .then((res) => res.pagination.total),
-    )
-      .then((total) => {
-        if (!cancelled) setPostCountState({ key: fetchKey, value: total });
-      })
-      .catch(() => {
-        if (!cancelled) setPostCountState({ key: fetchKey, value: null });
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [dispatch, fetchKey, viewedUserId]);
+  const handlePostCountResolved = useCallback(
+    (total: number) => {
+      setPostCountState({ key: fetchKey, value: total });
+    },
+    [fetchKey],
+  );
 
   useEffect(() => {
     if (!isOwnProfile || !currentUserId) return;
@@ -256,6 +236,7 @@ function ProfilePanelInner({
         headerElement={profileInfoHeader}
         onOpenAuthorProfile={onOpenAuthorProfile}
         onOpenMedia={handleOpenMedia}
+        onPostCountResolved={handlePostCountResolved}
       />
 
       <StatusMediaViewer

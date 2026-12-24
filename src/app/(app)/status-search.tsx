@@ -1,57 +1,58 @@
-import { SymbolView } from 'expo-symbols';
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Hash, Search, X } from 'lucide-react-native';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { SymbolView } from "expo-symbols";
+import { Hash, Search, X } from "lucide-react-native";
+import { useCallback, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
-  FlatList,
-  Keyboard,
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+    ActivityIndicator,
+    FlatList,
+    Keyboard,
+    Platform,
+    Pressable,
+    StyleSheet,
+    Text,
+    TextInput,
+    View,
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 
 import {
-  SearchPostItem,
-  SearchPostListModals,
-} from '@/components/home/SearchPostItem';
-import { StatusPanel } from '@/components/home/StatusPanel';
-import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
-import { SearchSkeleton } from '@/components/shared/SkeletonLayouts';
-import { VerifiedSeal } from '@/components/shared/VerifiedSeal';
-import { Brand } from '@/constants/brand';
-import { useTheme } from '@/hooks/use-theme';
-import { useAuth } from '@/providers/auth-provider';
+    SearchPostItem,
+    SearchPostListModals,
+} from "@/components/home/SearchPostItem";
+import { StatusPanel } from "@/components/home/StatusPanel";
+import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
+import { SearchSkeleton } from "@/components/shared/SkeletonLayouts";
+import { VerifiedSeal } from "@/components/shared/VerifiedSeal";
+import { Brand } from "@/constants/brand";
+import { useTheme } from "@/hooks/use-theme";
+import { useAuth } from "@/providers/auth-provider";
 import {
-  SEARCH_PAGE_LIMIT,
-  searchAll,
-  type SearchHashtagItem,
-  type SearchPersonItem,
-  type SearchTabType,
-} from '@/services/api/search.api';
-import type { StatusItem } from '@/types/chat';
+    SEARCH_PAGE_LIMIT,
+    searchAll,
+    type SearchHashtagItem,
+    type SearchPersonItem,
+    type SearchTabType,
+} from "@/services/api/search.api";
+import type { StatusItem } from "@/types/chat";
 
 const SEARCH_TABS: { key: SearchTabType; label: string }[] = [
-  { key: 'top', label: 'Top' },
-  { key: 'people', label: 'People' },
-  { key: 'posts', label: 'Posts' },
-  { key: 'hashtags', label: 'Hashtags' },
+  { key: "top", label: "Top" },
+  { key: "people", label: "People" },
+  { key: "posts", label: "Posts" },
+  { key: "hashtags", label: "Hashtags" },
 ];
 
 type UnifiedRow =
-  | { kind: 'section'; key: string; title: string }
-  | { kind: 'person'; key: string; person: SearchPersonItem }
-  | { kind: 'hashtag'; key: string; hashtag: SearchHashtagItem }
-  | { kind: 'post'; key: string; post: StatusItem };
+  | { kind: "section"; key: string; title: string }
+  | { kind: "person"; key: string; person: SearchPersonItem }
+  | { kind: "hashtag"; key: string; hashtag: SearchHashtagItem }
+  | { kind: "post"; key: string; post: StatusItem };
 
 export default function StatusSearchScreen() {
   const theme = useTheme();
   const router = useRouter();
   const { session } = useAuth();
-  const currentUserId = session?.user.id ?? '';
+  const currentUserId = session?.user.id ?? "";
   const params = useLocalSearchParams<{
     userIds?: string | string[];
     label?: string | string[];
@@ -64,9 +65,9 @@ export default function StatusSearchScreen() {
       : params.userIds;
     if (!raw) return [];
     return raw
-      .split(',')
+      .split(",")
       .map((id) => id.trim())
-      .filter((id) => id.length > 0 && id !== 'undefined' && id !== 'null');
+      .filter((id) => id.length > 0 && id !== "undefined" && id !== "null");
   }, [params.userIds]);
 
   const labelParam = Array.isArray(params.label)
@@ -77,10 +78,10 @@ export default function StatusSearchScreen() {
     const init = Array.isArray(params.initialQuery)
       ? params.initialQuery[0]
       : params.initialQuery;
-    return init ?? '';
+    return init ?? "";
   });
-  const [submittedQuery, setSubmittedQuery] = useState('');
-  const [activeTab, setActiveTab] = useState<SearchTabType>('top');
+  const [submittedQuery, setSubmittedQuery] = useState("");
+  const [activeTab, setActiveTab] = useState<SearchTabType>("top");
 
   const [people, setPeople] = useState<SearchPersonItem[]>([]);
   const [posts, setPosts] = useState<StatusItem[]>([]);
@@ -92,7 +93,9 @@ export default function StatusSearchScreen() {
   const [error, setError] = useState<string | null>(null);
   const [searched, setSearched] = useState(false);
 
-  const [mediaViewerItem, setMediaViewerItem] = useState<StatusItem | null>(null);
+  const [mediaViewerItem, setMediaViewerItem] = useState<StatusItem | null>(
+    null,
+  );
   const [commentsTarget, setCommentsTarget] = useState<StatusItem | null>(null);
   const [shareTarget, setShareTarget] = useState<StatusItem | null>(null);
 
@@ -103,13 +106,13 @@ export default function StatusSearchScreen() {
       queryText: string,
       tab: SearchTabType,
       targetPage: number,
-      mode: 'new' | 'more'
+      mode: "new" | "more",
     ) => {
       const cleaned = queryText.trim();
       if (!cleaned) return;
       const seq = ++seqRef.current;
 
-      if (mode === 'new') {
+      if (mode === "new") {
         setLoading(true);
         setError(null);
       } else {
@@ -125,10 +128,10 @@ export default function StatusSearchScreen() {
         });
         if (seq !== seqRef.current) return;
 
-        if (mode === 'more') {
-          if (tab === 'people') {
+        if (mode === "more") {
+          if (tab === "people") {
             setPeople((prev) => [...prev, ...res.people]);
-          } else if (tab === 'hashtags') {
+          } else if (tab === "hashtags") {
             setHashtags((prev) => [...prev, ...res.hashtags]);
           } else {
             setPosts((prev) => [...prev, ...res.posts]);
@@ -143,7 +146,7 @@ export default function StatusSearchScreen() {
         setSearched(true);
       } catch (err) {
         if (seq !== seqRef.current) return;
-        setError(err instanceof Error ? err.message : 'Search failed.');
+        setError(err instanceof Error ? err.message : "Search failed.");
         setSearched(true);
       } finally {
         if (seq === seqRef.current) {
@@ -152,7 +155,7 @@ export default function StatusSearchScreen() {
         }
       }
     },
-    []
+    [],
   );
 
   // Triggered ONLY on Enter / explicit search button submit (no search while typing).
@@ -161,7 +164,7 @@ export default function StatusSearchScreen() {
     if (!cleaned) return;
     Keyboard.dismiss();
     setSubmittedQuery(cleaned);
-    void executeSearch(cleaned, activeTab, 1, 'new');
+    void executeSearch(cleaned, activeTab, 1, "new");
   }, [activeTab, executeSearch, inputValue]);
 
   const handleTabPress = useCallback(
@@ -171,37 +174,37 @@ export default function StatusSearchScreen() {
       const q = submittedQuery || inputValue.trim();
       if (q && searched) {
         setSubmittedQuery(q);
-        void executeSearch(q, tab, 1, 'new');
+        void executeSearch(q, tab, 1, "new");
       }
     },
-    [activeTab, executeSearch, inputValue, searched, submittedQuery]
+    [activeTab, executeSearch, inputValue, searched, submittedQuery],
   );
 
   const handleOpenPerson = useCallback(
     (person: SearchPersonItem) => {
       router.navigate({
-        pathname: '/',
+        pathname: "/",
         params: {
-          homeTab: 'profile',
+          homeTab: "profile",
           viewUserId: person.id,
-          viewUsername: person.username ?? '',
-          viewName: person.name ?? '',
-          viewAvatarUrl: person.avatarUrl ?? '',
+          viewUsername: person.username ?? "",
+          viewName: person.name ?? "",
+          viewAvatarUrl: person.avatarUrl ?? "",
           viewUserAt: String(Date.now()),
         },
       } as never);
     },
-    [router]
+    [router],
   );
 
   const handleOpenHashtag = useCallback(
     (tag: string) => {
       router.push({
-        pathname: '/hashtag',
+        pathname: "/hashtag",
         params: { tag },
       } as never);
     },
-    [router]
+    [router],
   );
 
   const handleUpdatePost = useCallback((updated: StatusItem) => {
@@ -211,50 +214,50 @@ export default function StatusSearchScreen() {
   const handleCommentCountChange = useCallback(
     (postId: string, commentCount: number) => {
       setPosts((prev) =>
-        prev.map((it) => (it.id === postId ? { ...it, commentCount } : it))
+        prev.map((it) => (it.id === postId ? { ...it, commentCount } : it)),
       );
     },
-    []
+    [],
   );
 
   const rows: UnifiedRow[] = useMemo(() => {
     const list: UnifiedRow[] = [];
-    if (activeTab === 'people') {
+    if (activeTab === "people") {
       for (const person of people) {
-        list.push({ kind: 'person', key: `p-${person.id}`, person });
+        list.push({ kind: "person", key: `p-${person.id}`, person });
       }
       return list;
     }
-    if (activeTab === 'hashtags') {
+    if (activeTab === "hashtags") {
       for (const hashtag of hashtags) {
-        list.push({ kind: 'hashtag', key: `h-${hashtag.id}`, hashtag });
+        list.push({ kind: "hashtag", key: `h-${hashtag.id}`, hashtag });
       }
       return list;
     }
-    if (activeTab === 'posts') {
+    if (activeTab === "posts") {
       for (const post of posts) {
-        list.push({ kind: 'post', key: `s-${post.id}`, post });
+        list.push({ kind: "post", key: `s-${post.id}`, post });
       }
       return list;
     }
 
     // "top" tab
     if (people.length > 0) {
-      list.push({ kind: 'section', key: 'sec-people', title: 'People' });
+      list.push({ kind: "section", key: "sec-people", title: "People" });
       for (const person of people) {
-        list.push({ kind: 'person', key: `top-p-${person.id}`, person });
+        list.push({ kind: "person", key: `top-p-${person.id}`, person });
       }
     }
     if (hashtags.length > 0) {
-      list.push({ kind: 'section', key: 'sec-hashtags', title: 'Hashtags' });
+      list.push({ kind: "section", key: "sec-hashtags", title: "Hashtags" });
       for (const hashtag of hashtags) {
-        list.push({ kind: 'hashtag', key: `top-h-${hashtag.id}`, hashtag });
+        list.push({ kind: "hashtag", key: `top-h-${hashtag.id}`, hashtag });
       }
     }
     if (posts.length > 0) {
-      list.push({ kind: 'section', key: 'sec-posts', title: 'Posts' });
+      list.push({ kind: "section", key: "sec-posts", title: "Posts" });
       for (const post of posts) {
-        list.push({ kind: 'post', key: `top-s-${post.id}`, post });
+        list.push({ kind: "post", key: `top-s-${post.id}`, post });
       }
     }
     return list;
@@ -266,12 +269,12 @@ export default function StatusSearchScreen() {
       labelParam && labelParam.length > 0
         ? labelParam
         : userIds.length === 1
-          ? 'User posts'
+          ? "User posts"
           : `Posts from ${userIds.length} users`;
 
     return (
       <SafeAreaView
-        edges={['top', 'bottom']}
+        edges={["top", "bottom"]}
         style={[styles.screen, { backgroundColor: theme.background }]}
       >
         <View style={[styles.header, { borderBottomColor: theme.border }]}>
@@ -291,16 +294,19 @@ export default function StatusSearchScreen() {
           >
             <SymbolView
               name={{
-                ios: 'chevron.left',
-                android: 'arrow_back',
-                web: 'arrow_back',
+                ios: "chevron.left",
+                android: "arrow_back",
+                web: "arrow_back",
               }}
               size={18}
               tintColor={theme.text}
             />
           </Pressable>
           <View style={styles.headerText}>
-            <Text numberOfLines={1} style={[styles.title, { color: theme.text }]}>
+            <Text
+              numberOfLines={1}
+              style={[styles.title, { color: theme.text }]}
+            >
               {title}
             </Text>
             <Text
@@ -308,7 +314,7 @@ export default function StatusSearchScreen() {
               style={[styles.subtitle, { color: theme.textSecondary }]}
             >
               {userIds.length === 1
-                ? 'Posts from this user'
+                ? "Posts from this user"
                 : `Posts from ${userIds.length} users`}
             </Text>
           </View>
@@ -325,7 +331,7 @@ export default function StatusSearchScreen() {
 
   return (
     <SafeAreaView
-      edges={['top', 'bottom']}
+      edges={["top", "bottom"]}
       style={[styles.screen, { backgroundColor: theme.background }]}
     >
       <View style={[styles.searchHeader, { borderBottomColor: theme.border }]}>
@@ -345,9 +351,9 @@ export default function StatusSearchScreen() {
         >
           <SymbolView
             name={{
-              ios: 'chevron.left',
-              android: 'arrow_back',
-              web: 'arrow_back',
+              ios: "chevron.left",
+              android: "arrow_back",
+              web: "arrow_back",
             }}
             size={18}
             tintColor={theme.text}
@@ -381,8 +387,8 @@ export default function StatusSearchScreen() {
               hitSlop={8}
               onPress={() => {
                 seqRef.current += 1;
-                setInputValue('');
-                setSubmittedQuery('');
+                setInputValue("");
+                setSubmittedQuery("");
                 setPeople([]);
                 setPosts([]);
                 setHashtags([]);
@@ -430,7 +436,7 @@ export default function StatusSearchScreen() {
                   styles.tabLabel,
                   {
                     color: selected ? theme.text : theme.textSecondary,
-                    fontWeight: selected ? '700' : '600',
+                    fontWeight: selected ? "700" : "600",
                   },
                 ]}
               >
@@ -458,7 +464,9 @@ export default function StatusSearchScreen() {
       ) : !searched ? (
         <View style={styles.centered}>
           <Search size={32} color={theme.textSecondary} />
-          <Text style={[styles.emptyTitle, { color: theme.text, marginTop: 12 }]}>
+          <Text
+            style={[styles.emptyTitle, { color: theme.text, marginTop: 12 }]}
+          >
             Search QMeet
           </Text>
           <Text style={[styles.emptySub, { color: theme.textSecondary }]}>
@@ -469,9 +477,13 @@ export default function StatusSearchScreen() {
         <FlatList
           data={rows}
           keyExtractor={(item) => item.key}
+          initialNumToRender={8}
+          windowSize={7}
+          maxToRenderPerBatch={6}
+          removeClippedSubviews={Platform.OS === "android"}
           keyboardShouldPersistTaps="handled"
           renderItem={({ item }) => {
-            if (item.kind === 'section') {
+            if (item.kind === "section") {
               return (
                 <View
                   style={[
@@ -485,7 +497,7 @@ export default function StatusSearchScreen() {
                 </View>
               );
             }
-            if (item.kind === 'person') {
+            if (item.kind === "person") {
               const p = item.person;
               return (
                 <Pressable
@@ -519,7 +531,7 @@ export default function StatusSearchScreen() {
                 </Pressable>
               );
             }
-            if (item.kind === 'hashtag') {
+            if (item.kind === "hashtag") {
               const h = item.hashtag;
               return (
                 <Pressable
@@ -550,7 +562,7 @@ export default function StatusSearchScreen() {
                         { color: theme.textSecondary },
                       ]}
                     >
-                      {h.postCount} {h.postCount === 1 ? 'post' : 'posts'}
+                      {h.postCount} {h.postCount === 1 ? "post" : "posts"}
                     </Text>
                   </View>
                 </Pressable>
@@ -570,7 +582,7 @@ export default function StatusSearchScreen() {
           onEndReachedThreshold={0.4}
           onEndReached={() => {
             if (hasMore && !loadingMore && !loading && submittedQuery) {
-              void executeSearch(submittedQuery, activeTab, page + 1, 'more');
+              void executeSearch(submittedQuery, activeTab, page + 1, "more");
             }
           }}
           ListFooterComponent={
@@ -612,38 +624,38 @@ export default function StatusSearchScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   header: {
-    alignItems: 'center',
+    alignItems: "center",
     borderBottomWidth: StyleSheet.hairlineWidth,
-    flexDirection: 'row',
+    flexDirection: "row",
     gap: 12,
     paddingHorizontal: 16,
     paddingVertical: 12,
   },
   searchHeader: {
-    alignItems: 'center',
+    alignItems: "center",
     borderBottomWidth: StyleSheet.hairlineWidth,
-    flexDirection: 'row',
+    flexDirection: "row",
     gap: 8,
     paddingHorizontal: 12,
     paddingVertical: 10,
   },
   backButton: {
-    alignItems: 'center',
+    alignItems: "center",
     borderRadius: 999,
     borderWidth: StyleSheet.hairlineWidth,
     height: 36,
-    justifyContent: 'center',
+    justifyContent: "center",
     width: 36,
   },
   headerText: { flex: 1, minWidth: 0 },
-  title: { fontSize: 17, fontWeight: '800' },
+  title: { fontSize: 17, fontWeight: "800" },
   subtitle: { fontSize: 12, marginTop: 2 },
   searchInputWrap: {
-    alignItems: 'center',
+    alignItems: "center",
     borderRadius: 999,
     borderWidth: StyleSheet.hairlineWidth,
     flex: 1,
-    flexDirection: 'row',
+    flexDirection: "row",
     gap: 8,
     height: 40,
     paddingHorizontal: 12,
@@ -654,23 +666,23 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   submitBtn: {
-    alignItems: 'center',
+    alignItems: "center",
     borderRadius: 999,
     height: 36,
-    justifyContent: 'center',
+    justifyContent: "center",
     paddingHorizontal: 14,
   },
   submitBtnText: {
-    color: '#FFFFFF',
+    color: "#FFFFFF",
     fontSize: 13,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   tabsRow: {
     borderBottomWidth: StyleSheet.hairlineWidth,
-    flexDirection: 'row',
+    flexDirection: "row",
   },
   tabBtn: {
-    alignItems: 'center',
+    alignItems: "center",
     flex: 1,
     paddingVertical: 11,
   },
@@ -684,54 +696,54 @@ const styles = StyleSheet.create({
   },
   sectionTitle: {
     fontSize: 14,
-    fontWeight: '800',
+    fontWeight: "800",
   },
   personRow: {
-    alignItems: 'center',
+    alignItems: "center",
     borderBottomWidth: StyleSheet.hairlineWidth,
-    flexDirection: 'row',
+    flexDirection: "row",
     gap: 12,
     paddingHorizontal: 16,
     paddingVertical: 12,
   },
   personMeta: { flex: 1, minWidth: 0 },
   personNameRow: {
-    alignItems: 'center',
-    flexDirection: 'row',
+    alignItems: "center",
+    flexDirection: "row",
     gap: 6,
   },
-  personName: { fontSize: 15, fontWeight: '700', flexShrink: 1 },
+  personName: { fontSize: 15, fontWeight: "700", flexShrink: 1 },
   personUsername: { fontSize: 13, marginTop: 2 },
   hashtagRow: {
-    alignItems: 'center',
+    alignItems: "center",
     borderBottomWidth: StyleSheet.hairlineWidth,
-    flexDirection: 'row',
+    flexDirection: "row",
     gap: 12,
     paddingHorizontal: 16,
     paddingVertical: 12,
   },
   hashtagIconWrap: {
-    alignItems: 'center',
+    alignItems: "center",
     borderRadius: 20,
     height: 40,
-    justifyContent: 'center',
+    justifyContent: "center",
     width: 40,
   },
   centered: {
-    alignItems: 'center',
+    alignItems: "center",
     flex: 1,
-    justifyContent: 'center',
+    justifyContent: "center",
     padding: 32,
   },
   emptyContainer: { flexGrow: 1 },
-  emptyTitle: { fontSize: 16, fontWeight: '700', textAlign: 'center' },
-  emptySub: { fontSize: 13, marginTop: 6, textAlign: 'center' },
+  emptyTitle: { fontSize: 16, fontWeight: "700", textAlign: "center" },
+  emptySub: { fontSize: 13, marginTop: 6, textAlign: "center" },
   retryBtn: {
     borderRadius: 999,
     marginTop: 14,
     paddingHorizontal: 20,
     paddingVertical: 9,
   },
-  retryText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
-  footerLoader: { paddingVertical: 16, alignItems: 'center' },
+  retryText: { color: "#FFFFFF", fontSize: 14, fontWeight: "700" },
+  footerLoader: { paddingVertical: 16, alignItems: "center" },
 });
