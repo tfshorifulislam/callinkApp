@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { StatusMediaViewer } from "@/components/home/StatusMediaViewer";
@@ -17,6 +17,11 @@ import {
   setPostEditQuota,
   subscribeProfileUpdates,
 } from "@/services/cache/offline-cache";
+import {
+  getProfilePostCount,
+  initProfilePostCountFromProfile,
+  subscribeProfilePostCount,
+} from "@/services/cache/profile-post-count";
 import { baseApi } from "@/store/api/baseApi";
 import { useAppDispatch } from "@/store/hooks";
 import type {
@@ -104,19 +109,19 @@ function ProfilePanelInner({
       ? ownerMutualCount
       : null;
 
-  const fetchKey = `${viewedUserId}:${refreshKey ?? 0}`;
-  const [postCountState, setPostCountState] = useState<{
-    key: string;
-    value: number | null;
-  }>({ key: "", value: null });
-  const postCount =
-    postCountState.key === fetchKey ? postCountState.value : null;
-
-  const handlePostCountResolved = useCallback(
-    (total: number) => {
-      setPostCountState({ key: fetchKey, value: total });
-    },
-    [fetchKey],
+  const subscribePostCount = useCallback(
+    (onStoreChange: () => void) =>
+      subscribeProfilePostCount(viewedUserId, () => onStoreChange()),
+    [viewedUserId],
+  );
+  const getPostCountSnapshot = useCallback(
+    () => getProfilePostCount(viewedUserId),
+    [viewedUserId],
+  );
+  const postCount = useSyncExternalStore(
+    subscribePostCount,
+    getPostCountSnapshot,
+    getPostCountSnapshot,
   );
 
   useEffect(() => {
@@ -140,6 +145,7 @@ function ProfilePanelInner({
     )
       .then((fresh) => {
         if (cancelled) return;
+        initProfilePostCountFromProfile(currentUserId, fresh);
         if (fresh.postEditQuota) {
           setPostEditQuota(currentUserId, fresh.postEditQuota, {
             authoritative: false,
@@ -236,7 +242,6 @@ function ProfilePanelInner({
         headerElement={profileInfoHeader}
         onOpenAuthorProfile={onOpenAuthorProfile}
         onOpenMedia={handleOpenMedia}
-        onPostCountResolved={handlePostCountResolved}
       />
 
       <StatusMediaViewer

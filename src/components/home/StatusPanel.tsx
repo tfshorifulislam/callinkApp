@@ -1,5 +1,13 @@
 import { useRouter } from "expo-router";
-import { memo, useCallback, useMemo, useState, type ReactElement } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+} from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -7,6 +15,8 @@ import {
   RefreshControl,
   StyleSheet,
   View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from "react-native";
 
 import { EditPostModal } from "@/components/home/EditPostModal";
@@ -29,6 +39,7 @@ import { OfflineBanner } from "@/components/shared/OfflineBanner";
 import { Brand } from "@/constants/brand";
 import { useStatusFeed } from "@/hooks/use-status-feed";
 import { useTheme } from "@/hooks/use-theme";
+import { setProfilePostsScrollOffset } from "@/services/cache/profile-posts-cache";
 import { resolveStatusMediaUrl } from "@/services/api/statuses.api";
 import type { Chat, StatusAuthor, StatusItem } from "@/types/chat";
 
@@ -86,6 +97,8 @@ function StatusPanelInner({
   const {
     authorFilterKey,
     isAuthorFilterMode,
+    singleAuthorId,
+    initialScrollOffset,
     feedListRef,
     items,
     loading,
@@ -263,6 +276,38 @@ function StatusPanelInner({
     ],
   );
 
+  const restoredScrollAuthorRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (
+      !singleAuthorId ||
+      initialScrollOffset <= 0 ||
+      loading ||
+      items.length === 0
+    ) {
+      return;
+    }
+    if (restoredScrollAuthorRef.current === singleAuthorId) return;
+    restoredScrollAuthorRef.current = singleAuthorId;
+    const raf = requestAnimationFrame(() => {
+      feedListRef.current?.scrollToOffset({
+        offset: initialScrollOffset,
+        animated: false,
+      });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [singleAuthorId, initialScrollOffset, loading, items.length, feedListRef]);
+
+  const handleFeedScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      if (!singleAuthorId) return;
+      setProfilePostsScrollOffset(
+        singleAuthorId,
+        event.nativeEvent.contentOffset.y,
+      );
+    },
+    [singleAuthorId],
+  );
+
   const handleEndReached = useCallback(() => {
     void handleLoadMore();
   }, [handleLoadMore]);
@@ -358,6 +403,8 @@ function StatusPanelInner({
           onViewableItemsChanged={handleViewableItemsChanged}
           onEndReached={handleEndReached}
           onEndReachedThreshold={1.5}
+          onScroll={singleAuthorId ? handleFeedScroll : undefined}
+          scrollEventThrottle={100}
           showsVerticalScrollIndicator={false}
           refreshControl={feedRefreshControl}
           ListHeaderComponent={listHeader}

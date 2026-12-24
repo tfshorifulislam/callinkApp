@@ -11,6 +11,8 @@ import {
 
 import { registerApiTokenGetter } from '@/services/api/client';
 import { clearAllMemoryCaches } from '@/services/cache/offline-cache';
+import { clearProfilePostCounts } from '@/services/cache/profile-post-count';
+import { clearProfilePostsCache } from '@/services/cache/profile-posts-cache';
 import { stopAllCallTones } from '@/services/calls/call-ringtone';
 import {
   fetchSessionUser,
@@ -159,6 +161,8 @@ export function AuthProvider({ children }: PropsWithChildren) {
     });
     // Drop any cached data from a previous account before activating the
     // new authenticated user's backend profile.
+    clearProfilePostCounts();
+    clearProfilePostsCache();
     dispatch(clearUser());
     dispatch(baseApi.util.resetApiState());
     applySession(nextSession);

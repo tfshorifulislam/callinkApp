@@ -22,6 +22,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { PostFriendshipStatus } from "@/hooks/use-post-friendships";
 import { useTheme } from "@/hooks/use-theme";
 import { deleteStatus } from "@/services/api/statuses.api";
+import { recordPostDeleted } from "@/services/cache/profile-post-count";
+import { applyDeletedPostToProfileCache } from "@/services/cache/profile-posts-cache";
 import { blockUser, reportUser } from "@/services/api/users.api";
 import type { StatusItem } from "@/types/chat";
 
@@ -96,6 +98,8 @@ export function StatusActionSheet({
             void (async () => {
               try {
                 await deleteStatus(item.id);
+                recordPostDeleted(item.userId, item.id);
+                applyDeletedPostToProfileCache(item.userId, item.id);
                 onPostDeleted(item.id);
               } catch (err) {
                 Alert.alert(

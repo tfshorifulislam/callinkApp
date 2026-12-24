@@ -35,6 +35,7 @@ import {
   setPostEditQuota,
   subscribeProfileUpdates,
 } from "@/services/cache/offline-cache";
+import { initProfilePostCountFromProfile } from "@/services/cache/profile-post-count";
 import {
   useGetMyProfileQuery,
   useGetPublicUserQuery as useGetPublicUserRTKQuery,
@@ -248,6 +249,7 @@ export default function HomeScreen() {
 
   useEffect(() => {
     if (!myProfileData || !currentUserId) return;
+    initProfilePostCountFromProfile(currentUserId, myProfileData);
     const profileVersionAtStart = getProfileCacheVersion(currentUserId);
     const quotaVersionAtStart = getPostEditQuotaVersion(currentUserId);
 
@@ -464,6 +466,11 @@ export default function HomeScreen() {
     () => (viewingUser ? (publicUserData ?? null) : null),
     [publicUserData, viewingUser],
   );
+
+  useEffect(() => {
+    if (!publicUserData?.id) return;
+    initProfilePostCountFromProfile(publicUserData.id, publicUserData);
+  }, [publicUserData]);
 
   // Keep-mounted tab panes so switches preserve scroll/state cleanly
   const [visitedState, setVisitedState] = useState<{

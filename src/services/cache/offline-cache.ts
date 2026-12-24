@@ -9,6 +9,15 @@ import {
     type PersistedStatusViewQueue,
 } from '@/services/api/status-views';
 import {
+    clearProfilePostCountForUser,
+    clearProfilePostCounts,
+} from '@/services/cache/profile-post-count';
+import {
+    applyEditedPostToProfileCache,
+    clearProfilePostsCache,
+    clearProfilePostsCacheForUser,
+} from '@/services/cache/profile-posts-cache';
+import {
     isHomeCacheScope,
     MAX_MEDIA_CACHE_BYTES,
     MAX_SHARED_CACHE_BYTES,
@@ -72,6 +81,8 @@ export function clearAllMemoryCaches(): void {
   postEditQuotaVersions.clear();
   editedStatusesById.clear();
   clearStatusViewMemoryState();
+  clearProfilePostCounts();
+  clearProfilePostsCache();
 }
 
 /** Drops every RAM entry owned by `userId` (other users' entries remain). */
@@ -80,6 +91,8 @@ export function clearMemoryCacheForUser(userId: string): void {
   profileCacheVersions.delete(userId);
   postEditQuotaByUser.delete(userId);
   postEditQuotaVersions.delete(userId);
+  clearProfilePostCountForUser(userId);
+  clearProfilePostsCacheForUser(userId);
   const segment = sanitizeKey(userId);
   for (const key of Array.from(memoryCache.keys())) {
     if (key.includes(segment)) memoryCache.delete(key);
@@ -1531,6 +1544,7 @@ export async function notifyStatusEdited(
   for (const listener of statusEditListeners) {
     listener(updated);
   }
+  applyEditedPostToProfileCache(updated);
 
   if (!userId) return;
 

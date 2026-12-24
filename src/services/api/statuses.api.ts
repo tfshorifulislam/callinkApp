@@ -12,6 +12,8 @@ import {
   buildImageResizeActions,
   MAX_UPLOAD_IMAGE_WIDTH,
 } from '@/services/media/image-resize';
+import { recordPostCreated } from '@/services/cache/profile-post-count';
+import { applyCreatedPostToProfileCache } from '@/services/cache/profile-posts-cache';
 
 type DataResponse<T> = {
   success: boolean;
@@ -134,6 +136,8 @@ export async function createTextStatus(input: {
     method: 'POST',
     body: input,
   });
+  recordPostCreated(response.data.userId, response.data.id);
+  applyCreatedPostToProfileCache(response.data);
   return response.data;
 }
 
@@ -265,6 +269,8 @@ export async function createImageStatus(
           code?: string;
         };
         if (xhr.status >= 200 && xhr.status < 300 && parsed.data) {
+          recordPostCreated(parsed.data.userId, parsed.data.id);
+          applyCreatedPostToProfileCache(parsed.data);
           onProgress?.(100);
           resolve(parsed.data);
           return;
@@ -748,6 +754,8 @@ export async function createVideoStatus(
         : {}),
     },
   });
+  recordPostCreated(createdRes.data.status.userId, createdRes.data.status.id);
+  applyCreatedPostToProfileCache(createdRes.data.status);
   onProgress?.(100);
   return createdRes.data.status;
 }
@@ -833,6 +841,8 @@ export async function createAudioStatus(
       },
     }
   );
+  recordPostCreated(createdRes.data.userId, createdRes.data.id);
+  applyCreatedPostToProfileCache(createdRes.data);
   onProgress?.(100);
   return createdRes.data;
 }

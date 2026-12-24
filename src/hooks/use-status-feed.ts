@@ -44,6 +44,17 @@ import {
   subscribeProfileUpdates,
   subscribeStatusEdits,
 } from "@/services/cache/offline-cache";
+import {
+  getProfilePostCountVersion,
+  setProfilePostCount,
+} from "@/services/cache/profile-post-count";
+import {
+  appendProfilePostsPage,
+  getProfilePostsCache,
+  setProfilePostsFirstPage,
+  subscribeProfilePostsCache,
+  updateProfilePostsCacheItems,
+} from "@/services/cache/profile-posts-cache";
 import { useConnectivity } from "@/services/network/connectivity";
 import { getSocket, SOCKET_EVENTS } from "@/services/socket";
 import {
@@ -93,27 +104,73 @@ export function useStatusFeed({
   const authorFilterKey = (authorFilterUserIds ?? [])
     .filter((id) => typeof id === "string" && id.length > 0)
     .join(",");
+  const authorFilterIds = useMemo(
+    () => authorFilterKey.split(",").filter(Boolean),
+    [authorFilterKey],
+  );
   const isAuthorFilterMode = authorFilterKey.length > 0;
+  const singleAuthorId =
+    authorFilterIds.length === 1 ? authorFilterIds[0] : null;
+
+  const [initialAuthorCache] = useState(() =>
+    singleAuthorId ? getProfilePostsCache(singleAuthorId) : null,
+  );
+  const hasInitialAuthorCache = Boolean(
+    initialAuthorCache?.hasLoadedFirstPage,
+  );
 
   const feedListRef = useRef<FlatList<StatusItem>>(null);
   const authorPagesRef = useRef<
     Record<string, { page: number; totalPages: number }>
-  >({});
+  >(
+    singleAuthorId && initialAuthorCache?.hasLoadedFirstPage
+      ? {
+          [singleAuthorId]: {
+            page: initialAuthorCache.page,
+            totalPages: initialAuthorCache.totalPages,
+          },
+        }
+      : {},
+  );
 
   const [initialFeedPreview] = useState(() =>
     isAuthorFilterMode ? null : getMemoryCachedFeed(currentUserId),
   );
-  const [items, setItems] = useState<StatusItem[]>(
-    initialFeedPreview?.items ?? [],
+  const [items, setItems] = useState<StatusItem[]>(() =>
+    hasInitialAuthorCache && initialAuthorCache
+      ? reconcileStatusEdits(initialAuthorCache.items)
+      : (initialFeedPreview?.items ?? []),
   );
   const [nextCursor, setNextCursor] = useState<string | null>(
     initialFeedPreview?.nextCursor ?? null,
   );
   const [hasMore, setHasMore] = useState(initialFeedPreview?.hasMore ?? false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() =>
+    hasInitialAuthorCache ? false : true,
+  );
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [ownOffline, setOwnOffline] = useState(false);
+  const [prevAuthorFilterKey, setPrevAuthorFilterKey] =
+    useState(authorFilterKey);
+
+  if (prevAuthorFilterKey !== authorFilterKey) {
+    setPrevAuthorFilterKey(authorFilterKey);
+    if (singleAuthorId) {
+      const nextCache = getProfilePostsCache(singleAuthorId);
+      if (nextCache?.hasLoadedFirstPage) {
+        setItems(reconcileStatusEdits(nextCache.items));
+        setLoading(false);
+        setError(null);
+        setOwnOffline(false);
+      } else {
+        setItems([]);
+        setLoading(true);
+        setError(null);
+      }
+    }
+  }
 
   const [ownProfile, setOwnProfile] = useState<UserProfile | null>(() =>
     currentUserId ? getMemoryCachedProfile(currentUserId) : null,
@@ -137,7 +194,6 @@ export function useStatusFeed({
   const [isAppActive, setIsAppActive] = useState(
     AppState.currentState === "active",
   );
-  const [ownOffline, setOwnOffline] = useState(false);
   const { isOffline: globalOffline } = useConnectivity();
   const [localMedia, setLocalMedia] = useState<Record<string, string>>({});
   const [mediaChecked, setMediaChecked] = useState<Record<string, boolean>>({});
@@ -497,9 +553,12 @@ export function useStatusFeed({
         userId: string;
         page: number;
         totalPages: number;
+        total: number;
         items: StatusItem[];
       }[]
     > => {
+      const countVersionAtStart =
+        userIds.length === 1 ? getProfilePostCountVersion(userIds[0]) : undefined;
       const settled = await Promise.allSettled(
         userIds.map((userId) => {
           const page = pageForUser(userId);
@@ -531,6 +590,9 @@ export function useStatusFeed({
         }
       });
       if (results.length === 1 && typeof results[0]?.total === "number") {
+        setProfilePostCount(results[0].userId, results[0].total, {
+          expectedVersion: countVersionAtStart,
+        });
         onAuthorTotalCountRef.current?.(results[0].total);
       }
       if (results.length === 0 && firstError) throw firstError;
@@ -575,15 +637,22 @@ export function useStatusFeed({
             ]),
           );
           setOwnOffline(false);
-          setItems(
-            replaceFeedItems(
-              reconcileStatusEdits(
-                sortByCreatedDesc(results.flatMap((r) => r.items)),
-                editEpochAtStart,
-              ),
-              hiddenFeedIdsRef.current,
+          const nextItems = replaceFeedItems(
+            reconcileStatusEdits(
+              sortByCreatedDesc(results.flatMap((r) => r.items)),
+              editEpochAtStart,
             ),
+            hiddenFeedIdsRef.current,
           );
+          if (singleAuthorId && results.length === 1) {
+            setProfilePostsFirstPage(singleAuthorId, {
+              items: nextItems,
+              page: results[0].page,
+              totalPages: results[0].totalPages,
+              total: results[0].total,
+            });
+          }
+          setItems(nextItems);
           return;
         }
         const refreshSeed = createFeedRefreshSeed();
@@ -644,13 +713,52 @@ export function useStatusFeed({
       currentUserId,
       fetchAuthorPosts,
       isAuthorFilterMode,
+      singleAuthorId,
       sortByCreatedDesc,
     ],
   );
 
+  const authorEffectRefreshKey = singleAuthorId ? 0 : (refreshKey ?? 0);
+
   useEffect(() => {
     if (!isAuthorFilterMode) return;
     let active = true;
+
+    const unsubscribe = singleAuthorId
+      ? subscribeProfilePostsCache(singleAuthorId, (entry) => {
+          if (!active || !entry) return;
+          authorPagesRef.current = {
+            [singleAuthorId]: {
+              page: entry.page,
+              totalPages: entry.totalPages,
+            },
+          };
+          setItems(
+            replaceFeedItems(
+              reconcileStatusEdits(entry.items),
+              hiddenFeedIdsRef.current,
+            ),
+          );
+        })
+      : undefined;
+
+    if (singleAuthorId) {
+      const cached = getProfilePostsCache(singleAuthorId);
+      if (cached?.hasLoadedFirstPage) {
+        authorPagesRef.current = {
+          [singleAuthorId]: {
+            page: cached.page,
+            totalPages: cached.totalPages,
+          },
+        };
+        return () => {
+          active = false;
+          unsubscribe?.();
+        };
+      }
+      authorPagesRef.current = {};
+    }
+
     const seq = feedSessionRef.current.beginFirstPageLoad(false);
     const editEpochAtStart = getStatusEditEpoch();
     const userIds = authorFilterKey.split(",").filter(Boolean);
@@ -664,15 +772,22 @@ export function useStatusFeed({
           ]),
         );
         setOwnOffline(false);
-        setItems(
-          replaceFeedItems(
-            reconcileStatusEdits(
-              sortByCreatedDesc(results.flatMap((r) => r.items)),
-              editEpochAtStart,
-            ),
-            hiddenFeedIdsRef.current,
+        const nextItems = replaceFeedItems(
+          reconcileStatusEdits(
+            sortByCreatedDesc(results.flatMap((r) => r.items)),
+            editEpochAtStart,
           ),
+          hiddenFeedIdsRef.current,
         );
+        if (singleAuthorId && results.length === 1) {
+          setProfilePostsFirstPage(singleAuthorId, {
+            items: nextItems,
+            page: results[0].page,
+            totalPages: results[0].totalPages,
+            total: results[0].total,
+          });
+        }
+        setItems(nextItems);
       })
       .catch((err) => {
         if (!active || !feedSessionRef.current.canCommitFirstPage(seq)) return;
@@ -686,12 +801,14 @@ export function useStatusFeed({
       });
     return () => {
       active = false;
+      unsubscribe?.();
     };
   }, [
+    authorEffectRefreshKey,
     authorFilterKey,
     fetchAuthorPosts,
     isAuthorFilterMode,
-    refreshKey,
+    singleAuthorId,
     sortByCreatedDesc,
   ]);
 
@@ -951,6 +1068,14 @@ export function useStatusFeed({
           sortByCreatedDesc(results.flatMap((r) => r.items)),
           editEpochAtStart,
         );
+        if (singleAuthorId && results.length === 1) {
+          appendProfilePostsPage(singleAuthorId, {
+            items: batch,
+            page: results[0].page,
+            totalPages: results[0].totalPages,
+            total: results[0].total,
+          });
+        }
         setItems((prev) =>
           appendFeedItems(prev, batch, hiddenFeedIdsRef.current),
         );
@@ -1011,6 +1136,7 @@ export function useStatusFeed({
     isAuthorFilterMode,
     loadingMore,
     nextCursor,
+    singleAuthorId,
     sortByCreatedDesc,
   ]);
 
@@ -1085,6 +1211,15 @@ export function useStatusFeed({
             : s,
         ),
       );
+      if (singleAuthorId) {
+        updateProfilePostsCacheItems(singleAuthorId, (prev) =>
+          prev.map((s) =>
+            s.id === id
+              ? { ...s, reactedByMe: desired, reactionCount: nextCount }
+              : s,
+          ),
+        );
+      }
 
       const previous = likeChainRef.current.get(id) ?? Promise.resolve();
       let run: Promise<void>;
@@ -1143,7 +1278,7 @@ export function useStatusFeed({
       });
       likeChainRef.current.set(id, run);
     },
-    [recordAdClickOnce, toggleStatusReactionMutation],
+    [recordAdClickOnce, singleAuthorId, toggleStatusReactionMutation],
   );
 
   const toggleVideoMute = useCallback(() => {
@@ -1186,26 +1321,51 @@ export function useStatusFeed({
     [],
   );
 
-  const removeStatusLocal = useCallback((statusId: string) => {
-    setItems((prev) => prev.filter((s) => s.id !== statusId));
-  }, []);
+  const removeStatusLocal = useCallback(
+    (statusId: string) => {
+      setItems((prev) => prev.filter((s) => s.id !== statusId));
+      if (singleAuthorId) {
+        updateProfilePostsCacheItems(singleAuthorId, (prev) =>
+          prev.filter((s) => s.id !== statusId),
+        );
+      }
+    },
+    [singleAuthorId],
+  );
 
-  const removeAuthorStatusesLocal = useCallback((userId: string) => {
-    setItems((prev) => prev.filter((s) => s.userId !== userId));
-  }, []);
+  const removeAuthorStatusesLocal = useCallback(
+    (userId: string) => {
+      setItems((prev) => prev.filter((s) => s.userId !== userId));
+      if (singleAuthorId) {
+        updateProfilePostsCacheItems(singleAuthorId, (prev) =>
+          prev.filter((s) => s.userId !== userId),
+        );
+      }
+    },
+    [singleAuthorId],
+  );
 
   const handleCommentCountChange = useCallback(
     (postId: string, commentCount: number) => {
       setItems((prev) =>
         prev.map((s) => (s.id === postId ? { ...s, commentCount } : s)),
       );
+      if (singleAuthorId) {
+        updateProfilePostsCacheItems(singleAuthorId, (prev) =>
+          prev.map((s) => (s.id === postId ? { ...s, commentCount } : s)),
+        );
+      }
     },
-    [],
+    [singleAuthorId],
   );
 
   return {
     authorFilterKey,
     isAuthorFilterMode,
+    singleAuthorId,
+    initialScrollOffset: singleAuthorId
+      ? (getProfilePostsCache(singleAuthorId)?.scrollOffset ?? 0)
+      : 0,
     feedListRef,
     items,
     loading,
