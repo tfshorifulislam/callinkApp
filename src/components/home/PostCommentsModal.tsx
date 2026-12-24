@@ -33,6 +33,7 @@ import {
   type PostCommentAuthor,
   type PostCommentItem,
 } from "@/services/api/comments.api";
+import { formatCompactCount } from "@/services/api/status-views";
 import { isNetworkError } from "@/services/cache/offline-cache";
 import { useAppDispatch } from "@/store/hooks";
 import { baseApi } from "@/store/api/baseApi";
@@ -937,7 +938,7 @@ export function PostCommentsModal({
           >
             <View style={styles.header}>
               <Text style={[styles.title, { color: theme.text }]}>
-                Comments{commentCount > 0 ? ` (${commentCount})` : ""}
+                Comments{commentCount > 0 ? ` (${formatCompactCount(commentCount)})` : ""}
               </Text>
               <Pressable
                 accessibilityLabel="Close comments"

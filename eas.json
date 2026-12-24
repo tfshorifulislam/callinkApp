@@ -20,6 +20,9 @@
     },
     "production": {
       "autoIncrement": true,
+      "env": {
+        "EXPO_PUBLIC_BACKEND_URL": "https://message-webapp-server.onrender.com"
+      },
       "android": {
         "buildType": "apk"
       }

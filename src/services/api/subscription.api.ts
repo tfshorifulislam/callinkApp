@@ -110,7 +110,7 @@ export async function getVerificationPaymentMethods(): Promise<
     '/subscription/verification-payments/methods',
     { method: 'GET' }
   );
-  return response.data;
+  return Array.isArray(response.data) ? response.data : [];
 }
 
 export async function createVerificationPaymentRequest(input: {

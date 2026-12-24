@@ -83,8 +83,12 @@ export default function DepositScreen() {
       const next = await getDepositPaymentMethods();
       setMethods(next);
       setLoadError(null);
-    } catch {
-      setLoadError("Couldn't load payment methods");
+    } catch (err) {
+      const message =
+        err instanceof ApiError || err instanceof Error
+          ? err.message
+          : "Check your connection and try again.";
+      setLoadError(message || "Check your connection and try again.");
     } finally {
       setLoading(false);
     }
@@ -247,10 +251,10 @@ export default function DepositScreen() {
       return (
         <View style={styles.centered}>
           <Text style={[styles.emptyTitle, { color: theme.text }]}>
-            {loadError}
+            Couldn&apos;t load payment methods
           </Text>
           <Text style={[styles.emptySub, { color: theme.textSecondary }]}>
-            Check your connection and try again.
+            {loadError}
           </Text>
           <Pressable
             accessibilityRole="button"

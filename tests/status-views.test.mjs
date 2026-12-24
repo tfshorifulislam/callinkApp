@@ -66,10 +66,15 @@ describe('Unique Post Views Formatter, 100-Batch Queue, Persistence & Retries', 
     assert.equal(formatCompactCount(999), '999');
     assert.equal(formatCompactCount(1000), '1K');
     assert.equal(formatCompactCount(1200), '1.2K');
-    assert.equal(formatCompactCount(1299), '1.2K');
-    assert.equal(formatCompactCount(999_999), '999.9K');
+    assert.equal(formatCompactCount(1299), '1.3K');
+    assert.equal(formatCompactCount(1999), '2K');
+    assert.equal(formatCompactCount(4000), '4K');
+    assert.equal(formatCompactCount(10_000), '10K');
+    assert.equal(formatCompactCount(100_000), '100K');
+    assert.equal(formatCompactCount(999_999), '1M');
     assert.equal(formatCompactCount(1_000_000), '1M');
-    assert.equal(formatCompactCount(1_250_000), '1.2M');
+    assert.equal(formatCompactCount(1_250_000), '1.3M');
+    assert.equal(formatCompactCount(10_000_000), '10M');
     assert.equal(formatCompactCount(1_000_000_000), '1B');
   });
 

@@ -22,6 +22,7 @@ import {
   subscribeStatusViewCounts,
   StatusViewBatchCoordinator,
 } from "@/services/api/status-views";
+import { useConnectivity } from "@/services/network/connectivity";
 import {
   getPublicStatuses,
   getStatusById,
@@ -132,6 +133,7 @@ export function useStatusFeed({
     AppState.currentState === "active",
   );
   const [ownOffline, setOwnOffline] = useState(false);
+  const { isOffline: globalOffline } = useConnectivity();
   const [localMedia, setLocalMedia] = useState<Record<string, string>>({});
   const [mediaChecked, setMediaChecked] = useState<Record<string, boolean>>({});
 
@@ -146,7 +148,7 @@ export function useStatusFeed({
     authorIds,
     isActive: isPaneActive && isAppActive,
   });
-  const effectiveOffline = ownOffline || Boolean(isOfflineProp);
+  const effectiveOffline = (ownOffline && globalOffline) || Boolean(isOfflineProp);
 
   useEffect(() => {
     if (!currentUserId) return;

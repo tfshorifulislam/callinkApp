@@ -1,4 +1,3 @@
-import * as Linking from 'expo-linking';
 import {
   createContext,
   useCallback,
@@ -14,11 +13,10 @@ import { registerApiTokenGetter } from '@/services/api/client';
 import { clearAllMemoryCaches } from '@/services/cache/offline-cache';
 import { stopAllCallTones } from '@/services/calls/call-ringtone';
 import {
-  completeOAuthFromCallbackUrl,
   fetchSessionUser,
-  isAuthCallbackUrl,
   logoutFromServer,
   signInWithGoogle as requestGoogleSignIn,
+  signOutFromGoogle,
 } from '@/services/auth/google-auth';
 import { clearStoredSession, loadStoredSession, saveStoredSession } from '@/services/auth/session';
 import {
@@ -41,7 +39,6 @@ type AuthContextValue = {
   isSigningIn: boolean;
   error: string | null;
   signInWithGoogle: () => Promise<void>;
-  handleOAuthCallbackUrl: (url: string) => Promise<void>;
   updateSessionUser: (partial: Partial<AuthUser>) => void;
   signOut: () => Promise<void>;
   clearError: () => void;
@@ -66,7 +63,6 @@ export function AuthProvider({ children }: PropsWithChildren) {
   const dispatch = useAppDispatch();
 
   const signingInRef = useRef(false);
-  const handledCallbackUrlsRef = useRef<Set<string>>(new Set());
   const accessTokenRef = useRef<string | null>(null);
 
   const applySession = useCallback((nextSession: AuthSession | null) => {
@@ -169,46 +165,6 @@ export function AuthProvider({ children }: PropsWithChildren) {
     setStatus('authenticated');
   }, [applySession, dispatch]);
 
-  const handleOAuthCallbackUrl = useCallback(
-    async (url: string) => {
-      if (!isAuthCallbackUrl(url)) return;
-      if (signingInRef.current) return;
-      if (handledCallbackUrlsRef.current.has(url)) return;
-      handledCallbackUrlsRef.current.add(url);
-
-      signingInRef.current = true;
-      setError(null);
-      setIsSigningIn(true);
-      try {
-        console.info('[CallinkAuth] Completing OAuth from deep link callback');
-        const nextSession = await completeOAuthFromCallbackUrl(url);
-        await persistAndActivateSession(nextSession);
-      } catch (caught) {
-        if (caught instanceof AuthError && caught.code === 'cancelled') {
-          setError(null);
-        } else {
-          setError(getAuthErrorMessage(caught));
-        }
-      } finally {
-        signingInRef.current = false;
-        setIsSigningIn(false);
-      }
-    },
-    [persistAndActivateSession]
-  );
-
-  // Recover cold-start OAuth callback if Android recreated the activity during Custom Tabs
-  useEffect(() => {
-    if (status !== 'unauthenticated') return;
-    void Linking.getInitialURL()
-      .then((initialUrl) => {
-        if (isAuthCallbackUrl(initialUrl)) {
-          void handleOAuthCallbackUrl(initialUrl);
-        }
-      })
-      .catch(() => {});
-  }, [handleOAuthCallbackUrl, status]);
-
   const signInWithGoogle = useCallback(async () => {
     if (signingInRef.current) return;
     signingInRef.current = true;
@@ -248,6 +204,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       await unregisterDevicePushToken();
       disconnectMobileSocket();
       await logoutFromServer(currentToken);
+      await signOutFromGoogle();
       await clearStoredSession();
     } catch {
       setError(null);
@@ -291,7 +248,6 @@ export function AuthProvider({ children }: PropsWithChildren) {
       isSigningIn,
       error,
       signInWithGoogle,
-      handleOAuthCallbackUrl,
       updateSessionUser,
       signOut,
       clearError,
@@ -302,7 +258,6 @@ export function AuthProvider({ children }: PropsWithChildren) {
       isSigningIn,
       error,
       signInWithGoogle,
-      handleOAuthCallbackUrl,
       updateSessionUser,
       signOut,
       clearError,

@@ -21,9 +21,9 @@
     },
     "android": {
       "adaptiveIcon": {
-  "backgroundColor": "#BFD535",
-  "foregroundImage": "./assets/images/app icon.png"
-},
+        "backgroundColor": "#BFD535",
+        "foregroundImage": "./assets/images/android-icon-foreground.png"
+      },
       "predictiveBackGestureEnabled": false,
       "package": "com.qmeet.app",
       "googleServicesFile": "./google-services.json",
@@ -60,19 +60,19 @@
         }
       ],
       "expo-secure-store",
-     [
-  "expo-notifications",
-  {
-    "icon": "./assets/images/notification icon.png",
-    "color": "#BFD535",
-    "defaultChannel": "messages_v2",
-    "sounds": [
-      "assets/sounds/incoming_call_tone.mp3",
-      "assets/sounds/message_tone.mp3",
-      "assets/sounds/outgoing_call_tone.wav"
-    ]
-  }
-],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/images/notification icon.png",
+          "color": "#BFD535",
+          "defaultChannel": "messages_v2",
+          "sounds": [
+            "assets/sounds/incoming_call_tone.mp3",
+            "assets/sounds/message_tone.mp3",
+            "assets/sounds/outgoing_call_tone.wav"
+          ]
+        }
+      ],
       "expo-video",
       "expo-sharing",
       "expo-audio",
@@ -84,7 +84,8 @@
       "./plugins/with-incoming-call-android.js",
       "./plugins/with-workmanager-r8-rules.js",
       "./plugins/with-app-size-optimizations.js",
-      "expo-status-bar"
+      "expo-status-bar",
+      "@react-native-google-signin/google-signin"
     ],
     "experiments": {
       "typedRoutes": true

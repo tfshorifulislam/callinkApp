@@ -1,5 +1,5 @@
 import { SymbolView } from 'expo-symbols';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -36,32 +36,100 @@ export function NewChatModal({
   const theme = useTheme();
   const dispatch = useAppDispatch();
   const [query, setQuery] = useState('');
+  const [submittedQuery, setSubmittedQuery] = useState('');
+  const [contacts, setContacts] = useState<PublicUser[]>([]);
   const [users, setUsers] = useState<PublicUser[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [retryNonce, setRetryNonce] = useState(0);
+  const inFlightQueryRef = useRef<string | null>(null);
+  const searchSeqRef = useRef(0);
+  const submittedQueryRef = useRef('');
+
+  useEffect(() => {
+    submittedQueryRef.current = submittedQuery;
+  }, [submittedQuery]);
 
   useEffect(() => {
     if (!visible) return;
-    const trimmed = query.trim();
-    const timer = setTimeout(() => {
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
       setLoading(true);
       setLoadError(false);
-      const req = trimmed
-        ? dispatch(
-            baseApi.endpoints.searchUsers.initiate({ query: trimmed, limit: 25 }),
-          ).unwrap()
-        : dispatch(baseApi.endpoints.getContacts.initiate()).unwrap();
-      void req
-        .then((res) => setUsers(res))
-        .catch(() => {
-          setUsers([]);
-          setLoadError(true);
+      void dispatch(baseApi.endpoints.getContacts.initiate())
+        .unwrap()
+        .then((res) => {
+          if (!active) return;
+          setContacts(res);
+          if (!submittedQueryRef.current) {
+            setUsers(res);
+          }
         })
-        .finally(() => setLoading(false));
-    }, 220);
-    return () => clearTimeout(timer);
-  }, [query, visible, retryNonce]);
+        .catch(() => {
+          if (!active) return;
+          if (!submittedQueryRef.current) {
+            setUsers([]);
+            setLoadError(true);
+          }
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+    });
+    return () => {
+      active = false;
+    };
+  }, [visible, retryNonce, dispatch]);
+
+  const handleQueryChange = useCallback(
+    (text: string) => {
+      setQuery(text);
+      if (!text.trim()) {
+        setSubmittedQuery('');
+        setUsers(contacts);
+        setLoadError(false);
+        setLoading(false);
+        inFlightQueryRef.current = null;
+        searchSeqRef.current += 1;
+      }
+    },
+    [contacts],
+  );
+
+  const handleSearchSubmit = useCallback(() => {
+    const trimmed = query.trim();
+    if (!trimmed) return;
+    if (inFlightQueryRef.current === trimmed) return;
+
+    const seq = ++searchSeqRef.current;
+    inFlightQueryRef.current = trimmed;
+    setSubmittedQuery(trimmed);
+    setLoading(true);
+    setLoadError(false);
+
+    void dispatch(
+      baseApi.endpoints.searchUsers.initiate({ query: trimmed, limit: 25 }),
+    )
+      .unwrap()
+      .then((res) => {
+        if (seq !== searchSeqRef.current) return;
+        setUsers(res);
+      })
+      .catch(() => {
+        if (seq !== searchSeqRef.current) return;
+        setUsers([]);
+        setLoadError(true);
+      })
+      .finally(() => {
+        if (inFlightQueryRef.current === trimmed) {
+          inFlightQueryRef.current = null;
+        }
+        if (seq === searchSeqRef.current) {
+          setLoading(false);
+        }
+      });
+  }, [dispatch, query]);
 
   // The contacts/search endpoints can return the same user more than once
   // (and occasionally entries without a usable id). Deduplicate by unique
@@ -130,7 +198,9 @@ export function NewChatModal({
 
           <TextInput
             value={query}
-            onChangeText={setQuery}
+            onChangeText={handleQueryChange}
+            onSubmitEditing={handleSearchSubmit}
+            returnKeyType="search"
             placeholder="Search by name or @username"
             placeholderTextColor={theme.textSecondary}
             style={[
@@ -156,7 +226,13 @@ export function NewChatModal({
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Retry loading users"
-                onPress={() => setRetryNonce((n) => n + 1)}
+                onPress={() => {
+                  if (submittedQuery) {
+                    handleSearchSubmit();
+                  } else {
+                    setRetryNonce((n) => n + 1);
+                  }
+                }}
                 hitSlop={8}
                 style={styles.retryBtn}>
                 <Text style={[styles.retryText, { color: theme.primary }]}>

@@ -17,6 +17,7 @@ import {
   BottomNavBar,
   type HomeBottomTab,
 } from "@/components/shared/navigation/BottomNavBar";
+import { OfflineScreen } from "@/components/shared/OfflineScreen";
 import { useHomeConversations } from "@/hooks/use-home-conversations";
 import {
   useHorizontalSwipe,
@@ -24,6 +25,7 @@ import {
 } from "@/hooks/use-horizontal-swipe";
 import { useTheme } from "@/hooks/use-theme";
 import { useAuth } from "@/providers/auth-provider";
+import { shouldShowFullScreenOffline } from "@/services/network/offline-routing";
 import { createConversation } from "@/services/api/conversations.api";
 import {
   getMemoryCachedProfile,
@@ -98,13 +100,20 @@ export default function HomeScreen() {
   } = useHomeConversations(currentUserId);
 
   // RTK Query: own profile & viewed user's public profile
-  const { data: myProfileData } = useGetMyProfileQuery(undefined, {
+  const {
+    data: myProfileData,
+    isLoading: myProfileLoading,
+    isFetching: myProfileFetching,
+  } = useGetMyProfileQuery(undefined, {
     skip: !currentUserId,
   });
-  const { data: publicUserData } = useGetPublicUserRTKQuery(
-    viewingUser?.username ?? "",
-    { skip: !viewingUser?.username },
-  );
+  const {
+    data: publicUserData,
+    isLoading: publicUserLoading,
+    isFetching: publicUserFetching,
+  } = useGetPublicUserRTKQuery(viewingUser?.username ?? "", {
+    skip: !viewingUser?.username,
+  });
 
   // Route param consumption (notifications/mutual/create-post/search redirects)
   const {
@@ -468,6 +477,12 @@ export default function HomeScreen() {
   }
   const visitedTabs = new Set(visitedState.visited);
   visitedTabs.add(activeTab);
+  const showFullScreenOffline = shouldShowFullScreenOffline({
+    isOffline,
+    pathname: "/",
+    activeTab,
+    hasViewingUser: Boolean(viewingUser),
+  });
 
   return (
     <SafeAreaView
@@ -493,6 +508,11 @@ export default function HomeScreen() {
             isVerified={viewedProfile?.isVerified ?? viewingUser.isVerified}
             chats={chats}
             isOffline={isOffline}
+            isProfileLoading={Boolean(
+              !viewedProfile &&
+                viewingUser.username &&
+                (publicUserLoading || publicUserFetching),
+            )}
             refreshKey={statusRefreshKey}
             onOpenAuthorProfile={openViewedProfile}
           />
@@ -584,10 +604,19 @@ export default function HomeScreen() {
               isVerified={activeOwnProfile?.isVerified}
               chats={chats}
               isOffline={isOffline}
+              isProfileLoading={Boolean(
+                !activeOwnProfile && (myProfileLoading || myProfileFetching),
+              )}
               refreshKey={statusRefreshKey}
               onEditProfile={openSettings}
               onOpenAuthorProfile={openViewedProfile}
             />
+          </View>
+        ) : null}
+
+        {showFullScreenOffline ? (
+          <View style={[StyleSheet.absoluteFill, styles.offlineOverlay]}>
+            <OfflineScreen />
           </View>
         ) : null}
       </View>
@@ -665,6 +694,7 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   paneVisible: { display: "flex" },
   paneHidden: { display: "none" },
+  offlineOverlay: { zIndex: 100 },
   exitToastWrap: {
     alignItems: "center",
     left: 0,

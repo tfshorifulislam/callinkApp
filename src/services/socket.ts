@@ -1,6 +1,10 @@
 import { io, type Socket } from 'socket.io-client';
 
 import { SOCKET_URL } from '@/constants/api';
+import {
+  connectivityStore,
+  registerSocketReconnectHandler,
+} from '@/services/network/connectivity';
 import type {
   ActiveGroupCallSummary,
   CallParticipantProfile,
@@ -120,6 +124,12 @@ function createSocket(token: string): Socket {
     reconnectionDelay: 1000,
     reconnectionDelayMax: 10000,
   });
+  socket.on('connect', () => {
+    connectivityStore.setSocketConnected(true);
+  });
+  socket.on('disconnect', () => {
+    connectivityStore.setSocketConnected(false);
+  });
   socket.on('connect_error', (err: Error) => {
     if (isAuthConnectError(err)) {
       void refreshSocketAuthToken();
@@ -180,12 +190,19 @@ export async function connectMobileSocket(): Promise<Socket | null> {
 }
 
 export function disconnectMobileSocket(): void {
+  connectivityStore.setSocketConnected(false);
   if (socketInstance) {
     socketInstance.auth = {};
     socketInstance.disconnect();
     socketInstance = null;
   }
 }
+
+registerSocketReconnectHandler(() => {
+  if (getApiAccessToken() && !socketInstance?.connected) {
+    void connectMobileSocket();
+  }
+});
 
 export function joinConversationRoom(conversationId: string): void {
   if (socketInstance?.connected) {

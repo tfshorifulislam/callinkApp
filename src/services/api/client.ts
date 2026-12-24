@@ -1,4 +1,5 @@
 import { API_BASE_URL } from '@/constants/api';
+import { connectivityStore } from '@/services/network/connectivity-store';
 
 const REQUEST_TIMEOUT_MS = 15_000;
 
@@ -161,6 +162,7 @@ export async function apiRequest<T>(
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const connectivityEpoch = connectivityStore.beginRequest();
 
   try {
     const response = await fetch(buildUrl(path, query), {
@@ -170,6 +172,8 @@ export async function apiRequest<T>(
       body: requestBody,
       signal: controller.signal,
     });
+
+    connectivityStore.recordSuccess(connectivityEpoch);
 
     const rateLimit = parseResponseRateLimitHeaders(response.headers);
     onResponseHeaders?.(rateLimit);
@@ -237,8 +241,16 @@ export async function apiRequest<T>(
       throw err;
     }
     if (err instanceof Error && err.name === 'AbortError') {
+      connectivityStore.recordFailure(connectivityEpoch, {
+        isTimeout: true,
+        isNetworkFailure: true,
+      });
       throw new ApiError('Request timed out. Please check your connection.', 408, 'TIMEOUT');
     }
+    connectivityStore.recordFailure(connectivityEpoch, {
+      isTimeout: false,
+      isNetworkFailure: true,
+    });
     throw new ApiError(
       'Network request failed. Please check your connection and try again.',
       0,

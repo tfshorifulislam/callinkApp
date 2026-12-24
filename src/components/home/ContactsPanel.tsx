@@ -76,13 +76,18 @@ export function ContactsPanel({ onSelectUser }: ContactsPanelProps) {
   const userId = session?.user.id ?? '';
   const dispatch = useAppDispatch();
   const [query, setQuery] = useState('');
+  const [submittedQuery, setSubmittedQuery] = useState('');
   const [contacts, setContacts] = useState<PublicUser[]>([]);
   const [results, setResults] = useState<PublicUser[]>([]);
   const [loading, setLoading] = useState(true);
+  const [searching, setSearching] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const [isOffline, setIsOffline] = useState(false);
   const isMountedRef = useRef(true);
+  const inFlightQueryRef = useRef<string | null>(null);
+  const searchSeqRef = useRef(0);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -150,27 +155,69 @@ export function ContactsPanel({ onSelectUser }: ContactsPanelProps) {
     return () => sub.remove();
   }, [isOffline, loadContacts]);
 
-  useEffect(() => {
-    const trimmed = query.trim();
-    if (!trimmed) {
-      return;
-    }
-    const timer = setTimeout(() => {
-      void dispatch(
-        baseApi.endpoints.searchUsers.initiate({ query: trimmed, limit: 25 }),
-      )
-        .unwrap()
-        .then((users) => setResults(users))
-        .catch(() => {
-          // Clear stale results so the previous query's users are not
-          // shown under the new query when the search fails.
-          setResults([]);
-        });
-    }, 250);
-    return () => clearTimeout(timer);
-  }, [query]);
+  const handleClearSearch = useCallback(() => {
+    setQuery('');
+    setSubmittedQuery('');
+    setResults([]);
+    setSearchError(null);
+    setSearching(false);
+    inFlightQueryRef.current = null;
+    searchSeqRef.current += 1;
+  }, []);
 
-  const sourceList = query.trim() ? results : contacts;
+  const handleQueryChange = useCallback(
+    (text: string) => {
+      setQuery(text);
+      if (!text.trim()) {
+        setSubmittedQuery('');
+        setResults([]);
+        setSearchError(null);
+        setSearching(false);
+        inFlightQueryRef.current = null;
+        searchSeqRef.current += 1;
+      }
+    },
+    [],
+  );
+
+  const handleSearchSubmit = useCallback(() => {
+    const trimmed = query.trim();
+    if (!trimmed) return;
+    if (inFlightQueryRef.current === trimmed) return;
+
+    const seq = ++searchSeqRef.current;
+    inFlightQueryRef.current = trimmed;
+    setSubmittedQuery(trimmed);
+    setSearching(true);
+    setSearchError(null);
+
+    void dispatch(
+      baseApi.endpoints.searchUsers.initiate({ query: trimmed, limit: 25 }),
+    )
+      .unwrap()
+      .then((users) => {
+        if (!isMountedRef.current || seq !== searchSeqRef.current) return;
+        setResults(users);
+      })
+      .catch((err) => {
+        if (!isMountedRef.current || seq !== searchSeqRef.current) return;
+        setResults([]);
+        setIsOffline(isNetworkError(err));
+        setSearchError(
+          err instanceof Error ? err.message : 'Failed to search contacts',
+        );
+      })
+      .finally(() => {
+        if (inFlightQueryRef.current === trimmed) {
+          inFlightQueryRef.current = null;
+        }
+        if (isMountedRef.current && seq === searchSeqRef.current) {
+          setSearching(false);
+        }
+      });
+  }, [dispatch, query]);
+
+  const sourceList = submittedQuery ? results : contacts;
   // The contacts/search endpoints can return the same user more than once
   // (and occasionally entries without a usable id). Deduplicate by unique
   // id — keeping the first occurrence — so FlatList keys stay unique.
@@ -209,14 +256,14 @@ export function ContactsPanel({ onSelectUser }: ContactsPanelProps) {
     () => (
       <View style={styles.centered}>
         <Text style={[styles.emptyTitle, { color: theme.text }]}>
-          {query.trim() ? 'No matching users' : 'No contacts yet'}
+          {submittedQuery ? 'No matching users' : 'No contacts yet'}
         </Text>
         <Text style={[styles.emptySub, { color: theme.textSecondary }]}>
           Search by name or username above to start a conversation.
         </Text>
       </View>
     ),
-    [query, theme]
+    [submittedQuery, theme]
   );
 
   return (
@@ -228,20 +275,28 @@ export function ContactsPanel({ onSelectUser }: ContactsPanelProps) {
             styles.searchBox,
             { backgroundColor: theme.backgroundElement, borderColor: theme.border },
           ]}>
-          <SymbolView
-            name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
-            size={16}
-            tintColor={theme.textSecondary}
-          />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Search contacts"
+            onPress={handleSearchSubmit}
+            hitSlop={8}>
+            <SymbolView
+              name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
+              size={16}
+              tintColor={theme.textSecondary}
+            />
+          </Pressable>
           <TextInput
             value={query}
-            onChangeText={setQuery}
+            onChangeText={handleQueryChange}
+            onSubmitEditing={handleSearchSubmit}
+            returnKeyType="search"
             placeholder="Search people by name or @username"
             placeholderTextColor={theme.textSecondary}
             style={[styles.searchInput, { color: theme.text }]}
           />
           {query ? (
-            <Pressable onPress={() => setQuery('')} hitSlop={8}>
+            <Pressable onPress={handleClearSearch} hitSlop={8}>
               <SymbolView
                 name={{ ios: 'xmark.circle.fill', android: 'close', web: 'close' }}
                 size={16}
@@ -254,8 +309,17 @@ export function ContactsPanel({ onSelectUser }: ContactsPanelProps) {
 
       <OfflineBanner visible={isOffline} />
 
-      {loading && contacts.length === 0 ? (
+      {(loading && contacts.length === 0) || (searching && results.length === 0) ? (
         <ListSkeleton count={7} showAvatar />
+      ) : submittedQuery && searchError && results.length === 0 ? (
+        <View style={styles.centered}>
+          <Text style={[styles.emptyTitle, { color: theme.error }]}>{searchError}</Text>
+          <Pressable
+            onPress={handleSearchSubmit}
+            style={[styles.retryBtn, { borderColor: theme.border }]}>
+            <Text style={[styles.retryText, { color: theme.text }]}>Retry</Text>
+          </Pressable>
+        </View>
       ) : error && contacts.length === 0 ? (
         <View style={styles.centered}>
           <Text style={[styles.emptyTitle, { color: theme.error }]}>{error}</Text>

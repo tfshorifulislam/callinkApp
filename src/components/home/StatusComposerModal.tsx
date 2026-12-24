@@ -973,11 +973,16 @@ export function StatusComposerModal({
             </View>
 
             <View style={styles.screenFooterMeta}>
-              <Text style={[styles.videoLimitHint, { color: theme.textSecondary }]}>
+              <Text
+                style={[styles.screenFooterHint, { color: theme.textSecondary }]}>
                 Videos up to {MAX_STATUS_VIDEO_BYTES / (1024 * 1024)} MB · Audio
                 up to {MAX_STATUS_AUDIO_BYTES / (1024 * 1024)} MB
               </Text>
-              <Text style={[styles.charCounter, { color: theme.textSecondary }]}>
+              <Text
+                style={[
+                  styles.screenFooterCounter,
+                  { color: theme.textSecondary },
+                ]}>
                 {content.length} / {maxChars}
               </Text>
             </View>
@@ -1465,7 +1470,22 @@ const styles = StyleSheet.create({
   screenFooterMeta: {
     alignItems: 'center',
     flexDirection: 'row',
+    gap: 12,
     justifyContent: 'space-between',
     marginTop: 16,
+    paddingTop: 4,
+  },
+  screenFooterHint: {
+    flex: 1,
+    flexShrink: 1,
+    fontSize: 11,
+    lineHeight: 15,
+  },
+  screenFooterCounter: {
+    flexShrink: 0,
+    fontSize: 11,
+    fontVariant: ['tabular-nums'],
+    lineHeight: 15,
+    textAlign: 'right',
   },
 });

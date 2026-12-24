@@ -82,19 +82,28 @@ export default function VerificationPaymentScreen() {
   const copiedTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const load = useCallback(async () => {
-    try {
-      const [nextMethods, nextHistory] = await Promise.all([
-        getVerificationPaymentMethods(),
-        getVerificationPaymentRequests({ page: 1, limit: 20 }),
-      ]);
-      setMethods(nextMethods);
-      setHistory(nextHistory.items);
-      setLoadError(null);
-    } catch {
-      setLoadError("Couldn't load payment methods");
-    } finally {
-      setLoading(false);
+    const [methodsResult, historyResult] = await Promise.allSettled([
+      getVerificationPaymentMethods(),
+      getVerificationPaymentRequests({ page: 1, limit: 20 }),
+    ]);
+
+    if (historyResult.status === "fulfilled") {
+      setHistory(historyResult.value.items);
     }
+
+    if (methodsResult.status === "fulfilled") {
+      setMethods(methodsResult.value);
+      setLoadError(null);
+    } else {
+      const err: unknown = methodsResult.reason;
+      const message =
+        err instanceof ApiError || err instanceof Error
+          ? err.message
+          : "Check your connection and try again.";
+      setLoadError(message || "Check your connection and try again.");
+    }
+
+    setLoading(false);
   }, []);
 
   useFocusEffect(
@@ -250,10 +259,10 @@ export default function VerificationPaymentScreen() {
       return (
         <View style={styles.centered}>
           <Text style={[styles.emptyTitle, { color: theme.text }]}>
-            {loadError}
+            Couldn&apos;t load payment methods
           </Text>
           <Text style={[styles.emptySub, { color: theme.textSecondary }]}>
-            Check your connection and try again.
+            {loadError}
           </Text>
           <Pressable
             accessibilityRole="button"

@@ -5,11 +5,15 @@ import {
   Phone,
   Timer,
   Video,
+  X,
   type LucideIcon,
 } from 'lucide-react-native';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Animated,
+  Easing,
   Modal,
-  Platform,
+  PanResponder,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -20,6 +24,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Brand } from '@/constants/brand';
+import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useTheme } from '@/hooks/use-theme';
 
 export type ChatOptionsAnchor = {
@@ -50,7 +55,7 @@ type ChatOptionsModalProps = {
   onOpenReport: () => void;
 };
 
-type MenuRowConfig = {
+type MenuCardConfig = {
   key: string;
   label: string;
   subtitle?: string;
@@ -58,21 +63,22 @@ type MenuRowConfig = {
   iconColor: string;
   iconBg: string;
   labelColor: string;
+  destructive?: boolean;
   disabled?: boolean;
   onPress: () => void;
 };
 
-const MENU_MARGIN = 12;
-const MENU_GAP = 8;
+const SHEET_INITIAL_OFFSET = 520;
+const SWIPE_DISMISS_DISTANCE = 76;
+const SWIPE_DISMISS_VELOCITY = 0.65;
 
 /**
- * Anchored three-dot options menu for the conversation header. Clamped to the
- * current window and safe-area insets with a scrollable body so all six
- * actions remain reachable without overflowing small screens.
+ * Bottom-sheet options menu for the conversation screen header.
+ * Preserves all call, disappearing-message, block, and report actions
+ * with safe-area padding, swipe-down dismissal, and scroll fallback.
  */
 export function ChatOptionsModal({
   visible,
-  anchor,
   isPrivateChat,
   canStartCall,
   callBusy,
@@ -91,31 +97,139 @@ export function ChatOptionsModal({
   onOpenReport,
 }: ChatOptionsModalProps) {
   const theme = useTheme();
-  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const isDark = useColorScheme() === 'dark';
+  const { height: windowHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
 
-  if (!visible) return null;
+  const [renderedVisible, setRenderedVisible] = useState(visible);
+  const [translateY] = useState(() => new Animated.Value(SHEET_INITIAL_OFFSET));
+  const [backdropOpacity] = useState(() => new Animated.Value(0));
 
-  const menuWidth = Math.min(264, Math.max(200, windowWidth - MENU_MARGIN * 2));
-  const effectiveAnchor = anchor ?? {
-    x: windowWidth - MENU_MARGIN - 34,
-    y: insets.top + 10,
-    width: 34,
-    height: 34,
-  };
+  if (visible && !renderedVisible) {
+    setRenderedVisible(true);
+  }
 
-  const menuLeft = Math.min(
-    Math.max(effectiveAnchor.x + effectiveAnchor.width - menuWidth, MENU_MARGIN),
-    Math.max(MENU_MARGIN, windowWidth - menuWidth - MENU_MARGIN)
+  useEffect(() => {
+    if (visible) {
+      translateY.setValue(SHEET_INITIAL_OFFSET);
+      backdropOpacity.setValue(0);
+      Animated.parallel([
+        Animated.timing(backdropOpacity, {
+          toValue: 1,
+          duration: 220,
+          easing: Easing.out(Easing.quad),
+          useNativeDriver: true,
+        }),
+        Animated.spring(translateY, {
+          toValue: 0,
+          damping: 26,
+          stiffness: 290,
+          mass: 0.9,
+          useNativeDriver: true,
+        }),
+      ]).start();
+    } else if (renderedVisible) {
+      Animated.parallel([
+        Animated.timing(backdropOpacity, {
+          toValue: 0,
+          duration: 180,
+          easing: Easing.in(Easing.quad),
+          useNativeDriver: true,
+        }),
+        Animated.timing(translateY, {
+          toValue: SHEET_INITIAL_OFFSET,
+          duration: 200,
+          easing: Easing.in(Easing.cubic),
+          useNativeDriver: true,
+        }),
+      ]).start(() => {
+        setRenderedVisible(false);
+      });
+    }
+  }, [visible, renderedVisible, translateY, backdropOpacity]);
+
+  const animateClose = useCallback(() => {
+    Animated.parallel([
+      Animated.timing(backdropOpacity, {
+        toValue: 0,
+        duration: 180,
+        easing: Easing.in(Easing.quad),
+        useNativeDriver: true,
+      }),
+      Animated.timing(translateY, {
+        toValue: SHEET_INITIAL_OFFSET,
+        duration: 200,
+        easing: Easing.in(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]).start(() => {
+      setRenderedVisible(false);
+      onClose();
+    });
+  }, [backdropOpacity, onClose, translateY]);
+
+  const runAction = useCallback(
+    (callback: () => void) => {
+      animateClose();
+      callback();
+    },
+    [animateClose],
   );
-  const minTop = insets.top + 8;
-  const bottomLimit = windowHeight - Math.max(insets.bottom, MENU_MARGIN) - 8;
-  const maxMenuHeight = Math.max(160, bottomLimit - minTop);
-  const rawTop = effectiveAnchor.y + effectiveAnchor.height + MENU_GAP;
-  const menuTop = Math.min(
-    Math.max(rawTop, minTop),
-    Math.max(minTop, bottomLimit - Math.min(360, maxMenuHeight))
+
+  const panResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_, gesture) =>
+          gesture.dy > 6 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
+        onPanResponderMove: (_, gesture) => {
+          if (gesture.dy > 0) {
+            translateY.setValue(gesture.dy);
+          }
+        },
+        onPanResponderRelease: (_, gesture) => {
+          if (
+            gesture.dy > SWIPE_DISMISS_DISTANCE ||
+            gesture.vy > SWIPE_DISMISS_VELOCITY
+          ) {
+            animateClose();
+            return;
+          }
+          Animated.spring(translateY, {
+            toValue: 0,
+            damping: 26,
+            stiffness: 300,
+            useNativeDriver: true,
+          }).start();
+        },
+        onPanResponderTerminate: () => {
+          Animated.spring(translateY, {
+            toValue: 0,
+            damping: 26,
+            stiffness: 300,
+            useNativeDriver: true,
+          }).start();
+        },
+      }),
+    [animateClose, translateY],
   );
+
+  const sheetBg = isDark ? '#131518' : theme.card;
+  const optionBg = isDark ? '#1B1E23' : theme.backgroundElement;
+  const optionBorder = isDark
+    ? 'rgba(255, 255, 255, 0.08)'
+    : 'rgba(15, 23, 42, 0.08)';
+  const iconBadgeBg = isDark
+    ? 'rgba(255, 255, 255, 0.06)'
+    : 'rgba(15, 23, 42, 0.06)';
+  const destructiveBg = isDark
+    ? 'rgba(239, 68, 68, 0.10)'
+    : 'rgba(220, 38, 38, 0.07)';
+  const destructiveBorder = isDark
+    ? 'rgba(239, 68, 68, 0.28)'
+    : 'rgba(220, 38, 38, 0.22)';
+  const destructiveBadgeBg = isDark
+    ? 'rgba(239, 68, 68, 0.18)'
+    : 'rgba(220, 38, 38, 0.12)';
 
   const callDisabled = !canStartCall || callBusy;
   const callDisabledHint = callBusy
@@ -124,255 +238,319 @@ export function ChatOptionsModal({
       ? 'Unavailable right now'
       : undefined;
 
-  const sections: MenuRowConfig[][] = [
-    [
-      {
-        key: 'call-history',
-        label: 'Call History',
-        Icon: History,
-        iconColor: theme.text,
-        iconBg: theme.backgroundElement,
-        labelColor: theme.text,
-        onPress: () => {
-          onClose();
-          onOpenCallHistory();
-        },
-      },
-      {
-        key: 'disappearing',
-        label: 'Disappearing Messages',
-        subtitle: canChangeDisappearing
-          ? disappearingSummary
-          : `${disappearingSummary} · Admin only`,
-        Icon: Timer,
-        iconColor: disappearingActive ? Brand.colors.primaryRing : theme.text,
-        iconBg: disappearingActive ? theme.brandSoft : theme.backgroundElement,
-        labelColor: theme.text,
-        disabled: !canChangeDisappearing,
-        onPress: () => {
-          onClose();
-          onOpenDisappearing();
-        },
-      },
-    ],
-    [
-      {
-        key: 'video-call',
-        label: 'Video Call',
-        subtitle: callDisabledHint,
-        Icon: Video,
-        iconColor: Brand.colors.primaryRing,
-        iconBg: theme.brandSoft,
-        labelColor: theme.text,
-        disabled: callDisabled,
-        onPress: () => {
-          onClose();
-          onStartVideoCall();
-        },
-      },
-      {
-        key: 'audio-call',
-        label: 'Audio Call',
-        subtitle: callDisabledHint,
-        Icon: Phone,
-        iconColor: Brand.colors.primaryRing,
-        iconBg: theme.brandSoft,
-        labelColor: theme.text,
-        disabled: callDisabled,
-        onPress: () => {
-          onClose();
-          onStartAudioCall();
-        },
-      },
-    ],
-    [
-      {
-        key: 'block-user',
-        label: blockBusy
-          ? 'Updating…'
-          : isBlockedByMe
-            ? 'Unblock User'
-            : 'Block User',
-        subtitle: !isPrivateChat ? 'Direct chats only' : undefined,
-        Icon: Ban,
-        iconColor: theme.error,
-        iconBg: theme.backgroundElement,
-        labelColor: theme.error,
-        disabled: !isPrivateChat || blockBusy,
-        onPress: () => {
-          onClose();
-          onToggleBlock();
-        },
-      },
-      {
-        key: 'report-user',
-        label: 'Report User',
-        subtitle: !isPrivateChat ? 'Direct chats only' : undefined,
-        Icon: Flag,
-        iconColor: theme.error,
-        iconBg: theme.backgroundElement,
-        labelColor: theme.error,
-        disabled: !isPrivateChat || !hasReportTarget,
-        onPress: () => {
-          onClose();
-          onOpenReport();
-        },
-      },
-    ],
+  const cards: MenuCardConfig[] = [
+    {
+      key: 'call-history',
+      label: 'Call History',
+      subtitle: 'View recent voice and video calls',
+      Icon: History,
+      iconColor: theme.text,
+      iconBg: iconBadgeBg,
+      labelColor: theme.text,
+      onPress: () => runAction(onOpenCallHistory),
+    },
+    {
+      key: 'disappearing',
+      label: 'Disappearing Messages',
+      subtitle: canChangeDisappearing
+        ? disappearingSummary
+        : `${disappearingSummary} · Admin only`,
+      Icon: Timer,
+      iconColor: disappearingActive ? Brand.colors.primaryRing : theme.text,
+      iconBg: disappearingActive ? theme.brandSoft : iconBadgeBg,
+      labelColor: theme.text,
+      disabled: !canChangeDisappearing,
+      onPress: () => runAction(onOpenDisappearing),
+    },
+    {
+      key: 'video-call',
+      label: 'Video Call',
+      subtitle: callDisabledHint ?? 'Start an encrypted video call',
+      Icon: Video,
+      iconColor: Brand.colors.primaryRing,
+      iconBg: theme.brandSoft,
+      labelColor: theme.text,
+      disabled: callDisabled,
+      onPress: () => runAction(onStartVideoCall),
+    },
+    {
+      key: 'audio-call',
+      label: 'Audio Call',
+      subtitle: callDisabledHint ?? 'Start an encrypted voice call',
+      Icon: Phone,
+      iconColor: Brand.colors.primaryRing,
+      iconBg: theme.brandSoft,
+      labelColor: theme.text,
+      disabled: callDisabled,
+      onPress: () => runAction(onStartAudioCall),
+    },
+    {
+      key: 'block-user',
+      label: blockBusy
+        ? 'Updating…'
+        : isBlockedByMe
+          ? 'Unblock User'
+          : 'Block User',
+      subtitle: !isPrivateChat
+        ? 'Direct chats only'
+        : isBlockedByMe
+          ? 'Allow messages and calls again'
+          : 'Stop receiving messages and calls',
+      Icon: Ban,
+      iconColor: theme.error,
+      iconBg: destructiveBadgeBg,
+      labelColor: theme.error,
+      destructive: true,
+      disabled: !isPrivateChat || blockBusy,
+      onPress: () => runAction(onToggleBlock),
+    },
+    {
+      key: 'report-user',
+      label: 'Report User',
+      subtitle: !isPrivateChat
+        ? 'Direct chats only'
+        : 'Report spam or abusive behavior',
+      Icon: Flag,
+      iconColor: theme.error,
+      iconBg: destructiveBadgeBg,
+      labelColor: theme.error,
+      destructive: true,
+      disabled: !isPrivateChat || !hasReportTarget,
+      onPress: () => runAction(onOpenReport),
+    },
   ];
+
+  const maxSheetHeight = Math.max(280, windowHeight - Math.max(insets.top, 16) - 24);
 
   return (
     <Modal
-      visible
-      animationType="fade"
+      visible={renderedVisible}
+      animationType="none"
       transparent
-      onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <Pressable
-          style={StyleSheet.absoluteFill}
-          onPress={onClose}
-          accessibilityRole="button"
-          accessibilityLabel="Close conversation options"
-        />
-        <View
+      statusBarTranslucent
+      onRequestClose={animateClose}
+    >
+      <View style={styles.root}>
+        <Animated.View
           style={[
-            styles.card,
-            {
-              backgroundColor: theme.card,
-              borderColor: theme.border,
-              left: menuLeft,
-              top: menuTop,
-              width: menuWidth,
-              maxHeight: bottomLimit - menuTop,
-            },
-          ]}>
-          <ScrollView bounces={false} showsVerticalScrollIndicator={false}>
-            {sections.map((group, groupIdx) => (
-              <View key={`group-${groupIdx}`}>
-                {groupIdx > 0 ? (
-                  <View
-                    style={[
-                      styles.divider,
-                      { backgroundColor: theme.border },
+            StyleSheet.absoluteFill,
+            styles.backdrop,
+            { opacity: backdropOpacity },
+          ]}
+        >
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={animateClose}
+            accessibilityRole="button"
+            accessibilityLabel="Close conversation options"
+          />
+        </Animated.View>
+
+        {renderedVisible ? (
+          <Animated.View
+            {...panResponder.panHandlers}
+            style={[
+              styles.sheet,
+              {
+                backgroundColor: sheetBg,
+                borderColor: optionBorder,
+                maxHeight: maxSheetHeight,
+                paddingBottom: Math.max(insets.bottom, 16) + 8,
+                transform: [{ translateY }],
+              },
+            ]}
+          >
+            <View style={styles.handleWrap}>
+              <View
+                style={[
+                  styles.handle,
+                  {
+                    backgroundColor: isDark
+                      ? 'rgba(255, 255, 255, 0.24)'
+                      : 'rgba(15, 23, 42, 0.2)',
+                  },
+                ]}
+              />
+            </View>
+
+            <View style={styles.headerRow}>
+              <Text
+                numberOfLines={1}
+                style={[styles.title, { color: theme.text }]}
+              >
+                Conversation options
+              </Text>
+              <Pressable
+                onPress={animateClose}
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel="Close conversation options"
+                style={({ pressed }) => [
+                  styles.closeBtn,
+                  { backgroundColor: iconBadgeBg },
+                  pressed && styles.pressed,
+                ]}
+              >
+                <X size={16} color={theme.textSecondary} strokeWidth={2.2} />
+              </Pressable>
+            </View>
+
+            <ScrollView
+              bounces={false}
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={styles.cardsList}
+            >
+              {cards.map((item) => {
+                const { Icon } = item;
+                const isDestructive = Boolean(item.destructive);
+                return (
+                  <Pressable
+                    key={item.key}
+                    accessibilityRole="button"
+                    accessibilityLabel={item.label}
+                    accessibilityState={{ disabled: Boolean(item.disabled) }}
+                    disabled={item.disabled}
+                    onPress={item.onPress}
+                    style={({ pressed }) => [
+                      styles.optionCard,
+                      {
+                        backgroundColor: isDestructive
+                          ? destructiveBg
+                          : optionBg,
+                        borderColor: isDestructive
+                          ? destructiveBorder
+                          : optionBorder,
+                      },
+                      item.disabled && styles.rowDisabled,
+                      pressed && !item.disabled && styles.optionPressed,
                     ]}
-                  />
-                ) : null}
-                <View style={styles.sectionPad}>
-                  {group.map((item) => {
-                    const { Icon } = item;
-                    return (
-                      <Pressable
-                        key={item.key}
-                        accessibilityRole="button"
-                        accessibilityLabel={item.label}
-                        accessibilityState={{ disabled: Boolean(item.disabled) }}
-                        disabled={item.disabled}
-                        onPress={item.onPress}
-                        style={({ pressed }) => [
-                          styles.row,
-                          item.disabled && styles.rowDisabled,
-                          pressed && !item.disabled
-                            ? { backgroundColor: theme.backgroundElement }
-                            : null,
-                        ]}>
-                        <View
+                  >
+                    <View
+                      style={[
+                        styles.iconBadge,
+                        { backgroundColor: item.iconBg },
+                      ]}
+                    >
+                      <Icon size={18} color={item.iconColor} strokeWidth={2} />
+                    </View>
+                    <View style={styles.labelCol}>
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.rowLabel, { color: item.labelColor }]}
+                      >
+                        {item.label}
+                      </Text>
+                      {item.subtitle ? (
+                        <Text
+                          numberOfLines={1}
                           style={[
-                            styles.iconBadge,
-                            { backgroundColor: item.iconBg },
-                          ]}>
-                          <Icon size={17} color={item.iconColor} strokeWidth={2.1} />
-                        </View>
-                        <View style={styles.labelCol}>
-                          <Text
-                            numberOfLines={1}
-                            style={[styles.rowLabel, { color: item.labelColor }]}>
-                            {item.label}
-                          </Text>
-                          {item.subtitle ? (
-                            <Text
-                              numberOfLines={1}
-                              style={[
-                                styles.rowSub,
-                                { color: theme.textSecondary },
-                              ]}>
-                              {item.subtitle}
-                            </Text>
-                          ) : null}
-                        </View>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
-            ))}
-          </ScrollView>
-        </View>
+                            styles.rowSub,
+                            { color: theme.textSecondary },
+                          ]}
+                        >
+                          {item.subtitle}
+                        </Text>
+                      ) : null}
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </Animated.View>
+        ) : null}
       </View>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    justifyContent: 'flex-end',
+  },
   backdrop: {
-    backgroundColor: 'rgba(0,0,0,0.22)',
-    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.56)',
   },
-  card: {
-    borderRadius: 16,
-    borderWidth: 1,
-    overflow: 'hidden',
-    position: 'absolute',
-    ...Platform.select({
-      ios: {
-        shadowColor: '#000000',
-        shadowOffset: { width: 0, height: 10 },
-        shadowOpacity: 0.18,
-        shadowRadius: 18,
-      },
-      android: {
-        elevation: 10,
-      },
-      default: {},
-    }),
+  sheet: {
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 16,
+    paddingTop: 10,
   },
-  divider: {
-    height: StyleSheet.hairlineWidth,
-    width: '100%',
-  },
-  iconBadge: {
+  handleWrap: {
     alignItems: 'center',
-    borderRadius: 9,
-    height: 30,
-    justifyContent: 'center',
-    width: 30,
+    paddingBottom: 12,
+    paddingTop: 2,
   },
-  labelCol: {
-    flex: 1,
-    gap: 1,
-    minWidth: 0,
+  handle: {
+    borderRadius: 999,
+    height: 4,
+    width: 38,
   },
-  row: {
+  headerRow: {
     alignItems: 'center',
-    borderRadius: 10,
     flexDirection: 'row',
-    gap: 11,
-    minHeight: 46,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
+    gap: 12,
+    justifyContent: 'space-between',
+    marginBottom: 14,
+    paddingHorizontal: 4,
+  },
+  title: {
+    flex: 1,
+    fontSize: 16,
+    fontWeight: '700',
+    letterSpacing: -0.2,
+  },
+  closeBtn: {
+    alignItems: 'center',
+    borderRadius: 999,
+    height: 28,
+    justifyContent: 'center',
+    width: 28,
+  },
+  cardsList: {
+    gap: 10,
+    paddingBottom: 4,
+  },
+  optionCard: {
+    alignItems: 'center',
+    borderRadius: 15,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: 13,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  optionPressed: {
+    opacity: 0.78,
+    transform: [{ scale: 0.99 }],
+  },
+  pressed: {
+    opacity: 0.65,
   },
   rowDisabled: {
     opacity: 0.45,
   },
+  iconBadge: {
+    alignItems: 'center',
+    borderRadius: 11,
+    height: 36,
+    justifyContent: 'center',
+    width: 36,
+  },
+  labelCol: {
+    flex: 1,
+    gap: 2,
+    minWidth: 0,
+  },
   rowLabel: {
-    fontSize: 14,
+    fontSize: 14.5,
     fontWeight: '600',
+    letterSpacing: -0.1,
   },
   rowSub: {
-    fontSize: 11,
-    fontWeight: '500',
-  },
-  sectionPad: {
-    paddingHorizontal: 6,
-    paddingVertical: 6,
+    fontSize: 12,
+    fontWeight: '400',
   },
 });

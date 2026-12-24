@@ -41,6 +41,7 @@ type ProfilePanelProps = {
   isVerified?: boolean;
   chats: Chat[];
   isOffline: boolean;
+  isProfileLoading?: boolean;
   refreshKey?: number;
   /** Own profile only: opens the dedicated Settings page. */
   onEditProfile?: () => void;
@@ -59,6 +60,7 @@ function ProfilePanelInner({
   isVerified,
   chats,
   isOffline,
+  isProfileLoading = false,
   refreshKey,
   onEditProfile,
   onOpenAuthorProfile,
@@ -75,6 +77,8 @@ function ProfilePanelInner({
         ? getMemoryCachedProfile(currentUserId)
         : null,
   );
+  const ownProfileKey = `${currentUserId}:${refreshKey ?? 0}`;
+  const [ownProfileResolvedKey, setOwnProfileResolvedKey] = useState("");
 
   const shownUsername =
     username || (isOwnProfile ? (ownCachedProfile?.username ?? "") : "");
@@ -168,7 +172,10 @@ function ProfilePanelInner({
         void saveCachedProfile(currentUserId, fresh, { authoritative: false });
         setOwnCachedProfile(fresh);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setOwnProfileResolvedKey(ownProfileKey);
+      });
 
     const unsubscribe = subscribeProfileUpdates(currentUserId, (updated) => {
       if (!cancelled) setOwnCachedProfile(updated);
@@ -178,7 +185,7 @@ function ProfilePanelInner({
       cancelled = true;
       unsubscribe();
     };
-  }, [isOwnProfile, currentUserId, refreshKey, dispatch]);
+  }, [isOwnProfile, currentUserId, ownProfileKey, dispatch]);
 
   const {
     relKind,
@@ -202,9 +209,17 @@ function ProfilePanelInner({
     setMediaViewerItem(item);
   }, []);
 
+  const showProfileSkeleton =
+    isProfileLoading ||
+    (isOwnProfile &&
+      !ownCachedProfile &&
+      !username &&
+      ownProfileResolvedKey !== ownProfileKey);
+
   const profileInfoHeader = (
     <ProfileInfo
       isOwnProfile={isOwnProfile}
+      isLoading={showProfileSkeleton}
       name={shownName}
       username={shownUsername}
       avatarUrl={shownAvatarUrl}

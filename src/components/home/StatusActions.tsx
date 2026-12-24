@@ -73,7 +73,7 @@ export const StatusActions = memo(function StatusActions({
         )}
         {reactionCount > 0 ? (
           <Text style={[styles.actionCount, { color: theme.textSecondary }]}>
-            {reactionCount}
+            {formatCompactCount(reactionCount)}
           </Text>
         ) : null}
       </Pressable>
@@ -113,7 +113,7 @@ export const StatusActions = memo(function StatusActions({
         />
         {commentCount > 0 ? (
           <Text style={[styles.actionCount, { color: theme.textSecondary }]}>
-            {commentCount}
+            {formatCompactCount(commentCount)}
           </Text>
         ) : null}
       </Pressable>

@@ -1,31 +1,51 @@
-import Constants from 'expo-constants';
-import * as Linking from 'expo-linking';
-import * as WebBrowser from 'expo-web-browser';
-import { AppState } from 'react-native';
+import {
+  GoogleSignin,
+  isCancelledResponse,
+  isErrorWithCode,
+  isSuccessResponse,
+  statusCodes,
+} from '@react-native-google-signin/google-signin';
 
-import { API_BASE_URL, OAUTH_BASE_URL } from '@/constants/api';
+import { API_BASE_URL } from '@/constants/api';
+import {
+  exchangeGoogleIdToken,
+  mapBackendUser,
+  MobileAuthExchangeError,
+  type BackendAuthUser,
+} from '@/services/auth/google-mobile-exchange';
 import type { AuthSession, AuthUser } from '@/types/auth';
 import { AuthError } from '@/types/auth';
 
-WebBrowser.maybeCompleteAuthSession();
+const DEFAULT_GOOGLE_WEB_CLIENT_ID =
+  '178486381068-fpgt4komc83r19f8poh92so0k55jo12d.apps.googleusercontent.com';
+
+const GOOGLE_WEB_CLIENT_ID =
+  process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID?.trim() ||
+  DEFAULT_GOOGLE_WEB_CLIENT_ID;
 
 type BackendAuthMeResponse = {
   success?: boolean;
-  data?: {
-    id: string;
-    name: string;
-    email?: string | null;
-    avatarUrl?: string | null;
-  };
+  data?: BackendAuthUser;
   message?: string;
 };
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 const AUTH_FETCH_TIMEOUT_MS = 15_000;
-const ANDROID_DISMISS_GRACE_MS = 700;
 
 const BASE64_CHARS =
   'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+let isGoogleSignInConfigured = false;
+let signInInFlight: Promise<AuthSession> | null = null;
+
+function ensureGoogleSignInConfigured(): void {
+  if (isGoogleSignInConfigured) return;
+  GoogleSignin.configure({
+    webClientId: GOOGLE_WEB_CLIENT_ID,
+    offlineAccess: false,
+  });
+  isGoogleSignInConfigured = true;
+}
 
 function decodeBase64Url(input: string): string {
   const base64 = input.replace(/-/g, '+').replace(/_/g, '/');
@@ -65,19 +85,6 @@ function decodeJwtExpiryMs(token: string): number {
     // Fall back to default 7d TTL matching callink-server
   }
   return Date.now() + SEVEN_DAYS_MS;
-}
-
-function mapOAuthErrorMessage(code: string): string {
-  switch (code) {
-    case 'oauth_denied':
-      return 'Google sign-in was cancelled or denied.';
-    case 'email_not_verified':
-      return 'Your Google email address is not verified.';
-    case 'account_inactive':
-      return 'Your QMeet account is currently inactive.';
-    default:
-      return 'Google sign-in failed. Please try again.';
-  }
 }
 
 async function fetchWithTimeout(
@@ -159,12 +166,7 @@ async function fetchMe(
 
   return {
     status: response.status,
-    user: {
-      id: body.data.id,
-      name: body.data.name,
-      email: body.data.email ?? undefined,
-      avatarUrl: body.data.avatarUrl ?? undefined,
-    },
+    user: mapBackendUser(body.data),
   };
 }
 
@@ -204,6 +206,15 @@ export async function logoutFromServer(accessToken?: string): Promise<void> {
   }
 }
 
+export async function signOutFromGoogle(): Promise<void> {
+  try {
+    ensureGoogleSignInConfigured();
+    await GoogleSignin.signOut();
+  } catch {
+    // Best-effort native Google sign-out so account selection is offered next time
+  }
+}
+
 export async function fetchSessionUser(
   accessToken: string
 ): Promise<AuthUser> {
@@ -217,162 +228,125 @@ export async function fetchSessionUser(
   }
 }
 
-export async function completeOAuthFromCallbackUrl(
-  callbackUrl: string
-): Promise<AuthSession> {
-  let parsedUrl: URL;
-  try {
-    parsedUrl = new URL(callbackUrl);
-  } catch {
-    throw new AuthError('invalid_session', 'Received an invalid authentication callback.');
+function mapNativeGoogleSignInError(err: unknown): AuthError {
+  if (err instanceof AuthError) {
+    return err;
   }
 
-  const oauthError = parsedUrl.searchParams.get('error');
-  if (oauthError) {
-    console.warn('[CallinkAuth] Callback returned error', { oauthError });
-    throw new AuthError(
-      oauthError === 'oauth_denied' ? 'cancelled' : 'unknown',
-      mapOAuthErrorMessage(oauthError)
+  if (isErrorWithCode(err)) {
+    switch (err.code) {
+      case statusCodes.SIGN_IN_CANCELLED:
+        return new AuthError('cancelled', 'Google sign-in was cancelled.');
+      case statusCodes.IN_PROGRESS:
+        return new AuthError('unknown', 'Google sign-in is already in progress.');
+      case statusCodes.PLAY_SERVICES_NOT_AVAILABLE:
+        return new AuthError(
+          'not_configured',
+          'Google Play Services is unavailable or needs to be updated on this device.'
+        );
+      case '7':
+      case 'NETWORK_ERROR':
+        return new AuthError(
+          'network',
+          'Network error during Google sign-in. Check your connection and try again.'
+        );
+      case '10':
+      case 'DEVELOPER_ERROR':
+        return new AuthError(
+          'not_configured',
+          'Google Sign-In is not configured for this app signature.'
+        );
+      default:
+        break;
+    }
+  }
+
+  const message = err instanceof Error ? err.message : String(err);
+  if (message.toLowerCase().includes('network')) {
+    return new AuthError(
+      'network',
+      'Network error during Google sign-in. Check your connection and try again.'
     );
   }
 
-  const token = parsedUrl.searchParams.get('token')?.trim();
-  console.info('[CallinkAuth] Parsed callback URL', {
-    hasToken: Boolean(token),
-    tokenLength: token?.length ?? 0,
-  });
-
-  if (!token) {
-    throw new AuthError(
-      'invalid_session',
-      'No authentication token was returned by the QMeet server.'
-    );
-  }
-
-  const user = await fetchSessionUser(token);
-  const expiresAt = decodeJwtExpiryMs(token);
-
-  return {
-    accessToken: token,
-    expiresAt,
-    user,
-  };
-}
-
-export function isAuthCallbackUrl(url: string | null | undefined): url is string {
-  if (!url) return false;
-  return url.includes('auth/callback') && (url.includes('token=') || url.includes('error='));
-}
-
-let activeOAuthCallbackResolver: ((url: string) => void) | null = null;
-
-export function notifyOAuthCallbackUrl(url: string): boolean {
-  if (!isAuthCallbackUrl(url)) return false;
-  console.info('[CallinkAuth] notifyOAuthCallbackUrl', {
-    hasActiveResolver: Boolean(activeOAuthCallbackResolver),
-  });
-  if (activeOAuthCallbackResolver) {
-    const resolve = activeOAuthCallbackResolver;
-    activeOAuthCallbackResolver = null;
-    resolve(url);
-    return true;
-  }
-  return false;
+  return new AuthError('unknown', 'Google sign-in failed. Please try again.');
 }
 
 export async function signInWithGoogle(): Promise<AuthSession> {
-  const redirectUri = Linking.createURL('auth/callback');
-  // Initiate on OAUTH_BASE_URL (the host Google redirects back to),
-  // not API_BASE_URL: the backend's host-only OAuth state cookie must
-  // be set on the callback host or validation fails with
-  // INVALID_OAUTH_STATE. See OAUTH_BASE_URL in constants/api.
-  const authUrl = `${OAUTH_BASE_URL}/auth/google?redirectUri=${encodeURIComponent(redirectUri)}`;
+  if (signInInFlight) {
+    return signInInFlight;
+  }
 
-  console.info('[CallinkAuth] 1. Starting Google OAuth', {
-    apiBaseUrl: API_BASE_URL,
-    oauthBaseUrl: OAUTH_BASE_URL,
-    redirectUri,
-    authUrl,
-    executionEnvironment: Constants.executionEnvironment,
-    appScheme: Constants.expoConfig?.scheme ?? null,
-  });
+  signInInFlight = (async (): Promise<AuthSession> => {
+    ensureGoogleSignInConfigured();
 
-  // Guard against Android AppState firing 'active' a few milliseconds before
-  // Linking delivers the redirect URL to WebBrowser.openAuthSessionAsync,
-  // or Expo Router handling the deep link directly via /auth/callback.
-  let capturedRedirectUrl: string | null = null;
-  let resolveCaptured: ((url: string) => void) | null = null;
-  const capturedPromise = new Promise<string>((resolve) => {
-    resolveCaptured = (url: string) => {
-      capturedRedirectUrl = url;
-      resolve(url);
-    };
-    activeOAuthCallbackResolver = resolveCaptured;
-  });
+    let idToken: string | null = null;
 
-  const urlSub = Linking.addEventListener('url', ({ url }) => {
-    console.info('[CallinkAuth] 2. Linking URL event received', { url });
-    if (url.startsWith(redirectUri) || isAuthCallbackUrl(url)) {
-      resolveCaptured?.(url);
+    try {
+      await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
+      const signInResponse = await GoogleSignin.signIn();
+
+      if (isCancelledResponse(signInResponse)) {
+        throw new AuthError('cancelled', 'Google sign-in was cancelled.');
+      }
+
+      if (!isSuccessResponse(signInResponse)) {
+        throw new AuthError('unknown', 'Google sign-in did not complete. Please try again.');
+      }
+
+      idToken = signInResponse.data.idToken;
+      if (!idToken) {
+        const tokens = await GoogleSignin.getTokens().catch(() => null);
+        idToken = tokens?.idToken ?? null;
+      }
+    } catch (err) {
+      const mapped = mapNativeGoogleSignInError(err);
+      if (mapped.code !== 'cancelled') {
+        console.warn('[CallinkAuth] Native Google Sign-In failed', {
+          code: mapped.code,
+          rawCode: isErrorWithCode(err) ? err.code : null,
+        });
+      }
+      throw mapped;
     }
-  });
 
-  const appStateSub = AppState.addEventListener('change', (nextState) => {
-    console.info('[CallinkAuth] AppState changed during OAuth', { nextState });
-  });
+    if (!idToken) {
+      throw new AuthError(
+        'not_configured',
+        'Google did not return an ID token. Check the Web OAuth Client ID configuration.'
+      );
+    }
+
+    let exchanged: { accessToken: string; user?: AuthUser };
+    try {
+      exchanged = await exchangeGoogleIdToken({
+        apiBaseUrl: API_BASE_URL,
+        idToken,
+      });
+    } catch (err) {
+      if (err instanceof MobileAuthExchangeError) {
+        throw new AuthError(err.code, err.message);
+      }
+      throw err;
+    }
+
+    const { accessToken, user: exchangedUser } = exchanged;
+
+    // /api/auth/google/mobile already returns the authoritative user record
+    // from PostgreSQL, avoiding a redundant sequential /users/me round-trip.
+    const user = exchangedUser ?? (await fetchSessionUser(accessToken));
+    const expiresAt = decodeJwtExpiryMs(accessToken);
+
+    return {
+      accessToken,
+      expiresAt,
+      user,
+    };
+  })();
 
   try {
-    const result = await Promise.race([
-      WebBrowser.openAuthSessionAsync(authUrl, redirectUri),
-      capturedPromise.then((url) => ({
-        type: 'success' as const,
-        url,
-      })),
-    ]);
-
-    console.info('[CallinkAuth] 3. OAuth browser race resolved', {
-      type: result.type,
-      hasResultUrl: result.type === 'success' ? Boolean(result.url) : false,
-      hasCapturedUrl: Boolean(capturedRedirectUrl),
-    });
-
-    if (result.type === 'success' && result.url) {
-      return await completeOAuthFromCallbackUrl(result.url);
-    }
-
-    if (capturedRedirectUrl) {
-      return await completeOAuthFromCallbackUrl(capturedRedirectUrl);
-    }
-
-    if (result.type === 'dismiss') {
-      const lateUrl = await Promise.race<string | null>([
-        capturedPromise,
-        new Promise<null>((resolve) =>
-          setTimeout(() => resolve(null), ANDROID_DISMISS_GRACE_MS)
-        ),
-      ]);
-      if (lateUrl) {
-        return await completeOAuthFromCallbackUrl(lateUrl);
-      }
-      const initialUrl = await Linking.getInitialURL().catch(() => null);
-      console.info('[CallinkAuth] Checked getInitialURL after dismiss', {
-        hasInitialUrl: Boolean(initialUrl),
-      });
-      if (isAuthCallbackUrl(initialUrl)) {
-        return await completeOAuthFromCallbackUrl(initialUrl);
-      }
-    }
-
-    if (result.type === 'cancel' || result.type === 'dismiss') {
-      throw new AuthError('cancelled', 'Google sign-in was cancelled.');
-    }
-
-    throw new AuthError('unknown', 'Google sign-in did not complete. Please try again.');
+    return await signInInFlight;
   } finally {
-    if (activeOAuthCallbackResolver === resolveCaptured) {
-      activeOAuthCallbackResolver = null;
-    }
-    urlSub.remove();
-    appStateSub.remove();
+    signInInFlight = null;
   }
 }

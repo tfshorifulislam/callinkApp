@@ -3,6 +3,7 @@ import { AppState } from "react-native";
 
 import { listConversations } from "@/services/api/conversations.api";
 import { isNetworkError } from "@/services/cache/offline-cache";
+import { useConnectivity } from "@/services/network/connectivity";
 import {
   getActivePushConversationId,
   syncAppBadgeCount,
@@ -20,7 +21,8 @@ export function useHomeConversations(currentUserId: string) {
   const [refreshingChats, setRefreshingChats] = useState(false);
   const [chatsError, setChatsError] = useState<string | null>(null);
   const [socketOnline, setSocketOnline] = useState(false);
-  const [isOffline, setIsOffline] = useState(false);
+  const { isOffline } = useConnectivity();
+  const prevOfflineRef = useRef(isOffline);
 
   const seenMessageIdsRef = useRef<Set<string>>(new Set());
 
@@ -32,11 +34,9 @@ export function useHomeConversations(currentUserId: string) {
     try {
       const convRes = await listConversations({ page: 1, limit: 50 });
       setChats(convRes.items);
-      setIsOffline(false);
       setChatsError(null);
     } catch (err) {
       if (isNetworkError(err)) {
-        setIsOffline(true);
         setChatsError(null);
       } else {
         setChatsError(
@@ -52,18 +52,23 @@ export function useHomeConversations(currentUserId: string) {
   }, []);
 
   useEffect(() => {
+    if (prevOfflineRef.current && !isOffline) {
+      void loadHomeData(true);
+    }
+    prevOfflineRef.current = isOffline;
+  }, [isOffline, loadHomeData]);
+
+  useEffect(() => {
     let active = true;
 
     void listConversations({ page: 1, limit: 50 })
       .then((convRes) => {
         if (!active) return;
         setChats(convRes.items);
-        setIsOffline(false);
       })
       .catch((err) => {
         if (!active) return;
         if (isNetworkError(err)) {
-          setIsOffline(true);
           setChatsError(null);
         } else {
           setChatsError(
@@ -90,14 +95,14 @@ export function useHomeConversations(currentUserId: string) {
     const handleConnect = () => {
       if (!mounted) return;
       setSocketOnline(true);
-      setIsOffline(false);
       void loadHomeData(true);
     };
 
     const handleDisconnect = () => {
       if (!mounted) return;
+      // Socket.IO disconnects can happen temporarily in the background or
+      // during transport upgrades; never mark the user offline here.
       setSocketOnline(false);
-      setIsOffline(true);
     };
 
     const handleMessageNew = (msg: Message) => {

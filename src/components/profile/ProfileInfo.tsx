@@ -10,6 +10,11 @@ import {
 } from "react-native";
 
 import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
+import {
+  SkeletonBox,
+  SkeletonCircle,
+  SkeletonText,
+} from "@/components/shared/Skeleton";
 import { VerifiedSeal } from "@/components/shared/VerifiedSeal";
 import type { ProfileRelationshipKind } from "@/hooks/use-profile-relationship";
 import { useTheme } from "@/hooks/use-theme";
@@ -20,6 +25,7 @@ function formatCount(value: number | null): string {
 
 export interface ProfileInfoProps {
   isOwnProfile: boolean;
+  isLoading?: boolean;
   name: string;
   username?: string;
   avatarUrl: string | null;
@@ -49,6 +55,7 @@ export interface ProfileInfoProps {
  */
 export const ProfileInfo = memo(function ProfileInfo({
   isOwnProfile,
+  isLoading = false,
   name,
   username,
   avatarUrl,
@@ -63,6 +70,63 @@ export const ProfileInfo = memo(function ProfileInfo({
   const router = useRouter();
   const cleanUsername = username?.trim().replace(/^@/, "") ?? "";
   const trimmedBio = bio.trim();
+
+  if (isLoading) {
+    return (
+      <>
+        <View style={styles.infoSection}>
+          <View style={styles.heroRow}>
+            <View style={styles.identityCol}>
+              <View style={styles.skeletonNameRow}>
+                <SkeletonText width={156} height={22} />
+              </View>
+              <SkeletonText
+                width={104}
+                height={14}
+                style={styles.skeletonUsername}
+              />
+            </View>
+
+            <View style={styles.avatarRing}>
+              <SkeletonCircle size={68} />
+            </View>
+          </View>
+
+          <SkeletonText width="86%" height={14} style={styles.skeletonBioLine1} />
+          <SkeletonText width="54%" height={14} style={styles.skeletonBioLine2} />
+
+          <View style={styles.statsRow}>
+            <SkeletonText width={58} height={14} />
+            <SkeletonText width={64} height={14} />
+          </View>
+
+          <View style={styles.buttonsRow}>
+            <SkeletonBox height={36} borderRadius={10} style={styles.skeletonButton} />
+            <SkeletonBox height={36} borderRadius={10} style={styles.skeletonButton} />
+          </View>
+        </View>
+
+        <View style={styles.tabBarWrap}>
+          <View style={styles.tabBarTrack}>
+            <View style={styles.tabBarItem}>
+              <Text style={[styles.tabBarLabel, { color: theme.text }]}>
+                Posts
+              </Text>
+              <View
+                style={[
+                  styles.tabActiveIndicator,
+                  { backgroundColor: theme.text },
+                ]}
+              />
+            </View>
+          </View>
+          <View
+            style={[styles.tabBarDivider, { backgroundColor: theme.border }]}
+          />
+        </View>
+      </>
+    );
+  }
 
   return (
     <>
@@ -434,5 +498,21 @@ const styles = StyleSheet.create({
   tabBarDivider: {
     height: StyleSheet.hairlineWidth,
     opacity: 0.6,
+  },
+  skeletonNameRow: {
+    height: 28,
+    justifyContent: "center",
+  },
+  skeletonUsername: {
+    marginTop: 3,
+  },
+  skeletonBioLine1: {
+    marginTop: 15,
+  },
+  skeletonBioLine2: {
+    marginTop: 7,
+  },
+  skeletonButton: {
+    flex: 1,
   },
 });

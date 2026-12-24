@@ -5,22 +5,27 @@ import { mergeEncryptedMessageRecord } from '@/components/message/chat/attachmen
 import { ApiError } from '@/services/api/client';
 import type { AppNotification } from '@/services/api/notifications.api';
 import {
-  clearStatusViewMemoryState,
-  type PersistedStatusViewQueue,
+    clearStatusViewMemoryState,
+    type PersistedStatusViewQueue,
 } from '@/services/api/status-views';
+import {
+    isHomeCacheScope,
+    MAX_MEDIA_CACHE_BYTES,
+    MAX_SHARED_CACHE_BYTES,
+    selectEvictedMediaKeys,
+    type CacheMediaKind,
+    type CacheMediaScope,
+} from '@/services/cache/cache-budget';
 import type {
-  Chat,
-  Message,
-  PostEditQuota,
-  PublicUser,
-  StatusItem,
-  UserProfile,
+    Chat,
+    Message,
+    PostEditQuota,
+    PublicUser,
+    StatusItem,
+    UserProfile,
 } from '@/types/chat';
 
 const CACHE_DIR_NAME = 'callink_offline_cache';
-const MAX_CACHED_CONVERSATIONS = 50;
-const MAX_CACHED_MESSAGES = 100;
-const MAX_CACHED_NOTIFICATIONS = 100;
 
 function sanitizeKey(raw: string): string {
   return raw.replace(/[^A-Za-z0-9._-]/g, '_');
@@ -145,17 +150,12 @@ async function writeJson(fileName: string, data: unknown): Promise<void> {
 
 export function isNetworkError(err: unknown): boolean {
   if (err instanceof ApiError) {
-    return (
-      err.status === 0 ||
-      err.code === 'NETWORK_ERROR' ||
-      err.code === 'TIMEOUT'
-    );
+    return err.status === 0 || err.code === 'NETWORK_ERROR';
   }
   if (err instanceof Error) {
     const msg = err.message.toLowerCase();
     return (
       msg.includes('network') ||
-      msg.includes('timed out') ||
       msg.includes('failed to fetch') ||
       msg.includes('offline')
     );
@@ -211,194 +211,80 @@ export function mergeMessages(
   );
 }
 
+// Non-Home offline caches (conversations, messages, notifications, contacts,
+// public profiles, mutual lists) are intentionally disabled so only the
+// Home / Status feed displays cached content while offline.
 export async function saveCachedConversations(
-  userId: string,
-  chats: Chat[]
-): Promise<void> {
-  if (!userId) return;
-  const trimmed = chats.slice(0, MAX_CACHED_CONVERSATIONS);
-  setMemoryCachedJson(memoryKey('conversations', userId), trimmed);
-  await writeJson(`conversations_${sanitizeKey(userId)}.json`, trimmed);
-}
+  _userId: string,
+  _chats: Chat[]
+): Promise<void> {}
 
-export async function loadCachedConversations(userId: string): Promise<Chat[]> {
-  if (!userId) return [];
-  const memory = getMemoryCachedJson<Chat[]>(
-    memoryKey('conversations', userId)
-  );
-  if (memory) return memory;
-  const data = await readJson<Chat[]>(
-    `conversations_${sanitizeKey(userId)}.json`
-  );
-  const result = Array.isArray(data) ? data : [];
-  if (result.length > 0) {
-    setMemoryCachedJson(memoryKey('conversations', userId), result);
-  }
-  return result;
+export async function loadCachedConversations(_userId: string): Promise<Chat[]> {
+  return [];
 }
 
 /** Synchronous RAM-only read for instant first render (null on RAM miss). */
-export function getMemoryCachedConversations(userId: string): Chat[] | null {
-  if (!userId) return null;
-  return getMemoryCachedJson<Chat[]>(memoryKey('conversations', userId));
+export function getMemoryCachedConversations(_userId: string): Chat[] | null {
+  return null;
 }
 
 export async function saveCachedConversationDetail(
-  userId: string,
-  chat: Chat
-): Promise<void> {
-  if (!userId || !chat?.id) return;
-  setMemoryCachedJson(memoryKey('chat', userId, chat.id), chat);
-  await writeJson(
-    `chat_${sanitizeKey(userId)}_${sanitizeKey(chat.id)}.json`,
-    chat
-  );
-}
+  _userId: string,
+  _chat: Chat
+): Promise<void> {}
 
 export async function loadCachedConversationDetail(
-  userId: string,
-  conversationId: string
+  _userId: string,
+  _conversationId: string
 ): Promise<Chat | null> {
-  if (!userId || !conversationId) return null;
-  const memory = getMemoryCachedJson<Chat>(
-    memoryKey('chat', userId, conversationId)
-  );
-  if (memory) return memory;
-  const data = await readJson<Chat>(
-    `chat_${sanitizeKey(userId)}_${sanitizeKey(conversationId)}.json`
-  );
-  if (data) {
-    setMemoryCachedJson(memoryKey('chat', userId, conversationId), data);
-  }
-  return data;
+  return null;
 }
 
 /** Synchronous RAM-only read for instant first render (null on RAM miss). */
 export function getMemoryCachedConversationDetail(
-  userId: string,
-  conversationId: string
+  _userId: string,
+  _conversationId: string
 ): Chat | null {
-  if (!userId || !conversationId) return null;
-  return getMemoryCachedJson<Chat>(memoryKey('chat', userId, conversationId));
-}
-
-// Optimistic temp message ids (chat screen OPTIMISTIC_ID_PREFIX). Temps
-// are an in-memory sending affordance only: they must never be persisted
-// or restored from cache as ghost "sending" messages on reopen.
-const OPTIMISTIC_MESSAGE_ID_PREFIX = 'temp-';
-
-function isPersistableMessage(msg: Message): boolean {
-  if (
-    !msg ||
-    typeof msg.id !== 'string' ||
-    msg.id.startsWith(OPTIMISTIC_MESSAGE_ID_PREFIX)
-  ) {
-    return false;
-  }
-  // Never persist (or restore) a message whose backend expiry instant
-  // has passed — expired content must not reappear from cache after a
-  // restart. Live removal while viewing is handled by the
-  // `message:expired` socket event; this covers offline expiry.
-  if (msg.expiresAt) {
-    const expiresAtMs = Date.parse(msg.expiresAt);
-    if (Number.isFinite(expiresAtMs) && expiresAtMs <= Date.now()) {
-      return false;
-    }
-  }
-  return true;
+  return null;
 }
 
 export async function saveCachedMessages(
-  userId: string,
-  conversationId: string,
-  messages: Message[]
-): Promise<void> {
-  if (!userId || !conversationId) return;
-  const trimmed = messages
-    .filter(isPersistableMessage)
-    .slice(-MAX_CACHED_MESSAGES);
-  setMemoryCachedJson(memoryKey('messages', userId, conversationId), trimmed);
-  await writeJson(
-    `messages_${sanitizeKey(userId)}_${sanitizeKey(conversationId)}.json`,
-    trimmed
-  );
-}
+  _userId: string,
+  _conversationId: string,
+  _messages: Message[]
+): Promise<void> {}
 
 export async function loadCachedMessages(
-  userId: string,
-  conversationId: string
+  _userId: string,
+  _conversationId: string
 ): Promise<Message[]> {
-  if (!userId || !conversationId) return [];
-  const memory = getMemoryCachedJson<Message[]>(
-    memoryKey('messages', userId, conversationId)
-  );
-  if (memory) return memory.filter(isPersistableMessage);
-  const data = await readJson<Message[]>(
-    `messages_${sanitizeKey(userId)}_${sanitizeKey(conversationId)}.json`
-  );
-  const result = (Array.isArray(data) ? data : []).filter(isPersistableMessage);
-  if (result.length > 0) {
-    setMemoryCachedJson(
-      memoryKey('messages', userId, conversationId),
-      result
-    );
-  }
-  return result;
+  return [];
 }
 
 /** Synchronous RAM-only read for instant first render (null on RAM miss). */
 export function getMemoryCachedMessages(
-  userId: string,
-  conversationId: string
+  _userId: string,
+  _conversationId: string
 ): Message[] | null {
-  if (!userId || !conversationId) return null;
-  const memory = getMemoryCachedJson<Message[]>(
-    memoryKey('messages', userId, conversationId)
-  );
-  // Expiry-filtered like the disk path so an expired message never
-  // reseeds the screen (also drops any legacy persisted temps).
-  return memory ? memory.filter(isPersistableMessage) : null;
+  return null;
 }
 
 export async function saveCachedNotifications(
-  userId: string,
-  notifications: AppNotification[]
-): Promise<void> {
-  if (!userId) return;
-  const trimmed = notifications.slice(0, MAX_CACHED_NOTIFICATIONS);
-  setMemoryCachedJson(memoryKey('notifications', userId), trimmed);
-  await writeJson(
-    `notifications_${sanitizeKey(userId)}.json`,
-    trimmed
-  );
-}
+  _userId: string,
+  _notifications: AppNotification[]
+): Promise<void> {}
 
 export async function loadCachedNotifications(
-  userId: string
+  _userId: string
 ): Promise<AppNotification[]> {
-  if (!userId) return [];
-  const memory = getMemoryCachedJson<AppNotification[]>(
-    memoryKey('notifications', userId)
-  );
-  if (memory) return memory;
-  const data = await readJson<AppNotification[]>(
-    `notifications_${sanitizeKey(userId)}.json`
-  );
-  const result = Array.isArray(data) ? data : [];
-  if (result.length > 0) {
-    setMemoryCachedJson(memoryKey('notifications', userId), result);
-  }
-  return result;
+  return [];
 }
 
 /** Synchronous RAM-only read for instant first render (null on RAM miss). */
 export function getMemoryCachedNotifications(
-  userId: string
+  _userId: string
 ): AppNotification[] | null {
-  if (!userId) return null;
-  return getMemoryCachedJson<AppNotification[]>(
-    memoryKey('notifications', userId)
-  );
+  return null;
 }
 
 function sanitizeUnreadCount(count: unknown): number {
@@ -500,42 +386,22 @@ export function getMemoryCachedMutualUnreadCount(
 // later pages keep using live pagination as before.
 // ---------------------------------------------------------------------------
 
-const MAX_CACHED_CONTACTS = 500;
-
 export async function saveCachedContacts(
-  userId: string,
-  contacts: PublicUser[]
-): Promise<void> {
-  if (!userId || !Array.isArray(contacts)) return;
-  const trimmed = contacts.slice(0, MAX_CACHED_CONTACTS);
-  setMemoryCachedJson(memoryKey('contacts', userId), trimmed);
-  await writeJson(`contacts_${sanitizeKey(userId)}.json`, trimmed);
-}
+  _userId: string,
+  _contacts: PublicUser[]
+): Promise<void> {}
 
 export async function loadCachedContacts(
-  userId: string
+  _userId: string
 ): Promise<PublicUser[]> {
-  if (!userId) return [];
-  const memory = getMemoryCachedJson<PublicUser[]>(
-    memoryKey('contacts', userId)
-  );
-  if (memory) return memory;
-  const data = await readJson<PublicUser[]>(
-    `contacts_${sanitizeKey(userId)}.json`
-  );
-  const result = Array.isArray(data) ? data : [];
-  if (result.length > 0) {
-    setMemoryCachedJson(memoryKey('contacts', userId), result);
-  }
-  return result;
+  return [];
 }
 
 /** Synchronous RAM-only read for instant first render (null on RAM miss). */
 export function getMemoryCachedContacts(
-  userId: string
+  _userId: string
 ): PublicUser[] | null {
-  if (!userId) return null;
-  return getMemoryCachedJson<PublicUser[]>(memoryKey('contacts', userId));
+  return null;
 }
 
 type ProfileUpdateListener = (profile: UserProfile) => void;
@@ -614,47 +480,22 @@ export function getMemoryCachedProfile(userId: string): UserProfile | null {
   return getMemoryCachedJson<UserProfile>(memoryKey('profile', userId));
 }
 
-/**
- * Per-user public-profile cache (other users' profiles), keyed strictly
- * by user ID so a cached entry can never satisfy a different user.
- * Mirrors the own-profile cache above (RAM + disk JSON).
- */
 export async function saveCachedPublicProfile(
-  userId: string,
-  profile: PublicUser
-): Promise<void> {
-  if (!userId || !profile?.id || profile.id !== userId) return;
-  setMemoryCachedJson(memoryKey('profile-user', userId), profile);
-  await writeJson(`profile_user_${sanitizeKey(userId)}.json`, profile);
-}
+  _userId: string,
+  _profile: PublicUser
+): Promise<void> {}
 
 export async function loadCachedPublicProfile(
-  userId: string
+  _userId: string
 ): Promise<PublicUser | null> {
-  if (!userId) return null;
-  const memory = getMemoryCachedJson<PublicUser>(
-    memoryKey('profile-user', userId)
-  );
-  if (memory?.id === userId) return memory;
-  const data = await readJson<PublicUser>(
-    `profile_user_${sanitizeKey(userId)}.json`
-  );
-  if (data?.id === userId) {
-    setMemoryCachedJson(memoryKey('profile-user', userId), data);
-    return data;
-  }
   return null;
 }
 
 /** Synchronous RAM-only read for instant first render (null on RAM miss). */
 export function getMemoryCachedPublicProfile(
-  userId: string
+  _userId: string
 ): PublicUser | null {
-  if (!userId) return null;
-  const cached = getMemoryCachedJson<PublicUser>(
-    memoryKey('profile-user', userId)
-  );
-  return cached?.id === userId ? cached : null;
+  return null;
 }
 
 export type CachedListPage<T> = {
@@ -666,52 +507,24 @@ export type CachedListPage<T> = {
 };
 
 export async function saveCachedMutualList<T>(
-  userId: string,
-  tab: 'incoming' | 'outgoing' | 'all',
-  value: Omit<CachedListPage<T>, 'savedAt'>
-): Promise<void> {
-  if (!userId || !Array.isArray(value?.items)) return;
-  const payload: CachedListPage<T> = { ...value, savedAt: Date.now() };
-  setMemoryCachedJson(memoryKey('mutual', userId, tab), payload);
-  await writeJson(
-    `mutual_${sanitizeKey(userId)}_${sanitizeKey(tab)}.json`,
-    payload
-  );
-}
+  _userId: string,
+  _tab: 'incoming' | 'outgoing' | 'all',
+  _value: Omit<CachedListPage<T>, 'savedAt'>
+): Promise<void> {}
 
 export async function loadCachedMutualList<T>(
-  userId: string,
-  tab: 'incoming' | 'outgoing' | 'all'
+  _userId: string,
+  _tab: 'incoming' | 'outgoing' | 'all'
 ): Promise<CachedListPage<T> | null> {
-  if (!userId) return null;
-  const memory = getMemoryCachedJson<CachedListPage<T>>(
-    memoryKey('mutual', userId, tab)
-  );
-  if (memory) return memory;
-  const data = await readJson<CachedListPage<T>>(
-    `mutual_${sanitizeKey(userId)}_${sanitizeKey(tab)}.json`
-  );
-  if (!data || !Array.isArray(data.items)) return null;
-  const result: CachedListPage<T> = {
-    items: data.items,
-    page: typeof data.page === 'number' ? data.page : 1,
-    totalPages: typeof data.totalPages === 'number' ? data.totalPages : 1,
-    total: typeof data.total === 'number' ? data.total : data.items.length,
-    savedAt: typeof data.savedAt === 'number' ? data.savedAt : 0,
-  };
-  setMemoryCachedJson(memoryKey('mutual', userId, tab), result);
-  return result;
+  return null;
 }
 
 /** Synchronous RAM-only read for instant first render (null on RAM miss). */
 export function getMemoryCachedMutualList<T>(
-  userId: string,
-  tab: 'incoming' | 'outgoing' | 'all'
+  _userId: string,
+  _tab: 'incoming' | 'outgoing' | 'all'
 ): CachedListPage<T> | null {
-  if (!userId) return null;
-  return getMemoryCachedJson<CachedListPage<T>>(
-    memoryKey('mutual', userId, tab)
-  );
+  return null;
 }
 
 export type CachedFriendshipEntry = {
@@ -862,26 +675,21 @@ export function getMemoryCachedFriendshipStatuses(
 }
 
 // ---------------------------------------------------------------------------
-// Shared media cache (Chat + Status): ONE index and ONE global budget.
+// ---------------------------------------------------------------------------
+// Home / Status media cache: ONE index and ONE global 300 MB budget.
 //
-// Hard limit: 500 MB TOTAL across chat media, status media, shared avatars,
-// and metadata. Media may use at most (500 MB - metadata reserve), so the
-// JSON metadata (conversations/messages/statuses) always has room and is
+// Hard limit: 300 MB TOTAL across cached Home/Status media and metadata.
+// Media may use at most (300 MB - metadata reserve), so JSON metadata is
 // never evicted by media. Eviction is LRU by lastAccessedAt (expired first),
 // skipping entries currently in use (e.g. the actively playing video).
 // ---------------------------------------------------------------------------
 
-export const MAX_SHARED_CACHE_BYTES = 500 * 1024 * 1024;
-const METADATA_RESERVE_BYTES = 10 * 1024 * 1024;
-export const MAX_MEDIA_CACHE_BYTES =
-  MAX_SHARED_CACHE_BYTES - METADATA_RESERVE_BYTES;
+export { MAX_MEDIA_CACHE_BYTES, MAX_SHARED_CACHE_BYTES };
+export type { CacheMediaKind, CacheMediaScope };
 
 const MEDIA_DIR_NAME = 'shared-media';
 const MEDIA_INDEX_FILE = 'media-cache-index.json';
 const MAX_CACHED_STATUSES = 50;
-
-export type CacheMediaKind = 'image' | 'video' | 'audio' | 'file';
-export type CacheMediaScope = 'chat' | 'status' | 'shared';
 
 export type CacheDiagnostics = {
   totalCacheSizeBytes: number;
@@ -946,13 +754,6 @@ function deleteMediaFile(uri: string): void {
   } catch {
     // Best-effort cleanup only.
   }
-}
-
-function totalMediaBytes(index: MediaCacheIndex): number {
-  return Object.values(index.entries).reduce(
-    (sum, entry) => sum + (entry.sizeBytes || 0),
-    0
-  );
 }
 
 function persistMediaIndex(index: MediaCacheIndex): void {
@@ -1030,26 +831,19 @@ function evictMediaForCapacity(
   incomingBytes: number,
   protectedKey?: string
 ): void {
-  const now = Date.now();
-  const candidates = Object.values(index.entries)
-    .filter(
-      (entry) =>
-        entry.key !== protectedKey &&
-        (mediaInUseCounts.get(entry.key) ?? 0) === 0
-    )
-    .sort((a, b) => {
-      const aExpired = a.expiresAt !== null && a.expiresAt <= now ? 0 : 1;
-      const bExpired = b.expiresAt !== null && b.expiresAt <= now ? 0 : 1;
-      if (aExpired !== bExpired) return aExpired - bExpired;
-      return a.lastAccessedAt - b.lastAccessedAt;
-    });
+  const evictedKeys = selectEvictedMediaKeys({
+    entries: Object.values(index.entries),
+    incomingBytes,
+    maxBytes: MAX_MEDIA_CACHE_BYTES,
+    protectedKey,
+    isInUse: (key) => (mediaInUseCounts.get(key) ?? 0) > 0,
+  });
 
-  let total = totalMediaBytes(index);
-  for (const candidate of candidates) {
-    if (total + incomingBytes <= MAX_MEDIA_CACHE_BYTES) break;
+  for (const key of evictedKeys) {
+    const candidate = index.entries[key];
+    if (!candidate) continue;
     deleteMediaFile(candidate.localUri);
-    delete index.entries[candidate.key];
-    total -= candidate.sizeBytes || 0;
+    delete index.entries[key];
   }
 }
 
@@ -1151,8 +945,8 @@ export type CacheMediaRequest = {
 export async function cacheMediaFile(
   request: CacheMediaRequest
 ): Promise<string | null> {
-  const { key, url } = request;
-  if (!key || !url) return null;
+  const { key, url, scope } = request;
+  if (!key || !url || !isHomeCacheScope(scope)) return null;
 
   const inFlight = mediaDownloadsInFlight.get(key);
   if (inFlight) return inFlight;
@@ -1240,6 +1034,7 @@ export async function registerCachedMediaFile(params: {
   url?: string | null;
   expiresAt?: number | null;
 }): Promise<string | null> {
+  if (!isHomeCacheScope(params.scope)) return null;
   const file = new File(params.localUri);
   if (!file.exists) return null;
   const sizeBytes = file.size;
