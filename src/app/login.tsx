@@ -11,7 +11,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { GoogleSignInButton } from '@/components/auth/google-sign-in-button';
 import { Brand } from '@/constants/brand';
-import { Colors } from '@/constants/theme';
+import { Colors, withAlpha } from '@/constants/theme';
 import { useAuth } from '@/providers/auth-provider';
 
 const BENEFITS = [
@@ -200,7 +200,7 @@ const styles = StyleSheet.create({
   },
   topRightGlowOuter: {
     alignItems: 'center',
-    backgroundColor: 'rgba(191, 213, 53, 0.05)',
+    backgroundColor: withAlpha(Colors.dark.primary, 0.05),
     borderRadius: 180,
     height: 360,
     justifyContent: 'center',
@@ -210,14 +210,14 @@ const styles = StyleSheet.create({
     width: 360,
   },
   topRightGlowInner: {
-    backgroundColor: 'rgba(191, 213, 53, 0.07)',
+    backgroundColor: withAlpha(Colors.dark.primary, 0.07),
     borderRadius: 110,
     height: 220,
     width: 220,
   },
   bottomLeftGlowOuter: {
     alignItems: 'center',
-    backgroundColor: 'rgba(191, 213, 53, 0.04)',
+    backgroundColor: withAlpha(Colors.dark.primary, 0.04),
     borderRadius: 160,
     bottom: -140,
     height: 320,
@@ -227,7 +227,7 @@ const styles = StyleSheet.create({
     width: 320,
   },
   bottomLeftGlowInner: {
-    backgroundColor: 'rgba(191, 213, 53, 0.06)',
+    backgroundColor: withAlpha(Colors.dark.primary, 0.06),
     borderRadius: 95,
     height: 190,
     width: 190,
@@ -314,7 +314,7 @@ const styles = StyleSheet.create({
   },
   benefitCard: {
     alignItems: 'center',
-    backgroundColor: 'rgba(28, 28, 30, 0.88)',
+    backgroundColor: withAlpha(palette.card, 0.88),
     borderColor: palette.border,
     borderRadius: 16,
     borderWidth: 1,
@@ -332,7 +332,7 @@ const styles = StyleSheet.create({
   benefitIconWrap: {
     alignItems: 'center',
     backgroundColor: palette.brandSoft,
-    borderColor: 'rgba(191, 213, 53, 0.24)',
+    borderColor: withAlpha(palette.primary, 0.24),
     borderRadius: 12,
     borderWidth: 1,
     height: 40,
@@ -391,14 +391,14 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   legalText: {
-    color: '#71717A',
+    color: palette.textSecondary,
     fontSize: 11.5,
     lineHeight: 17,
     paddingHorizontal: 10,
     textAlign: 'center',
   },
   legalLink: {
-    color: '#D4D4D8',
+    color: palette.onMediaMuted,
     fontWeight: '500',
   },
 });

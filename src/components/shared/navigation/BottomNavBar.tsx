@@ -3,6 +3,7 @@ import { House, Plus, Search, Send, type LucideIcon } from "lucide-react-native"
 import { memo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
+import { Colors } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
 
 import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
@@ -103,8 +104,8 @@ export const BottomNavBar = memo(function BottomNavBar({
         onPress={onPost}
         style={({ pressed }) => [styles.item, pressed && styles.pressed]}
       >
-        <View style={styles.postIconCircle}>
-          <Plus size={20} color="#17232C" strokeWidth={2.5} />
+        <View style={[styles.postIconCircle, { backgroundColor: theme.primary }]}>
+          <Plus size={20} color={theme.onPrimaryStrong} strokeWidth={2.5} />
         </View>
       </Pressable>
 
@@ -190,7 +191,6 @@ const styles = StyleSheet.create({
   },
   postIconCircle: {
     alignItems: "center",
-    backgroundColor: "#BFD535",
     borderRadius: 999,
     height: 36,
     justifyContent: "center",
@@ -217,7 +217,7 @@ const styles = StyleSheet.create({
     top: -5,
   },
   badgeText: {
-    color: "#FFFFFF",
+    color: Colors.light.onMedia,
     fontSize: 10,
     fontWeight: "700",
   },

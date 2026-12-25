@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
 import { Brand } from "@/constants/brand";
+import { Colors, withAlpha } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
 import { useCall } from "@/providers/call-provider";
 
@@ -148,7 +149,7 @@ export function AudioCallOverlay() {
                     web: "call_end",
                   }}
                   size={28}
-                  tintColor="#FFFFFF"
+                  tintColor={Colors.light.onMedia}
                 />
               </Pressable>
               <Text style={[styles.label, { color: theme.textSecondary }]}>
@@ -227,7 +228,7 @@ export function AudioCallOverlay() {
                   web: "call_end",
                 }}
                 size={28}
-                tintColor="#FFFFFF"
+                tintColor={Colors.light.onMedia}
               />
             </Pressable>
           </View>
@@ -258,7 +259,7 @@ const styles = StyleSheet.create({
     letterSpacing: 2,
   },
   callType: {
-    color: "#94A3B8",
+    color: Colors.light.callSubtext,
     fontSize: 13,
     fontWeight: "500",
   },
@@ -276,27 +277,27 @@ const styles = StyleSheet.create({
     padding: 5,
     borderRadius: 100,
     borderWidth: 2,
-    borderColor: "rgba(191,213,53,0.35)",
+    borderColor: withAlpha(Colors.light.primary, 0.35),
   },
   name: {
-    color: "#FFFFFF",
+    color: Colors.light.onMedia,
     fontSize: 27,
     fontWeight: "700",
     marginTop: 8,
     textAlign: "center",
   },
   handle: {
-    color: "#8696A0",
+    color: Colors.light.callSubtext,
     fontSize: 14,
   },
   status: {
-    color: "#AAB7BE",
+    color: Colors.light.onMediaMuted,
     fontSize: 15,
     fontWeight: "500",
     marginTop: 8,
   },
   error: {
-    color: "#FCA5A5",
+    color: Colors.light.callDangerText,
     fontSize: 13,
     textAlign: "center",
     marginTop: 8,
@@ -332,7 +333,7 @@ const styles = StyleSheet.create({
     borderRadius: 31,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#26343D",
+    backgroundColor: Colors.light.callSurface,
   },
   activeButton: {
     backgroundColor: Brand.colors.primary,
@@ -350,13 +351,13 @@ const styles = StyleSheet.create({
     borderRadius: 36,
   },
   endButton: {
-    backgroundColor: "#E53935",
+    backgroundColor: Colors.light.dangerSolid,
   },
   acceptButton: {
     backgroundColor: Brand.colors.primary,
   },
   label: {
-    color: "#D4DDE2",
+    color: Colors.light.onMediaMuted,
     fontSize: 12,
     fontWeight: "600",
   },
@@ -364,10 +365,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 36,
     paddingVertical: 15,
     borderRadius: 999,
-    backgroundColor: "#26343D",
+    backgroundColor: Colors.light.callSurface,
   },
   dismissText: {
-    color: "#FFFFFF",
+    color: Colors.light.onMedia,
     fontSize: 15,
     fontWeight: "700",
   },

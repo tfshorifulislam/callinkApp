@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 
 import { Brand } from '@/constants/brand';
+import { Colors } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useAppDispatch } from '@/store/hooks';
 import { baseApi } from '@/store/api/baseApi';
@@ -285,7 +286,7 @@ export function StatusUserSearchModal({
 
 const styles = StyleSheet.create({
   backdrop: {
-    backgroundColor: 'rgba(0,0,0,0.5)',
+    backgroundColor: Colors.light.mediaOverlayBg,
     flex: 1,
     justifyContent: 'flex-end',
   },

@@ -1,5 +1,50 @@
+export function withAlpha(hex: string, alpha: number): string {
+  const clean = hex.replace('#', '');
+  const full =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((ch) => ch + ch)
+          .join('')
+      : clean;
+  const num = Number.parseInt(full, 16);
+  const r = (num >> 16) & 255;
+  const g = (num >> 8) & 255;
+  const b = num & 255;
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+const SHARED_COLORS = {
+  primary: '#00B8FF',
+  primaryRing: '#0095D5',
+  onPrimaryStrong: '#101820',
+  splashBackground: '#101820',
+  googleBlue: '#4285F4',
+  success: '#22C55E',
+  dangerSolid: '#EF4444',
+  onMedia: '#FFFFFF',
+  onMediaMuted: '#CBD5E1',
+  mediaBackground: '#000000',
+  mediaControlBg: 'rgba(15, 23, 42, 0.72)',
+  mediaOverlayBg: 'rgba(0, 0, 0, 0.5)',
+  mediaTrackBg: 'rgba(255, 255, 255, 0.35)',
+  backdrop: 'rgba(0, 0, 0, 0.55)',
+  backdropLight: 'rgba(0, 0, 0, 0.45)',
+  backdropHeavy: 'rgba(0, 0, 0, 0.96)',
+  shadow: '#000000',
+  subtleBorder: 'rgba(148, 163, 184, 0.2)',
+  callBg: '#0F172A',
+  callSurface: '#202C33',
+  callControlBg: 'rgba(255, 255, 255, 0.14)',
+  callBorder: 'rgba(255, 255, 255, 0.16)',
+  callSubtext: '#94A3B8',
+  callDangerText: '#FCA5A5',
+  callDangerBg: 'rgba(127, 29, 29, 0.85)',
+} as const;
+
 export const Colors = {
   light: {
+    ...SHARED_COLORS,
     text: '#273A48',
     background: '#F8FAFC',
     card: '#FFFFFF',
@@ -7,26 +52,47 @@ export const Colors = {
     backgroundSelected: '#E5E7EB',
     textSecondary: '#64748B',
     border: '#E5E7EB',
-    primary: '#BFD535',
-    primaryForeground: '#273A48',
-    brandSoft: '#F2F8D4',
+    primaryForeground: '#0F172A',
+    brandSoft: '#E0F6FF',
+    brandSoftAlt: '#E0F6FF',
     error: '#DC2626',
+    dangerSoft: 'rgba(220, 38, 38, 0.1)',
+    dangerBorder: 'rgba(220, 38, 38, 0.28)',
+    dangerPressed: 'rgba(220, 38, 38, 0.14)',
     bubbleIn: '#FFFFFF',
-    bubbleOut: '#E9F3C2',
+    bubbleOut: '#D9F3FF',
+    mutedTrack: 'rgba(39, 58, 72, 0.18)',
+    controlPillBg: 'rgba(39, 58, 72, 0.07)',
+    sheetBg: '#FFFFFF',
+    sheetOptionBg: '#F1F5F9',
+    sheetSeparator: 'rgba(15, 23, 42, 0.08)',
+    sheetOptionBorder: 'rgba(15, 23, 42, 0.06)',
+    sheetHandle: 'rgba(15, 23, 42, 0.2)',
   },
   dark: {
-    text: '#F8FAFC',
-    background: '#101010',
-    card: '#1C1C1E',
-    backgroundElement: '#242426',
-    backgroundSelected: '#2C2C2E',
-    textSecondary: '#A1A1AA',
-    border: '#303033',
-    primary: '#BFD535',
-    primaryForeground: '#101010',
-    brandSoft: '#232C12',
+    ...SHARED_COLORS,
+    text: '#F5F8FA',
+    background: '#101820',
+    card: '#192630',
+    backgroundElement: '#20303C',
+    backgroundSelected: '#293D4C',
+    textSecondary: '#94A3B8',
+    border: '#283845',
+    primaryForeground: '#101820',
+    brandSoft: '#123142',
+    brandSoftAlt: '#143A4F',
     error: '#F87171',
-    bubbleIn: '#1C1C1E',
-    bubbleOut: '#2A3615',
+    dangerSoft: 'rgba(239, 68, 68, 0.12)',
+    dangerBorder: 'rgba(239, 68, 68, 0.28)',
+    dangerPressed: 'rgba(239, 68, 68, 0.2)',
+    bubbleIn: '#192630',
+    bubbleOut: '#0F384D',
+    mutedTrack: 'rgba(255, 255, 255, 0.22)',
+    controlPillBg: 'rgba(255, 255, 255, 0.08)',
+    sheetBg: '#141F29',
+    sheetOptionBg: '#1D2C39',
+    sheetSeparator: 'rgba(255, 255, 255, 0.08)',
+    sheetOptionBorder: 'rgba(255, 255, 255, 0.06)',
+    sheetHandle: 'rgba(255, 255, 255, 0.24)',
   },
 } as const;

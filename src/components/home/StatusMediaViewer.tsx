@@ -1,5 +1,5 @@
-import { Image } from "expo-image";
-import { useCallback, useRef, useState } from "react";
+import { Image, type ImageErrorEventData } from "expo-image";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Modal,
   StyleSheet,
@@ -8,9 +8,28 @@ import {
   type GestureResponderEvent,
 } from "react-native";
 
+import { statusImageKey, statusVideoKey } from "@/components/home/StatusMedia";
 import { computeContainMediaBox } from "@/components/home/status-media-viewer-layout";
 import { StatusVideoPlayer } from "@/components/shared/video/StatusVideoPlayer";
-import { resolveStatusMediaUrl } from "@/services/api/statuses.api";
+import { Colors } from "@/constants/theme";
+import {
+  getStatusById,
+  resolveStatusMediaUrl,
+} from "@/services/api/statuses.api";
+import {
+  getCachedMediaUri,
+  getCachedMediaUriSync,
+} from "@/services/cache/offline-cache";
+import {
+  canAttemptMediaLoad,
+  clearMediaLoadFailure,
+  isWorkerMediaUrlExpired,
+  logMediaRequestDiag,
+  recordMediaLoadFailure,
+  requestStatusMediaRefresh,
+  resolveSessionStableMediaUri,
+  stripMediaUrlToken,
+} from "@/services/media/status-media-urls";
 import type { StatusItem } from "@/types/chat";
 
 type StatusMediaViewerProps = {
@@ -54,6 +73,12 @@ export function StatusMediaViewer({
     id: string;
     ratio: number;
   } | null>(null);
+  const [localMediaEntry, setLocalMediaEntry] = useState<{
+    id: string;
+    uri: string;
+  } | null>(null);
+  const [refreshedItem, setRefreshedItem] = useState<StatusItem | null>(null);
+  const [failedImageUri, setFailedImageUri] = useState<string | null>(null);
 
   const isPinchingRef = useRef(false);
   const singleTouchRef = useRef<{
@@ -215,13 +240,121 @@ export function StatusMediaViewer({
     [scale, handleClose],
   );
 
+  const effectiveItem =
+    refreshedItem && item && refreshedItem.id === item.id ? refreshedItem : item;
+  const isImage = Boolean(
+    effectiveItem &&
+      effectiveItem.type === "image" &&
+      effectiveItem.imageUrl,
+  );
+  const isVideo = Boolean(
+    effectiveItem &&
+      effectiveItem.type === "video" &&
+      effectiveItem.videoUrl,
+  );
+  const mediaUrl =
+    (isImage
+      ? effectiveItem?.imageUrl
+      : isVideo
+        ? effectiveItem?.videoUrl
+        : null) ?? null;
+  const rawResolvedRemoteUrl = mediaUrl ? resolveStatusMediaUrl(mediaUrl) : null;
+  const resolvedRemoteUrl = rawResolvedRemoteUrl
+    ? resolveSessionStableMediaUri(rawResolvedRemoteUrl) ?? rawResolvedRemoteUrl
+    : null;
+  const mediaCacheKey =
+    effectiveItem?.id && isVideo
+      ? statusVideoKey(effectiveItem.id)
+      : effectiveItem?.id && isImage
+        ? statusImageKey(effectiveItem.id)
+        : null;
+  const syncLocalUri =
+    visible && mediaCacheKey ? getCachedMediaUriSync(mediaCacheKey) : null;
+  const localUri =
+    (effectiveItem?.id && localMediaEntry?.id === effectiveItem.id
+      ? localMediaEntry.uri
+      : null) ?? syncLocalUri;
+  const resolvedUrl = localUri ?? resolvedRemoteUrl;
+
+  useEffect(() => {
+    if (!visible || !item?.id) return;
+    let active = true;
+    const key =
+      item.type === "video"
+        ? statusVideoKey(item.id)
+        : item.type === "image"
+          ? statusImageKey(item.id)
+          : null;
+    if (!key) return;
+    void getCachedMediaUri(key).then((uri) => {
+      if (active && uri) {
+        setLocalMediaEntry({ id: item.id, uri });
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [visible, item?.id, item?.type]);
+
+  const targetStatusId = item?.id ?? null;
+  const handleAuthOrExpired = useCallback(() => {
+    if (!targetStatusId || localUri) return;
+    void requestStatusMediaRefresh(targetStatusId, getStatusById).then((fresh) => {
+      if (fresh) {
+        setFailedImageUri(null);
+        setRefreshedItem(fresh);
+      }
+    });
+  }, [localUri, targetStatusId]);
+
+  useEffect(() => {
+    if (!visible || !resolvedUrl || localUri) return;
+    if (/^https?:\/\//i.test(resolvedUrl)) {
+      logMediaRequestDiag({
+        component: isVideo ? "StatusMediaViewer:video" : "StatusMediaViewer:image",
+        url: resolvedUrl,
+        requestType: isVideo ? "GET+Range" : "GET",
+        reason: "fullscreen_open",
+        statusId: targetStatusId ?? undefined,
+      });
+    }
+  }, [isVideo, localUri, resolvedUrl, targetStatusId, visible]);
+
+  useEffect(() => {
+    if (!visible || localUri || !resolvedRemoteUrl) return;
+    if (isWorkerMediaUrlExpired(resolvedRemoteUrl)) {
+      handleAuthOrExpired();
+    }
+  }, [handleAuthOrExpired, localUri, resolvedRemoteUrl, visible]);
+
+  const imageSource = useMemo(() => {
+    if (!resolvedUrl) return undefined;
+    if (!localUri && (failedImageUri === resolvedUrl || !canAttemptMediaLoad(resolvedUrl))) {
+      return undefined;
+    }
+    return {
+      uri: resolvedUrl,
+      cacheKey:
+        !localUri && /^https?:\/\//i.test(resolvedUrl)
+          ? stripMediaUrlToken(resolvedUrl)
+          : undefined,
+    };
+  }, [failedImageUri, localUri, resolvedUrl]);
+
+  const handleImageError = useCallback(
+    (event: ImageErrorEventData) => {
+      if (!resolvedUrl || localUri) return;
+      const decision = recordMediaLoadFailure(resolvedUrl, event.error);
+      setFailedImageUri(resolvedUrl);
+      if (decision.kind === "auth_expired") {
+        handleAuthOrExpired();
+      }
+    },
+    [handleAuthOrExpired, localUri, resolvedUrl],
+  );
+
   if (!visible || !item) return null;
 
-  const isImage = item.type === "image" && Boolean(item.imageUrl);
-  const isVideo = item.type === "video" && Boolean(item.videoUrl);
-  const mediaUrl =
-    (isImage ? item.imageUrl : isVideo ? item.videoUrl : null) ?? null;
-  const resolvedUrl = mediaUrl ? resolveStatusMediaUrl(mediaUrl) : null;
   const activeVideoRatio =
     videoAspectRatioEntry?.id === item.id ? videoAspectRatioEntry.ratio : null;
   const videoStyle =
@@ -238,7 +371,7 @@ export function StatusMediaViewer({
     >
       <View style={styles.backdrop}>
         <View style={styles.mediaWrap}>
-          {isImage && resolvedUrl ? (
+          {isImage && imageSource ? (
             <View
               style={styles.imageWrap}
               onTouchStart={onTouchStart}
@@ -247,7 +380,7 @@ export function StatusMediaViewer({
               onTouchCancel={onTouchEnd}
             >
               <Image
-                source={{ uri: resolvedUrl }}
+                source={imageSource}
                 style={[
                   styles.mediaFill,
                   {
@@ -259,13 +392,19 @@ export function StatusMediaViewer({
                   },
                 ]}
                 contentFit="contain"
+                cachePolicy="memory-disk"
                 recyclingKey={item.id}
+                onLoad={() => {
+                  if (resolvedUrl) clearMediaLoadFailure(resolvedUrl);
+                }}
+                onError={handleImageError}
               />
             </View>
           ) : null}
           {isVideo && resolvedUrl ? (
             <StatusVideoPlayer
               uri={resolvedUrl}
+              videoId={item.id}
               style={videoStyle}
               loop={false}
               muted={false}
@@ -273,6 +412,7 @@ export function StatusMediaViewer({
               isActive
               contentFit="contain"
               onAspectRatioResolved={handleVideoAspectRatioResolved}
+              onAuthOrExpired={handleAuthOrExpired}
               onPress={handleClose}
             />
           ) : null}
@@ -284,7 +424,7 @@ export function StatusMediaViewer({
 
 const styles = StyleSheet.create({
   backdrop: {
-    backgroundColor: "#000000",
+    backgroundColor: Colors.light.mediaBackground,
     flex: 1,
   },
   mediaWrap: {

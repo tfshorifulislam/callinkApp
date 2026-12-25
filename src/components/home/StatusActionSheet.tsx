@@ -19,6 +19,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { Colors } from "@/constants/theme";
 import type { PostFriendshipStatus } from "@/hooks/use-post-friendships";
 import { useTheme } from "@/hooks/use-theme";
 import { deleteStatus } from "@/services/api/statuses.api";
@@ -445,7 +446,7 @@ export function StatusActionSheet({
 
 const styles = StyleSheet.create({
   menuBackdrop: {
-    backgroundColor: "rgba(0,0,0,0.45)",
+    backgroundColor: Colors.light.backdropLight,
     flex: 1,
     justifyContent: "flex-end",
   },

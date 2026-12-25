@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 
 import { Brand } from '@/constants/brand';
+import { Colors } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { createGroup } from '@/services/api/conversations.api';
 import { useAppDispatch } from '@/store/hooks';
@@ -328,7 +329,7 @@ export function NewGroupModal({ visible, onClose, onCreated }: NewGroupModalProp
 
 const styles = StyleSheet.create({
   backdrop: {
-    backgroundColor: 'rgba(0,0,0,0.5)',
+    backgroundColor: Colors.light.mediaOverlayBg,
     flex: 1,
     justifyContent: 'flex-end',
   },

@@ -62,6 +62,7 @@ import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
 import { OfflineBanner } from '@/components/shared/OfflineBanner';
 import { ChatDetailSkeleton } from '@/components/shared/SkeletonLayouts';
 import { Brand } from '@/constants/brand';
+import { Colors } from '@/constants/theme';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useTheme } from '@/hooks/use-theme';
 import { useScreenshotProtection } from '@/modules/screenshot-protection';
@@ -3010,7 +3011,7 @@ export default function ChatRoomScreen() {
                   opacity: reportSubmitting ? 0.5 : 1,
                 },
               ]}>
-              <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '700' }}>
+              <Text style={{ color: theme.onMedia, fontSize: 13, fontWeight: '700' }}>
                 {reportSubmitting ? 'Submitting…' : 'Submit Report'}
               </Text>
             </Pressable>
@@ -3209,7 +3210,7 @@ const styles = StyleSheet.create({
   },
   offlineText: { fontSize: 12, fontWeight: '600' },
   profileBackdrop: {
-    backgroundColor: 'rgba(0,0,0,0.55)',
+    backgroundColor: Colors.light.backdrop,
     flex: 1,
     justifyContent: 'flex-end',
   },
@@ -3264,7 +3265,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
   },
   recordingDot: {
-    backgroundColor: '#EF4444',
+    backgroundColor: Colors.light.dangerSolid,
     borderRadius: 5,
     height: 10,
     width: 10,

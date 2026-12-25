@@ -7,6 +7,7 @@ import {
   reconcileMountedVideoIds,
   resolveEffectiveMute,
   resolveStableAspectRatio,
+  shouldDeferVideoMountForScrollRestore,
   shouldPlayVideo,
   shouldShowPosterOverlay,
 } from "../src/components/shared/video/video-transition-state.ts";
@@ -114,5 +115,44 @@ describe("Video transition state helpers", () => {
       isAppActive: false,
     });
     assert.deepEqual([...backgrounded], []);
+  });
+
+  it("defers video mount on profile reopen until saved scroll position is restored", () => {
+    assert.equal(
+      shouldDeferVideoMountForScrollRestore({
+        singleAuthorId: "user-2",
+        initialScrollOffset: 640,
+        restoredAuthorId: null,
+        itemCount: 3,
+      }),
+      true,
+    );
+    assert.equal(
+      shouldDeferVideoMountForScrollRestore({
+        singleAuthorId: "user-2",
+        initialScrollOffset: 640,
+        restoredAuthorId: "user-2",
+        itemCount: 3,
+      }),
+      false,
+    );
+    assert.equal(
+      shouldDeferVideoMountForScrollRestore({
+        singleAuthorId: "user-2",
+        initialScrollOffset: 0,
+        restoredAuthorId: null,
+        itemCount: 3,
+      }),
+      false,
+    );
+    assert.equal(
+      shouldDeferVideoMountForScrollRestore({
+        singleAuthorId: null,
+        initialScrollOffset: 640,
+        restoredAuthorId: null,
+        itemCount: 3,
+      }),
+      false,
+    );
   });
 });

@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 
 import { Brand } from '@/constants/brand';
+import { Colors } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { ApiError } from '@/services/api/client';
 import { editStatusCaption } from '@/services/api/statuses.api';
@@ -379,7 +380,7 @@ function EditPostModalInner({
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   modalBackdrop: {
-    backgroundColor: 'rgba(0,0,0,0.55)',
+    backgroundColor: Colors.light.backdrop,
     flex: 1,
     justifyContent: 'flex-end',
   },
@@ -413,8 +414,8 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   quotaBannerLimit: {
-    backgroundColor: 'rgba(220, 38, 38, 0.1)',
-    borderColor: 'rgba(220, 38, 38, 0.3)',
+    backgroundColor: Colors.light.dangerSoft,
+    borderColor: Colors.light.dangerBorder,
   },
   quotaText: {
     fontSize: 13,
@@ -453,8 +454,8 @@ const styles = StyleSheet.create({
     fontSize: 11,
   },
   errorBanner: {
-    backgroundColor: 'rgba(220, 38, 38, 0.1)',
-    borderColor: 'rgba(220, 38, 38, 0.3)',
+    backgroundColor: Colors.light.dangerSoft,
+    borderColor: Colors.light.dangerBorder,
     borderRadius: 8,
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 10,

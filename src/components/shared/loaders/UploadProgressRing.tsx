@@ -1,6 +1,7 @@
 import { View } from 'react-native';
 
 import { Brand } from '@/constants/brand';
+import { Colors, withAlpha } from '@/constants/theme';
 
 /** Small segmented circular ring showing real upload progress
  * (0–100% of bytes). Pointer-transparent so the preview underneath
@@ -20,7 +21,7 @@ export function UploadProgressRing({ percent }: { percent: number }) {
         width: size,
         height: size,
         borderRadius: size / 2,
-        backgroundColor: 'rgba(0,0,0,0.35)',
+        backgroundColor: withAlpha(Colors.light.mediaBackground, 0.35),
       }}>
       {Array.from({ length: segments }, (_, i) => {
         const angle = (i / segments) * Math.PI * 2 - Math.PI / 2;
@@ -35,7 +36,9 @@ export function UploadProgressRing({ percent }: { percent: number }) {
               left: size / 2 + radius * Math.cos(angle) - dotSize / 2,
               top: size / 2 + radius * Math.sin(angle) - dotSize / 2,
               backgroundColor:
-                i < filledCount ? Brand.colors.primary : 'rgba(255,255,255,0.45)',
+                i < filledCount
+                  ? Brand.colors.primary
+                  : withAlpha(Colors.light.onMedia, 0.45),
             }}
           />
         );

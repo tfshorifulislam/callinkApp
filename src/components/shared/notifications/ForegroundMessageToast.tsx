@@ -12,6 +12,7 @@ import { router } from 'expo-router';
 import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
 
 import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
+import { Colors } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/providers/auth-provider';
 import { useCall } from '@/providers/call-provider';
@@ -294,7 +295,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     paddingHorizontal: 14,
     paddingVertical: 10,
-    shadowColor: '#000',
+    shadowColor: Colors.light.shadow,
     shadowOpacity: 0.18,
     shadowRadius: 12,
     shadowOffset: { width: 0, height: 4 },

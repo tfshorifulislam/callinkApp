@@ -22,6 +22,7 @@ import {
   type HorizontalSwipeInfo,
 } from "@/hooks/use-horizontal-swipe";
 import { type MutualTabKey, useMutualsData } from "@/hooks/use-mutuals-data";
+import { Colors } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
 import { useAuth } from "@/providers/auth-provider";
 import type { MutualUser } from "@/store/api/baseApi";
@@ -342,7 +343,7 @@ const styles = StyleSheet.create({
     top: -6,
   },
   badgeText: {
-    color: "#FFFFFF",
+    color: Colors.light.onMedia,
     fontSize: 10,
     fontWeight: "800",
   },

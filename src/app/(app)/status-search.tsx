@@ -412,7 +412,11 @@ export default function StatusSearchScreen() {
             },
           ]}
         >
-          <Text style={styles.submitBtnText}>Search</Text>
+          <Text
+            style={[styles.submitBtnText, { color: theme.primaryForeground }]}
+          >
+            Search
+          </Text>
         </Pressable>
       </View>
 
@@ -458,7 +462,9 @@ export default function StatusSearchScreen() {
             onPress={handleSubmitSearch}
             style={[styles.retryBtn, { backgroundColor: Brand.colors.primary }]}
           >
-            <Text style={styles.retryText}>Retry</Text>
+            <Text style={[styles.retryText, { color: theme.primaryForeground }]}>
+              Retry
+            </Text>
           </Pressable>
         </View>
       ) : !searched ? (
@@ -673,7 +679,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
   },
   submitBtnText: {
-    color: "#FFFFFF",
     fontSize: 13,
     fontWeight: "700",
   },
@@ -744,6 +749,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingVertical: 9,
   },
-  retryText: { color: "#FFFFFF", fontSize: 14, fontWeight: "700" },
+  retryText: { fontSize: 14, fontWeight: "700" },
   footerLoader: { paddingVertical: 16, alignItems: "center" },
 });

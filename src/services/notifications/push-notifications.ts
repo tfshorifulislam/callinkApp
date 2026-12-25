@@ -7,6 +7,7 @@ import {
 } from 'expo-notifications';
 import { AppState, Platform } from 'react-native';
 
+import { Colors } from '@/constants/theme';
 import { ApiError } from '@/services/api/client';
 import { registerPushToken, unregisterPushToken } from '@/services/api/users.api';
 import {
@@ -171,7 +172,7 @@ export async function setupAndroidNotificationChannel(): Promise<void> {
         importance: AndroidImportance.HIGH,
         sound: 'message_tone',
         vibrationPattern: [0, 200, 150, 200],
-        lightColor: '#BFD535',
+        lightColor: Colors.light.primary,
       });
       await Notifications.setNotificationChannelAsync('messages_v2_silent', {
         name: 'Messages (silent)',
@@ -179,7 +180,7 @@ export async function setupAndroidNotificationChannel(): Promise<void> {
         importance: AndroidImportance.HIGH,
         sound: null,
         vibrationPattern: [0, 200, 150, 200],
-        lightColor: '#BFD535',
+        lightColor: Colors.light.primary,
       });
       await Notifications.setNotificationChannelAsync('calls_v2', {
         name: 'Incoming Calls',
@@ -187,7 +188,7 @@ export async function setupAndroidNotificationChannel(): Promise<void> {
         importance: AndroidImportance.MAX,
         sound: 'incoming_call_tone',
         vibrationPattern: [0, 500, 300, 500],
-        lightColor: '#BFD535',
+        lightColor: Colors.light.primary,
         bypassDnd: true,
         lockscreenVisibility: AndroidNotificationVisibility.PUBLIC,
       });

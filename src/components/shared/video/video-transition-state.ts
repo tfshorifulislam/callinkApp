@@ -112,3 +112,22 @@ export function areStringSetsEqual(
   }
   return true;
 }
+
+/**
+ * Defers video mounting on profile reopen while FlatList is still at offset 0
+ * waiting for `scrollToOffset(initialScrollOffset)` to jump to the saved row,
+ * preventing a spurious mount + abort of the first post's VideoPlayer.
+ */
+export function shouldDeferVideoMountForScrollRestore(params: {
+  singleAuthorId: string | null;
+  initialScrollOffset: number;
+  restoredAuthorId: string | null;
+  itemCount: number;
+}): boolean {
+  return Boolean(
+    params.singleAuthorId &&
+      params.initialScrollOffset > 0 &&
+      params.itemCount > 0 &&
+      params.restoredAuthorId !== params.singleAuthorId,
+  );
+}

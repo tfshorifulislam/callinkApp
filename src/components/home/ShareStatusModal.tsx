@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 
 import { Brand } from '@/constants/brand';
+import { Colors } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { shareStatus } from '@/services/api/statuses.api';
 import type { Chat, StatusItem } from '@/types/chat';
@@ -200,7 +201,7 @@ export function ShareStatusModal({
 
 const styles = StyleSheet.create({
   backdrop: {
-    backgroundColor: 'rgba(0,0,0,0.55)',
+    backgroundColor: Colors.light.backdrop,
     flex: 1,
     justifyContent: 'flex-end',
   },

@@ -2,6 +2,7 @@ import { Image } from 'expo-image';
 import { memo, useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
+import { Colors } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import {
   cacheMediaFile,
@@ -136,7 +137,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   onlineDot: {
-    backgroundColor: '#22C55E',
+    backgroundColor: Colors.light.success,
     borderWidth: 2,
     bottom: 0,
     position: 'absolute',

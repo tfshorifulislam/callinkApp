@@ -64,8 +64,8 @@ export function SkeletonBox({
   const isDark = useColorScheme() === 'dark';
   const pulse = useSkeletonPulse();
 
-  const baseColor = isDark ? '#1C1C1E' : theme.backgroundElement;
-  const highlightColor = isDark ? '#2C2C2E' : theme.backgroundSelected;
+  const baseColor = isDark ? theme.card : theme.backgroundElement;
+  const highlightColor = theme.backgroundSelected;
 
   return (
     <View

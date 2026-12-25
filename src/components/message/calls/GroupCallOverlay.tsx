@@ -13,6 +13,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
 import { Brand } from '@/constants/brand';
+import { Colors, withAlpha } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/providers/auth-provider';
 import { useCall } from '@/providers/call-provider';
@@ -137,7 +138,7 @@ export function GroupCallOverlay() {
               <SymbolView
                 name={{ ios: 'person.2.fill', android: 'group', web: 'group' }}
                 size={16}
-                tintColor="#FFFFFF"
+                tintColor={Colors.light.onMedia}
               />
               <Text style={styles.participantsPillText}>
                 {participants.length}
@@ -227,7 +228,7 @@ export function GroupCallOverlay() {
                                 web: 'mic_off',
                               }}
                               size={14}
-                              tintColor="#FCA5A5"
+                              tintColor={Colors.light.callDangerText}
                             />
                           ) : null}
                         </View>
@@ -303,7 +304,7 @@ export function GroupCallOverlay() {
                         web: 'call_end',
                       }}
                       size={26}
-                      tintColor="#FFFFFF"
+                      tintColor={Colors.light.onMedia}
                     />
                   </Pressable>
                   <Text style={styles.controlLabel}>Decline</Text>
@@ -350,7 +351,7 @@ export function GroupCallOverlay() {
                             : { ios: 'mic.fill', android: 'mic', web: 'mic' }
                         }
                         size={22}
-                        tintColor={isMuted ? theme.primaryForeground : '#FFFFFF'}
+                        tintColor={isMuted ? theme.primaryForeground : theme.onMedia}
                       />
                     </Pressable>
                     <Text style={styles.controlLabel}>
@@ -375,7 +376,7 @@ export function GroupCallOverlay() {
                             : { ios: 'speaker.slash.fill', android: 'volume_off', web: 'volume_off' }
                         }
                         size={22}
-                        tintColor={isSpeakerOn ? theme.primaryForeground : '#FFFFFF'}
+                        tintColor={isSpeakerOn ? theme.primaryForeground : theme.onMedia}
                       />
                     </Pressable>
                     <Text style={styles.controlLabel}>Speaker</Text>
@@ -404,7 +405,7 @@ export function GroupCallOverlay() {
                             : { ios: 'video.slash.fill', android: 'videocam_off', web: 'videocam_off' }
                         }
                         size={22}
-                        tintColor={isVideoEnabled ? theme.primaryForeground : '#FFFFFF'}
+                        tintColor={isVideoEnabled ? theme.primaryForeground : theme.onMedia}
                       />
                     </Pressable>
                     <Text style={styles.controlLabel}>Camera</Text>
@@ -428,7 +429,7 @@ export function GroupCallOverlay() {
                             web: 'cameraswitch',
                           }}
                           size={22}
-                          tintColor="#FFFFFF"
+                          tintColor={Colors.light.onMedia}
                         />
                       </Pressable>
                       <Text style={styles.controlLabel}>Flip</Text>
@@ -487,10 +488,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 999,
-    backgroundColor: 'rgba(255,255,255,0.12)',
+    backgroundColor: Colors.light.callControlBg,
   },
   badgeText: {
-    color: '#E2E8F0',
+    color: Colors.light.onMediaMuted,
     fontSize: 10,
     fontWeight: '700',
     letterSpacing: 0.7,
@@ -509,9 +510,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: 999,
-    backgroundColor: 'rgba(255,255,255,0.14)',
+    backgroundColor: Colors.light.callControlBg,
   },
-  participantsPillText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
+  participantsPillText: { color: Colors.light.onMedia, fontSize: 13, fontWeight: '700' },
   ringCenter: {
     flex: 1,
     alignItems: 'center',
@@ -519,13 +520,13 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   ringTitle: {
-    color: '#FFFFFF',
+    color: Colors.light.onMedia,
     fontSize: 20,
     fontWeight: '700',
     textAlign: 'center',
     marginTop: 8,
   },
-  ringSub: { color: '#94A3B8', fontSize: 14 },
+  ringSub: { color: Colors.light.callSubtext, fontSize: 14 },
   stageArea: { flex: 1, marginVertical: 8, position: 'relative' },
   grid: {
     flexDirection: 'row',
@@ -541,18 +542,18 @@ const styles = StyleSheet.create({
     width: '100%',
     minHeight: 220,
     borderRadius: 16,
-    backgroundColor: 'rgba(255,255,255,0.06)',
+    backgroundColor: withAlpha(Colors.light.onMedia, 0.06),
     alignItems: 'center',
     justifyContent: 'center',
     padding: 20,
   },
-  waitingText: { color: '#CBD5E1', fontSize: 14, fontWeight: '600' },
+  waitingText: { color: Colors.light.onMediaMuted, fontSize: 14, fontWeight: '600' },
   tile: {
     borderRadius: 16,
     overflow: 'hidden',
-    backgroundColor: '#0F172A',
+    backgroundColor: Colors.light.callBg,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.12)',
+    borderColor: Colors.light.callBorder,
     position: 'relative',
   },
   tileVideo: { width: '100%', height: '100%' },
@@ -568,9 +569,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 999,
-    backgroundColor: 'rgba(15,23,42,0.74)',
+    backgroundColor: Colors.light.mediaControlBg,
   },
-  tileName: { color: '#FFFFFF', fontSize: 12, fontWeight: '600', flexShrink: 1 },
+  tileName: { color: Colors.light.onMedia, fontSize: 12, fontWeight: '600', flexShrink: 1 },
   localPip: {
     position: 'absolute',
     right: 10,
@@ -580,8 +581,8 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     overflow: 'hidden',
     borderWidth: 1.5,
-    borderColor: 'rgba(255,255,255,0.4)',
-    backgroundColor: '#0F172A',
+    borderColor: withAlpha(Colors.light.onMedia, 0.4),
+    backgroundColor: Colors.light.callBg,
   },
   localPipLandscape: {
     width: 118,
@@ -590,22 +591,22 @@ const styles = StyleSheet.create({
   localPipVideo: { width: '100%', height: '100%' },
   participantsDrawer: {
     borderRadius: 14,
-    backgroundColor: 'rgba(255,255,255,0.1)',
+    backgroundColor: withAlpha(Colors.light.onMedia, 0.1),
     padding: 12,
     gap: 8,
     marginBottom: 8,
   },
-  drawerTitle: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
+  drawerTitle: { color: Colors.light.onMedia, fontSize: 13, fontWeight: '700' },
   drawerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
     paddingVertical: 5,
   },
-  drawerName: { color: '#FFFFFF', fontSize: 13, fontWeight: '600', flex: 1 },
-  drawerMeta: { color: '#94A3B8', fontSize: 11 },
+  drawerName: { color: Colors.light.onMedia, fontSize: 13, fontWeight: '600', flex: 1 },
+  drawerMeta: { color: Colors.light.callSubtext, fontSize: 11 },
   errorText: {
-    color: '#FCA5A5',
+    color: Colors.light.callDangerText,
     fontSize: 12,
     textAlign: 'center',
     marginBottom: 6,
@@ -632,10 +633,10 @@ const styles = StyleSheet.create({
     borderRadius: 23,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(255,255,255,0.16)',
+    backgroundColor: Colors.light.callControlBg,
   },
   controlBtnActive: { backgroundColor: Brand.colors.primary },
-  controlLabel: { color: '#CBD5E1', fontSize: 12, fontWeight: '600' },
+  controlLabel: { color: Colors.light.onMediaMuted, fontSize: 12, fontWeight: '600' },
   roundBtn: {
     width: 66,
     height: 66,
@@ -644,19 +645,19 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   acceptBtn: { backgroundColor: Brand.colors.primary },
-  endBtn: { backgroundColor: '#EF4444' },
+  endBtn: { backgroundColor: Colors.light.dangerSolid },
   exitRow: { flexDirection: 'row', gap: 12 },
   leavePill: {
     paddingHorizontal: 22,
     paddingVertical: 12,
     borderRadius: 999,
-    backgroundColor: '#EF4444',
+    backgroundColor: Colors.light.dangerSolid,
   },
   endAllPill: {
     paddingHorizontal: 22,
     paddingVertical: 12,
     borderRadius: 999,
-    backgroundColor: '#991B1B',
+    backgroundColor: Colors.light.callDangerBg,
   },
-  exitText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
+  exitText: { color: Colors.light.onMedia, fontSize: 14, fontWeight: '700' },
 });

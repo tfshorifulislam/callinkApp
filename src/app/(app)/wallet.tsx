@@ -13,6 +13,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { WalletTransactionRow } from '@/components/home/WalletTransactionRow';
 import { DetailPageSkeleton } from '@/components/shared/SkeletonLayouts';
+import { Colors, withAlpha } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import {
   getWallet,
@@ -109,14 +110,14 @@ export default function WalletScreen() {
             pointerEvents="none"
             style={[
               styles.cardGlowLarge,
-              { backgroundColor: 'rgba(191, 213, 53, 0.14)' },
+              { backgroundColor: withAlpha(theme.primary, 0.14) },
             ]}
           />
           <View
             pointerEvents="none"
             style={[
               styles.cardGlowSmall,
-              { backgroundColor: 'rgba(191, 213, 53, 0.10)' },
+              { backgroundColor: withAlpha(theme.primary, 0.1) },
             ]}
           />
 
@@ -434,7 +435,7 @@ const styles = StyleSheet.create({
     letterSpacing: 1.4,
   },
   chip: {
-    borderColor: 'rgba(191, 213, 53, 0.75)',
+    borderColor: withAlpha(Colors.light.primary, 0.75),
     borderRadius: 8,
     borderWidth: 1.5,
     height: 32,
@@ -442,7 +443,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     width: 44,
   },
-  chipLine: { backgroundColor: 'rgba(191, 213, 53, 0.45)', position: 'absolute' },
+  chipLine: { backgroundColor: withAlpha(Colors.light.primary, 0.45), position: 'absolute' },
   chipLineTop: { height: 1.5, left: 0, right: 0, top: 9 },
   chipLineMiddle: { bottom: 0, left: 14, top: 0, width: 1.5 },
   chipLineBottom: { bottom: 9, height: 1.5, left: 0, right: 0 },

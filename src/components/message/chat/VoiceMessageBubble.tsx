@@ -138,9 +138,7 @@ export function VoiceMessageBubble({ voice }: VoiceMessageBubbleProps) {
           barCount={24}
           maxHeight={20}
           activeColor={isDark ? Brand.colors.primary : Brand.colors.primaryRing}
-          inactiveColor={
-            isDark ? 'rgba(255, 255, 255, 0.22)' : 'rgba(39, 58, 72, 0.18)'
-          }
+          inactiveColor={theme.mutedTrack}
         />
         <View style={styles.metaRow}>
           <Text style={[styles.timeText, { color: theme.textSecondary }]}>

@@ -27,6 +27,11 @@ import {
   getStatusById,
 } from "@/services/api/statuses.api";
 import {
+  logMediaRequestDiag,
+  subscribeStatusMediaRefreshed,
+  type RefreshedStatusMedia,
+} from "@/services/media/status-media-urls";
+import {
   getCachedMediaUri,
   getMemoryCachedFeed,
   getMemoryCachedProfile,
@@ -391,6 +396,50 @@ export function useStatusFeed({
   }, [effectiveOffline]);
 
   useEffect(() => {
+    return subscribeStatusMediaRefreshed((refreshed: RefreshedStatusMedia) => {
+      const patchItem = (post: StatusItem): StatusItem => {
+        if (post.id !== refreshed.id) return post;
+        const nextImage = refreshed.imageUrl ?? post.imageUrl;
+        const nextVideo = refreshed.videoUrl ?? post.videoUrl;
+        const nextAudio = refreshed.audioUrl ?? post.audioUrl;
+        if (
+          nextImage === post.imageUrl &&
+          nextVideo === post.videoUrl &&
+          nextAudio === post.audioUrl
+        ) {
+          return post;
+        }
+        return {
+          ...post,
+          imageUrl: nextImage,
+          videoUrl: nextVideo,
+          audioUrl: nextAudio,
+        };
+      };
+      setItems((prev) => {
+        let changed = false;
+        const next = prev.map((post) => {
+          const patched = patchItem(post);
+          if (patched !== post) changed = true;
+          return patched;
+        });
+        return changed ? next : prev;
+      });
+      if (singleAuthorId) {
+        updateProfilePostsCacheItems(singleAuthorId, (prev) => {
+          let changed = false;
+          const next = prev.map((post) => {
+            const patched = patchItem(post);
+            if (patched !== post) changed = true;
+            return patched;
+          });
+          return changed ? next : prev;
+        });
+      }
+    });
+  }, [singleAuthorId]);
+
+  useEffect(() => {
     return subscribeStatusViewCounts((counts) => {
       setItems((prev) => {
         let changed = false;
@@ -662,6 +711,18 @@ export function useStatusFeed({
         });
         if (!feedSessionRef.current.canCommitFirstPage(seq)) return;
         setOwnOffline(false);
+        for (const item of res.items.slice(0, 4)) {
+          const mediaUrl = item.videoUrl ?? item.imageUrl ?? item.audioUrl;
+          if (mediaUrl) {
+            logMediaRequestDiag({
+              component: "useStatusFeed:init",
+              url: mediaUrl,
+              requestType: "GET",
+              reason: "initial_feed_items",
+              statusId: item.id,
+            });
+          }
+        }
         setItems(
           replaceFeedItems(
             reconcileStatusEdits(res.items, editEpochAtStart),
@@ -857,6 +918,18 @@ export function useStatusFeed({
         fetched = true;
         if (!active || !feedSessionRef.current.canCommitFirstPage(seq)) return;
         setOwnOffline(false);
+        for (const item of res.items.slice(0, 4)) {
+          const mediaUrl = item.videoUrl ?? item.imageUrl ?? item.audioUrl;
+          if (mediaUrl) {
+            logMediaRequestDiag({
+              component: "useStatusFeed:init",
+              url: mediaUrl,
+              requestType: "GET",
+              reason: "initial_feed_items",
+              statusId: item.id,
+            });
+          }
+        }
         setItems(
           replaceFeedItems(
             reconcileStatusEdits(res.items, editEpochAtStart),

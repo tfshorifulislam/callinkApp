@@ -131,8 +131,10 @@ export default function SettingsMenuScreen() {
             pressed && styles.signOutPressed,
           ]}
         >
-          <LogOut size={18} color="#FFFFFF" strokeWidth={1.9} />
-          <Text style={styles.signOutText}>Sign out</Text>
+          <LogOut size={18} color={theme.onMedia} strokeWidth={1.9} />
+          <Text style={[styles.signOutText, { color: theme.onMedia }]}>
+            Sign out
+          </Text>
         </Pressable>
       </View>
     </SettingsScreenShell>
@@ -173,7 +175,6 @@ const styles = StyleSheet.create({
     opacity: 0.85,
   },
   signOutText: {
-    color: "#FFFFFF",
     fontSize: 15,
     fontWeight: "700",
     letterSpacing: -0.2,

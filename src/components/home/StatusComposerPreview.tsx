@@ -16,6 +16,7 @@ import {
 } from '@/components/home/audio-post-helpers';
 import { StatusVideoPlayer } from '@/components/shared/video/StatusVideoPlayer';
 import { Brand } from '@/constants/brand';
+import { Colors, withAlpha } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { MAX_STATUS_AUDIO_DURATION_SECONDS } from '@/services/api/statuses.api';
 
@@ -51,7 +52,7 @@ export function StatusPickedMediaPreview({
           eagerLoad
         />
         <Pressable onPress={onRemove} style={styles.removeAudioBtn}>
-          <X size={15} color="#FFFFFF" />
+          <X size={15} color={Colors.light.onMedia} />
         </Pressable>
       </View>
     );
@@ -72,7 +73,7 @@ export function StatusPickedMediaPreview({
         <SymbolView
           name={{ ios: 'xmark', android: 'close', web: 'close' }}
           size={16}
-          tintColor="#FFFFFF"
+          tintColor={Colors.light.onMedia}
         />
       </Pressable>
     </View>
@@ -219,13 +220,13 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   pickedPreview: {
-    backgroundColor: '#000000',
+    backgroundColor: Colors.light.mediaBackground,
     height: '100%',
     width: '100%',
   },
   removeImgBtn: {
     alignItems: 'center',
-    backgroundColor: 'rgba(0,0,0,0.65)',
+    backgroundColor: withAlpha(Colors.light.mediaBackground, 0.65),
     borderRadius: 999,
     height: 28,
     justifyContent: 'center',
@@ -240,7 +241,7 @@ const styles = StyleSheet.create({
   },
   removeAudioBtn: {
     alignItems: 'center',
-    backgroundColor: 'rgba(0,0,0,0.65)',
+    backgroundColor: withAlpha(Colors.light.mediaBackground, 0.65),
     borderRadius: 999,
     height: 26,
     justifyContent: 'center',
@@ -271,10 +272,10 @@ const styles = StyleSheet.create({
     width: 10,
     height: 10,
     borderRadius: 5,
-    backgroundColor: '#EF4444',
+    backgroundColor: Colors.light.dangerSolid,
   },
   recordingDotPaused: {
-    backgroundColor: '#94A3B8',
+    backgroundColor: Colors.light.callSubtext,
   },
   recordingLabel: {
     fontSize: 13,

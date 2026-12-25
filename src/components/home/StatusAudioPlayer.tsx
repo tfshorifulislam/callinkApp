@@ -18,8 +18,16 @@ import {
 } from 'expo-audio';
 import { Pause, Play, RotateCcw, Volume1, Volume2, VolumeX } from 'lucide-react-native';
 
-import { useColorScheme } from '@/hooks/use-color-scheme';
+import { Colors } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { getStatusById } from '@/services/api/statuses.api';
+import {
+  canAttemptMediaLoad,
+  clearMediaLoadFailure,
+  isWorkerMediaUrlExpired,
+  recordMediaLoadFailure,
+  requestStatusMediaRefresh,
+} from '@/services/media/status-media-urls';
 import {
   AUDIO_PLAYBACK_SPEEDS,
   AUDIO_WAVEFORM_BAR_COUNT,
@@ -90,12 +98,12 @@ export function StatusAudioPlayer({
   onPlaybackStart,
 }: StatusAudioPlayerProps) {
   const theme = useTheme();
-  const colorScheme = useColorScheme();
-  const isDark = colorScheme === 'dark';
 
   const preferredUri = localUri || audioUrl;
   const [activatedUri, setActivatedUri] = useState<string | null>(() =>
-    eagerLoad && preferredUri ? preferredUri : null
+    eagerLoad && preferredUri && canAttemptMediaLoad(preferredUri)
+      ? preferredUri
+      : null
   );
   const [speed, setSpeed] = useState<AudioPlaybackSpeed>(1);
   const [volume, setVolume] = useState<number>(1);
@@ -176,10 +184,25 @@ export function StatusAudioPlayer({
     const subscription = player.addListener('playbackStatusUpdate', (nextStatus) => {
       if (nextStatus.error) {
         pendingAutoPlayRef.current = false;
+        const decision = recordMediaLoadFailure(activatedUri, nextStatus.error);
+        if (decision.kind === 'auth_expired' && postId && !postId.startsWith('composer:')) {
+          setActivatedUri(null);
+          void requestStatusMediaRefresh(postId, getStatusById).then((fresh) => {
+            if (fresh?.audioUrl && !isWorkerMediaUrlExpired(fresh.audioUrl)) {
+              setPlaybackError(null);
+              pendingAutoPlayRef.current = true;
+              setActivatedUri(fresh.audioUrl);
+              return;
+            }
+            setPlaybackError('Audio link expired. Please refresh the feed.');
+          });
+          return;
+        }
         setPlaybackError(nextStatus.error);
       }
 
       if (nextStatus.isLoaded) {
+        clearMediaLoadFailure(activatedUri);
         configureAudioPlayer(
           player,
           speedRef.current,
@@ -225,7 +248,7 @@ export function StatusAudioPlayer({
     return () => {
       subscription.remove();
     };
-  }, [player, postId]);
+  }, [activatedUri, player, postId]);
 
   // Real-time audio sample visualizer boost while playing (safe if sampling unavailable)
   useAudioSampleListener(player, (sample: AudioSample) => {
@@ -294,9 +317,24 @@ export function StatusAudioPlayer({
         return;
       }
 
-      const uriToUse = localUri || audioUrl;
+      let uriToUse = localUri || audioUrl;
       if (!uriToUse) {
         setPlaybackError('Audio source is unavailable.');
+        return;
+      }
+
+      if (!localUri && isWorkerMediaUrlExpired(uriToUse) && postId && !postId.startsWith('composer:')) {
+        const refreshed = await requestStatusMediaRefresh(postId, getStatusById);
+        if (refreshed?.audioUrl && !isWorkerMediaUrlExpired(refreshed.audioUrl)) {
+          uriToUse = refreshed.audioUrl;
+        } else {
+          setPlaybackError('Audio link expired. Please refresh the feed.');
+          return;
+        }
+      }
+
+      if (!localUri && !canAttemptMediaLoad(uriToUse)) {
+        setPlaybackError('Audio is temporarily unavailable.');
         return;
       }
 
@@ -304,7 +342,7 @@ export function StatusAudioPlayer({
       onPlaybackStart?.();
       await ensurePlaybackAudioMode();
 
-      if (!activatedUri) {
+      if (!activatedUri || activatedUri !== uriToUse) {
         pendingSeekSecondsRef.current =
           explicitSeekSeconds !== undefined
             ? explicitSeekSeconds
@@ -531,8 +569,8 @@ export function StatusAudioPlayer({
 
   const cardSurfaceColor = theme.backgroundElement;
   const cardBorderColor = theme.border;
-  const barInactiveColor = isDark ? 'rgba(226, 232, 240, 0.25)' : 'rgba(39, 58, 72, 0.18)';
-  const controlPillBg = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(39, 58, 72, 0.07)';
+  const barInactiveColor = theme.mutedTrack;
+  const controlPillBg = theme.controlPillBg;
   const VolumeIcon = activeVolume <= 0.02 ? VolumeX : activeVolume < 0.5 ? Volume1 : Volume2;
 
   return (
@@ -741,7 +779,7 @@ const styles = StyleSheet.create({
     paddingTop: 16,
     paddingBottom: 12,
     gap: 12,
-    shadowColor: '#000',
+    shadowColor: Colors.light.shadow,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.08,
     shadowRadius: 12,

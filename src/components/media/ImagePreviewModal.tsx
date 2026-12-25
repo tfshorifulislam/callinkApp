@@ -12,6 +12,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { X } from 'lucide-react-native';
 
+import { Colors, withAlpha } from '@/constants/theme';
 import { EncryptedAttachmentImage } from '@/components/message/chat/EncryptedAttachmentImage';
 import { ManagedRemoteImage } from '@/components/shared/ManagedRemoteImage';
 import { resolveAttachmentUrl } from '@/services/api/messages.api';
@@ -262,7 +263,7 @@ export function ImagePreviewModal({
           onPress={onClose}
           style={styles.closeBtn}
         >
-          <X size={24} color="#FFFFFF" strokeWidth={2.5} />
+          <X size={24} color={Colors.light.onMedia} strokeWidth={2.5} />
         </Pressable>
       </View>
 
@@ -289,7 +290,7 @@ const styles = StyleSheet.create({
     left: 0,
     zIndex: 1000,
     elevation: 32,
-    backgroundColor: '#000000',
+    backgroundColor: Colors.light.mediaBackground,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -299,7 +300,7 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     left: 0,
-    backgroundColor: 'rgba(0,0,0,0.96)',
+    backgroundColor: Colors.light.backdropHeavy,
   },
   container: {
     position: 'absolute',
@@ -324,7 +325,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   closeBtn: {
-    backgroundColor: 'rgba(0,0,0,0.55)',
+    backgroundColor: Colors.light.backdrop,
     borderRadius: 22,
     width: 44,
     height: 44,
@@ -334,8 +335,8 @@ const styles = StyleSheet.create({
   fileName: {
     position: 'absolute',
     alignSelf: 'center',
-    backgroundColor: 'rgba(0,0,0,0.6)',
-    color: '#FFFFFF',
+    backgroundColor: withAlpha(Colors.light.mediaBackground, 0.6),
+    color: Colors.light.onMedia,
     fontSize: 13,
     paddingHorizontal: 12,
     paddingVertical: 6,

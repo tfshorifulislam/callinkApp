@@ -160,7 +160,7 @@ export const SearchPostItem = memo(function SearchPostItem({
       mediaUnavailableOffline={false}
       isActiveVideo={false}
       isActiveAudio={playingAudio}
-      shouldMountVideo={item.type === "video"}
+      shouldMountVideo={false}
       videoMuted={muted}
       onAuthorPress={handleAuthorPress}
       onHidePost={noop}

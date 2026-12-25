@@ -32,6 +32,7 @@ import {
 
 import { ManagedRemoteImage } from '@/components/shared/ManagedRemoteImage';
 import { Brand } from '@/constants/brand';
+import { Colors, withAlpha } from '@/constants/theme';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useTheme } from '@/hooks/use-theme';
 import { resolveAttachmentUrl } from '@/services/api/messages.api';
@@ -87,33 +88,33 @@ function getSurfacePalette(
   if (isMine) {
     return isDark
       ? {
-          cardBg: 'rgba(0, 0, 0, 0.34)',
-          cardBorder: 'rgba(255, 255, 255, 0.14)',
-          actionBg: 'rgba(255, 255, 255, 0.10)',
-          pillBg: 'rgba(255, 255, 255, 0.10)',
-          trackBg: 'rgba(255, 255, 255, 0.18)',
+          cardBg: withAlpha(theme.shadow, 0.34),
+          cardBorder: withAlpha(theme.onMedia, 0.14),
+          actionBg: withAlpha(theme.onMedia, 0.1),
+          pillBg: withAlpha(theme.onMedia, 0.1),
+          trackBg: withAlpha(theme.onMedia, 0.18),
         }
       : {
-          cardBg: 'rgba(255, 255, 255, 0.78)',
-          cardBorder: 'rgba(39, 58, 72, 0.11)',
-          actionBg: 'rgba(39, 58, 72, 0.08)',
-          pillBg: 'rgba(39, 58, 72, 0.07)',
-          trackBg: 'rgba(39, 58, 72, 0.14)',
+          cardBg: withAlpha(theme.onMedia, 0.78),
+          cardBorder: withAlpha(theme.primaryForeground, 0.11),
+          actionBg: withAlpha(theme.primaryForeground, 0.08),
+          pillBg: withAlpha(theme.primaryForeground, 0.07),
+          trackBg: withAlpha(theme.primaryForeground, 0.14),
         };
   }
   return isDark
     ? {
         cardBg: theme.backgroundElement,
         cardBorder: theme.border,
-        actionBg: 'rgba(255, 255, 255, 0.09)',
-        pillBg: 'rgba(255, 255, 255, 0.09)',
-        trackBg: 'rgba(255, 255, 255, 0.16)',
+        actionBg: withAlpha(theme.onMedia, 0.09),
+        pillBg: withAlpha(theme.onMedia, 0.09),
+        trackBg: withAlpha(theme.onMedia, 0.16),
       }
     : {
         cardBg: theme.backgroundElement,
         cardBorder: theme.border,
-        actionBg: 'rgba(39, 58, 72, 0.06)',
-        pillBg: 'rgba(39, 58, 72, 0.06)',
+        actionBg: withAlpha(theme.primaryForeground, 0.06),
+        pillBg: withAlpha(theme.primaryForeground, 0.06),
         trackBg: theme.border,
       };
 }
@@ -502,7 +503,7 @@ function ImageAttachmentCard({
 
         <View style={styles.mediaTopRow} pointerEvents="none">
           <View style={styles.frostedPill}>
-            {isE2ee ? <Lock size={10} color="#FFFFFF" strokeWidth={2.2} /> : null}
+            {isE2ee ? <Lock size={10} color={Colors.light.onMedia} strokeWidth={2.2} /> : null}
             <Text style={styles.frostedPillText}>{meta.extLabel}</Text>
           </View>
         </View>
@@ -639,7 +640,7 @@ function VideoAttachmentCard({
 
         <View style={styles.mediaTopRow} pointerEvents="none">
           <View style={styles.frostedPill}>
-            {isE2ee ? <Lock size={10} color="#FFFFFF" strokeWidth={2.2} /> : null}
+            {isE2ee ? <Lock size={10} color={Colors.light.onMedia} strokeWidth={2.2} /> : null}
             <Text style={styles.frostedPillText}>{meta.extLabel}</Text>
           </View>
         </View>
@@ -651,8 +652,8 @@ function VideoAttachmentCard({
             ) : (
               <Play
                 size={22}
-                color="#FFFFFF"
-                fill="#FFFFFF"
+                color={Colors.light.onMedia}
+                fill={Colors.light.onMedia}
                 style={styles.playIconNudge}
               />
             )}
@@ -830,9 +831,7 @@ function AudioAttachmentCard({
   };
 
   const activeWaveColor = isDark ? Brand.colors.primary : Brand.colors.primaryRing;
-  const inactiveWaveColor = isDark
-    ? 'rgba(255, 255, 255, 0.22)'
-    : 'rgba(39, 58, 72, 0.18)';
+  const inactiveWaveColor = theme.mutedTrack;
 
   const transferBusy = isDownloading || preparingAudio;
   const activePct = progressValue ?? inlinePct;
@@ -1063,14 +1062,14 @@ const styles = StyleSheet.create({
   },
   centerSpinnerBadge: {
     alignItems: 'center',
-    backgroundColor: 'rgba(23, 35, 44, 0.80)',
+    backgroundColor: withAlpha(Colors.light.onPrimaryStrong, 0.8),
     borderRadius: 14,
     gap: 3,
     paddingHorizontal: 14,
     paddingVertical: 10,
   },
   centerSpinnerText: {
-    color: '#FFFFFF',
+    color: Colors.light.onMedia,
     fontSize: 11,
     fontWeight: '700',
   },
@@ -1118,7 +1117,7 @@ const styles = StyleSheet.create({
   },
   frostedPill: {
     alignItems: 'center',
-    backgroundColor: 'rgba(15, 23, 42, 0.68)',
+    backgroundColor: withAlpha(Colors.light.callBg, 0.68),
     borderRadius: 999,
     flexDirection: 'row',
     gap: 4,
@@ -1126,7 +1125,7 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
   },
   frostedPillText: {
-    color: '#FFFFFF',
+    color: Colors.light.onMedia,
     fontSize: 10.5,
     fontWeight: '700',
     letterSpacing: 0.3,
@@ -1192,7 +1191,7 @@ const styles = StyleSheet.create({
     right: -3,
   },
   typeExtTagText: {
-    color: '#FFFFFF',
+    color: Colors.light.onMedia,
     fontSize: 8.5,
     fontWeight: '800',
     letterSpacing: 0.3,
@@ -1206,12 +1205,12 @@ const styles = StyleSheet.create({
     right: 8,
   },
   videoFrameBg: {
-    backgroundColor: '#000000',
+    backgroundColor: Colors.light.mediaBackground,
   },
   videoPlayCircle: {
     alignItems: 'center',
-    backgroundColor: 'rgba(23, 35, 44, 0.76)',
-    borderColor: 'rgba(255, 255, 255, 0.34)',
+    backgroundColor: withAlpha(Colors.light.onPrimaryStrong, 0.76),
+    borderColor: withAlpha(Colors.light.onMedia, 0.34),
     borderRadius: 25,
     borderWidth: 1.5,
     height: 50,
@@ -1223,7 +1222,7 @@ const styles = StyleSheet.create({
     height: '100%',
   },
   videoProgressTrack: {
-    backgroundColor: 'rgba(255, 255, 255, 0.25)',
+    backgroundColor: withAlpha(Colors.light.onMedia, 0.25),
     bottom: 0,
     height: 3,
     left: 0,
@@ -1231,7 +1230,7 @@ const styles = StyleSheet.create({
     right: 0,
   },
   videoScrim: {
-    backgroundColor: 'rgba(15, 23, 42, 0.22)',
+    backgroundColor: withAlpha(Colors.light.callBg, 0.22),
     bottom: 0,
     left: 0,
     position: 'absolute',

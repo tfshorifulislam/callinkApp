@@ -38,6 +38,7 @@ export interface StatusCardProps {
   isActiveVideo: boolean;
   isActiveAudio: boolean;
   shouldMountVideo: boolean;
+  isFeedActive?: boolean;
   cachedVideoAspectRatio?: number;
   videoMuted: boolean;
   onAuthorPress: (author: StatusAuthor | undefined) => void;
@@ -70,6 +71,7 @@ export const StatusCard = memo(function StatusCard({
   isActiveVideo,
   isActiveAudio,
   shouldMountVideo,
+  isFeedActive = true,
   cachedVideoAspectRatio,
   videoMuted,
   onAuthorPress,
@@ -213,6 +215,7 @@ export const StatusCard = memo(function StatusCard({
             isActiveVideo={isActiveVideo}
             isActiveAudio={isActiveAudio}
             shouldMountVideo={shouldMountVideo}
+            isFeedActive={isFeedActive}
             cachedVideoAspectRatio={cachedVideoAspectRatio}
             videoMuted={videoMuted}
             onToggleMute={onToggleMute}

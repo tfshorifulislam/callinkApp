@@ -1,5 +1,6 @@
 import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
 import { Brand } from "@/constants/brand";
+import { Colors, withAlpha } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
 import { useCall } from "@/providers/call-provider";
 import { SymbolView } from "expo-symbols";
@@ -122,7 +123,7 @@ export function VideoCallOverlay() {
         <SymbolView
           name={getIconName(icon)}
           size={compact ? 20 : 22}
-          tintColor={active ? theme.primaryForeground : "#FFFFFF"}
+          tintColor={active ? theme.primaryForeground : theme.onMedia}
         />
       </Pressable>
       <Text style={[styles.label, compact && styles.labelCompact]}>{name}</Text>
@@ -234,7 +235,7 @@ export function VideoCallOverlay() {
                 <SymbolView
                   name={getIconName("phone.down.fill")}
                   size={26}
-                  tintColor="#FFFFFF"
+                  tintColor={Colors.light.onMedia}
                 />
               </Pressable>
               <Text style={styles.label}>Decline</Text>
@@ -319,7 +320,7 @@ export function VideoCallOverlay() {
                 <SymbolView
                   name={getIconName("phone.down.fill")}
                   size={20}
-                  tintColor="#FFFFFF"
+                  tintColor={Colors.light.onMedia}
                 />
               </Pressable>
               <Text style={[styles.label, styles.labelCompact]}>End</Text>
@@ -375,7 +376,7 @@ export function VideoCallOverlay() {
               <SymbolView
                 name={getIconName("phone.down.fill")}
                 size={26}
-                tintColor="#FFFFFF"
+                tintColor={Colors.light.onMedia}
               />
             </Pressable>
           </View>
@@ -417,11 +418,11 @@ const styles = StyleSheet.create({
     minHeight: 0,
   },
   badge: {
-    color: "#FFFFFF",
+    color: Colors.light.onMedia,
     fontSize: 11,
     fontWeight: "700",
     letterSpacing: 1,
-    backgroundColor: "rgba(255,255,255,0.12)",
+    backgroundColor: Colors.light.callControlBg,
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 20,
@@ -431,8 +432,8 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     overflow: "hidden",
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.28)",
-    backgroundColor: "#202C33",
+    borderColor: withAlpha(Colors.light.onMedia, 0.28),
+    backgroundColor: Colors.light.callSurface,
   },
   localPipPortrait: {
     width: 92,
@@ -453,14 +454,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   name: {
-    color: "#FFFFFF",
+    color: Colors.light.onMedia,
     fontSize: 25,
     fontWeight: "700",
     marginTop: 16,
     textAlign: "center",
   },
   handle: {
-    color: "#AEBAC1",
+    color: Colors.light.callSubtext,
     fontSize: 14,
   },
   status: {
@@ -470,7 +471,7 @@ const styles = StyleSheet.create({
     marginTop: 5,
   },
   error: {
-    color: "#FCA5A5",
+    color: Colors.light.callDangerText,
     fontSize: 13,
     textAlign: "center",
     marginTop: 6,
@@ -500,9 +501,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 999,
-    backgroundColor: "rgba(23,35,44,0.74)",
+    backgroundColor: withAlpha(Colors.light.onPrimaryStrong, 0.74),
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(255,255,255,0.16)",
+    borderColor: Colors.light.callBorder,
   },
   liveDot: {
     width: 7,
@@ -511,7 +512,7 @@ const styles = StyleSheet.create({
     backgroundColor: Brand.colors.primary,
   },
   participantPillName: {
-    color: "#FFFFFF",
+    color: Colors.light.onMedia,
     fontSize: 13,
     fontWeight: "700",
     flexShrink: 1,
@@ -525,10 +526,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 5,
     borderRadius: 12,
-    backgroundColor: "rgba(127,29,29,0.85)",
+    backgroundColor: Colors.light.callDangerBg,
   },
   videoErrorText: {
-    color: "#FCA5A5",
+    color: Colors.light.callDangerText,
     fontSize: 12,
     fontWeight: "600",
   },
@@ -543,9 +544,9 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     paddingHorizontal: 12,
     borderRadius: 24,
-    backgroundColor: "rgba(23,35,44,0.84)",
+    backgroundColor: withAlpha(Colors.light.onPrimaryStrong, 0.84),
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(255,255,255,0.12)",
+    borderColor: Colors.light.callBorder,
   },
   incoming: {
     flexDirection: "row",
@@ -561,7 +562,7 @@ const styles = StyleSheet.create({
     paddingVertical: 22,
     paddingHorizontal: 18,
     borderRadius: 28,
-    backgroundColor: "rgba(32,44,51,0.94)",
+    backgroundColor: withAlpha(Colors.light.callSurface, 0.94),
   },
   activeControlsLandscape: {
     gap: 14,
@@ -585,7 +586,7 @@ const styles = StyleSheet.create({
     borderRadius: 27,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#35434B",
+    backgroundColor: withAlpha(Colors.light.onMedia, 0.16),
   },
   controlButtonCompact: {
     width: 44,
@@ -606,13 +607,13 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   endButton: {
-    backgroundColor: "#EA4335",
+    backgroundColor: Colors.light.dangerSolid,
   },
   acceptButton: {
     backgroundColor: Brand.colors.primary,
   },
   label: {
-    color: "#FFFFFF",
+    color: Colors.light.onMedia,
     fontSize: 12,
     fontWeight: "600",
   },
@@ -623,10 +624,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 28,
     paddingVertical: 14,
     borderRadius: 999,
-    backgroundColor: "rgba(255,255,255,0.16)",
+    backgroundColor: Colors.light.callControlBg,
   },
   dismissText: {
-    color: "#FFFFFF",
+    color: Colors.light.onMedia,
     fontSize: 15,
     fontWeight: "700",
   },

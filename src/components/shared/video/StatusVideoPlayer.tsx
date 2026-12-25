@@ -3,7 +3,7 @@ import { SymbolView } from "expo-symbols";
 import { useVideoPlayer, VideoView } from "expo-video";
 import type { VideoPlayer, VideoThumbnail } from "expo-video";
 import { useEvent, useEventListener } from "expo";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   PanResponder,
@@ -15,12 +15,22 @@ import {
 import type { StyleProp, ViewStyle } from "react-native";
 
 import { useTheme } from "@/hooks/use-theme";
+import { Colors } from "@/constants/theme";
 import {
   resolveEffectiveMute,
   resolveStableAspectRatio,
   shouldPlayVideo,
   shouldShowPosterOverlay,
 } from "@/components/shared/video/video-transition-state";
+import {
+  canAttemptMediaLoad,
+  clearMediaLoadFailure,
+  isWorkerMediaUrlExpired,
+  logMediaRequestDiag,
+  recordMediaLoadFailure,
+  resolveSessionStableMediaUri,
+  resolveStableRemoteMediaUri,
+} from "@/services/media/status-media-urls";
 
 type StatusVideoPlayerProps = {
   uri: string;
@@ -71,10 +81,15 @@ type StatusVideoPlayerProps = {
   onFirstFrameRender?: () => void;
   /** Optional callback fired when the video surface is tapped. */
   onPress?: () => void;
+  /** Optional callback fired when a Worker media token is expired or returns 401/403. */
+  onAuthOrExpired?: (uri: string) => void;
+  /** Optional callback fired when the player enters a terminal error state. */
+  onError?: (uri: string, message?: string) => void;
 };
 
 const CONTROLLER_HIDE_DELAY_MS = 3000;
 const SKIP_SECONDS = 10;
+let nextPlayerInstanceSeq = 0;
 
 function formatTime(totalSeconds: number): string {
   const safe = Number.isFinite(totalSeconds) && totalSeconds > 0 ? totalSeconds : 0;
@@ -199,7 +214,7 @@ function logVideoTiming(videoId: string | undefined, event: string) {
   }
 }
 
-export function StatusVideoPlayer({
+export const StatusVideoPlayer = memo(function StatusVideoPlayer({
   uri,
   style,
   loop = true,
@@ -217,11 +232,57 @@ export function StatusVideoPlayer({
   onFirstFrameRender,
   onPlaybackStall,
   onPress,
+  onAuthOrExpired,
+  onError,
 }: StatusVideoPlayerProps) {
   const theme = useTheme();
   const effectiveMuted = resolveEffectiveMute(muted, isActive);
-  const player = useVideoPlayer(uri, (instance) => {
+  const [instanceId] = useState(() => {
+    nextPlayerInstanceSeq += 1;
+    return `svp-${nextPlayerInstanceSeq}`;
+  });
+  const stableIncomingUri = resolveSessionStableMediaUri(uri) ?? uri;
+  const [pinnedUri, setPinnedUri] = useState<string>(stableIncomingUri);
+  const activeUri =
+    resolveStableRemoteMediaUri(pinnedUri, stableIncomingUri) ??
+    stableIncomingUri;
+  if (activeUri !== pinnedUri) {
+    setPinnedUri(activeUri);
+  }
+  const isExpiredToken = isWorkerMediaUrlExpired(activeUri);
+  const isBlocked = !activeUri || !canAttemptMediaLoad(activeUri);
+  const [hasTerminalError, setHasTerminalError] = useState(false);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reportedExpiredUriRef = useRef<string | null>(null);
+  const failedUriRef = useRef<string | null>(null);
+  const loggedSourceRef = useRef<string | null>(null);
+
+  const playerSource = useMemo(() => {
+    if (isBlocked || hasTerminalError) return null;
+    if (/^https?:\/\//i.test(activeUri)) {
+      return { uri: activeUri, useCaching: true };
+    }
+    return activeUri;
+  }, [activeUri, hasTerminalError, isBlocked]);
+
+  const player = useVideoPlayer(playerSource, (instance) => {
     logVideoTiming(videoId, "player_created_and_source_assigned");
+    if (playerSource && /^https?:\/\//i.test(activeUri)) {
+      loggedSourceRef.current = activeUri;
+      logMediaRequestDiag({
+        component: "StatusVideoPlayer:exo",
+        url: activeUri,
+        requestType: "GET+Range",
+        reason: isActive ? "mount_active" : "mount_inactive",
+        statusId: videoId,
+        instanceId,
+        playbackState: shouldPlayVideo(isActive, autoplay)
+          ? "active_autoplay"
+          : isActive
+            ? "active_paused"
+            : "inactive",
+      });
+    }
     instance.loop = loop;
     instance.muted = effectiveMuted;
     instance.timeUpdateEventInterval = 0.25;
@@ -232,7 +293,7 @@ export function StatusVideoPlayer({
       minBufferForPlayback: 1,
       waitsToMinimizeStalling: true,
     };
-    if (shouldPlayVideo(isActive, autoplay)) {
+    if (playerSource && shouldPlayVideo(isActive, autoplay)) {
       logVideoTiming(videoId, "playback_started_initial");
       instance.play();
     }
@@ -245,17 +306,72 @@ export function StatusVideoPlayer({
     isPlaying: player.playing,
   });
   const isPlaying = playingEvent?.isPlaying ?? player.playing;
+  const playerStatusValue = statusEvent?.status ?? player.status;
+  const latestPlaybackStateRef = useRef<string>("init");
+  useEffect(() => {
+    latestPlaybackStateRef.current = `status=${playerStatusValue},playing=${isPlaying},active=${isActive}`;
+  }, [playerStatusValue, isPlaying, isActive]);
   const [isUserPaused, setIsUserPaused] = useState(
     () => !(autoplay && isActive)
   );
   const [hasEnded, setHasEnded] = useState(false);
   const [hasRenderedFirstFrame, setHasRenderedFirstFrame] = useState(false);
-  const [prevUri, setPrevUri] = useState(uri);
-  if (uri !== prevUri) {
-    setPrevUri(uri);
+  const [prevUri, setPrevUri] = useState(activeUri);
+  if (activeUri !== prevUri) {
+    setPrevUri(activeUri);
     setHasRenderedFirstFrame(false);
+    setHasTerminalError(false);
     logVideoTiming(videoId, "source_assigned");
   }
+  useEffect(() => {
+    if (retryTimerRef.current) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+    failedUriRef.current = null;
+    if (activeUri && isExpiredToken && reportedExpiredUriRef.current !== activeUri) {
+      reportedExpiredUriRef.current = activeUri;
+      onAuthOrExpired?.(activeUri);
+    } else if (
+      playerSource &&
+      /^https?:\/\//i.test(activeUri) &&
+      loggedSourceRef.current !== activeUri
+    ) {
+      loggedSourceRef.current = activeUri;
+      logMediaRequestDiag({
+        component: "StatusVideoPlayer:exo",
+        url: activeUri,
+        requestType: "GET+Range",
+        reason: "source_replaced",
+        statusId: videoId,
+        instanceId,
+        playbackState: latestPlaybackStateRef.current,
+      });
+    }
+    return () => {
+      if (retryTimerRef.current) {
+        clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+    };
+  }, [activeUri, instanceId, isExpiredToken, onAuthOrExpired, playerSource, videoId]);
+
+  useEffect(() => {
+    const mountUrl = activeUri;
+    return () => {
+      logMediaRequestDiag({
+        component: "StatusVideoPlayer:lifecycle",
+        url: mountUrl,
+        requestType: "GET+Range",
+        reason: "unmount",
+        statusId: videoId,
+        instanceId,
+        playbackState: latestPlaybackStateRef.current,
+      });
+    };
+    // Intentionally log component unmount once per StatusVideoPlayer instance.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const playbackRequested = autoplay && isActive;
   const [prevPlaybackRequested, setPrevPlaybackRequested] =
     useState(playbackRequested);
@@ -274,11 +390,55 @@ export function StatusVideoPlayer({
     setHasRenderedFirstFrame(false);
     logVideoTiming(videoId, "source_changed");
   });
-  useEventListener(player, "statusChange", ({ status }) => {
+  useEventListener(player, "statusChange", ({ status, error }) => {
     if (status === "readyToPlay") {
+      clearMediaLoadFailure(activeUri);
+      setHasTerminalError(false);
       logVideoTiming(videoId, "player_ready");
     } else if (status === "loading") {
       logVideoTiming(videoId, "buffering_started");
+    } else if (status === "error") {
+      if (!activeUri || !playerSource) return;
+      // Avoid handling repeated error events for the exact same failed source instance.
+      if (failedUriRef.current === activeUri && hasTerminalError) return;
+      try {
+        player.pause();
+      } catch {
+        // Ignore native teardown error
+      }
+      const decision = recordMediaLoadFailure(activeUri, error?.message ?? "playback error");
+      if (decision.kind === "auth_expired") {
+        failedUriRef.current = activeUri;
+        setHasTerminalError(true);
+        onAuthOrExpired?.(activeUri);
+        onError?.(activeUri, error?.message);
+        return;
+      }
+      if (decision.shouldRetry && decision.retryDelayMs !== null && isActive) {
+        if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = setTimeout(() => {
+          retryTimerRef.current = null;
+          if (!canAttemptMediaLoad(activeUri)) {
+            setHasTerminalError(true);
+            return;
+          }
+          logMediaRequestDiag({
+            component: "StatusVideoPlayer:exo",
+            url: activeUri,
+            requestType: "GET+Range",
+            reason: "transient_retry",
+            statusId: videoId,
+            instanceId,
+          });
+          void player.replaceAsync(playerSource).catch(() => {
+            setHasTerminalError(true);
+          });
+        }, decision.retryDelayMs);
+        return;
+      }
+      failedUriRef.current = activeUri;
+      setHasTerminalError(true);
+      onError?.(activeUri, error?.message);
     }
   });
   useEventListener(player, "playingChange", ({ isPlaying: nextPlaying }) => {
@@ -300,7 +460,7 @@ export function StatusVideoPlayer({
     !hasFinished &&
     !isPlaying;
   const sourceLoadEvent = useEvent(player, "sourceLoad", {
-    videoSource: uri,
+    videoSource: activeUri,
     duration: player.duration,
     availableVideoTracks: [],
     availableSubtitleTracks: [],
@@ -450,12 +610,20 @@ export function StatusVideoPlayer({
   // Play only while active; pause when scrolled away or app backgrounds
   // (the feed drives `isActive` from viewability + AppState).
   useEffect(() => {
+    if (!playerSource) {
+      try {
+        player.pause();
+      } catch {
+        // Ignore
+      }
+      return;
+    }
     if (shouldPlayVideo(isActive, autoplay)) {
       player.play();
     } else {
       player.pause();
     }
-  }, [player, isActive, autoplay]);
+  }, [player, playerSource, isActive, autoplay]);
 
   const handleFirstFrameRender = useCallback(() => {
     logVideoTiming(videoId, "first_frame_rendered");
@@ -463,7 +631,7 @@ export function StatusVideoPlayer({
     onFirstFrameRender?.();
   }, [onFirstFrameRender, videoId]);
 
-  if (statusEvent.status === "error") {
+  if (hasTerminalError || statusEvent.status === "error" || (isBlocked && !isExpiredToken)) {
     return (
       <View
         style={[
@@ -529,7 +697,7 @@ export function StatusVideoPlayer({
       {isBuffering ? (
         <View pointerEvents="none" style={styles.bufferingOverlay}>
           <View style={styles.bufferingIndicator}>
-            <ActivityIndicator color="#FFFFFF" size="large" />
+            <ActivityIndicator color={Colors.light.onMedia} size="large" />
           </View>
         </View>
       ) : null}
@@ -548,7 +716,7 @@ export function StatusVideoPlayer({
                   web: "replay_10",
                 }}
                 size={26}
-                tintColor="#FFFFFF"
+                tintColor={Colors.light.onMedia}
               />
             </Pressable>
             <Pressable
@@ -567,7 +735,7 @@ export function StatusVideoPlayer({
                       }
                 }
                 size={30}
-                tintColor="#FFFFFF"
+                tintColor={Colors.light.onMedia}
               />
             </Pressable>
             <Pressable
@@ -582,7 +750,7 @@ export function StatusVideoPlayer({
                   web: "forward_10",
                 }}
                 size={26}
-                tintColor="#FFFFFF"
+                tintColor={Colors.light.onMedia}
               />
             </Pressable>
           </View>
@@ -598,7 +766,7 @@ export function StatusVideoPlayer({
       ) : null}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   container: {
@@ -621,7 +789,7 @@ const styles = StyleSheet.create({
   },
   bufferingIndicator: {
     alignItems: "center",
-    backgroundColor: "rgba(0, 0, 0, 0.45)",
+    backgroundColor: Colors.light.backdropLight,
     borderRadius: 999,
     height: 56,
     justifyContent: "center",
@@ -643,7 +811,7 @@ const styles = StyleSheet.create({
   },
   playPauseButton: {
     alignItems: "center",
-    backgroundColor: "rgba(0, 0, 0, 0.5)",
+    backgroundColor: Colors.light.mediaOverlayBg,
     borderRadius: 999,
     height: 64,
     justifyContent: "center",
@@ -651,7 +819,7 @@ const styles = StyleSheet.create({
   },
   skipButton: {
     alignItems: "center",
-    backgroundColor: "rgba(0, 0, 0, 0.5)",
+    backgroundColor: Colors.light.mediaOverlayBg,
     borderRadius: 999,
     height: 48,
     justifyContent: "center",
@@ -665,7 +833,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
   },
   timeText: {
-    color: "#FFFFFF",
+    color: Colors.light.onMedia,
     fontSize: 11,
     fontVariant: ["tabular-nums"],
     fontWeight: "600",
@@ -678,7 +846,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   seekTrackBackground: {
-    backgroundColor: "rgba(255, 255, 255, 0.35)",
+    backgroundColor: Colors.light.mediaTrackBg,
     borderRadius: 999,
     height: 4,
     left: 0,
@@ -692,7 +860,7 @@ const styles = StyleSheet.create({
     position: "absolute",
   },
   seekThumb: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: Colors.light.onMedia,
     borderRadius: 999,
     height: 12,
     marginLeft: -6,

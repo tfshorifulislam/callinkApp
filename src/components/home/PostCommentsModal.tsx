@@ -22,6 +22,7 @@ import { Ellipsis } from "lucide-react-native";
 import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
 import { VerifiedSeal } from "@/components/shared/VerifiedSeal";
 import { Brand } from "@/constants/brand";
+import { Colors } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
 import { useAuth } from "@/providers/auth-provider";
 import {
@@ -1199,7 +1200,7 @@ export function PostCommentsModal({
 
 const styles = StyleSheet.create({
   backdrop: {
-    backgroundColor: "rgba(0,0,0,0.55)",
+    backgroundColor: Colors.light.backdrop,
     flex: 1,
     justifyContent: "flex-end",
   },
@@ -1240,7 +1241,7 @@ const styles = StyleSheet.create({
   menuButton: { padding: 4 },
   menuBackdrop: {
     flex: 1,
-    backgroundColor: "rgba(0,0,0,0.4)",
+    backgroundColor: Colors.light.backdropLight,
     justifyContent: "flex-end",
   },
   menuCard: {

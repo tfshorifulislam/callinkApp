@@ -6,6 +6,7 @@ import { AttachmentCard } from '@/components/message/chat/AttachmentCard';
 import { VoiceMessageBubble } from '@/components/message/chat/VoiceMessageBubble';
 import { UploadProgressRing } from '@/components/shared/loaders/UploadProgressRing';
 import { Brand } from '@/constants/brand';
+import { Colors, withAlpha } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import type { Message } from '@/types/chat';
 import { resolveReplyContext } from './message-helpers';
@@ -117,7 +118,7 @@ export const MessageBubble = memo(function MessageBubble({
             styles.replyQuote,
             {
               backgroundColor: isMine
-                ? 'rgba(0, 0, 0, 0.08)'
+                ? withAlpha(theme.shadow, 0.08)
                 : theme.backgroundElement,
               opacity: pressed ? 0.78 : 1,
             },
@@ -193,7 +194,7 @@ export const MessageBubble = memo(function MessageBubble({
                   web: 'refresh',
                 }}
                 size={16}
-                tintColor="#FFFFFF"
+                tintColor={theme.onMedia}
               />
             </Pressable>
           ) : null}
@@ -376,7 +377,7 @@ const styles = StyleSheet.create({
   },
   uploadRetryBtn: {
     alignItems: 'center',
-    backgroundColor: 'rgba(0,0,0,0.55)',
+    backgroundColor: Colors.light.backdrop,
     borderRadius: 999,
     height: 28,
     justifyContent: 'center',

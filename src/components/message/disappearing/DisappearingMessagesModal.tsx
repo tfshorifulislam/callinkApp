@@ -20,6 +20,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Brand } from '@/constants/brand';
+import { Colors } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
 // Mirrors the backend's authoritative bounds (conversations.validation):
@@ -529,7 +530,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   backdrop: {
-    backgroundColor: 'rgba(0,0,0,0.52)',
+    backgroundColor: Colors.light.backdrop,
     flex: 1,
     justifyContent: 'flex-end',
   },

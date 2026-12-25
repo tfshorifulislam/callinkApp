@@ -39,6 +39,7 @@ import { OfflineBanner } from "@/components/shared/OfflineBanner";
 import {
   areStringSetsEqual,
   reconcileMountedVideoIds,
+  shouldDeferVideoMountForScrollRestore,
 } from "@/components/shared/video/video-transition-state";
 import { Brand } from "@/constants/brand";
 import { useStatusFeed } from "@/hooks/use-status-feed";
@@ -145,18 +146,29 @@ function StatusPanelInner({
     onAuthorTotalCount,
   });
 
+  const [restoredScrollForAuthor, setRestoredScrollForAuthor] = useState<
+    string | null
+  >(null);
+  const isRestoringInitialScroll = shouldDeferVideoMountForScrollRestore({
+    singleAuthorId,
+    initialScrollOffset,
+    restoredAuthorId: restoredScrollForAuthor,
+    itemCount: items.length,
+  });
+  const effectivePaneActive = isPaneActive && !isRestoringInitialScroll;
+
   const [mountedVideoIds, setMountedVideoIds] = useState<Set<string>>(
     () => new Set(),
   );
   const visibleVideoIdsRef = useRef<Set<string>>(new Set());
   const activeVideoIdRef = useRef<string | null>(activeVideoId);
-  const isPaneActiveRef = useRef(isPaneActive);
+  const isPaneActiveRef = useRef(effectivePaneActive);
   const isAppActiveRef = useRef(isAppActive);
   const handleViewableItemsChangedRef = useRef(handleViewableItemsChanged);
 
   useEffect(() => {
     activeVideoIdRef.current = activeVideoId;
-    isPaneActiveRef.current = isPaneActive;
+    isPaneActiveRef.current = effectivePaneActive;
     isAppActiveRef.current = isAppActive;
     handleViewableItemsChangedRef.current = handleViewableItemsChanged;
     setMountedVideoIds((prev) => {
@@ -164,12 +176,17 @@ function StatusPanelInner({
         currentMountedIds: prev,
         activeVideoId,
         visibleIds: visibleVideoIdsRef.current,
-        isPaneActive,
+        isPaneActive: effectivePaneActive,
         isAppActive,
       });
       return areStringSetsEqual(prev, next) ? prev : next;
     });
-  }, [activeVideoId, isPaneActive, isAppActive, handleViewableItemsChanged]);
+  }, [
+    activeVideoId,
+    effectivePaneActive,
+    isAppActive,
+    handleViewableItemsChanged,
+  ]);
 
   const [viewabilityConfigCallbackPairs] = useState(() => [
     {
@@ -284,7 +301,7 @@ function StatusPanelInner({
             !localImageUri));
       const shouldMountVideo =
         isVideo &&
-        isPaneActive &&
+        effectivePaneActive &&
         isAppActive &&
         (activeVideoId === item.id || mountedVideoIds.has(item.id));
 
@@ -306,11 +323,14 @@ function StatusPanelInner({
             resolveStatusMediaUrl(item.audioUrl) ?? item.audioUrl ?? undefined
           }
           mediaUnavailableOffline={mediaUnavailableOffline}
-          isActiveVideo={isPaneActive && isAppActive && activeVideoId === item.id}
+          isActiveVideo={
+            effectivePaneActive && isAppActive && activeVideoId === item.id
+          }
           isActiveAudio={
-            isPaneActive && isAppActive && activeAudioId === item.id
+            effectivePaneActive && isAppActive && activeAudioId === item.id
           }
           shouldMountVideo={shouldMountVideo}
+          isFeedActive={effectivePaneActive && isAppActive}
           cachedVideoAspectRatio={
             isVideo ? videoAspectRatios[item.id] : undefined
           }
@@ -334,7 +354,7 @@ function StatusPanelInner({
       effectiveOffline,
       localMedia,
       mediaChecked,
-      isPaneActive,
+      effectivePaneActive,
       isAppActive,
       activeVideoId,
       mountedVideoIds,
@@ -365,13 +385,20 @@ function StatusPanelInner({
     }
     if (restoredScrollAuthorRef.current === singleAuthorId) return;
     restoredScrollAuthorRef.current = singleAuthorId;
+    let raf2 = 0;
     const raf = requestAnimationFrame(() => {
       feedListRef.current?.scrollToOffset({
         offset: initialScrollOffset,
         animated: false,
       });
+      raf2 = requestAnimationFrame(() => {
+        setRestoredScrollForAuthor(singleAuthorId);
+      });
     });
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      if (raf2) cancelAnimationFrame(raf2);
+    };
   }, [singleAuthorId, initialScrollOffset, loading, items.length, feedListRef]);
 
   const handleFeedScroll = useCallback(

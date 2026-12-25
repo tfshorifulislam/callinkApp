@@ -24,7 +24,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Brand } from '@/constants/brand';
-import { useColorScheme } from '@/hooks/use-color-scheme';
+import { Colors } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
 export type ChatOptionsAnchor = {
@@ -97,7 +97,6 @@ export function ChatOptionsModal({
   onOpenReport,
 }: ChatOptionsModalProps) {
   const theme = useTheme();
-  const isDark = useColorScheme() === 'dark';
   const { height: windowHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
 
@@ -213,23 +212,13 @@ export function ChatOptionsModal({
     [animateClose, translateY],
   );
 
-  const sheetBg = isDark ? '#131518' : theme.card;
-  const optionBg = isDark ? '#1B1E23' : theme.backgroundElement;
-  const optionBorder = isDark
-    ? 'rgba(255, 255, 255, 0.08)'
-    : 'rgba(15, 23, 42, 0.08)';
-  const iconBadgeBg = isDark
-    ? 'rgba(255, 255, 255, 0.06)'
-    : 'rgba(15, 23, 42, 0.06)';
-  const destructiveBg = isDark
-    ? 'rgba(239, 68, 68, 0.10)'
-    : 'rgba(220, 38, 38, 0.07)';
-  const destructiveBorder = isDark
-    ? 'rgba(239, 68, 68, 0.28)'
-    : 'rgba(220, 38, 38, 0.22)';
-  const destructiveBadgeBg = isDark
-    ? 'rgba(239, 68, 68, 0.18)'
-    : 'rgba(220, 38, 38, 0.12)';
+  const sheetBg = theme.sheetBg;
+  const optionBg = theme.sheetOptionBg;
+  const optionBorder = theme.sheetSeparator;
+  const iconBadgeBg = theme.sheetOptionBorder;
+  const destructiveBg = theme.dangerSoft;
+  const destructiveBorder = theme.dangerBorder;
+  const destructiveBadgeBg = theme.dangerPressed;
 
   const callDisabled = !canStartCall || callBusy;
   const callDisabledHint = callBusy
@@ -365,9 +354,7 @@ export function ChatOptionsModal({
                 style={[
                   styles.handle,
                   {
-                    backgroundColor: isDark
-                      ? 'rgba(255, 255, 255, 0.24)'
-                      : 'rgba(15, 23, 42, 0.2)',
+                    backgroundColor: theme.sheetHandle,
                   },
                 ]}
               />
@@ -469,7 +456,7 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   backdrop: {
-    backgroundColor: 'rgba(0, 0, 0, 0.56)',
+    backgroundColor: Colors.light.backdrop,
   },
   sheet: {
     borderTopLeftRadius: 24,

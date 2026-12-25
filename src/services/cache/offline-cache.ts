@@ -860,11 +860,10 @@ function evictMediaForCapacity(
   }
 }
 
-export async function getCachedMediaUri(
+function resolveValidMediaEntry(
+  index: MediaCacheIndex,
   key: string
-): Promise<string | null> {
-  if (!key) return null;
-  const index = await loadMediaIndex();
+): string | null {
   const entry = index.entries[key];
   if (!entry) return null;
 
@@ -884,6 +883,23 @@ export async function getCachedMediaUri(
   entry.lastAccessedAt = Date.now();
   persistMediaIndex(index);
   return entry.localUri;
+}
+
+/**
+ * Synchronous in-memory media cache lookup when `mediaIndex` is already loaded.
+ * Avoids an async mount-effect tick that would otherwise fire a remote GET first.
+ */
+export function getCachedMediaUriSync(key: string): string | null {
+  if (!key || !mediaIndex) return null;
+  return resolveValidMediaEntry(mediaIndex, key);
+}
+
+export async function getCachedMediaUri(
+  key: string
+): Promise<string | null> {
+  if (!key) return null;
+  const index = await loadMediaIndex();
+  return resolveValidMediaEntry(index, key);
 }
 
 export async function touchCachedMedia(key: string): Promise<void> {

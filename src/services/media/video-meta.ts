@@ -1,6 +1,16 @@
 import { createVideoPlayer, type VideoThumbnail } from "expo-video";
 import { Platform } from "react-native";
 
+import {
+  canAttemptMediaLoad,
+  classifyMediaError,
+  clearMediaLoadFailure,
+  logMediaRequestDiag,
+  recordMediaLoadFailure,
+  resolveSessionStableMediaUri,
+  stripMediaUrlToken,
+} from "@/services/media/status-media-urls";
+
 export type VideoMetaEntry = {
   thumbnail: VideoThumbnail | null;
   durationSec: number | null;
@@ -16,20 +26,26 @@ function setCachedVideoMeta(uri: string, entry: VideoMetaEntry): void {
   // Only cache when we actually have a thumbnail or duration so transient
   // network failures can retry later instead of sticking as blank cards.
   if (!entry.thumbnail && entry.durationSec === null) return;
+  const key = stripMediaUrlToken(uri);
   if (videoMetaCache.size >= MAX_VIDEO_META_CACHE_ENTRIES) {
     const oldestKey = videoMetaCache.keys().next().value;
     if (oldestKey !== undefined) videoMetaCache.delete(oldestKey);
   }
-  videoMetaCache.set(uri, entry);
+  videoMetaCache.set(key, entry);
 }
 
 export function getCachedVideoMeta(uri: string): VideoMetaEntry | undefined {
-  return videoMetaCache.get(uri);
+  return videoMetaCache.get(stripMediaUrlToken(uri));
 }
 
 async function generateFirstThumbnail(
   player: ReturnType<typeof createVideoPlayer>
-): Promise<{ thumbnail: VideoThumbnail | null; aspectRatio: number | null }> {
+): Promise<{
+  thumbnail: VideoThumbnail | null;
+  aspectRatio: number | null;
+  lastError: unknown;
+}> {
+  let lastError: unknown = null;
   for (const timeSec of [0, 0.5]) {
     try {
       const thumbs = await player.generateThumbnailsAsync([timeSec], {
@@ -39,13 +55,17 @@ async function generateFirstThumbnail(
       if (first) {
         const aspectRatio =
           first.width > 0 && first.height > 0 ? first.width / first.height : null;
-        return { thumbnail: first, aspectRatio };
+        return { thumbnail: first, aspectRatio, lastError: null };
       }
-    } catch {
-      // Try next timestamp or fall through
+    } catch (err) {
+      lastError = err;
+      const kind = classifyMediaError(err);
+      if (kind === "auth_expired" || kind === "permanent") {
+        break;
+      }
     }
   }
-  return { thumbnail: null, aspectRatio: null };
+  return { thumbnail: null, aspectRatio: null, lastError };
 }
 
 const EMPTY_VIDEO_META: VideoMetaEntry = {
@@ -59,28 +79,34 @@ function enqueueVideoTask(
   run: () => Promise<VideoMetaEntry>,
   shouldRun?: () => boolean
 ): Promise<VideoMetaEntry> {
-  const cached = videoMetaCache.get(uri);
+  const key = stripMediaUrlToken(uri);
+  const cached = videoMetaCache.get(key);
   if (cached) return Promise.resolve(cached);
 
-  const existing = inFlightMeta.get(uri);
+  if (!canAttemptMediaLoad(uri)) {
+    return Promise.resolve(EMPTY_VIDEO_META);
+  }
+
+  const existing = inFlightMeta.get(key);
   if (existing) return existing;
 
   const task = videoMetaQueue
     .then(async () => {
-      const cachedInside = videoMetaCache.get(uri);
+      const cachedInside = videoMetaCache.get(key);
       if (cachedInside) return cachedInside;
       if (shouldRun && !shouldRun()) return EMPTY_VIDEO_META;
+      if (!canAttemptMediaLoad(uri)) return EMPTY_VIDEO_META;
       const result = await run();
       setCachedVideoMeta(uri, result);
       return result;
     })
     .finally(() => {
-      if (inFlightMeta.get(uri) === task) {
-        inFlightMeta.delete(uri);
+      if (inFlightMeta.get(key) === task) {
+        inFlightMeta.delete(key);
       }
     });
 
-  inFlightMeta.set(uri, task);
+  inFlightMeta.set(key, task);
   videoMetaQueue = task.then(
     () => undefined,
     () => undefined
@@ -97,16 +123,43 @@ export function extractVideoThumbnailSerialized(
   uri: string,
   shouldRun?: () => boolean
 ): Promise<VideoMetaEntry> {
-  if (Platform.OS === "web" || !uri) {
+  const targetUri = resolveSessionStableMediaUri(uri) ?? uri;
+  if (Platform.OS === "web" || !targetUri || !canAttemptMediaLoad(targetUri)) {
     return Promise.resolve(EMPTY_VIDEO_META);
   }
-  return enqueueVideoTask(uri, async () => {
+  return enqueueVideoTask(targetUri, async () => {
     let player: ReturnType<typeof createVideoPlayer> | null = null;
     try {
-      player = createVideoPlayer(uri);
-      const { thumbnail, aspectRatio } = await generateFirstThumbnail(player);
+      const isRemote = /^https?:\/\//i.test(targetUri);
+      if (isRemote) {
+        logMediaRequestDiag({
+          component: "video-meta:MediaMetadataRetriever",
+          url: targetUri,
+          requestType: "MetadataRetriever",
+          reason: "thumbnail_extract",
+        });
+      }
+      // Share ExoPlayer SimpleCache for remote URLs so thumbnail extraction does
+      // not bypass disk cache and cause redundant HTTP 200 downloads.
+      player = createVideoPlayer(
+        isRemote ? { uri: targetUri, useCaching: true } : targetUri,
+      );
+      if (isRemote) {
+        player.bufferOptions = {
+          preferredForwardBufferDuration: 2,
+          minBufferForPlayback: 1,
+          waitsToMinimizeStalling: false,
+        };
+      }
+      const { thumbnail, aspectRatio, lastError } = await generateFirstThumbnail(player);
+      if (thumbnail) {
+        clearMediaLoadFailure(targetUri);
+      } else {
+        recordMediaLoadFailure(targetUri, lastError ?? "thumbnail unavailable");
+      }
       return { thumbnail, durationSec: null, aspectRatio };
-    } catch {
+    } catch (err) {
+      recordMediaLoadFailure(targetUri, err);
       return EMPTY_VIDEO_META;
     } finally {
       try {

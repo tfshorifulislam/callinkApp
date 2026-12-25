@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 
 import { Brand } from '@/constants/brand';
+import { Colors, withAlpha } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import {
   ensureAttachmentLocalFile,
@@ -184,14 +185,14 @@ export function EncryptedAttachmentImage({
 const styles = StyleSheet.create({
   placeholder: {
     alignItems: 'center',
-    backgroundColor: 'rgba(15, 23, 42, 0.16)',
+    backgroundColor: withAlpha(Colors.light.callBg, 0.16),
     borderRadius: 12,
     gap: 4,
     justifyContent: 'center',
     padding: 12,
   },
   errorLabel: {
-    color: '#CBD5E1',
+    color: Colors.light.onMediaMuted,
     fontSize: 12,
     fontWeight: '600',
     textAlign: 'center',

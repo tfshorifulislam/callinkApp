@@ -2,6 +2,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text } from 'react-native';
 
 import { GoogleIcon } from '@/components/brand/google-icon';
 import { Brand } from '@/constants/brand';
+import { withAlpha } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
 type GoogleSignInButtonProps = {
@@ -31,7 +32,9 @@ export function GoogleSignInButton({
       accessibilityLabel="Continue with Google"
       accessibilityState={{ disabled: isDisabled, busy: loading }}
       android_ripple={{
-        color: isWhite ? 'rgba(0, 0, 0, 0.08)' : theme.backgroundSelected,
+        color: isWhite
+          ? withAlpha(theme.shadow, 0.08)
+          : theme.backgroundSelected,
       }}
       disabled={isDisabled}
       onPress={onPress}
@@ -41,7 +44,7 @@ export function GoogleSignInButton({
         {
           backgroundColor,
           borderColor,
-          shadowColor: isWhite ? '#000000' : theme.text,
+          shadowColor: isWhite ? theme.shadow : theme.text,
         },
         isDisabled && styles.disabled,
         pressed && !isDisabled && styles.pressed,

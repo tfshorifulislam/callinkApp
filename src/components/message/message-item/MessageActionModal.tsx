@@ -8,6 +8,7 @@ import {
 } from 'react-native';
 
 import { Brand } from '@/constants/brand';
+import { Colors } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import type { Message } from '@/types/chat';
 import { MESSAGE_REACTION_EMOJIS } from './message-helpers';
@@ -213,7 +214,7 @@ export function MessageActionModal({
 const styles = StyleSheet.create({
   backdrop: {
     alignItems: 'center',
-    backgroundColor: 'rgba(0,0,0,0.45)',
+    backgroundColor: Colors.light.backdropLight,
     flex: 1,
     justifyContent: 'flex-end',
     padding: 16,

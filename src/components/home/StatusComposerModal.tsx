@@ -32,6 +32,7 @@ import {
 } from '@/components/home/StatusComposerPreview';
 import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
 import { Brand } from '@/constants/brand';
+import { Colors } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/providers/auth-provider';
 import {
@@ -1266,7 +1267,7 @@ export function StatusComposerModal({
 
 const styles = StyleSheet.create({
   modalBackdrop: {
-    backgroundColor: 'rgba(0,0,0,0.55)',
+    backgroundColor: Colors.light.backdrop,
     flex: 1,
     justifyContent: 'flex-end',
   },
@@ -1334,10 +1335,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 8,
     marginTop: 8,
-    backgroundColor: 'rgba(220, 38, 38, 0.1)',
+    backgroundColor: Colors.light.dangerSoft,
     borderRadius: 8,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(220, 38, 38, 0.3)',
+    borderColor: Colors.light.dangerBorder,
   },
   errorText: {
     fontSize: 12,

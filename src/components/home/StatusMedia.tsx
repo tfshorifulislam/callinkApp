@@ -1,14 +1,24 @@
 import { Image, type ImageLoadEventData } from "expo-image";
 import type { VideoThumbnail } from "expo-video";
 import { SymbolView } from "expo-symbols";
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Platform, Pressable, StyleSheet, View } from "react-native";
 
 import { StatusAudioPlayer } from "@/components/home/StatusAudioPlayer";
 import { ManagedRemoteImage } from "@/components/shared/ManagedRemoteImage";
 import { StatusVideoPlayer } from "@/components/shared/video/StatusVideoPlayer";
+import { Colors, withAlpha } from "@/constants/theme";
 import { resolveStableAspectRatio } from "@/components/shared/video/video-transition-state";
 import { useTheme } from "@/hooks/use-theme";
+import { getStatusById } from "@/services/api/statuses.api";
+import {
+  canAttemptMediaLoad,
+  isWorkerMediaUrlExpired,
+  logMediaRequestDiag,
+  requestStatusMediaRefresh,
+  resolveSessionStableMediaUri,
+  stripMediaUrlToken,
+} from "@/services/media/status-media-urls";
 import {
   extractVideoThumbnailSerialized,
   getCachedVideoMeta,
@@ -17,6 +27,7 @@ import type { StatusItem } from "@/types/chat";
 
 const imageAspectRatioCache = new Map<string, number>();
 export const FEED_VIDEO_BUFFER_SECONDS = 15;
+const THUMBNAIL_EXTRACT_DEFER_MS = 100;
 
 export function statusImageKey(statusId: string): string {
   return `status-image:${statusId}`;
@@ -42,6 +53,7 @@ export interface StatusMediaProps {
   isActiveVideo: boolean;
   isActiveAudio: boolean;
   shouldMountVideo: boolean;
+  isFeedActive?: boolean;
   cachedVideoAspectRatio?: number;
   videoMuted: boolean;
   onToggleMute: () => void;
@@ -67,6 +79,7 @@ export const StatusMedia = memo(function StatusMedia({
   isActiveVideo,
   isActiveAudio,
   shouldMountVideo,
+  isFeedActive = true,
   cachedVideoAspectRatio,
   videoMuted,
   onToggleMute,
@@ -79,10 +92,20 @@ export const StatusMedia = memo(function StatusMedia({
     id: string;
     ratio: number;
   } | null>(null);
-  const fallbackVideoUrl =
+  const [refreshedVideoEntry, setRefreshedVideoEntry] = useState<{
+    id: string;
+    url: string;
+  } | null>(null);
+  const rawFallbackVideoUrl =
     item.type === "video" && item.videoUrl
-      ? (remoteVideoUrl ?? item.videoUrl)
+      ? refreshedVideoEntry?.id === item.id
+        ? refreshedVideoEntry.url
+        : (remoteVideoUrl ?? item.videoUrl)
       : null;
+  const fallbackVideoUrl =
+    (rawFallbackVideoUrl
+      ? resolveSessionStableMediaUri(rawFallbackVideoUrl) ?? rawFallbackVideoUrl
+      : null);
   const videoUri =
     item.type === "video" && item.videoUrl
       ? (localVideoUri ?? fallbackVideoUrl)
@@ -102,16 +125,26 @@ export const StatusMedia = memo(function StatusMedia({
   const [firstFrameReadyUri, setFirstFrameReadyUri] = useState<string | null>(
     null,
   );
+  const attemptedRemoteThumbKeysRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (!shouldMountVideo) {
       setMountedVideoUri(null);
       setFirstFrameReadyUri(null);
       return;
     }
-    setMountedVideoUri((prev) => prev ?? videoUri);
+    setMountedVideoUri(videoUri);
   }, [shouldMountVideo, videoUri]);
 
   const activePlayerUri = mountedVideoUri ?? videoUri;
+
+  const handleVideoAuthOrExpired = useCallback(() => {
+    if (localVideoUri || mediaUnavailableOffline) return;
+    void requestStatusMediaRefresh(item.id, getStatusById).then((fresh) => {
+      if (fresh?.videoUrl && !isWorkerMediaUrlExpired(fresh.videoUrl)) {
+        setRefreshedVideoEntry({ id: item.id, url: fresh.videoUrl });
+      }
+    });
+  }, [item.id, localVideoUri, mediaUnavailableOffline]);
 
   useEffect(() => {
     if (
@@ -121,6 +154,10 @@ export const StatusMedia = memo(function StatusMedia({
       item.imageUrl ||
       Platform.OS === "web"
     ) {
+      return;
+    }
+    if (isWorkerMediaUrlExpired(videoUri)) {
+      handleVideoAuthOrExpired();
       return;
     }
     const existing =
@@ -134,32 +171,84 @@ export const StatusMedia = memo(function StatusMedia({
       }
       return;
     }
+    // Avoid spawning a competing MediaMetadataRetriever download while
+    // StatusVideoPlayer is already mounted and loading the same remote URI,
+    // or while the feed pane/app is hidden in the background.
+    if ((shouldMountVideo && !localVideoUri) || (!localVideoUri && !isFeedActive)) {
+      return;
+    }
+    if (!canAttemptMediaLoad(videoUri)) {
+      return;
+    }
+    const isRemote = /^https?:\/\//i.test(videoUri);
+    const canonicalVideoKey = stripMediaUrlToken(videoUri);
+    if (isRemote && attemptedRemoteThumbKeysRef.current.has(canonicalVideoKey)) {
+      return;
+    }
     let active = true;
-    void extractVideoThumbnailSerialized(videoUri, () => active).then(
-      (result) => {
-        if (!active) return;
-        if (result.aspectRatio && !cachedVideoAspectRatio) {
-          onVideoAspectRatio?.(item.id, result.aspectRatio);
-        }
-        setVideoThumbState({
-          uri: videoUri,
-          thumbnail: result.thumbnail,
-          aspectRatio: result.aspectRatio,
-          resolved: true,
-        });
-      },
-    );
+    // Defer remote thumbnail extraction briefly so FlatList's first viewability
+    // pass (~16-50ms) can mount StatusVideoPlayer for the active video first
+    // instead of racing MediaMetadataRetriever against ExoPlayer.
+    const timer = isRemote
+      ? setTimeout(() => {
+          if (!active) return;
+          attemptedRemoteThumbKeysRef.current.add(canonicalVideoKey);
+          logMediaRequestDiag({
+            component: "StatusMedia:thumb",
+            url: videoUri,
+            requestType: "MetadataRetriever",
+            reason: "inactive_video_thumbnail",
+            statusId: item.id,
+          });
+          void extractVideoThumbnailSerialized(videoUri, () => active).then(
+            (result) => {
+              if (!active) return;
+              if (result.aspectRatio && !cachedVideoAspectRatio) {
+                onVideoAspectRatio?.(item.id, result.aspectRatio);
+              }
+              setVideoThumbState({
+                uri: videoUri,
+                thumbnail: result.thumbnail,
+                aspectRatio: result.aspectRatio,
+                resolved: true,
+              });
+            },
+          );
+        }, THUMBNAIL_EXTRACT_DEFER_MS)
+      : null;
+
+    if (!isRemote) {
+      void extractVideoThumbnailSerialized(videoUri, () => active).then(
+        (result) => {
+          if (!active) return;
+          if (result.aspectRatio && !cachedVideoAspectRatio) {
+            onVideoAspectRatio?.(item.id, result.aspectRatio);
+          }
+          setVideoThumbState({
+            uri: videoUri,
+            thumbnail: result.thumbnail,
+            aspectRatio: result.aspectRatio,
+            resolved: true,
+          });
+        },
+      );
+    }
     return () => {
       active = false;
+      if (timer) clearTimeout(timer);
     };
   }, [
     cachedVideoAspectRatio,
     fallbackVideoUrl,
+    handleVideoAuthOrExpired,
+    isFeedActive,
     item.id,
     item.imageUrl,
     item.type,
+    localVideoUri,
     mediaUnavailableOffline,
     onVideoAspectRatio,
+    shouldMountVideo,
     videoUri,
   ]);
 
@@ -290,6 +379,7 @@ export const StatusMedia = memo(function StatusMedia({
             forwardBufferSeconds={FEED_VIDEO_BUFFER_SECONDS}
             onAspectRatioResolved={handleAspectRatioResolved}
             onFirstFrameRender={handleFirstFrameRender}
+            onAuthOrExpired={handleVideoAuthOrExpired}
             onPress={handleOpenMedia}
           />
         ) : null}
@@ -304,9 +394,14 @@ export const StatusMedia = memo(function StatusMedia({
             hasFirstFrame && styles.hiddenPosterOverlay,
           ]}
         >
-          {posterUri ? (
+          {posterUri && canAttemptMediaLoad(posterUri) ? (
             <Image
-              source={{ uri: posterUri }}
+              source={{
+                uri: posterUri,
+                cacheKey: /^https?:\/\//i.test(posterUri)
+                  ? stripMediaUrlToken(posterUri)
+                  : undefined,
+              }}
               style={styles.mediaFill}
               contentFit="contain"
               cachePolicy="memory-disk"
@@ -342,7 +437,7 @@ export const StatusMedia = memo(function StatusMedia({
                   web: "play_arrow",
                 }}
                 size={24}
-                tintColor="#FFFFFF"
+                tintColor={Colors.light.onMedia}
               />
             </View>
           ) : null}
@@ -365,7 +460,7 @@ export const StatusMedia = memo(function StatusMedia({
                 web: videoMuted ? "volume_off" : "volume_up",
               }}
               size={18}
-              tintColor="#FFFFFF"
+              tintColor={Colors.light.onMedia}
             />
           </Pressable>
         ) : null}
@@ -405,6 +500,7 @@ export const StatusMedia = memo(function StatusMedia({
           <View style={imageBoxStyle}>
             <ManagedRemoteImage
               cacheKey={imageKey}
+              statusId={item.id}
               url={remoteImageUrl}
               scope="status"
               expiresAt={
@@ -479,7 +575,7 @@ const styles = StyleSheet.create({
     width: "100%",
   },
   muteButton: {
-    backgroundColor: "rgba(15, 23, 42, 0.72)",
+    backgroundColor: Colors.light.mediaControlBg,
     borderRadius: 999,
     bottom: 10,
     padding: 7,
@@ -510,7 +606,7 @@ const styles = StyleSheet.create({
   },
   inactivePlayBadge: {
     alignItems: "center",
-    backgroundColor: "rgba(15, 23, 42, 0.68)",
+    backgroundColor: withAlpha(Colors.light.callBg, 0.68),
     borderRadius: 999,
     height: 48,
     justifyContent: "center",

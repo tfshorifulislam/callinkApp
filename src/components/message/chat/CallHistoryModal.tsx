@@ -23,6 +23,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Brand } from '@/constants/brand';
+import { Colors } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { listConversationCalls } from '@/services/api/calls.api';
 import type { CallRecord } from '@/types/chat';
@@ -306,7 +307,7 @@ export function CallHistoryModal({
                     ? theme.textSecondary
                     : Brand.colors.primaryRing;
                 const iconBg = isMissedOrFailed
-                  ? 'rgba(220, 38, 38, 0.12)'
+                  ? theme.dangerSoft
                   : isNeutralEnd
                     ? theme.card
                     : theme.brandSoft;
@@ -318,7 +319,7 @@ export function CallHistoryModal({
                     ? theme.textSecondary
                     : Brand.colors.primaryRing;
                 const statusPillBg = isMissedOrFailed
-                  ? 'rgba(220, 38, 38, 0.10)'
+                  ? theme.dangerSoft
                   : isNeutralEnd
                     ? theme.card
                     : theme.brandSoft;
@@ -490,7 +491,7 @@ export function CallHistoryModal({
 
 const styles = StyleSheet.create({
   backdrop: {
-    backgroundColor: 'rgba(0,0,0,0.52)',
+    backgroundColor: Colors.light.backdrop,
     flex: 1,
     justifyContent: 'flex-end',
   },

@@ -16,6 +16,7 @@ import {
   SkeletonText,
 } from "@/components/shared/Skeleton";
 import { VerifiedSeal } from "@/components/shared/VerifiedSeal";
+import { Colors } from "@/constants/theme";
 import type { ProfileRelationshipKind } from "@/hooks/use-profile-relationship";
 import { useTheme } from "@/hooks/use-theme";
 
@@ -254,7 +255,7 @@ export const ProfileInfo = memo(function ProfileInfo({
                     : theme.backgroundElement,
                   borderColor: relationship.isPrimary
                     ? theme.primary
-                    : "rgba(148, 163, 184, 0.2)",
+                    : theme.subtleBorder,
                   opacity: relationship.disabled ? 0.6 : 1,
                 },
                 !relationship.disabled && pressed && styles.buttonPressed,
@@ -404,7 +405,7 @@ const styles = StyleSheet.create({
     lineHeight: 19,
   },
   avatarRing: {
-    borderColor: "rgba(148, 163, 184, 0.2)",
+    borderColor: Colors.light.subtleBorder,
     borderRadius: 999,
     borderWidth: StyleSheet.hairlineWidth,
     flexShrink: 0,
@@ -458,7 +459,7 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   secondaryButtonBorder: {
-    borderColor: "rgba(148, 163, 184, 0.2)",
+    borderColor: Colors.light.subtleBorder,
   },
   actionButtonText: {
     fontSize: 14,
