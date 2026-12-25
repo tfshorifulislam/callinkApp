@@ -2,7 +2,6 @@ import { API_BASE_URL } from '@/constants/api';
 import type {
   PaginatedStatuses,
   PostEditQuota,
-  StatusAuthor,
   StatusItem,
   StatusType,
 } from '@/types/chat';
@@ -315,40 +314,6 @@ export async function editStatusCaption(
   return response.data;
 }
 
-export type DaySummaryDay = StatusItem & { viewedByMe: boolean };
-
-export type DaySummaryAuthor = {
-  author: StatusAuthor;
-  latestCreatedAt: string;
-  dayCount: number;
-  hasUnviewed: boolean;
-  days: DaySummaryDay[];
-};
-
-/**
- * Lightweight active-Day summary for the Home story strip: authors with
- * unexpired text/image statuses in the last 24h (including the viewer),
- * with per-day viewed flags. Metadata/URLs only — no media bytes.
- */
-export async function getActiveDaySummary(): Promise<DaySummaryAuthor[]> {
-  const response = await apiRequest<DataResponse<DaySummaryAuthor[]>>(
-    '/statuses/days/summary',
-    { method: 'GET' }
-  );
-  return response.data;
-}
-
-/**
- * Records that the current user viewed a status in the Day viewer so the
- * strip ring state persists across devices (backend status_views).
- */
-export async function markStatusViewed(statusId: string): Promise<void> {
-  await apiRequest<DataResponse<unknown>>(
-    `/statuses/${encodeURIComponent(statusId)}/view`,
-    { method: 'POST', body: {} }
-  );
-}
-
 export async function shareStatus(
   statusId: string,
   conversationIds: string[]
@@ -396,12 +361,6 @@ export const MAX_STATUS_AUDIO_DURATION_SECONDS = 180;
 /** Status images are compressed to WebP and must not exceed 4 MB. */
 export const MAX_STATUS_IMAGE_BYTES = 4 * 1024 * 1024;
 
-export type VideoStatusQuota = {
-  limit: number;
-  used: number;
-  remaining: number;
-};
-
 type SignedStatusMediaUploadAuth = {
   uploadUrl: string;
   cloudName: string;
@@ -413,18 +372,6 @@ type SignedStatusMediaUploadAuth = {
   deliveryType: 'upload';
   uploadToken: string;
 };
-
-type VideoStatusUploadAuth = SignedStatusMediaUploadAuth & {
-  quota: VideoStatusQuota;
-};
-
-export async function getVideoStatusQuota(): Promise<VideoStatusQuota> {
-  const response = await apiRequest<DataResponse<VideoStatusQuota>>(
-    '/statuses/video/quota',
-    { method: 'GET' }
-  );
-  return response.data;
-}
 
 function normalizeVideoMimeType(raw?: string | null, fileName?: string): string {
   const lower = (raw ?? '').trim().toLowerCase();
@@ -696,7 +643,7 @@ export async function createVideoStatus(
   const safeName = input.fileName || `status-${Date.now()}.mp4`;
   const mimeType = normalizeVideoMimeType(input.mimeType, safeName);
 
-  const authRes = await apiRequest<DataResponse<VideoStatusUploadAuth>>(
+  const authRes = await apiRequest<DataResponse<SignedStatusMediaUploadAuth>>(
     '/statuses/video/authorize',
     {
       method: 'POST',
@@ -731,33 +678,34 @@ export async function createVideoStatus(
   );
 
   onProgress?.(95);
-  const createdRes = await apiRequest<
-    DataResponse<{ status: StatusItem; quota: VideoStatusQuota }>
-  >('/statuses/video', {
-    method: 'POST',
-    body: {
-      uploadToken: auth.uploadToken,
-      publicId: uploaded.publicId,
-      secureUrl: uploaded.secureUrl,
-      bytes: Math.round(uploaded.bytes),
-      durationSeconds: Number(uploaded.durationSeconds.toFixed(2)),
-      width: Math.max(1, Math.round(uploaded.width)),
-      height: Math.max(1, Math.round(uploaded.height)),
-      mimeType,
-      caption: input.caption?.trim() || undefined,
-      ...(input.musicTrackId
-        ? {
-            musicTrackId: input.musicTrackId,
-            musicStartSeconds: input.musicStartSeconds,
-            musicEndSeconds: input.musicEndSeconds,
-          }
-        : {}),
-    },
-  });
-  recordPostCreated(createdRes.data.status.userId, createdRes.data.status.id);
-  applyCreatedPostToProfileCache(createdRes.data.status);
+  const createdRes = await apiRequest<DataResponse<StatusItem>>(
+    '/statuses/video',
+    {
+      method: 'POST',
+      body: {
+        uploadToken: auth.uploadToken,
+        publicId: uploaded.publicId,
+        secureUrl: uploaded.secureUrl,
+        bytes: Math.round(uploaded.bytes),
+        durationSeconds: Number(uploaded.durationSeconds.toFixed(2)),
+        width: Math.max(1, Math.round(uploaded.width)),
+        height: Math.max(1, Math.round(uploaded.height)),
+        mimeType,
+        caption: input.caption?.trim() || undefined,
+        ...(input.musicTrackId
+          ? {
+              musicTrackId: input.musicTrackId,
+              musicStartSeconds: input.musicStartSeconds,
+              musicEndSeconds: input.musicEndSeconds,
+            }
+          : {}),
+      },
+    }
+  );
+  recordPostCreated(createdRes.data.userId, createdRes.data.id);
+  applyCreatedPostToProfileCache(createdRes.data);
   onProgress?.(100);
-  return createdRes.data.status;
+  return createdRes.data;
 }
 
 export async function createAudioStatus(

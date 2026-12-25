@@ -84,7 +84,7 @@ export default function VerificationPaymentScreen() {
   const load = useCallback(async () => {
     const [methodsResult, historyResult] = await Promise.allSettled([
       getVerificationPaymentMethods(),
-      getVerificationPaymentRequests({ page: 1, limit: 20 }),
+      getVerificationPaymentRequests({ page: 1, limit: 10 }),
     ]);
 
     if (historyResult.status === "fulfilled") {

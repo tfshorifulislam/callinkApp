@@ -79,7 +79,7 @@ export async function getWalletTransactions(params?: {
     method: 'GET',
     query: {
       page: params?.page ?? 1,
-      limit: params?.limit ?? 20,
+      limit: params?.limit ?? 10,
     },
   });
   return {
@@ -175,7 +175,7 @@ export async function getDepositRequests(params?: {
     method: 'GET',
     query: {
       page: params?.page ?? 1,
-      limit: params?.limit ?? 20,
+      limit: params?.limit ?? 10,
     },
   });
   return {

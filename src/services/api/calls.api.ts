@@ -36,7 +36,7 @@ export async function listConversationCalls(
       method: 'GET',
       query: {
         page: params.page ?? 1,
-        limit: params.limit ?? 20,
+        limit: params.limit ?? 10,
       },
     }
   );

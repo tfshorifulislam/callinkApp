@@ -25,8 +25,6 @@ type ShareStatusModalProps = {
   status: StatusItem | null;
   chats: Chat[];
   onClose: () => void;
-  sparkId?: string;
-  onShareSpark?: (conversationIds: string[]) => Promise<void>;
 };
 
 export function ShareStatusModal({
@@ -34,8 +32,6 @@ export function ShareStatusModal({
   status,
   chats,
   onClose,
-  sparkId,
-  onShareSpark,
 }: ShareStatusModalProps) {
   const theme = useTheme();
   const [query, setQuery] = useState('');
@@ -74,12 +70,8 @@ export function ShareStatusModal({
     setSharing(true);
     try {
       const targetIds = Array.from(selectedIds);
-      if (sparkId && onShareSpark) {
-        await onShareSpark(targetIds);
-      } else {
-        await shareStatus(status.id, targetIds);
-        Alert.alert('Shared', 'Status shared to selected conversations.');
-      }
+      await shareStatus(status.id, targetIds);
+      Alert.alert('Shared', 'Status shared to selected conversations.');
       handleClose();
     } catch (err) {
       Alert.alert(

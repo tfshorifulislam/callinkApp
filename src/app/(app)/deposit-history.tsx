@@ -30,7 +30,7 @@ import {
   formatWalletDateTime,
 } from '@/services/api/wallet-format';
 
-const PAGE_LIMIT = 20;
+const PAGE_LIMIT = 10;
 
 const METHOD_LABELS: Record<DepositRequest['paymentMethod'], string> = {
   bkash: 'bKash',

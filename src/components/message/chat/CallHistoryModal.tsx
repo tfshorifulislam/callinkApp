@@ -122,7 +122,7 @@ export function CallHistoryModal({
       try {
         const res = await listConversationCalls(conversationId, {
           page: nextPage,
-          limit: 20,
+          limit: 10,
         });
         setItems((prev) => (append ? [...prev, ...res.items] : res.items));
         setPage(res.pagination.page);

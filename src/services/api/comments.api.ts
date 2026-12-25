@@ -94,7 +94,7 @@ export async function getPostCommentReplies(
   postId: string,
   commentId: string,
   page = 1,
-  limit = 50
+  limit = 10
 ): Promise<ListPostCommentRepliesResult> {
   const response = await apiRequest<DataResponse<ListPostCommentRepliesResult> | ListPostCommentRepliesResult>(
     `/posts/${encodeURIComponent(postId)}/comments/${encodeURIComponent(commentId)}/replies`,

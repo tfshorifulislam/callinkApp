@@ -156,21 +156,6 @@ type PaginatedStatusReactions = {
   };
 };
 
-type DaySummaryAuthor = {
-  author: {
-    id: string;
-    name: string;
-    username: string;
-    avatarUrl: string | null;
-    isVerified?: boolean;
-    verifiedUntil?: string | null;
-  };
-  latestCreatedAt: string;
-  dayCount: number;
-  hasUnviewed: boolean;
-  days: (StatusItem & { viewedByMe: boolean })[];
-};
-
 type PostEditQuota = {
   limit: number;
   used: number;
@@ -259,7 +244,6 @@ export const baseApi = createApi({
     'Status',
     'StatusFeed',
     'StatusItem',
-    'DaySummary',
   ],
   endpoints: (builder) => ({
     // ── Profile API ──────────────────────────────────────────────
@@ -736,26 +720,6 @@ export const baseApi = createApi({
       ],
     }),
 
-    getActiveDaySummary: builder.query<DaySummaryAuthor[], void>({
-      query: () => '/statuses/days/summary',
-      transformResponse: (response: DataResponse<DaySummaryAuthor[]>) =>
-        extractData(response),
-      providesTags: [{ type: 'DaySummary', id: 'LIST' }],
-    }),
-
-    markStatusViewed: builder.mutation<void, string>({
-      query: (statusId) => ({
-        url: `/statuses/${encodeURIComponent(statusId)}/view`,
-        method: 'POST',
-        body: {},
-      }),
-      transformResponse: () => undefined,
-      invalidatesTags: (result, error, statusId) => [
-        { type: 'StatusItem', id: statusId },
-        { type: 'DaySummary', id: 'LIST' },
-      ],
-    }),
-
     shareStatus: builder.mutation<
       ShareStatusResult,
       { statusId: string; conversationIds: string[] }
@@ -905,8 +869,6 @@ export const {
   useDeleteStatusMutation,
   useEditStatusCaptionMutation,
   useGetStatusReactionsQuery,
-  useGetActiveDaySummaryQuery,
-  useMarkStatusViewedMutation,
   useShareStatusMutation,
   useToggleStatusReactionMutation,
   useRecordStatusViewsBatchMutation,

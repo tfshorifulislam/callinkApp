@@ -20,7 +20,7 @@ import {
   type WalletTransaction,
 } from '@/services/api/wallet.api';
 
-const PAGE_LIMIT = 20;
+const PAGE_LIMIT = 10;
 
 export default function WalletTransactionsScreen() {
   const router = useRouter();
