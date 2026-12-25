@@ -108,7 +108,6 @@ function StatusPanelInner({
     ownProfile,
     activeVideoId,
     activeAudioId,
-    viewableRange,
     videoAspectRatios,
     videoMuted,
     isAppActive,
@@ -183,7 +182,7 @@ function StatusPanelInner({
   );
 
   const renderPostItem = useCallback(
-    ({ item, index }: { item: StatusItem; index: number }) => {
+    ({ item }: { item: StatusItem }) => {
       const isVideo = item.type === "video" && Boolean(item.videoUrl);
       const isAudio = item.type === "audio" && Boolean(item.audioUrl);
       const videoKey = isVideo ? statusVideoKey(item.id) : null;
@@ -208,8 +207,7 @@ function StatusPanelInner({
         isVideo &&
         isPaneActive &&
         isAppActive &&
-        (activeVideoId === item.id ||
-          (index >= viewableRange.min && index <= viewableRange.max));
+        activeVideoId === item.id;
 
       return (
         <StatusCard
@@ -229,7 +227,7 @@ function StatusPanelInner({
             resolveStatusMediaUrl(item.audioUrl) ?? item.audioUrl ?? undefined
           }
           mediaUnavailableOffline={mediaUnavailableOffline}
-          isActiveVideo={isAppActive && activeVideoId === item.id}
+          isActiveVideo={isPaneActive && isAppActive && activeVideoId === item.id}
           isActiveAudio={
             isPaneActive && isAppActive && activeAudioId === item.id
           }
@@ -261,7 +259,6 @@ function StatusPanelInner({
       isAppActive,
       activeVideoId,
       activeAudioId,
-      viewableRange,
       videoAspectRatios,
       videoMuted,
       handleAuthorPress,

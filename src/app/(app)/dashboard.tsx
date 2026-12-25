@@ -2,6 +2,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import {
   ArrowLeft,
   BadgeCheck,
+  Ban,
   ChevronRight,
   Eye,
   Megaphone,
@@ -312,6 +313,29 @@ export default function DashboardScreen() {
 
             <Text style={[styles.optionLabel, { color: theme.text }]}>
               Wallet
+            </Text>
+
+            <ChevronRight size={18} color={theme.textSecondary} />
+          </Pressable>
+
+          {/* Block Users */}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Block Users"
+            onPress={() => router.push("/block-users")}
+            style={({ pressed }) => [
+              styles.optionRow,
+              {
+                backgroundColor: theme.backgroundElement,
+                borderColor: theme.border,
+              },
+              pressed && styles.pressed,
+            ]}
+          >
+            <Ban size={22} color={theme.primary} strokeWidth={2} />
+
+            <Text style={[styles.optionLabel, { color: theme.text }]}>
+              Block Users
             </Text>
 
             <ChevronRight size={18} color={theme.textSecondary} />

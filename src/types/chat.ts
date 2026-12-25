@@ -230,29 +230,6 @@ export type StatusAuthor = {
   verifiedUntil?: string | null;
 };
 
-export type MusicTrack = {
-  id: string;
-  title: string;
-  artist: string;
-  language: string;
-  genre: string;
-  mood: string;
-  durationSeconds: number;
-  audioUrl: string;
-  coverImageUrl: string | null;
-  licenseType: string;
-  source: string;
-  isTrending: boolean;
-  playCount: number;
-};
-
-export type StatusMusicSelection = {
-  trackId: string;
-  startSeconds: number;
-  endSeconds: number;
-  track: MusicTrack;
-};
-
 export type FeedSource = 'mutual' | 'public' | 'recommended' | 'sponsored';
 
 export type StatusItem = {
@@ -277,7 +254,6 @@ export type StatusItem = {
   /** Unique post view count returned by feed and profile APIs. */
   viewCount?: number;
   reactedByMe?: boolean;
-  music?: StatusMusicSelection | null;
   author: StatusAuthor;
   /** Personalized-feed provenance; absent on non-feed status responses. */
   feedSource?: FeedSource;

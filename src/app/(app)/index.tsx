@@ -67,6 +67,7 @@ const firstParam = (v: string | string[] | undefined) =>
 export default function HomeScreen() {
   const { session } = useAuth();
   const theme = useTheme();
+  const [isScreenFocused, setIsScreenFocused] = useState(true);
   const insets = useSafeAreaInsets();
   const currentUserId = session?.user.id ?? "";
 
@@ -306,6 +307,15 @@ export default function HomeScreen() {
 
   useFocusEffect(
     useCallback(() => {
+      setIsScreenFocused(true);
+      return () => {
+        setIsScreenFocused(false);
+      };
+    }, []),
+  );
+
+  useFocusEffect(
+    useCallback(() => {
       if (currentUserIdRef.current) {
         const cachedProfile = getMemoryCachedProfile(currentUserIdRef.current);
         if (cachedProfile) {
@@ -515,6 +525,7 @@ export default function HomeScreen() {
             isVerified={viewedProfile?.isVerified ?? viewingUser.isVerified}
             chats={chats}
             isOffline={isOffline}
+            isPaneActive={isScreenFocused}
             isProfileLoading={Boolean(
               !viewedProfile &&
                 viewingUser.username &&
@@ -540,7 +551,12 @@ export default function HomeScreen() {
               refreshKey={statusRefreshKey}
               isOffline={isOffline}
               focusStatus={focusStatus}
-              isPaneActive={!viewingUser && activeTab === "status"}
+              isPaneActive={
+                isScreenFocused &&
+                !viewingUser &&
+                activeTab === "status" &&
+                mediaViewerItem === null
+              }
               onOpenAuthorProfile={openViewedProfile}
               onOpenMedia={handleOpenMedia}
               onOpenComposer={handleNavPost}
@@ -597,6 +613,7 @@ export default function HomeScreen() {
               isVerified={activeOwnProfile?.isVerified}
               chats={chats}
               isOffline={isOffline}
+              isPaneActive={isScreenFocused && !viewingUser && activeTab === "profile"}
               isProfileLoading={Boolean(
                 !activeOwnProfile && (myProfileLoading || myProfileFetching),
               )}

@@ -76,60 +76,9 @@ export async function getMyStatuses(): Promise<StatusItem[]> {
   return response.data;
 }
 
-export type StatusReactionUser = {
-  id: string;
-  name: string;
-  username: string;
-  avatarUrl: string | null;
-};
-
-export type StatusReactionLiker = {
-  user: StatusReactionUser;
-  reaction: string;
-  reactedAt: string;
-};
-
-export type PaginatedStatusReactions = {
-  items: StatusReactionLiker[];
-  pagination: {
-    page: number;
-    limit: number;
-    total: number;
-    totalPages: number;
-  };
-};
-
-type PaginatedStatusReactionsResponse = {
-  success: boolean;
-  data: StatusReactionLiker[];
-  pagination: PaginatedStatusReactions['pagination'];
-};
-
-/**
- * Owner-only liker list for one status (backend enforces ownership with
- * 403 STATUS_REACTION_FORBIDDEN for everyone else).
- */
-export async function getStatusReactions(
-  statusId: string,
-  page = 1,
-  limit = 30
-): Promise<PaginatedStatusReactions> {
-  const response = await apiRequest<PaginatedStatusReactionsResponse>(
-    `/statuses/${encodeURIComponent(statusId)}/reactions`,
-    { method: 'GET', query: { page, limit } }
-  );
-  return {
-    items: response.data,
-    pagination: response.pagination,
-  };
-}
-
 export async function createTextStatus(input: {
   textContent: string;
   backgroundColor?: string;
-  musicTrackId?: string;
-  musicStartSeconds?: number;
-  musicEndSeconds?: number;
 }): Promise<StatusItem> {
   const response = await apiRequest<DataResponse<StatusItem>>('/statuses', {
     method: 'POST',
@@ -147,9 +96,6 @@ export async function createImageStatus(
     mimeType: string;
     width?: number;
     caption?: string;
-    musicTrackId?: string;
-    musicStartSeconds?: number;
-    musicEndSeconds?: number;
   },
   onProgress?: (percent: number) => void
 ): Promise<StatusItem> {
@@ -232,15 +178,6 @@ export async function createImageStatus(
     params.set('fileName', optimizedFileName || 'status.jpg');
     if (input.caption?.trim()) {
       params.set('caption', input.caption.trim());
-    }
-    if (input.musicTrackId) {
-      params.set('musicTrackId', input.musicTrackId);
-      if (typeof input.musicStartSeconds === 'number') {
-        params.set('musicStartSeconds', String(input.musicStartSeconds));
-      }
-      if (typeof input.musicEndSeconds === 'number') {
-        params.set('musicEndSeconds', String(input.musicEndSeconds));
-      }
     }
 
     const url = `${API_BASE_URL}/statuses/image?${params.toString()}`;
@@ -348,14 +285,13 @@ export async function toggleStatusReaction(
   return response.data;
 }
 
-// Post video limits: up to 50 MB and 60 seconds per video, with no daily
-// Post video limits: up to 15 MB and 30 seconds per video.
+// Post video limits: up to 15 MB and 60 seconds per video.
 // Enforced here before the backend authorize
 // call, re-checked against the storage provider's response below, and
 // sent to the backend (`/statuses/video/authorize` and `/statuses/video`)
 // which enforces the same limits server-side.
 export const MAX_STATUS_VIDEO_BYTES = 15 * 1024 * 1024;
-export const MAX_STATUS_VIDEO_DURATION_SECONDS = 30;
+export const MAX_STATUS_VIDEO_DURATION_SECONDS = 60;
 export const MAX_STATUS_AUDIO_BYTES = 3 * 1024 * 1024;
 export const MAX_STATUS_AUDIO_DURATION_SECONDS = 180;
 /** Status images are compressed to WebP and must not exceed 4 MB. */
@@ -618,9 +554,6 @@ export async function createVideoStatus(
     width?: number;
     height?: number;
     caption?: string;
-    musicTrackId?: string;
-    musicStartSeconds?: number;
-    musicEndSeconds?: number;
   },
   onProgress?: (percent: number) => void
 ): Promise<StatusItem> {
@@ -692,13 +625,6 @@ export async function createVideoStatus(
         height: Math.max(1, Math.round(uploaded.height)),
         mimeType,
         caption: input.caption?.trim() || undefined,
-        ...(input.musicTrackId
-          ? {
-              musicTrackId: input.musicTrackId,
-              musicStartSeconds: input.musicStartSeconds,
-              musicEndSeconds: input.musicEndSeconds,
-            }
-          : {}),
       },
     }
   );

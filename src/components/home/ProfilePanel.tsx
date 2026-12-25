@@ -46,6 +46,7 @@ type ProfilePanelProps = {
   isVerified?: boolean;
   chats: Chat[];
   isOffline: boolean;
+  isPaneActive?: boolean;
   isProfileLoading?: boolean;
   refreshKey?: number;
   /** Own profile only: opens the dedicated Settings page. */
@@ -65,6 +66,7 @@ function ProfilePanelInner({
   isVerified,
   chats,
   isOffline,
+  isPaneActive = true,
   isProfileLoading = false,
   refreshKey,
   onEditProfile,
@@ -238,6 +240,7 @@ function ProfilePanelInner({
         viewedUserId={viewedUserId}
         chats={chats}
         isOffline={isOffline}
+        isPaneActive={isPaneActive && mediaViewerItem === null}
         refreshKey={refreshKey}
         headerElement={profileInfoHeader}
         onOpenAuthorProfile={onOpenAuthorProfile}

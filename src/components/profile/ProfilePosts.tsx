@@ -10,6 +10,7 @@ export interface ProfilePostsProps {
   viewedUserId: string;
   chats: Chat[];
   isOffline: boolean;
+  isPaneActive?: boolean;
   refreshKey?: number;
   headerElement: ReactElement;
   onOpenAuthorProfile?: (author: StatusAuthor | undefined) => void;
@@ -26,6 +27,7 @@ export const ProfilePosts = memo(function ProfilePosts({
   viewedUserId,
   chats,
   isOffline,
+  isPaneActive = true,
   refreshKey,
   headerElement,
   onOpenAuthorProfile,
@@ -46,6 +48,7 @@ export const ProfilePosts = memo(function ProfilePosts({
       currentUserId={currentUserId}
       chats={chats}
       isOffline={isOffline}
+      isPaneActive={isPaneActive}
       refreshKey={refreshKey}
       onOpenAuthorProfile={onOpenAuthorProfile}
       authorFilterUserIds={[viewedUserId]}

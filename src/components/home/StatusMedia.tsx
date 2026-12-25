@@ -1,13 +1,17 @@
 import { Image, type ImageLoadEventData } from "expo-image";
+import type { VideoThumbnail } from "expo-video";
 import { SymbolView } from "expo-symbols";
-import { memo, useCallback, useMemo, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { ActivityIndicator, Platform, Pressable, StyleSheet, View } from "react-native";
 
 import { StatusAudioPlayer } from "@/components/home/StatusAudioPlayer";
-import { StatusMusicBadge } from "@/components/home/StatusMusicBadge";
 import { ManagedRemoteImage } from "@/components/shared/ManagedRemoteImage";
 import { StatusVideoPlayer } from "@/components/shared/video/StatusVideoPlayer";
 import { useTheme } from "@/hooks/use-theme";
+import {
+  extractVideoThumbnailSerialized,
+  getCachedVideoMeta,
+} from "@/services/media/video-meta";
 import type { StatusItem } from "@/types/chat";
 
 const imageAspectRatioCache = new Map<string, number>();
@@ -74,6 +78,60 @@ export const StatusMedia = memo(function StatusMedia({
     id: string;
     ratio: number;
   } | null>(null);
+  const videoUri =
+    item.type === "video" && item.videoUrl
+      ? (localVideoUri ?? remoteVideoUrl ?? item.videoUrl)
+      : null;
+  const cachedVideoMeta = videoUri ? getCachedVideoMeta(videoUri) : undefined;
+  const [videoThumbState, setVideoThumbState] = useState<{
+    uri: string;
+    thumbnail: VideoThumbnail | null;
+    aspectRatio: number | null;
+    resolved: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    if (
+      item.type !== "video" ||
+      !videoUri ||
+      mediaUnavailableOffline ||
+      item.imageUrl ||
+      Platform.OS === "web"
+    ) {
+      return;
+    }
+    const existing = getCachedVideoMeta(videoUri);
+    if (existing?.thumbnail) {
+      if (existing.aspectRatio && !cachedVideoAspectRatio) {
+        onVideoAspectRatio?.(item.id, existing.aspectRatio);
+      }
+      return;
+    }
+    let active = true;
+    void extractVideoThumbnailSerialized(videoUri).then((result) => {
+      if (!active) return;
+      if (result.aspectRatio && !cachedVideoAspectRatio) {
+        onVideoAspectRatio?.(item.id, result.aspectRatio);
+      }
+      setVideoThumbState({
+        uri: videoUri,
+        thumbnail: result.thumbnail,
+        aspectRatio: result.aspectRatio,
+        resolved: true,
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, [
+    cachedVideoAspectRatio,
+    item.id,
+    item.imageUrl,
+    item.type,
+    mediaUnavailableOffline,
+    onVideoAspectRatio,
+    videoUri,
+  ]);
 
   const handleAspectRatioResolved = useCallback(
     (ratio: number) => {
@@ -193,22 +251,79 @@ export const StatusMedia = memo(function StatusMedia({
         </Pressable>
       </View>
     ) : (
-      <View
-        style={[
-          styles.mediaBox,
-          mediaSurfaceStyle,
-          { aspectRatio: cachedVideoAspectRatio ?? 4 / 5 },
-        ]}
-      >
-        <View
-          style={[
-            styles.videoPlaceholder,
-            { backgroundColor: theme.backgroundElement },
-          ]}
-        >
-          <ActivityIndicator color={theme.textSecondary} />
-        </View>
-      </View>
+      (() => {
+        const posterUri = localImageUri ?? remoteImageUrl ?? null;
+        const resolvedThumb =
+          cachedVideoMeta?.thumbnail ??
+          (videoThumbState?.uri === videoUri ? videoThumbState.thumbnail : null);
+        const thumbLoading =
+          !posterUri &&
+          !cachedVideoMeta &&
+          !(videoThumbState?.uri === videoUri && videoThumbState.resolved);
+        const boxAspectRatio =
+          cachedVideoAspectRatio ??
+          cachedVideoMeta?.aspectRatio ??
+          (videoThumbState?.uri === videoUri ? videoThumbState.aspectRatio : null) ??
+          4 / 5;
+
+        return (
+          <Pressable
+            accessibilityLabel="Open video viewer"
+            accessibilityRole="button"
+            onPress={handleOpenMedia}
+            style={({ pressed }) => (pressed ? styles.mediaPressed : undefined)}
+          >
+            <View
+              style={[
+                styles.mediaBox,
+                mediaSurfaceStyle,
+                { aspectRatio: boxAspectRatio },
+              ]}
+            >
+              {posterUri ? (
+                <Image
+                  source={{ uri: posterUri }}
+                  style={styles.mediaFill}
+                  contentFit="contain"
+                  cachePolicy="memory-disk"
+                  transition={0}
+                  recyclingKey={`${item.id}:poster`}
+                />
+              ) : resolvedThumb ? (
+                <Image
+                  source={resolvedThumb}
+                  style={styles.mediaFill}
+                  contentFit="contain"
+                  transition={0}
+                  recyclingKey={`${item.id}:thumb`}
+                />
+              ) : (
+                <View
+                  style={[
+                    styles.videoPlaceholder,
+                    { backgroundColor: theme.backgroundElement },
+                  ]}
+                >
+                  {thumbLoading ? (
+                    <ActivityIndicator color={theme.textSecondary} />
+                  ) : null}
+                </View>
+              )}
+              <View pointerEvents="none" style={styles.inactivePlayBadge}>
+                <SymbolView
+                  name={{
+                    ios: "play.fill",
+                    android: "play_arrow",
+                    web: "play_arrow",
+                  }}
+                  size={24}
+                  tintColor="#FFFFFF"
+                />
+              </View>
+            </View>
+          </Pressable>
+        );
+      })()
     );
   } else if (
     item.type === "audio" &&
@@ -292,20 +407,7 @@ export const StatusMedia = memo(function StatusMedia({
     mediaContent = unavailableMediaPlaceholder;
   }
 
-  return (
-    <>
-      {mediaContent}
-      {item.music ? (
-        <View style={styles.musicRow}>
-          <StatusMusicBadge
-            track={item.music.track}
-            startSeconds={item.music.startSeconds}
-            endSeconds={item.music.endSeconds}
-          />
-        </View>
-      ) : null}
-    </>
-  );
+  return mediaContent;
 });
 
 const styles = StyleSheet.create({
@@ -357,7 +459,17 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: "center",
   },
-  musicRow: {
-    paddingTop: 10,
+  inactivePlayBadge: {
+    alignItems: "center",
+    backgroundColor: "rgba(15, 23, 42, 0.68)",
+    borderRadius: 999,
+    height: 48,
+    justifyContent: "center",
+    left: "50%",
+    marginLeft: -24,
+    marginTop: -24,
+    position: "absolute",
+    top: "50%",
+    width: 48,
   },
 });

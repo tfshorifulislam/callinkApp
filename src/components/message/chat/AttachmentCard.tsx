@@ -1,6 +1,6 @@
 import { useAudioPlayer, useAudioPlayerStatus, type AudioSource } from 'expo-audio';
 import { Image } from 'expo-image';
-import { createVideoPlayer, type VideoThumbnail } from 'expo-video';
+import type { VideoThumbnail } from 'expo-video';
 import {
   Download,
   ExternalLink,
@@ -39,6 +39,10 @@ import {
   ensureAttachmentLocalFile,
   getCachedAttachmentUriSync,
 } from '@/services/chat/attachment-files';
+import {
+  extractVideoMetaSerialized,
+  getCachedVideoMeta,
+} from '@/services/media/video-meta';
 import type { Message } from '@/types/chat';
 import {
   classifyAttachment,
@@ -573,89 +577,27 @@ function VideoAttachmentCard({
         onLongPress?: () => void;
       }) {
   const mediaHeight = Math.round(cardWidth * 0.66);
-  const [thumbnail, setThumbnail] = useState<VideoThumbnail | null>(null);
-  const [durationSec, setDurationSec] = useState<number | null>(null);
+  const initialMeta = effectiveLocalUri
+    ? getCachedVideoMeta(effectiveLocalUri)
+    : undefined;
+  const [thumbnail, setThumbnail] = useState<VideoThumbnail | null>(
+    () => initialMeta?.thumbnail ?? null
+  );
+  const [durationSec, setDurationSec] = useState<number | null>(
+    () => initialMeta?.durationSec ?? null
+  );
 
   useEffect(() => {
     if (!effectiveLocalUri || Platform.OS === 'web') return;
     let active = true;
-    let player: ReturnType<typeof createVideoPlayer> | null = null;
-    let released = false;
-
-    const releasePlayer = () => {
-      if (player && !released) {
-        released = true;
-        try {
-          player.release();
-        } catch {
-          // Ignore native player teardown errors
-        }
-      }
+    void extractVideoMetaSerialized(effectiveLocalUri).then((result) => {
+      if (!active) return;
+      if (result.durationSec !== null) setDurationSec(result.durationSec);
+      if (result.thumbnail) setThumbnail(result.thumbnail);
+    });
+    return () => {
+      active = false;
     };
-
-    try {
-      player = createVideoPlayer(effectiveLocalUri);
-      const currentPlayer = player;
-      const extractMeta = async () => {
-        if (!active) {
-          releasePlayer();
-          return;
-        }
-        if (Number.isFinite(currentPlayer.duration) && currentPlayer.duration > 0) {
-          setDurationSec(currentPlayer.duration);
-        }
-        try {
-          const thumbs = await currentPlayer.generateThumbnailsAsync([0], {
-            maxWidth: 480,
-          });
-          if (active && thumbs[0]) {
-            setThumbnail(thumbs[0]);
-          }
-        } catch {
-          // Thumbnail generation can fail on some codecs; fallback card remains visible.
-        } finally {
-          releasePlayer();
-        }
-      };
-
-      const timeoutId = setTimeout(() => {
-        releasePlayer();
-      }, 4500);
-
-      const sub = currentPlayer.addListener('statusChange', ({ status }) => {
-        if (status === 'readyToPlay') {
-          clearTimeout(timeoutId);
-          sub.remove();
-          void extractMeta();
-        } else if (status === 'error') {
-          clearTimeout(timeoutId);
-          sub.remove();
-          releasePlayer();
-        }
-      });
-
-      if (currentPlayer.status === 'readyToPlay') {
-        clearTimeout(timeoutId);
-        sub.remove();
-        void extractMeta();
-      }
-
-      return () => {
-        active = false;
-        clearTimeout(timeoutId);
-        try {
-          sub.remove();
-        } catch {
-          // Ignore
-        }
-        releasePlayer();
-      };
-    } catch {
-      releasePlayer();
-      return () => {
-        active = false;
-      };
-    }
   }, [effectiveLocalUri]);
 
   const durationBadge =

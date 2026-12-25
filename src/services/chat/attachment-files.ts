@@ -232,7 +232,13 @@ async function runAttachmentDownload(input: {
   const mediaKind = getMediaKindFromMime(targetMime);
   const cacheKey = `chat-attachment:${attachment.id}`;
 
+const MAX_IN_MEMORY_E2EE_BYTES = 25 * 1024 * 1024;
+
   if (e2eeMedia) {
+    const expectedBytes = e2eeMedia.byteSize || attachment.byteSize || 0;
+    if (expectedBytes > MAX_IN_MEMORY_E2EE_BYTES) {
+      throw new Error('Encrypted attachment exceeds the 25 MB mobile memory limit.');
+    }
     const destination = getCachedAttachmentDestination(
       attachment.id,
       targetName,
@@ -290,6 +296,9 @@ async function runAttachmentDownload(input: {
 
     if (cipherBytes.byteLength <= 0) {
       throw new Error('Encrypted attachment download returned empty data.');
+    }
+    if (cipherBytes.byteLength > MAX_IN_MEMORY_E2EE_BYTES) {
+      throw new Error('Encrypted attachment exceeds the 25 MB mobile memory limit.');
     }
 
     onProgress?.(94);

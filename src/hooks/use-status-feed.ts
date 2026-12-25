@@ -190,7 +190,7 @@ export function useStatusFeed({
   const [videoAspectRatios, setVideoAspectRatios] = useState<
     Record<string, number>
   >({});
-  const [videoMuted, setVideoMuted] = useState(true);
+  const [videoMuted, setVideoMuted] = useState(false);
   const [isAppActive, setIsAppActive] = useState(
     AppState.currentState === "active",
   );
@@ -1285,6 +1285,16 @@ export function useStatusFeed({
     setVideoMuted((m) => !m);
   }, []);
 
+  const resumeActiveVideo = useCallback((videoId: string) => {
+    if (!isPaneActiveRef.current || !isAppActiveRef.current) return;
+    if (paneTimerRef.current) {
+      clearTimeout(paneTimerRef.current);
+      paneTimerRef.current = null;
+    }
+    activeVideoIdRef.current = videoId;
+    setActiveVideoId(videoId);
+  }, []);
+
   const handleAudioPlaybackStart = useCallback((item: StatusItem) => {
     activeAudioIdRef.current = item.id;
     setActiveAudioId(item.id);
@@ -1395,6 +1405,7 @@ export function useStatusFeed({
     removeAuthorStatusesLocal,
     handleCommentCountChange,
     toggleVideoMute,
+    resumeActiveVideo,
     handleAudioPlaybackStart,
     handleVideoAspectRatio,
   };

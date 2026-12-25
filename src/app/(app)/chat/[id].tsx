@@ -1161,9 +1161,18 @@ export default function ChatRoomScreen() {
       if (attachmentToSend) {
       let mediaDescriptor = ctx.mediaDescriptor;
       if (!ctx.uploadedToken || !mediaDescriptor) {
+        if (
+          typeof attachmentToSend.byteSize === 'number' &&
+          attachmentToSend.byteSize > 25 * 1024 * 1024
+        ) {
+          throw new Error('Encrypted attachments are limited to 25 MB on mobile.');
+        }
         const plainBuffer = await readLocalFileAsArrayBuffer(
           attachmentToSend.uri
         );
+        if (plainBuffer.byteLength > 25 * 1024 * 1024) {
+          throw new Error('Encrypted attachments are limited to 25 MB on mobile.');
+        }
         const plainBytes = new Uint8Array(plainBuffer);
         const encryptedMedia = await encryptMediaBytes(plainBytes);
         mediaDescriptor = {
@@ -1269,6 +1278,7 @@ export default function ChatRoomScreen() {
             remoteUrl: resolveAttachmentUrl(sent.attachment.url),
             plainBytes: ctx.plainBytes,
           });
+          ctx.plainBytes = undefined;
         }
         sent = {
           ...sent,
@@ -2294,7 +2304,6 @@ export default function ChatRoomScreen() {
             contentContainerStyle={styles.msgList}
             windowSize={7}
             maxToRenderPerBatch={6}
-            removeClippedSubviews={Platform.OS === 'android'}
             onContentSizeChange={handleContentSizeChange}
             onScroll={handleScroll}
             onScrollToIndexFailed={(info) => {

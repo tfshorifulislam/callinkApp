@@ -135,27 +135,6 @@ type UpdateProfileInput = {
   avatarUrl?: string | null;
 };
 
-type StatusReactionLiker = {
-  user: {
-    id: string;
-    name: string;
-    username: string;
-    avatarUrl: string | null;
-  };
-  reaction: string;
-  reactedAt: string;
-};
-
-type PaginatedStatusReactions = {
-  items: StatusReactionLiker[];
-  pagination: {
-    page: number;
-    limit: number;
-    total: number;
-    totalPages: number;
-  };
-};
-
 type PostEditQuota = {
   limit: number;
   used: number;
@@ -649,9 +628,6 @@ export const baseApi = createApi({
       {
         textContent: string;
         backgroundColor?: string;
-        musicTrackId?: string;
-        musicStartSeconds?: number;
-        musicEndSeconds?: number;
       }
     >({
       query: (body) => ({
@@ -696,27 +672,6 @@ export const baseApi = createApi({
         { type: 'StatusItem', id: statusId },
         { type: 'StatusFeed', id: 'LIST' },
         { type: 'Status', id: 'MY_STATUSES' },
-      ],
-    }),
-
-    getStatusReactions: builder.query<
-      PaginatedStatusReactions,
-      { statusId: string; page?: number; limit?: number }
-    >({
-      query: ({ statusId, page = 1, limit = 30 }) => ({
-        url: `/statuses/${encodeURIComponent(statusId)}/reactions`,
-        params: { page, limit },
-      }),
-      transformResponse: (response: {
-        success: boolean;
-        data: StatusReactionLiker[];
-        pagination: PaginatedStatusReactions['pagination'];
-      }) => ({
-        items: response.data,
-        pagination: response.pagination,
-      }),
-      providesTags: (result, error, { statusId }) => [
-        { type: 'StatusItem', id: statusId },
       ],
     }),
 
@@ -868,7 +823,6 @@ export const {
   useCreateTextStatusMutation,
   useDeleteStatusMutation,
   useEditStatusCaptionMutation,
-  useGetStatusReactionsQuery,
   useShareStatusMutation,
   useToggleStatusReactionMutation,
   useRecordStatusViewsBatchMutation,

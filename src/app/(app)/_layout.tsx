@@ -58,6 +58,7 @@ export default function AppLayout() {
               />
               <Stack.Screen name="hashtag" options={{ animation: "fade" }} />
               <Stack.Screen name="dashboard" options={{ animation: "fade" }} />
+              <Stack.Screen name="block-users" options={{ animation: "fade" }} />
               <Stack.Screen name="run-ad" options={{ animation: "fade" }} />
               <Stack.Screen
                 name="monetization"

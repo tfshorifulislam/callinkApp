@@ -1152,7 +1152,7 @@ export function StatusComposerModal({
                 </View>
                 <Text
                   style={[styles.videoLimitHint, { color: theme.textSecondary }]}>
-                  Videos up to {MAX_STATUS_VIDEO_BYTES / (1024 * 1024)} MB (30s) ·
+                  Videos up to {MAX_STATUS_VIDEO_BYTES / (1024 * 1024)} MB ({MAX_STATUS_VIDEO_DURATION_SECONDS}s) ·
                   Audio up to {MAX_STATUS_AUDIO_BYTES / (1024 * 1024)} MB (3m).
                 </Text>
               </>

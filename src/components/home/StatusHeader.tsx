@@ -51,13 +51,16 @@ export const StatusHeader = memo(function StatusHeader() {
                 style={[
                   styles.notificationBadge,
                   {
-                    backgroundColor: theme.error,
+                    backgroundColor: Brand.colors.primary,
                     borderColor: theme.background,
                   },
                 ]}
               >
                 <Text
-                  style={[styles.notificationBadgeText, { color: "#FFFFFF" }]}
+                  style={[
+                    styles.notificationBadgeText,
+                    { color: theme.primaryForeground },
+                  ]}
                 >
                   {mutualUnreadCount > 99 ? "99+" : mutualUnreadCount}
                 </Text>

@@ -1,6 +1,6 @@
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { SymbolView } from 'expo-symbols';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Brand } from '@/constants/brand';
@@ -32,17 +32,30 @@ export function VoiceMessageBubble({ voice }: VoiceMessageBubbleProps) {
   const url = resolveAttachmentUrl(voice.url);
   const token = getApiAccessToken();
   const [localUri, setLocalUri] = useState<string | null>(null);
+  const [activated, setActivated] = useState(false);
+  const autoPlayPendingRef = useRef(false);
 
+  const resolvedSourceUri = localUri ?? url;
   const player = useAudioPlayer(
-    localUri ?? url
+    activated && resolvedSourceUri
       ? {
-          uri: (localUri ?? url) as string,
+          uri: resolvedSourceUri,
           headers: localUri ? undefined : token ? { Authorization: `Bearer ${token}` } : undefined,
         }
       : null,
     { updateInterval: 250 }
   );
   const status = useAudioPlayerStatus(player);
+
+  useEffect(() => {
+    if (!activated || !autoPlayPendingRef.current || !status.isLoaded) return;
+    autoPlayPendingRef.current = false;
+    try {
+      player.play();
+    } catch {
+      // Non-fatal if OS blocks autoplay
+    }
+  }, [activated, player, status.isLoaded]);
 
   useEffect(() => {
     if (!url) return;
@@ -81,6 +94,11 @@ export function VoiceMessageBubble({ voice }: VoiceMessageBubbleProps) {
 
   const handleTogglePlay = () => {
     if (!localUri && !url) return;
+    if (!activated) {
+      autoPlayPendingRef.current = true;
+      setActivated(true);
+      return;
+    }
     if (status.playing) {
       player.pause();
       return;

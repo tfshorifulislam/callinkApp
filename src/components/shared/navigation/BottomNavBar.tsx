@@ -103,8 +103,8 @@ export const BottomNavBar = memo(function BottomNavBar({
         onPress={onPost}
         style={({ pressed }) => [styles.item, pressed && styles.pressed]}
       >
-        <View style={styles.iconWrap}>
-          <Plus size={24} color={theme.primary} strokeWidth={2.3} />
+        <View style={styles.postIconCircle}>
+          <Plus size={20} color="#17232C" strokeWidth={2.5} />
         </View>
       </Pressable>
 
@@ -187,6 +187,14 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     position: "relative",
     width: 28,
+  },
+  postIconCircle: {
+    alignItems: "center",
+    backgroundColor: "#BFD535",
+    borderRadius: 999,
+    height: 36,
+    justifyContent: "center",
+    width: 36,
   },
   profileRing: {
     alignItems: "center",

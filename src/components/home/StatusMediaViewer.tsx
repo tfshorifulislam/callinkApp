@@ -8,6 +8,7 @@ import {
   type GestureResponderEvent,
 } from "react-native";
 
+import { computeContainMediaBox } from "@/components/home/status-media-viewer-layout";
 import { StatusVideoPlayer } from "@/components/shared/video/StatusVideoPlayer";
 import { resolveStatusMediaUrl } from "@/services/api/statuses.api";
 import type { StatusItem } from "@/types/chat";
@@ -49,6 +50,10 @@ export function StatusMediaViewer({
   const [scale, setScale] = useState(ZOOM_MIN);
   const [offsetX, setOffsetX] = useState(0);
   const [offsetY, setOffsetY] = useState(0);
+  const [videoAspectRatioEntry, setVideoAspectRatioEntry] = useState<{
+    id: string;
+    ratio: number;
+  } | null>(null);
 
   const isPinchingRef = useRef(false);
   const singleTouchRef = useRef<{
@@ -69,11 +74,22 @@ export function StatusMediaViewer({
     setScale(ZOOM_MIN);
     setOffsetX(0);
     setOffsetY(0);
+    setVideoAspectRatioEntry(null);
     isPinchingRef.current = false;
     singleTouchRef.current = null;
     startRef.current = null;
     onClose();
   }, [onClose]);
+
+  const itemId = item?.id ?? null;
+  const handleVideoAspectRatioResolved = useCallback(
+    (ratio: number) => {
+      if (itemId) {
+        setVideoAspectRatioEntry({ id: itemId, ratio });
+      }
+    },
+    [itemId],
+  );
 
   const clampOffset = useCallback(
     (x: number, y: number, activeScale: number) => {
@@ -199,13 +215,18 @@ export function StatusMediaViewer({
     [scale, handleClose],
   );
 
-  if (!visible) return null;
+  if (!visible || !item) return null;
 
   const isImage = item.type === "image" && Boolean(item.imageUrl);
   const isVideo = item.type === "video" && Boolean(item.videoUrl);
   const mediaUrl =
     (isImage ? item.imageUrl : isVideo ? item.videoUrl : null) ?? null;
   const resolvedUrl = mediaUrl ? resolveStatusMediaUrl(mediaUrl) : null;
+  const activeVideoRatio =
+    videoAspectRatioEntry?.id === item.id ? videoAspectRatioEntry.ratio : null;
+  const videoStyle =
+    computeContainMediaBox(screenWidth, screenHeight, activeVideoRatio) ??
+    styles.mediaFill;
 
   return (
     <Modal
@@ -245,13 +266,13 @@ export function StatusMediaViewer({
           {isVideo && resolvedUrl ? (
             <StatusVideoPlayer
               uri={resolvedUrl}
-              style={styles.mediaFill}
+              style={videoStyle}
               loop={false}
               muted={false}
               autoplay
               isActive
               contentFit="contain"
-              dynamicAspectRatio
+              onAspectRatioResolved={handleVideoAspectRatioResolved}
               onPress={handleClose}
             />
           ) : null}
@@ -267,6 +288,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   mediaWrap: {
+    alignItems: "center",
     flex: 1,
     justifyContent: "center",
     overflow: "hidden",
@@ -275,6 +297,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     flex: 1,
     justifyContent: "center",
+    width: "100%",
   },
   mediaFill: {
     height: "100%",
