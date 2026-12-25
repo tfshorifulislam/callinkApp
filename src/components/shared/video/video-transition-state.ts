@@ -1,0 +1,114 @@
+export const POSTER_FADE_DURATION_MS = 160;
+const ASPECT_RATIO_EPSILON = 0.02;
+
+export type VideoPosterOverlayInput = {
+  hasRenderedFirstFrame: boolean;
+  hasPosterSource: boolean;
+  playerStatus?: string;
+};
+
+/**
+ * Keeps the poster/thumbnail overlay visible while the VideoView surface is
+ * initializing or buffering, hiding it only after the first video frame has
+ * rendered (or if the player enters an error state).
+ */
+export function shouldShowPosterOverlay({
+  hasRenderedFirstFrame,
+  hasPosterSource,
+  playerStatus,
+}: VideoPosterOverlayInput): boolean {
+  if (!hasPosterSource || playerStatus === "error") {
+    return false;
+  }
+  return !hasRenderedFirstFrame;
+}
+
+/**
+ * Ensures inactive video players are always muted even if the feed-level
+ * mute toggle is unmuted.
+ */
+export function resolveEffectiveMute(muted: boolean, isActive: boolean): boolean {
+  return muted || !isActive;
+}
+
+/**
+ * Ensures playback only runs when the video is both active and autoplay-enabled.
+ */
+export function shouldPlayVideo(isActive: boolean, autoplay: boolean): boolean {
+  return Boolean(isActive && autoplay);
+}
+
+/**
+ * Keeps the container aspect ratio stable when the video track's natural
+ * aspect ratio matches the pre-resolved thumbnail ratio within rounding error.
+ */
+export function resolveStableAspectRatio(
+  naturalAspectRatio: number | null | undefined,
+  initialAspectRatio: number | null | undefined,
+  fallbackRatio = 4 / 5,
+): number {
+  const hasInitial =
+    typeof initialAspectRatio === "number" &&
+    Number.isFinite(initialAspectRatio) &&
+    initialAspectRatio > 0;
+  const hasNatural =
+    typeof naturalAspectRatio === "number" &&
+    Number.isFinite(naturalAspectRatio) &&
+    naturalAspectRatio > 0;
+
+  if (hasInitial && hasNatural) {
+    if (Math.abs(naturalAspectRatio - initialAspectRatio) <= ASPECT_RATIO_EPSILON) {
+      return initialAspectRatio;
+    }
+    return naturalAspectRatio;
+  }
+  if (hasNatural) return naturalAspectRatio;
+  if (hasInitial) return initialAspectRatio;
+  return fallbackRatio;
+}
+
+export type MountedVideoReconcileInput = {
+  currentMountedIds: ReadonlySet<string>;
+  activeVideoId: string | null;
+  visibleIds: ReadonlySet<string>;
+  isPaneActive: boolean;
+  isAppActive: boolean;
+};
+
+/**
+ * Keeps only the active video and any previously active video that is still
+ * partially visible in the viewport mounted (paused) until it scrolls fully
+ * offscreen, preventing mid-viewport VideoView/TextureView teardown jitter.
+ */
+export function reconcileMountedVideoIds({
+  currentMountedIds,
+  activeVideoId,
+  visibleIds,
+  isPaneActive,
+  isAppActive,
+}: MountedVideoReconcileInput): Set<string> {
+  if (!isPaneActive || !isAppActive) {
+    return new Set();
+  }
+  const next = new Set<string>();
+  for (const id of currentMountedIds) {
+    if (visibleIds.has(id)) {
+      next.add(id);
+    }
+  }
+  if (activeVideoId) {
+    next.add(activeVideoId);
+  }
+  return next;
+}
+
+export function areStringSetsEqual(
+  a: ReadonlySet<string>,
+  b: ReadonlySet<string>,
+): boolean {
+  if (a.size !== b.size) return false;
+  for (const item of a) {
+    if (!b.has(item)) return false;
+  }
+  return true;
+}

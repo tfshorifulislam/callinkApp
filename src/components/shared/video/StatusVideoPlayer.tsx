@@ -1,6 +1,7 @@
+import { Image, type ImageSource } from "expo-image";
 import { SymbolView } from "expo-symbols";
 import { useVideoPlayer, VideoView } from "expo-video";
-import type { VideoPlayer } from "expo-video";
+import type { VideoPlayer, VideoThumbnail } from "expo-video";
 import { useEvent, useEventListener } from "expo";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -14,6 +15,12 @@ import {
 import type { StyleProp, ViewStyle } from "react-native";
 
 import { useTheme } from "@/hooks/use-theme";
+import {
+  resolveEffectiveMute,
+  resolveStableAspectRatio,
+  shouldPlayVideo,
+  shouldShowPosterOverlay,
+} from "@/components/shared/video/video-transition-state";
 
 type StatusVideoPlayerProps = {
   uri: string;
@@ -54,6 +61,14 @@ type StatusVideoPlayerProps = {
   initialAspectRatio?: number | null;
   /** Optional callback fired once the video's natural aspect ratio resolves. */
   onAspectRatioResolved?: (aspectRatio: number) => void;
+  /** Optional identifier for dev-only playback timing diagnostics. */
+  videoId?: string;
+  /** Optional poster/thumbnail displayed until the first video frame renders. */
+  posterSource?: ImageSource | VideoThumbnail | null;
+  /** Optional recyclingKey for the poster image. */
+  posterRecyclingKey?: string;
+  /** Optional callback fired when VideoView renders its first video frame. */
+  onFirstFrameRender?: () => void;
   /** Optional callback fired when the video surface is tapped. */
   onPress?: () => void;
 };
@@ -176,6 +191,14 @@ function VideoSeekBar({
   );
 }
 
+function logVideoTiming(videoId: string | undefined, event: string) {
+  if (__DEV__) {
+    console.log(
+      `[StatusVideoPlayer][${videoId ?? "unknown"}] ${event} @ ${Date.now()}ms`
+    );
+  }
+}
+
 export function StatusVideoPlayer({
   uri,
   style,
@@ -188,24 +211,31 @@ export function StatusVideoPlayer({
   dynamicAspectRatio = false,
   initialAspectRatio = null,
   onAspectRatioResolved,
+  videoId,
+  posterSource = null,
+  posterRecyclingKey,
+  onFirstFrameRender,
   onPlaybackStall,
   onPress,
 }: StatusVideoPlayerProps) {
   const theme = useTheme();
+  const effectiveMuted = resolveEffectiveMute(muted, isActive);
   const player = useVideoPlayer(uri, (instance) => {
+    logVideoTiming(videoId, "player_created_and_source_assigned");
     instance.loop = loop;
-    instance.muted = muted;
+    instance.muted = effectiveMuted;
     instance.timeUpdateEventInterval = 0.25;
-    // Buffer aggressively enough for short feed clips so playback does
-    // not stall mid-video on variable networks: keep buffering well
-    // ahead, and after any stall wait for a healthier cushion before
-    // resuming (defaults resume after only ~2s, causing freeze cycles).
+    // Start playback as soon as 1s is buffered for fast first-frame
+    // startup while continuing to buffer up to forwardBufferSeconds ahead.
     instance.bufferOptions = {
       preferredForwardBufferDuration: forwardBufferSeconds,
-      minBufferForPlayback: 5,
+      minBufferForPlayback: 1,
       waitsToMinimizeStalling: true,
     };
-    if (autoplay && isActive) instance.play();
+    if (shouldPlayVideo(isActive, autoplay)) {
+      logVideoTiming(videoId, "playback_started_initial");
+      instance.play();
+    }
   });
 
   const statusEvent = useEvent(player, "statusChange", {
@@ -219,18 +249,43 @@ export function StatusVideoPlayer({
     () => !(autoplay && isActive)
   );
   const [hasEnded, setHasEnded] = useState(false);
+  const [hasRenderedFirstFrame, setHasRenderedFirstFrame] = useState(false);
+  const [prevUri, setPrevUri] = useState(uri);
+  if (uri !== prevUri) {
+    setPrevUri(uri);
+    setHasRenderedFirstFrame(false);
+    logVideoTiming(videoId, "source_assigned");
+  }
   const playbackRequested = autoplay && isActive;
   const [prevPlaybackRequested, setPrevPlaybackRequested] =
     useState(playbackRequested);
   if (playbackRequested !== prevPlaybackRequested) {
     setPrevPlaybackRequested(playbackRequested);
     setIsUserPaused(!playbackRequested);
+    if (playbackRequested) {
+      logVideoTiming(videoId, "video_selected");
+    }
   }
   useEventListener(player, "playToEnd", () => {
     if (!loop) setHasEnded(true);
   });
   useEventListener(player, "sourceChange", () => {
     setHasEnded(false);
+    setHasRenderedFirstFrame(false);
+    logVideoTiming(videoId, "source_changed");
+  });
+  useEventListener(player, "statusChange", ({ status }) => {
+    if (status === "readyToPlay") {
+      logVideoTiming(videoId, "player_ready");
+    } else if (status === "loading") {
+      logVideoTiming(videoId, "buffering_started");
+    }
+  });
+  useEventListener(player, "playingChange", ({ isPlaying: nextPlaying }) => {
+    logVideoTiming(
+      videoId,
+      nextPlaying ? "playback_started" : "buffering_or_playback_stopped"
+    );
   });
   const playerStatus = statusEvent?.status ?? player.status;
   const hasFinished = !loop && hasEnded;
@@ -263,7 +318,10 @@ export function StatusVideoPlayer({
   }, [naturalAspectRatio, onAspectRatioResolved]);
   const wrapperAspectStyle = dynamicAspectRatio
     ? {
-        aspectRatio: naturalAspectRatio ?? initialAspectRatio ?? 4 / 5,
+        aspectRatio: resolveStableAspectRatio(
+          naturalAspectRatio,
+          initialAspectRatio
+        ),
         width: "100%" as const,
       }
     : undefined;
@@ -370,8 +428,8 @@ export function StatusVideoPlayer({
   // imperatively on the instance.
   useEffect(() => {
     // eslint-disable-next-line react-hooks/immutability
-    player.muted = muted;
-  }, [player, muted]);
+    player.muted = effectiveMuted;
+  }, [player, effectiveMuted]);
 
   // Report mid-playback stalls only (buffering entered after playback
   // started at least once); initial-load buffering is normal startup,
@@ -392,12 +450,18 @@ export function StatusVideoPlayer({
   // Play only while active; pause when scrolled away or app backgrounds
   // (the feed drives `isActive` from viewability + AppState).
   useEffect(() => {
-    if (isActive && autoplay) {
+    if (shouldPlayVideo(isActive, autoplay)) {
       player.play();
     } else {
       player.pause();
     }
   }, [player, isActive, autoplay]);
+
+  const handleFirstFrameRender = useCallback(() => {
+    logVideoTiming(videoId, "first_frame_rendered");
+    setHasRenderedFirstFrame(true);
+    onFirstFrameRender?.();
+  }, [onFirstFrameRender, videoId]);
 
   if (statusEvent.status === "error") {
     return (
@@ -432,7 +496,29 @@ export function StatusVideoPlayer({
         contentFit={contentFit}
         nativeControls={false}
         surfaceType="textureView"
+        onFirstFrameRender={handleFirstFrameRender}
       />
+      {shouldShowPosterOverlay({
+        hasRenderedFirstFrame,
+        hasPosterSource: Boolean(posterSource),
+        playerStatus,
+      }) && posterSource ? (
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+          <Image
+            source={posterSource}
+            style={styles.fill}
+            contentFit={contentFit}
+            cachePolicy={
+              typeof posterSource === "object" &&
+              typeof (posterSource as ImageSource).uri === "string"
+                ? "memory-disk"
+                : undefined
+            }
+            transition={0}
+            recyclingKey={posterRecyclingKey}
+          />
+        </View>
+      ) : null}
       {/* Tap layer: toggles the custom controller. Sibling overlays rendered
           later (e.g. the feed's mute button) stay on top and unaffected. */}
       <Pressable

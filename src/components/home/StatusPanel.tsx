@@ -36,6 +36,10 @@ import {
 import { EmptyState } from "@/components/shared/EmptyState";
 import { FeedSkeleton } from "@/components/shared/SkeletonLayouts";
 import { OfflineBanner } from "@/components/shared/OfflineBanner";
+import {
+  areStringSetsEqual,
+  reconcileMountedVideoIds,
+} from "@/components/shared/video/video-transition-state";
 import { Brand } from "@/constants/brand";
 import { useStatusFeed } from "@/hooks/use-status-feed";
 import { useTheme } from "@/hooks/use-theme";
@@ -44,6 +48,7 @@ import { resolveStatusMediaUrl } from "@/services/api/statuses.api";
 import type { Chat, StatusAuthor, StatusItem } from "@/types/chat";
 
 const FEED_VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 60 };
+const MOUNTED_VIDEO_VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 1 };
 const statusKeyExtractor = (item: StatusItem) => item.id;
 
 export type StatusPanelProps = {
@@ -140,6 +145,80 @@ function StatusPanelInner({
     onAuthorTotalCount,
   });
 
+  const [mountedVideoIds, setMountedVideoIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const visibleVideoIdsRef = useRef<Set<string>>(new Set());
+  const activeVideoIdRef = useRef<string | null>(activeVideoId);
+  const isPaneActiveRef = useRef(isPaneActive);
+  const isAppActiveRef = useRef(isAppActive);
+  const handleViewableItemsChangedRef = useRef(handleViewableItemsChanged);
+
+  useEffect(() => {
+    activeVideoIdRef.current = activeVideoId;
+    isPaneActiveRef.current = isPaneActive;
+    isAppActiveRef.current = isAppActive;
+    handleViewableItemsChangedRef.current = handleViewableItemsChanged;
+    setMountedVideoIds((prev) => {
+      const next = reconcileMountedVideoIds({
+        currentMountedIds: prev,
+        activeVideoId,
+        visibleIds: visibleVideoIdsRef.current,
+        isPaneActive,
+        isAppActive,
+      });
+      return areStringSetsEqual(prev, next) ? prev : next;
+    });
+  }, [activeVideoId, isPaneActive, isAppActive, handleViewableItemsChanged]);
+
+  const [viewabilityConfigCallbackPairs] = useState(() => [
+    {
+      viewabilityConfig: FEED_VIEWABILITY_CONFIG,
+      onViewableItemsChanged: (info: {
+        viewableItems: {
+          isViewable: boolean;
+          item: StatusItem;
+          index?: number | null;
+        }[];
+      }) => {
+        handleViewableItemsChangedRef.current(info);
+      },
+    },
+    {
+      viewabilityConfig: MOUNTED_VIDEO_VIEWABILITY_CONFIG,
+      onViewableItemsChanged: ({
+        viewableItems,
+      }: {
+        viewableItems: {
+          isViewable: boolean;
+          item: StatusItem;
+        }[];
+      }) => {
+        const nextVisible = new Set<string>();
+        for (const entry of viewableItems) {
+          if (
+            entry.isViewable &&
+            entry.item?.type === "video" &&
+            entry.item.id
+          ) {
+            nextVisible.add(entry.item.id);
+          }
+        }
+        visibleVideoIdsRef.current = nextVisible;
+        setMountedVideoIds((prev) => {
+          const next = reconcileMountedVideoIds({
+            currentMountedIds: prev,
+            activeVideoId: activeVideoIdRef.current,
+            visibleIds: nextVisible,
+            isPaneActive: isPaneActiveRef.current,
+            isAppActive: isAppActiveRef.current,
+          });
+          return areStringSetsEqual(prev, next) ? prev : next;
+        });
+      },
+    },
+  ]);
+
   const handleAuthorPress = useCallback(
     (author: StatusAuthor | undefined) => {
       if (!author?.id) return;
@@ -207,7 +286,7 @@ function StatusPanelInner({
         isVideo &&
         isPaneActive &&
         isAppActive &&
-        activeVideoId === item.id;
+        (activeVideoId === item.id || mountedVideoIds.has(item.id));
 
       return (
         <StatusCard
@@ -258,6 +337,7 @@ function StatusPanelInner({
       isPaneActive,
       isAppActive,
       activeVideoId,
+      mountedVideoIds,
       activeAudioId,
       videoAspectRatios,
       videoMuted,
@@ -396,8 +476,7 @@ function StatusPanelInner({
           maxToRenderPerBatch={3}
           updateCellsBatchingPeriod={50}
           removeClippedSubviews={Platform.OS === "android"}
-          viewabilityConfig={FEED_VIEWABILITY_CONFIG}
-          onViewableItemsChanged={handleViewableItemsChanged}
+          viewabilityConfigCallbackPairs={viewabilityConfigCallbackPairs}
           onEndReached={handleEndReached}
           onEndReachedThreshold={1.5}
           onScroll={singleAuthorId ? handleFeedScroll : undefined}

@@ -48,9 +48,16 @@ async function generateFirstThumbnail(
   return { thumbnail: null, aspectRatio: null };
 }
 
+const EMPTY_VIDEO_META: VideoMetaEntry = {
+  thumbnail: null,
+  durationSec: null,
+  aspectRatio: null,
+};
+
 function enqueueVideoTask(
   uri: string,
-  run: () => Promise<VideoMetaEntry>
+  run: () => Promise<VideoMetaEntry>,
+  shouldRun?: () => boolean
 ): Promise<VideoMetaEntry> {
   const cached = videoMetaCache.get(uri);
   if (cached) return Promise.resolve(cached);
@@ -62,6 +69,7 @@ function enqueueVideoTask(
     .then(async () => {
       const cachedInside = videoMetaCache.get(uri);
       if (cachedInside) return cachedInside;
+      if (shouldRun && !shouldRun()) return EMPTY_VIDEO_META;
       const result = await run();
       setCachedVideoMeta(uri, result);
       return result;
@@ -86,10 +94,11 @@ function enqueueVideoTask(
  * feed videos while another VideoPlayer is actively playing.
  */
 export function extractVideoThumbnailSerialized(
-  uri: string
+  uri: string,
+  shouldRun?: () => boolean
 ): Promise<VideoMetaEntry> {
   if (Platform.OS === "web" || !uri) {
-    return Promise.resolve({ thumbnail: null, durationSec: null, aspectRatio: null });
+    return Promise.resolve(EMPTY_VIDEO_META);
   }
   return enqueueVideoTask(uri, async () => {
     let player: ReturnType<typeof createVideoPlayer> | null = null;
@@ -98,7 +107,7 @@ export function extractVideoThumbnailSerialized(
       const { thumbnail, aspectRatio } = await generateFirstThumbnail(player);
       return { thumbnail, durationSec: null, aspectRatio };
     } catch {
-      return { thumbnail: null, durationSec: null, aspectRatio: null };
+      return EMPTY_VIDEO_META;
     } finally {
       try {
         player?.release();
@@ -106,7 +115,7 @@ export function extractVideoThumbnailSerialized(
         // Ignore native player teardown errors
       }
     }
-  });
+  }, shouldRun);
 }
 
 /**
