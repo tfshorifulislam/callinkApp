@@ -2,7 +2,6 @@ import { SymbolView } from 'expo-symbols';
 import { memo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
 import type { Chat } from '@/types/chat';
 import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
@@ -98,7 +97,7 @@ export const ConversationRow = memo(function ConversationRow({
               <SymbolView
                 name={{ ios: 'pin.fill', android: 'push_pin', web: 'push_pin' }}
                 size={12}
-                tintColor={Brand.colors.primaryRing}
+                tintColor={theme.primaryRing}
               />
             ) : null}
             {chat.muted ? (
@@ -113,7 +112,7 @@ export const ConversationRow = memo(function ConversationRow({
             <Text
               style={[
                 styles.time,
-                { color: hasUnread ? Brand.colors.primaryRing : theme.textSecondary },
+                { color: hasUnread ? theme.primaryRing : theme.textSecondary },
               ]}>
               {timeLabel}
             </Text>
@@ -135,7 +134,8 @@ export const ConversationRow = memo(function ConversationRow({
 
           <View style={styles.rightMeta}>
             {hasUnread ? (
-              <View style={styles.unreadPill}>
+              <View
+                style={[styles.unreadPill, { backgroundColor: theme.primary }]}>
                 <Text
                   style={[
                     styles.unreadText,
@@ -217,7 +217,6 @@ const styles = StyleSheet.create({
   },
   unreadPill: {
     alignItems: 'center',
-    backgroundColor: Brand.colors.primary,
     borderRadius: 999,
     justifyContent: 'center',
     minWidth: 20,

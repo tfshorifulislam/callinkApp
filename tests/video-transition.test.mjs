@@ -9,47 +9,73 @@ import {
   resolveStableAspectRatio,
   shouldDeferVideoMountForScrollRestore,
   shouldPlayVideo,
-  shouldShowPosterOverlay,
+  shouldShowVideoLoadingOverlay,
 } from "../src/components/shared/video/video-transition-state.ts";
 
 describe("Video transition state helpers", () => {
-  it("keeps poster visible until first frame renders, and hides on error or missing poster", () => {
+  it("keeps loading indicator visible through readyToPlay until onFirstFrameRender fires", () => {
     assert.equal(
-      shouldShowPosterOverlay({
+      shouldShowVideoLoadingOverlay({
+        hasPlayerSource: true,
+        isActive: true,
+        isUserPaused: false,
+        hasFinished: false,
         hasRenderedFirstFrame: false,
-        hasPosterSource: true,
+        playerStatus: "idle",
+      }),
+      true,
+    );
+    assert.equal(
+      shouldShowVideoLoadingOverlay({
+        hasPlayerSource: true,
+        isActive: true,
+        isUserPaused: false,
+        hasFinished: false,
+        hasRenderedFirstFrame: false,
         playerStatus: "loading",
       }),
       true,
     );
     assert.equal(
-      shouldShowPosterOverlay({
+      shouldShowVideoLoadingOverlay({
+        hasPlayerSource: true,
+        isActive: true,
+        isUserPaused: false,
+        hasFinished: false,
         hasRenderedFirstFrame: false,
-        hasPosterSource: true,
         playerStatus: "readyToPlay",
       }),
       true,
     );
     assert.equal(
-      shouldShowPosterOverlay({
+      shouldShowVideoLoadingOverlay({
+        hasPlayerSource: true,
+        isActive: true,
+        isUserPaused: false,
+        hasFinished: false,
         hasRenderedFirstFrame: true,
-        hasPosterSource: true,
         playerStatus: "readyToPlay",
       }),
       false,
     );
     assert.equal(
-      shouldShowPosterOverlay({
-        hasRenderedFirstFrame: false,
-        hasPosterSource: false,
+      shouldShowVideoLoadingOverlay({
+        hasPlayerSource: true,
+        isActive: true,
+        isUserPaused: false,
+        hasFinished: false,
+        hasRenderedFirstFrame: true,
         playerStatus: "loading",
       }),
-      false,
+      true,
     );
     assert.equal(
-      shouldShowPosterOverlay({
+      shouldShowVideoLoadingOverlay({
+        hasPlayerSource: true,
+        isActive: true,
+        isUserPaused: false,
+        hasFinished: false,
         hasRenderedFirstFrame: false,
-        hasPosterSource: true,
         playerStatus: "error",
       }),
       false,
@@ -67,7 +93,7 @@ describe("Video transition state helpers", () => {
     assert.equal(shouldPlayVideo(true, true), true);
   });
 
-  it("keeps aspect ratio stable across minor thumbnail vs track rounding differences", () => {
+  it("keeps aspect ratio stable across minor track rounding differences", () => {
     assert.equal(POSTER_FADE_DURATION_MS, 160);
     assert.equal(resolveStableAspectRatio(0.564, 0.5625), 0.5625);
     assert.equal(resolveStableAspectRatio(16 / 9, 4 / 5), 16 / 9);

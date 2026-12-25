@@ -8,7 +8,10 @@ import {
   type GestureResponderEvent,
 } from "react-native";
 
-import { statusImageKey, statusVideoKey } from "@/components/home/StatusMedia";
+import {
+  statusImageKey,
+  statusVideoKey,
+} from "@/components/home/StatusMedia";
 import { computeContainMediaBox } from "@/components/home/status-media-viewer-layout";
 import { StatusVideoPlayer } from "@/components/shared/video/StatusVideoPlayer";
 import { Colors } from "@/constants/theme";
@@ -285,12 +288,13 @@ export function StatusMediaViewer({
         : item.type === "image"
           ? statusImageKey(item.id)
           : null;
-    if (!key) return;
-    void getCachedMediaUri(key).then((uri) => {
-      if (active && uri) {
-        setLocalMediaEntry({ id: item.id, uri });
-      }
-    });
+    if (key) {
+      void getCachedMediaUri(key).then((uri) => {
+        if (active && uri) {
+          setLocalMediaEntry({ id: item.id, uri });
+        }
+      });
+    }
     return () => {
       active = false;
     };

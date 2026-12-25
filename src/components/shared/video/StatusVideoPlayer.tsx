@@ -1,7 +1,6 @@
-import { Image, type ImageSource } from "expo-image";
 import { SymbolView } from "expo-symbols";
 import { useVideoPlayer, VideoView } from "expo-video";
-import type { VideoPlayer, VideoThumbnail } from "expo-video";
+import type { VideoPlayer } from "expo-video";
 import { useEvent, useEventListener } from "expo";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -20,7 +19,7 @@ import {
   resolveEffectiveMute,
   resolveStableAspectRatio,
   shouldPlayVideo,
-  shouldShowPosterOverlay,
+  shouldShowVideoLoadingOverlay,
 } from "@/components/shared/video/video-transition-state";
 import {
   canAttemptMediaLoad,
@@ -73,12 +72,10 @@ type StatusVideoPlayerProps = {
   onAspectRatioResolved?: (aspectRatio: number) => void;
   /** Optional identifier for dev-only playback timing diagnostics. */
   videoId?: string;
-  /** Optional poster/thumbnail displayed until the first video frame renders. */
-  posterSource?: ImageSource | VideoThumbnail | null;
-  /** Optional recyclingKey for the poster image. */
-  posterRecyclingKey?: string;
   /** Optional callback fired when VideoView renders its first video frame. */
   onFirstFrameRender?: () => void;
+  /** Optional callback fired when the player resets source before a new first frame renders. */
+  onFirstFrameReset?: () => void;
   /** Optional callback fired when the video surface is tapped. */
   onPress?: () => void;
   /** Optional callback fired when a Worker media token is expired or returns 401/403. */
@@ -206,10 +203,20 @@ function VideoSeekBar({
   );
 }
 
+function nowTimestampMs(): number {
+  if (
+    typeof globalThis !== "undefined" &&
+    typeof globalThis.performance?.now === "function"
+  ) {
+    return globalThis.performance.now();
+  }
+  return Date.now();
+}
+
 function logVideoTiming(videoId: string | undefined, event: string) {
   if (__DEV__) {
     console.log(
-      `[StatusVideoPlayer][${videoId ?? "unknown"}] ${event} @ ${Date.now()}ms`
+      `[StatusVideoPlayer][${videoId ?? "unknown"}] ${event} @ ${nowTimestampMs().toFixed(1)}ms`
     );
   }
 }
@@ -227,9 +234,8 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
   initialAspectRatio = null,
   onAspectRatioResolved,
   videoId,
-  posterSource = null,
-  posterRecyclingKey,
   onFirstFrameRender,
+  onFirstFrameReset,
   onPlaybackStall,
   onPress,
   onAuthOrExpired,
@@ -252,6 +258,11 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
   const isExpiredToken = isWorkerMediaUrlExpired(activeUri);
   const isBlocked = !activeUri || !canAttemptMediaLoad(activeUri);
   const [hasTerminalError, setHasTerminalError] = useState(false);
+  const [initialCreatedAtMs] = useState(() => nowTimestampMs());
+  const loadStartAtMsRef = useRef<number>(initialCreatedAtMs);
+  const readyAtMsRef = useRef<number | null>(null);
+  const firstFrameAtMsRef = useRef<number | null>(null);
+  const prevTrackedUriRef = useRef<string>(activeUri);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reportedExpiredUriRef = useRef<string | null>(null);
   const failedUriRef = useRef<string | null>(null);
@@ -324,6 +335,13 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
     logVideoTiming(videoId, "source_assigned");
   }
   useEffect(() => {
+    if (prevTrackedUriRef.current !== activeUri) {
+      prevTrackedUriRef.current = activeUri;
+      loadStartAtMsRef.current = nowTimestampMs();
+      readyAtMsRef.current = null;
+      firstFrameAtMsRef.current = null;
+      onFirstFrameReset?.();
+    }
     if (retryTimerRef.current) {
       clearTimeout(retryTimerRef.current);
       retryTimerRef.current = null;
@@ -354,7 +372,7 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
         retryTimerRef.current = null;
       }
     };
-  }, [activeUri, instanceId, isExpiredToken, onAuthOrExpired, playerSource, videoId]);
+  }, [activeUri, instanceId, isExpiredToken, onAuthOrExpired, onFirstFrameReset, playerSource, videoId]);
 
   useEffect(() => {
     const mountUrl = activeUri;
@@ -382,19 +400,42 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
       logVideoTiming(videoId, "video_selected");
     }
   }
+  useEffect(() => {
+    if (player.status === "readyToPlay" && readyAtMsRef.current === null) {
+      const readyAt = nowTimestampMs();
+      readyAtMsRef.current = readyAt;
+      const createToReadyMs = Math.round(readyAt - loadStartAtMsRef.current);
+      logVideoTiming(
+        videoId,
+        `player_ready_early createToReadyMs=${createToReadyMs}ms`
+      );
+    }
+  }, [player, activeUri, videoId]);
+
   useEventListener(player, "playToEnd", () => {
     if (!loop) setHasEnded(true);
   });
   useEventListener(player, "sourceChange", () => {
     setHasEnded(false);
     setHasRenderedFirstFrame(false);
+    readyAtMsRef.current = null;
+    firstFrameAtMsRef.current = null;
+    onFirstFrameReset?.();
     logVideoTiming(videoId, "source_changed");
   });
   useEventListener(player, "statusChange", ({ status, error }) => {
     if (status === "readyToPlay") {
       clearMediaLoadFailure(activeUri);
       setHasTerminalError(false);
-      logVideoTiming(videoId, "player_ready");
+      if (readyAtMsRef.current === null) {
+        const readyAt = nowTimestampMs();
+        readyAtMsRef.current = readyAt;
+        const createToReadyMs = Math.round(readyAt - loadStartAtMsRef.current);
+        logVideoTiming(
+          videoId,
+          `player_ready createToReadyMs=${createToReadyMs}ms`
+        );
+      }
     } else if (status === "loading") {
       logVideoTiming(videoId, "buffering_started");
     } else if (status === "error") {
@@ -459,6 +500,14 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
     !isUserPaused &&
     !hasFinished &&
     !isPlaying;
+  const showLoadingOverlay = shouldShowVideoLoadingOverlay({
+    hasPlayerSource: Boolean(playerSource),
+    isActive,
+    isUserPaused,
+    hasFinished,
+    hasRenderedFirstFrame,
+    playerStatus,
+  });
   const sourceLoadEvent = useEvent(player, "sourceLoad", {
     videoSource: activeUri,
     duration: player.duration,
@@ -626,10 +675,27 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
   }, [player, playerSource, isActive, autoplay]);
 
   const handleFirstFrameRender = useCallback(() => {
-    logVideoTiming(videoId, "first_frame_rendered");
+    if (firstFrameAtMsRef.current === null) {
+      const firstFrameAt = nowTimestampMs();
+      firstFrameAtMsRef.current = firstFrameAt;
+      if (readyAtMsRef.current === null && player.status === "readyToPlay") {
+        readyAtMsRef.current = firstFrameAt;
+      }
+      const readyToFirstFrameMs =
+        readyAtMsRef.current !== null
+          ? Math.round(firstFrameAt - readyAtMsRef.current)
+          : null;
+      const createToFirstFrameMs = Math.round(
+        firstFrameAt - loadStartAtMsRef.current
+      );
+      logVideoTiming(
+        videoId,
+        `first_frame_rendered readyToFirstFrameMs=${readyToFirstFrameMs ?? "n/a"}ms createToFirstFrameMs=${createToFirstFrameMs}ms`
+      );
+    }
     setHasRenderedFirstFrame(true);
     onFirstFrameRender?.();
-  }, [onFirstFrameRender, videoId]);
+  }, [onFirstFrameRender, player, videoId]);
 
   if (hasTerminalError || statusEvent.status === "error" || (isBlocked && !isExpiredToken)) {
     return (
@@ -666,27 +732,6 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
         surfaceType="textureView"
         onFirstFrameRender={handleFirstFrameRender}
       />
-      {shouldShowPosterOverlay({
-        hasRenderedFirstFrame,
-        hasPosterSource: Boolean(posterSource),
-        playerStatus,
-      }) && posterSource ? (
-        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-          <Image
-            source={posterSource}
-            style={styles.fill}
-            contentFit={contentFit}
-            cachePolicy={
-              typeof posterSource === "object" &&
-              typeof (posterSource as ImageSource).uri === "string"
-                ? "memory-disk"
-                : undefined
-            }
-            transition={0}
-            recyclingKey={posterRecyclingKey}
-          />
-        </View>
-      ) : null}
       {/* Tap layer: toggles the custom controller. Sibling overlays rendered
           later (e.g. the feed's mute button) stay on top and unaffected. */}
       <Pressable
@@ -694,7 +739,7 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
         style={StyleSheet.absoluteFill}
         onPress={handleVideoTap}
       />
-      {isBuffering ? (
+      {showLoadingOverlay ? (
         <View pointerEvents="none" style={styles.bufferingOverlay}>
           <View style={styles.bufferingIndicator}>
             <ActivityIndicator color={Colors.light.onMedia} size="large" />

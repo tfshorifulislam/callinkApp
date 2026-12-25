@@ -13,7 +13,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { WalletTransactionRow } from '@/components/home/WalletTransactionRow';
 import { DetailPageSkeleton } from '@/components/shared/SkeletonLayouts';
-import { Colors, withAlpha } from '@/constants/theme';
+import { withAlpha } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import {
   getWallet,
@@ -143,10 +143,32 @@ export default function WalletScreen() {
             </Text>
           </View>
 
-          <View style={styles.chip}>
-            <View style={[styles.chipLine, styles.chipLineTop]} />
-            <View style={[styles.chipLine, styles.chipLineMiddle]} />
-            <View style={[styles.chipLine, styles.chipLineBottom]} />
+          <View
+            style={[
+              styles.chip,
+              { borderColor: withAlpha(theme.primary, 0.75) },
+            ]}>
+            <View
+              style={[
+                styles.chipLine,
+                styles.chipLineTop,
+                { backgroundColor: withAlpha(theme.primary, 0.45) },
+              ]}
+            />
+            <View
+              style={[
+                styles.chipLine,
+                styles.chipLineMiddle,
+                { backgroundColor: withAlpha(theme.primary, 0.45) },
+              ]}
+            />
+            <View
+              style={[
+                styles.chipLine,
+                styles.chipLineBottom,
+                { backgroundColor: withAlpha(theme.primary, 0.45) },
+              ]}
+            />
           </View>
 
           <View style={styles.balanceTextWrap}>
@@ -435,7 +457,6 @@ const styles = StyleSheet.create({
     letterSpacing: 1.4,
   },
   chip: {
-    borderColor: withAlpha(Colors.light.primary, 0.75),
     borderRadius: 8,
     borderWidth: 1.5,
     height: 32,
@@ -443,7 +464,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     width: 44,
   },
-  chipLine: { backgroundColor: withAlpha(Colors.light.primary, 0.45), position: 'absolute' },
+  chipLine: { position: 'absolute' },
   chipLineTop: { height: 1.5, left: 0, right: 0, top: 9 },
   chipLineMiddle: { bottom: 0, left: 14, top: 0, width: 1.5 },
   chipLineBottom: { bottom: 9, height: 1.5, left: 0, right: 0 },

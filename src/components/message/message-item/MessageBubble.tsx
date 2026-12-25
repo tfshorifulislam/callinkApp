@@ -5,7 +5,6 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { AttachmentCard } from '@/components/message/chat/AttachmentCard';
 import { VoiceMessageBubble } from '@/components/message/chat/VoiceMessageBubble';
 import { UploadProgressRing } from '@/components/shared/loaders/UploadProgressRing';
-import { Brand } from '@/constants/brand';
 import { Colors, withAlpha } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import type { Message } from '@/types/chat';
@@ -100,7 +99,7 @@ export const MessageBubble = memo(function MessageBubble({
             : isMine
               ? theme.bubbleOut
               : theme.bubbleIn,
-          borderColor: isHighlighted ? Brand.colors.primary : theme.border,
+          borderColor: isHighlighted ? theme.primary : theme.border,
           borderWidth: isHighlighted ? 1.5 : StyleSheet.hairlineWidth,
         },
       ]}>
@@ -129,7 +128,7 @@ export const MessageBubble = memo(function MessageBubble({
               {
                 backgroundColor: replyContext.isUnavailable
                   ? theme.textSecondary
-                  : Brand.colors.primaryRing,
+                  : theme.primaryRing,
               },
             ]}
           />
@@ -139,7 +138,7 @@ export const MessageBubble = memo(function MessageBubble({
                 numberOfLines={1}
                 style={[
                   styles.replyQuoteSender,
-                  { color: Brand.colors.primaryRing },
+                  { color: theme.primaryRing },
                 ]}>
                 {replyContext.senderName}
               </Text>
@@ -238,7 +237,7 @@ export const MessageBubble = memo(function MessageBubble({
                     ? theme.brandSoft
                     : theme.backgroundElement,
                   borderColor: r.reactedByMe
-                    ? Brand.colors.primaryRing
+                    ? theme.primaryRing
                     : theme.border,
                   opacity: pressed ? 0.75 : 1,
                 },
@@ -259,7 +258,7 @@ export const MessageBubble = memo(function MessageBubble({
       ) : null}
       <View style={styles.bubbleMeta}>
         {item.isPinned ? (
-          <Text style={[styles.msgTime, { color: Brand.colors.primaryRing }]}>
+          <Text style={[styles.msgTime, { color: theme.primaryRing }]}>
             Pinned
           </Text>
         ) : null}
@@ -286,7 +285,7 @@ export const MessageBubble = memo(function MessageBubble({
             Delivered
           </Text>
         ) : isMine && item.status === 'read' ? (
-          <Text style={[styles.msgTime, { color: Brand.colors.primaryRing }]}>
+          <Text style={[styles.msgTime, { color: theme.primaryRing }]}>
             Seen
           </Text>
         ) : null}

@@ -31,7 +31,6 @@ import {
   StatusPickedMediaPreview,
 } from '@/components/home/StatusComposerPreview';
 import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
-import { Brand } from '@/constants/brand';
 import { Colors } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/providers/auth-provider';
@@ -738,7 +737,7 @@ export function StatusComposerModal({
             style={[
               styles.screenPostBtn,
               {
-                backgroundColor: Brand.colors.primary,
+                backgroundColor: theme.primary,
                 opacity: canPublish ? 1 : 0.4,
               },
             ]}>
@@ -811,8 +810,8 @@ export function StatusComposerModal({
                       : "What's new?"
                   }
                   placeholderTextColor={composerPlaceholderColor}
-                  cursorColor={Brand.colors.primary}
-                  selectionColor={Brand.colors.primary}
+                  cursorColor={theme.primary}
+                  selectionColor={theme.primary}
                   value={content}
                   onChangeText={setContent}
                   onFocus={() => {
@@ -964,7 +963,7 @@ export function StatusComposerModal({
                         styles.progressFill,
                         {
                           width: `${uploadProgress}%`,
-                          backgroundColor: Brand.colors.primary,
+                          backgroundColor: theme.primary,
                         },
                       ]}
                     />
@@ -1085,7 +1084,7 @@ export function StatusComposerModal({
                         web: 'image',
                       }}
                       size={18}
-                      tintColor={Brand.colors.primaryRing}
+                      tintColor={theme.primaryRing}
                     />
                     <Text style={[styles.mediaBtnText, { color: theme.text }]}>
                       Photo
@@ -1108,7 +1107,7 @@ export function StatusComposerModal({
                         web: 'videocam',
                       }}
                       size={18}
-                      tintColor={Brand.colors.primaryRing}
+                      tintColor={theme.primaryRing}
                     />
                     <Text style={[styles.mediaBtnText, { color: theme.text }]}>
                       Video
@@ -1126,9 +1125,9 @@ export function StatusComposerModal({
                       },
                     ]}>
                     {preparingAudio ? (
-                      <ActivityIndicator size={16} color={Brand.colors.primaryRing} />
+                      <ActivityIndicator size={16} color={theme.primaryRing} />
                     ) : (
-                      <Upload size={17} color={Brand.colors.primaryRing} />
+                      <Upload size={17} color={theme.primaryRing} />
                     )}
                     <Text style={[styles.mediaBtnText, { color: theme.text }]}>
                       Upload Audio
@@ -1145,7 +1144,7 @@ export function StatusComposerModal({
                         borderColor: theme.border,
                       },
                     ]}>
-                    <Mic size={17} color={Brand.colors.primaryRing} />
+                    <Mic size={17} color={theme.primaryRing} />
                     <Text style={[styles.mediaBtnText, { color: theme.text }]}>
                       Record Audio
                     </Text>
@@ -1174,8 +1173,8 @@ export function StatusComposerModal({
                     : "Share what's on your mind..."
                 }
                 placeholderTextColor={composerPlaceholderColor}
-                cursorColor={Brand.colors.primary}
-                selectionColor={Brand.colors.primary}
+                cursorColor={theme.primary}
+                selectionColor={theme.primary}
                 value={content}
                 onChangeText={setContent}
                 onFocus={() => {
@@ -1207,7 +1206,7 @@ export function StatusComposerModal({
                 <View
                   style={[
                     styles.progressFill,
-                    { width: `${uploadProgress}%`, backgroundColor: Brand.colors.primary },
+                    { width: `${uploadProgress}%`, backgroundColor: theme.primary },
                   ]}
                 />
               </View>
@@ -1219,7 +1218,7 @@ export function StatusComposerModal({
               style={[
                 styles.publishBtn,
                 {
-                  backgroundColor: Brand.colors.primary,
+                  backgroundColor: theme.primary,
                   opacity:
                     (!content.trim() && !pickedMedia) || posting || recordMode || preparingAudio
                       ? 0.5

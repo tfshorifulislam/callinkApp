@@ -23,7 +23,6 @@ import { StatusPanel } from "@/components/home/StatusPanel";
 import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
 import { SearchSkeleton } from "@/components/shared/SkeletonLayouts";
 import { VerifiedSeal } from "@/components/shared/VerifiedSeal";
-import { Brand } from "@/constants/brand";
 import { useTheme } from "@/hooks/use-theme";
 import { useAuth } from "@/providers/auth-provider";
 import {
@@ -407,7 +406,7 @@ export default function StatusSearchScreen() {
           style={[
             styles.submitBtn,
             {
-              backgroundColor: Brand.colors.primary,
+              backgroundColor: theme.primary,
               opacity: !inputValue.trim() || loading ? 0.45 : 1,
             },
           ]}
@@ -460,7 +459,7 @@ export default function StatusSearchScreen() {
           </Text>
           <Pressable
             onPress={handleSubmitSearch}
-            style={[styles.retryBtn, { backgroundColor: Brand.colors.primary }]}
+            style={[styles.retryBtn, { backgroundColor: theme.primary }]}
           >
             <Text style={[styles.retryText, { color: theme.primaryForeground }]}>
               Retry
@@ -553,7 +552,7 @@ export default function StatusSearchScreen() {
                       { backgroundColor: theme.backgroundElement },
                     ]}
                   >
-                    <Hash size={18} color={Brand.colors.primary} />
+                    <Hash size={18} color={theme.primary} />
                   </View>
                   <View style={styles.personMeta}>
                     <Text
@@ -594,7 +593,7 @@ export default function StatusSearchScreen() {
           ListFooterComponent={
             loadingMore ? (
               <View style={styles.footerLoader}>
-                <ActivityIndicator color={Brand.colors.primary} />
+                <ActivityIndicator color={theme.primary} />
               </View>
             ) : undefined
           }

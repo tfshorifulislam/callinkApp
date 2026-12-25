@@ -3,7 +3,6 @@ import { SymbolView } from 'expo-symbols';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { Brand } from '@/constants/brand';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useTheme } from '@/hooks/use-theme';
 import { AudioWaveformBar } from './AudioWaveformBar';
@@ -118,7 +117,7 @@ export function VoiceMessageBubble({ voice }: VoiceMessageBubbleProps) {
         onPress={handleTogglePlay}
         style={({ pressed }) => [
           styles.playBtn,
-          { backgroundColor: Brand.colors.primary, opacity: pressed ? 0.8 : 1 },
+          { backgroundColor: theme.primary, opacity: pressed ? 0.8 : 1 },
         ]}>
         <SymbolView
           name={
@@ -137,7 +136,7 @@ export function VoiceMessageBubble({ voice }: VoiceMessageBubbleProps) {
           progress={progress}
           barCount={24}
           maxHeight={20}
-          activeColor={isDark ? Brand.colors.primary : Brand.colors.primaryRing}
+          activeColor={isDark ? theme.primary : theme.primaryRing}
           inactiveColor={theme.mutedTrack}
         />
         <View style={styles.metaRow}>

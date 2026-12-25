@@ -250,6 +250,7 @@ export function useStatusFeed({
   const activeVideoIdRef = useRef<string | null>(null);
   const activeVideoKeyRef = useRef<string | null>(null);
   const activeAudioIdRef = useRef<string | null>(null);
+  const mountedVideoIdsRef = useRef<ReadonlySet<string>>(new Set());
   const pendingLocalMediaRef = useRef<Record<string, string>>({});
   const checkedMediaKeysRef = useRef<Set<string>>(new Set());
   const latestVisibleItemsRef = useRef<StatusItem[]>([]);
@@ -461,6 +462,64 @@ export function useStatusFeed({
   }, []);
 
   const paneTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flushPendingLocalMedia = useCallback((onlyKey?: string) => {
+    const pending = pendingLocalMediaRef.current;
+    const activeVideoKey = activeVideoKeyRef.current;
+    const activeAudioKey = activeAudioIdRef.current
+      ? statusAudioKey(activeAudioIdRef.current)
+      : null;
+    const candidates = onlyKey
+      ? onlyKey in pending
+        ? [onlyKey]
+        : []
+      : Object.keys(pending);
+    const flushedKeys = candidates.filter((key) => {
+      if (key === activeVideoKey || key === activeAudioKey) return false;
+      if (key.startsWith("status-video:")) {
+        const postId = key.slice("status-video:".length);
+        if (mountedVideoIdsRef.current.has(postId)) return false;
+      }
+      return true;
+    });
+    if (flushedKeys.length === 0) return;
+    const updates: Record<string, string> = {};
+    for (const key of flushedKeys) {
+      const uri = pending[key];
+      if (uri) updates[key] = uri;
+      delete pending[key];
+    }
+    if (Object.keys(updates).length > 0) {
+      setLocalMedia((prev) => {
+        let next: Record<string, string> | null = null;
+        for (const [key, uri] of Object.entries(updates)) {
+          if (prev[key] !== uri) {
+            if (!next) next = { ...prev };
+            next[key] = uri;
+          }
+        }
+        return next ?? prev;
+      });
+    }
+  }, []);
+
+  const syncMountedVideoIds = useCallback((ids: ReadonlySet<string>) => {
+    mountedVideoIdsRef.current = ids;
+  }, []);
+
+  const flushPendingLocalVideo = useCallback(
+    (postId: string) => {
+      if (
+        activeVideoIdRef.current === postId &&
+        isPaneActiveRef.current &&
+        isAppActiveRef.current
+      ) {
+        return;
+      }
+      flushPendingLocalMedia(statusVideoKey(postId));
+    },
+    [flushPendingLocalMedia],
+  );
+
   useEffect(() => {
     if (paneTimerRef.current) {
       clearTimeout(paneTimerRef.current);
@@ -469,10 +528,15 @@ export function useStatusFeed({
     if (!isPaneActive) {
       paneTimerRef.current = setTimeout(() => {
         paneTimerRef.current = null;
+        if (activeVideoKeyRef.current) {
+          setCachedMediaInUse(activeVideoKeyRef.current, false);
+          activeVideoKeyRef.current = null;
+        }
         setActiveVideoId(null);
         activeVideoIdRef.current = null;
         setActiveAudioId(null);
         activeAudioIdRef.current = null;
+        flushPendingLocalMedia();
       }, 0);
     }
     return () => {
@@ -481,7 +545,7 @@ export function useStatusFeed({
         paneTimerRef.current = null;
       }
     };
-  }, [isPaneActive]);
+  }, [flushPendingLocalMedia, isPaneActive]);
 
   const handleViewableItemsChanged = useCallback(
     ({
@@ -526,21 +590,7 @@ export function useStatusFeed({
         activeVideoKeyRef.current = nextVideoKey;
       }
 
-      const pending = pendingLocalMediaRef.current;
-      const activeAudioKey = activeAudioIdRef.current
-        ? statusAudioKey(activeAudioIdRef.current)
-        : null;
-      const flushedKeys = Object.keys(pending).filter(
-        (key) => key !== nextVideoKey && key !== activeAudioKey,
-      );
-      if (flushedKeys.length > 0) {
-        const updates: Record<string, string> = {};
-        for (const key of flushedKeys) {
-          updates[key] = pending[key];
-          delete pending[key];
-        }
-        setLocalMedia((prev) => ({ ...prev, ...updates }));
-      }
+      flushPendingLocalMedia();
 
       if (topItem?.type === "video" && topItem.videoUrl) {
         const key = statusVideoKey(topItem.id);
@@ -548,16 +598,17 @@ export function useStatusFeed({
         // full remote videos while expo-video is streaming them.
         void getCachedMediaUri(key).then((uri) => {
           if (!uri || !isMountedRef.current) return;
-          pendingLocalMediaRef.current[key] = uri;
-          if (activeVideoIdRef.current !== topItem.id) {
-            const ready = pendingLocalMediaRef.current[key];
-            delete pendingLocalMediaRef.current[key];
-            if (ready) {
-              setLocalMedia((prev) =>
-                prev[key] === ready ? prev : { ...prev, [key]: ready },
-              );
-            }
+          if (
+            activeVideoIdRef.current === topItem.id ||
+            activeVideoKeyRef.current === key
+          ) {
+            pendingLocalMediaRef.current[key] = uri;
+            return;
           }
+          delete pendingLocalMediaRef.current[key];
+          setLocalMedia((prev) =>
+            prev[key] === uri ? prev : { ...prev, [key]: uri },
+          );
         });
       }
 
@@ -573,7 +624,7 @@ export function useStatusFeed({
       latestVisibleItemsRef.current = visiblePosts;
       viewCoordinatorRef.current?.updateVisibleItems(visiblePosts);
     },
-    [recordAdImpressionOnce],
+    [flushPendingLocalMedia, recordAdImpressionOnce],
   );
 
   const dedupeStatuses = useCallback((list: StatusItem[]): StatusItem[] => {
@@ -1040,17 +1091,19 @@ export function useStatusFeed({
     if (items.length === 0) return;
     const uncheckedKeys: string[] = [];
     for (const item of items) {
-      const key =
-        item.type === "video" && item.videoUrl
-          ? statusVideoKey(item.id)
-          : item.type === "audio" && item.audioUrl
-            ? statusAudioKey(item.id)
-            : item.type === "image" && item.imageUrl
-              ? statusImageKey(item.id)
-              : null;
-      if (!key || checkedMediaKeysRef.current.has(key)) continue;
-      checkedMediaKeysRef.current.add(key);
-      uncheckedKeys.push(key);
+      const keysForItem: string[] = [];
+      if (item.type === "video" && item.videoUrl) {
+        keysForItem.push(statusVideoKey(item.id));
+      } else if (item.type === "audio" && item.audioUrl) {
+        keysForItem.push(statusAudioKey(item.id));
+      } else if (item.type === "image" && item.imageUrl) {
+        keysForItem.push(statusImageKey(item.id));
+      }
+      for (const key of keysForItem) {
+        if (checkedMediaKeysRef.current.has(key)) continue;
+        checkedMediaKeysRef.current.add(key);
+        uncheckedKeys.push(key);
+      }
     }
     if (uncheckedKeys.length === 0) return;
     void Promise.all(
@@ -1071,16 +1124,31 @@ export function useStatusFeed({
         }
         return changed ? next : prev;
       });
-      setLocalMedia((prev) => {
-        let next: Record<string, string> | null = null;
-        for (const { key, uri } of results) {
-          if (uri && prev[key] !== uri) {
-            if (!next) next = { ...prev };
-            next[key] = uri;
-          }
+      const activeVideoKey = activeVideoKeyRef.current;
+      const activeAudioKey = activeAudioIdRef.current
+        ? statusAudioKey(activeAudioIdRef.current)
+        : null;
+      const readyUpdates: Record<string, string> = {};
+      for (const { key, uri } of results) {
+        if (!uri) continue;
+        if (key === activeVideoKey || key === activeAudioKey) {
+          pendingLocalMediaRef.current[key] = uri;
+        } else {
+          readyUpdates[key] = uri;
         }
-        return next ?? prev;
-      });
+      }
+      if (Object.keys(readyUpdates).length > 0) {
+        setLocalMedia((prev) => {
+          let next: Record<string, string> | null = null;
+          for (const [key, uri] of Object.entries(readyUpdates)) {
+            if (prev[key] !== uri) {
+              if (!next) next = { ...prev };
+              next[key] = uri;
+            }
+          }
+          return next ?? prev;
+        });
+      }
     });
   }, [items]);
 
@@ -1375,25 +1443,28 @@ export function useStatusFeed({
       activeVideoIdRef.current = null;
       setActiveVideoId(null);
     }
+    if (activeVideoKeyRef.current) {
+      setCachedMediaInUse(activeVideoKeyRef.current, false);
+      activeVideoKeyRef.current = null;
+    }
+    flushPendingLocalMedia();
     if (item.audioUrl) {
       const key = statusAudioKey(item.id);
       // Reuse already-cached local audio if available; avoid downloading a
       // duplicate copy while StatusAudioPlayer streams the remote track.
       void getCachedMediaUri(key).then((uri) => {
         if (!uri || !isMountedRef.current) return;
-        pendingLocalMediaRef.current[key] = uri;
-        if (activeAudioIdRef.current !== item.id) {
-          const ready = pendingLocalMediaRef.current[key];
-          delete pendingLocalMediaRef.current[key];
-          if (ready) {
-            setLocalMedia((prev) =>
-              prev[key] === ready ? prev : { ...prev, [key]: ready },
-            );
-          }
+        if (activeAudioIdRef.current === item.id) {
+          pendingLocalMediaRef.current[key] = uri;
+          return;
         }
+        delete pendingLocalMediaRef.current[key];
+        setLocalMedia((prev) =>
+          prev[key] === uri ? prev : { ...prev, [key]: uri },
+        );
       });
     }
-  }, []);
+  }, [flushPendingLocalMedia]);
 
   const handleVideoAspectRatio = useCallback(
     (postId: string, ratio: number) => {
@@ -1479,6 +1550,8 @@ export function useStatusFeed({
     handleCommentCountChange,
     toggleVideoMute,
     resumeActiveVideo,
+    syncMountedVideoIds,
+    flushPendingLocalVideo,
     handleAudioPlaybackStart,
     handleVideoAspectRatio,
   };

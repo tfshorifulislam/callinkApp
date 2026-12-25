@@ -4,10 +4,6 @@ import { Platform } from "react-native";
 import {
   canAttemptMediaLoad,
   classifyMediaError,
-  clearMediaLoadFailure,
-  logMediaRequestDiag,
-  recordMediaLoadFailure,
-  resolveSessionStableMediaUri,
   stripMediaUrlToken,
 } from "@/services/media/status-media-urls";
 
@@ -24,7 +20,7 @@ let videoMetaQueue: Promise<void> = Promise.resolve();
 
 function setCachedVideoMeta(uri: string, entry: VideoMetaEntry): void {
   // Only cache when we actually have a thumbnail or duration so transient
-  // network failures can retry later instead of sticking as blank cards.
+  // network failures can retry later instead of sticking blank.
   if (!entry.thumbnail && entry.durationSec === null) return;
   const key = stripMediaUrlToken(uri);
   if (videoMetaCache.size >= MAX_VIDEO_META_CACHE_ENTRIES) {
@@ -112,63 +108,6 @@ function enqueueVideoTask(
     () => undefined
   );
   return task;
-}
-
-/**
- * Extracts a thumbnail and aspect ratio immediately via MediaMetadataRetriever
- * without waiting for ExoPlayer to buffer to `readyToPlay`. Safe for remote
- * feed videos while another VideoPlayer is actively playing.
- */
-export function extractVideoThumbnailSerialized(
-  uri: string,
-  shouldRun?: () => boolean
-): Promise<VideoMetaEntry> {
-  const targetUri = resolveSessionStableMediaUri(uri) ?? uri;
-  if (Platform.OS === "web" || !targetUri || !canAttemptMediaLoad(targetUri)) {
-    return Promise.resolve(EMPTY_VIDEO_META);
-  }
-  return enqueueVideoTask(targetUri, async () => {
-    let player: ReturnType<typeof createVideoPlayer> | null = null;
-    try {
-      const isRemote = /^https?:\/\//i.test(targetUri);
-      if (isRemote) {
-        logMediaRequestDiag({
-          component: "video-meta:MediaMetadataRetriever",
-          url: targetUri,
-          requestType: "MetadataRetriever",
-          reason: "thumbnail_extract",
-        });
-      }
-      // Share ExoPlayer SimpleCache for remote URLs so thumbnail extraction does
-      // not bypass disk cache and cause redundant HTTP 200 downloads.
-      player = createVideoPlayer(
-        isRemote ? { uri: targetUri, useCaching: true } : targetUri,
-      );
-      if (isRemote) {
-        player.bufferOptions = {
-          preferredForwardBufferDuration: 2,
-          minBufferForPlayback: 1,
-          waitsToMinimizeStalling: false,
-        };
-      }
-      const { thumbnail, aspectRatio, lastError } = await generateFirstThumbnail(player);
-      if (thumbnail) {
-        clearMediaLoadFailure(targetUri);
-      } else {
-        recordMediaLoadFailure(targetUri, lastError ?? "thumbnail unavailable");
-      }
-      return { thumbnail, durationSec: null, aspectRatio };
-    } catch (err) {
-      recordMediaLoadFailure(targetUri, err);
-      return EMPTY_VIDEO_META;
-    } finally {
-      try {
-        player?.release();
-      } catch {
-        // Ignore native player teardown errors
-      }
-    }
-  }, shouldRun);
 }
 
 /**

@@ -14,7 +14,6 @@ import {
   View,
 } from 'react-native';
 
-import { Brand } from '@/constants/brand';
 import { Colors } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { createGroup } from '@/services/api/conversations.api';
@@ -239,7 +238,7 @@ export function NewGroupModal({ visible, onClose, onCreated }: NewGroupModalProp
           />
 
           {loading ? (
-            <ActivityIndicator color={Brand.colors.primary} style={{ marginVertical: 16 }} />
+            <ActivityIndicator color={theme.primary} style={{ marginVertical: 16 }} />
           ) : loadError ? (
             <View style={styles.stateWrap}>
               <Text style={[styles.empty, { color: theme.error }]}>
@@ -292,7 +291,7 @@ export function NewGroupModal({ visible, onClose, onCreated }: NewGroupModalProp
                         web: selected ? 'check_circle' : 'radio_button_unchecked',
                       }}
                       size={20}
-                      tintColor={selected ? Brand.colors.primaryRing : theme.textSecondary}
+                      tintColor={selected ? theme.primaryRing : theme.textSecondary}
                     />
                   </Pressable>
                 );
@@ -306,7 +305,7 @@ export function NewGroupModal({ visible, onClose, onCreated }: NewGroupModalProp
             style={[
               styles.createBtn,
               {
-                backgroundColor: Brand.colors.primary,
+                backgroundColor: theme.primary,
                 opacity: !name.trim() || selectedIds.size === 0 || creating ? 0.5 : 1,
               },
             ]}>

@@ -16,7 +16,6 @@ import { FavoritesPanel } from "@/components/home/FavoritesPanel";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { ChatListSkeleton } from "@/components/shared/SkeletonLayouts";
 import { OfflineBanner } from "@/components/shared/OfflineBanner";
-import { Brand } from "@/constants/brand";
 import { useTheme } from "@/hooks/use-theme";
 import type { Chat } from "@/types/chat";
 
@@ -97,10 +96,10 @@ export const HomeConversationsPane = memo(function HomeConversationsPane({
       <RefreshControl
         refreshing={refreshingChats}
         onRefresh={onRefresh}
-        tintColor={Brand.colors.primary}
+        tintColor={theme.primary}
       />
     ),
-    [refreshingChats, onRefresh],
+    [refreshingChats, onRefresh, theme.primary],
   );
 
   const emptyTitle = searchQuery.trim()
@@ -157,7 +156,7 @@ export const HomeConversationsPane = memo(function HomeConversationsPane({
               onPress={dmFilter === "groups" ? onNewGroup : onNewChat}
               style={({ pressed }) => [
                 styles.headerPlusBtn,
-                { backgroundColor: Brand.colors.primary },
+                { backgroundColor: theme.primary },
                 pressed && { opacity: 0.85 },
               ]}
             >
@@ -246,10 +245,10 @@ export const HomeConversationsPane = memo(function HomeConversationsPane({
                   styles.filterPill,
                   {
                     backgroundColor: active
-                      ? Brand.colors.primary
+                      ? theme.primary
                       : theme.backgroundElement,
                     borderColor: active
-                      ? Brand.colors.primaryRing
+                      ? theme.primaryRing
                       : theme.border,
                   },
                 ]}

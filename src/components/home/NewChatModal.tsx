@@ -13,7 +13,6 @@ import {
   View,
 } from 'react-native';
 
-import { Brand } from '@/constants/brand';
 import { Colors } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useAppDispatch } from '@/store/hooks';
@@ -178,8 +177,8 @@ export function NewChatModal({
             style={({ pressed }) => [
               styles.groupShortcut,
               {
-                backgroundColor: Brand.colors.primary,
-                borderColor: Brand.colors.primaryRing,
+                backgroundColor: theme.primary,
+                borderColor: theme.primaryRing,
               },
               pressed && { opacity: 0.85 },
             ]}>
@@ -215,7 +214,7 @@ export function NewChatModal({
           />
 
           {loading ? (
-            <ActivityIndicator color={Brand.colors.primary} style={{ marginVertical: 20 }} />
+            <ActivityIndicator color={theme.primary} style={{ marginVertical: 20 }} />
           ) : loadError ? (
             <View style={styles.stateWrap}>
               <Text style={[styles.empty, { color: theme.error }]}>

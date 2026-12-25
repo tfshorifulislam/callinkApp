@@ -10,7 +10,6 @@ import {
   View,
 } from 'react-native';
 
-import { Brand } from '@/constants/brand';
 import { ListSkeleton } from '@/components/shared/SkeletonLayouts';
 import { useTheme } from '@/hooks/use-theme';
 import { getStarredMessages, unstarMessage } from '@/services/api/messages.api';
@@ -64,7 +63,7 @@ const StarredMessageRow = memo(function StarredMessageRow({
         <SymbolView
           name={{ ios: 'star.fill', android: 'star', web: 'star' }}
           size={18}
-          tintColor={Brand.colors.primary}
+          tintColor={theme.primary}
         />
       </Pressable>
     </Pressable>
@@ -148,10 +147,10 @@ export function FavoritesPanel({
       <RefreshControl
         refreshing={refreshing}
         onRefresh={() => void loadStarred(true)}
-        tintColor={Brand.colors.primary}
+        tintColor={theme.primary}
       />
     ),
-    [refreshing, loadStarred]
+    [refreshing, loadStarred, theme.primary]
   );
 
   const listHeader = useMemo(

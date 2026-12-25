@@ -15,7 +15,6 @@ import {
   formatAudioClock,
 } from '@/components/home/audio-post-helpers';
 import { StatusVideoPlayer } from '@/components/shared/video/StatusVideoPlayer';
-import { Brand } from '@/constants/brand';
 import { Colors, withAlpha } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { MAX_STATUS_AUDIO_DURATION_SECONDS } from '@/services/api/statuses.api';
@@ -61,7 +60,11 @@ export function StatusPickedMediaPreview({
   return (
     <View style={styles.pickedWrap}>
       {mediaType === 'video' ? (
-        <StatusVideoPlayer uri={uri} style={styles.pickedPreview} loop />
+        <StatusVideoPlayer
+          uri={uri}
+          style={styles.pickedPreview}
+          loop
+        />
       ) : (
         <Image
           source={{ uri }}
@@ -146,7 +149,7 @@ export function StatusAudioRecorderCard({
                 {
                   height: barHeight,
                   backgroundColor:
-                    i >= offset ? Brand.colors.primary : theme.border,
+                    i >= offset ? theme.primary : theme.border,
                 },
               ]}
             />
@@ -184,7 +187,7 @@ export function StatusAudioRecorderCard({
         <Pressable
           onPress={onStop}
           disabled={finalizingRecording}
-          style={styles.recStopBtn}
+          style={[styles.recStopBtn, { backgroundColor: theme.primary }]}
         >
           {finalizingRecording ? (
             <ActivityIndicator
@@ -331,7 +334,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 6,
     borderRadius: 10,
-    backgroundColor: Brand.colors.primary,
     paddingVertical: 9,
   },
   recActionText: {

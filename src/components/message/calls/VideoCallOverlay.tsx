@@ -1,5 +1,4 @@
 import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
-import { Brand } from "@/constants/brand";
 import { Colors, withAlpha } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
 import { useCall } from "@/providers/call-provider";
@@ -251,7 +250,7 @@ export function VideoCallOverlay() {
                 <SymbolView
                   name={getIconName("video.fill")}
                   size={26}
-                  tintColor={Brand.colors.primaryForegroundDark}
+                  tintColor={Colors.dark.primaryForeground}
                 />
               </Pressable>
               <Text style={styles.label}>Accept</Text>
@@ -393,7 +392,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingTop: 16,
     paddingBottom: 28,
-    backgroundColor: Brand.colors.splashBackground,
+    backgroundColor: Colors.dark.splashBackground,
   },
   containerVideoActive: {
     paddingHorizontal: 14,
@@ -406,7 +405,7 @@ const styles = StyleSheet.create({
     paddingBottom: 10,
   },
   solidScrim: {
-    backgroundColor: Brand.colors.splashBackground,
+    backgroundColor: Colors.dark.splashBackground,
   },
   top: {
     flexDirection: "row",
@@ -465,7 +464,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   status: {
-    color: Brand.colors.primary,
+    color: Colors.dark.primary,
     fontSize: 15,
     fontWeight: "600",
     marginTop: 5,
@@ -509,7 +508,7 @@ const styles = StyleSheet.create({
     width: 7,
     height: 7,
     borderRadius: 4,
-    backgroundColor: Brand.colors.primary,
+    backgroundColor: Colors.dark.primary,
   },
   participantPillName: {
     color: Colors.light.onMedia,
@@ -518,7 +517,7 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   participantPillTime: {
-    color: Brand.colors.primary,
+    color: Colors.dark.primary,
     fontSize: 12,
     fontWeight: "700",
   },
@@ -594,7 +593,7 @@ const styles = StyleSheet.create({
     borderRadius: 22,
   },
   activeButton: {
-    backgroundColor: Brand.colors.primary,
+    backgroundColor: Colors.dark.primary,
   },
   disabled: {
     opacity: 0.45,
@@ -610,7 +609,7 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.light.dangerSolid,
   },
   acceptButton: {
-    backgroundColor: Brand.colors.primary,
+    backgroundColor: Colors.dark.primary,
   },
   label: {
     color: Colors.light.onMedia,

@@ -18,7 +18,6 @@ import {
   SearchPostListModals,
 } from '@/components/home/SearchPostItem';
 import { FeedSkeleton } from '@/components/shared/SkeletonLayouts';
-import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/providers/auth-provider';
 import { getHashtagPosts, SEARCH_PAGE_LIMIT } from '@/services/api/search.api';
@@ -180,7 +179,7 @@ export default function HashtagScreen() {
           </Text>
           <Pressable
             onPress={() => void fetchPage(1, 'initial')}
-            style={[styles.retryBtn, { backgroundColor: Brand.colors.primary }]}
+            style={[styles.retryBtn, { backgroundColor: theme.primary }]}
           >
             <Text style={[styles.retryText, { color: theme.primaryForeground }]}>
               Retry
@@ -210,7 +209,7 @@ export default function HashtagScreen() {
             <RefreshControl
               refreshing={refreshing}
               onRefresh={() => void fetchPage(1, 'refresh')}
-              tintColor={Brand.colors.primary}
+              tintColor={theme.primary}
             />
           }
           onEndReachedThreshold={0.4}
@@ -222,7 +221,7 @@ export default function HashtagScreen() {
           ListFooterComponent={
             loadingMore ? (
               <View style={styles.footerLoader}>
-                <ActivityIndicator color={Brand.colors.primary} />
+                <ActivityIndicator color={theme.primary} />
               </View>
             ) : undefined
           }

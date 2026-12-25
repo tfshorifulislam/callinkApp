@@ -51,7 +51,7 @@ export function GoogleSignInButton({
       ]}>
       {loading ? (
         <ActivityIndicator
-          color={isWhite ? Brand.colors.googleText : Brand.colors.primary}
+          color={isWhite ? Brand.colors.googleText : theme.primary}
           size="small"
         />
       ) : (

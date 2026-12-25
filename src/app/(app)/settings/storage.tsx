@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from "react";
 import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
 
 import { SettingsScreenShell } from "@/components/settings/SettingsLayout";
-import { Brand } from "@/constants/brand";
 import { useTheme } from "@/hooks/use-theme";
 import {
   MAX_SHARED_CACHE_BYTES,
@@ -112,7 +111,7 @@ export default function StorageSettingsScreen() {
               styles.storageFill,
               {
                 width: `${cachePercent}%`,
-                backgroundColor: Brand.colors.primary,
+                backgroundColor: theme.primary,
               },
             ]}
           />

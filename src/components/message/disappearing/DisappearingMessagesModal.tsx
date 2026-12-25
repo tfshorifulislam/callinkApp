@@ -19,7 +19,6 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Brand } from '@/constants/brand';
 import { Colors } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
@@ -159,7 +158,7 @@ export function DisappearingMessagesModal({
                     size={19}
                     color={
                       isTimerActive
-                        ? Brand.colors.primaryRing
+                        ? theme.primaryRing
                         : theme.textSecondary
                     }
                     strokeWidth={2.2}
@@ -197,7 +196,7 @@ export function DisappearingMessagesModal({
                     ? theme.brandSoft
                     : theme.backgroundElement,
                   borderColor: isTimerActive
-                    ? Brand.colors.primaryRing
+                    ? theme.primaryRing
                     : theme.border,
                 },
               ]}>
@@ -211,10 +210,10 @@ export function DisappearingMessagesModal({
                     styles.statusPill,
                     {
                       backgroundColor: isTimerActive
-                        ? Brand.colors.primary
+                        ? theme.primary
                         : theme.card,
                       borderColor: isTimerActive
-                        ? Brand.colors.primaryRing
+                        ? theme.primaryRing
                         : theme.border,
                     },
                   ]}>
@@ -259,7 +258,7 @@ export function DisappearingMessagesModal({
                           ? theme.brandSoft
                           : theme.backgroundElement,
                         borderColor: selected
-                          ? Brand.colors.primaryRing
+                          ? theme.primaryRing
                           : theme.border,
                         borderWidth: selected ? 1.5 : 1,
                         opacity: busy && !selected ? 0.6 : pressed ? 0.8 : 1,
@@ -280,7 +279,7 @@ export function DisappearingMessagesModal({
                         <Text
                           style={[
                             styles.activeTagText,
-                            { color: Brand.colors.primaryRing },
+                            { color: theme.primaryRing },
                           ]}>
                           Current
                         </Text>
@@ -291,10 +290,10 @@ export function DisappearingMessagesModal({
                         styles.radioCircle,
                         {
                           backgroundColor: selected
-                            ? Brand.colors.primary
+                            ? theme.primary
                             : 'transparent',
                           borderColor: selected
-                            ? Brand.colors.primaryRing
+                            ? theme.primaryRing
                             : theme.textSecondary,
                         },
                       ]}>
@@ -324,7 +323,7 @@ export function DisappearingMessagesModal({
                       : theme.backgroundElement,
                     borderColor:
                       isCustomActive || customOpen
-                        ? Brand.colors.primaryRing
+                        ? theme.primaryRing
                         : theme.border,
                     borderWidth: isCustomActive || customOpen ? 1.5 : 1,
                     opacity: pressed ? 0.8 : 1,
@@ -354,8 +353,8 @@ export function DisappearingMessagesModal({
                       style={[
                         styles.radioCircle,
                         {
-                          backgroundColor: Brand.colors.primary,
-                          borderColor: Brand.colors.primaryRing,
+                          backgroundColor: theme.primary,
+                          borderColor: theme.primaryRing,
                         },
                       ]}>
                       <Check
@@ -414,10 +413,10 @@ export function DisappearingMessagesModal({
                             styles.unitChip,
                             {
                               backgroundColor: unitSelected
-                                ? Brand.colors.primary
+                                ? theme.primary
                                 : theme.card,
                               borderColor: unitSelected
-                                ? Brand.colors.primaryRing
+                                ? theme.primaryRing
                                 : theme.border,
                               opacity: pressed ? 0.8 : 1,
                             },
@@ -441,7 +440,7 @@ export function DisappearingMessagesModal({
                     style={[
                       styles.validationText,
                       {
-                        color: isCustomValid ? Brand.colors.primaryRing : theme.error,
+                        color: isCustomValid ? theme.primaryRing : theme.error,
                       },
                     ]}>
                     {isCustomValid && customSeconds !== null
@@ -470,7 +469,7 @@ export function DisappearingMessagesModal({
                       style={({ pressed }) => [
                         styles.primaryBtn,
                         {
-                          backgroundColor: Brand.colors.primary,
+                          backgroundColor: theme.primary,
                           opacity: !isCustomValid || busy ? 0.5 : pressed ? 0.85 : 1,
                         },
                       ]}>
@@ -495,7 +494,7 @@ export function DisappearingMessagesModal({
 
             {busy && !customOpen ? (
               <View style={styles.savingRow}>
-                <ActivityIndicator size="small" color={Brand.colors.primary} />
+                <ActivityIndicator size="small" color={theme.primary} />
                 <Text style={[styles.savingText, { color: theme.textSecondary }]}>
                   Updating timer…
                 </Text>

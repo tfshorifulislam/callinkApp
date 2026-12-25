@@ -12,7 +12,6 @@ import {
   View,
 } from 'react-native';
 
-import { Brand } from '@/constants/brand';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/providers/auth-provider';
 import { useAppDispatch } from '@/store/hooks';
@@ -64,7 +63,7 @@ const ContactRow = memo(function ContactRow({
       <SymbolView
         name={{ ios: 'bubble.left.fill', android: 'chat', web: 'chat' }}
         size={18}
-        tintColor={Brand.colors.primaryRing}
+        tintColor={theme.primaryRing}
       />
     </Pressable>
   );
@@ -246,10 +245,10 @@ export function ContactsPanel({ onSelectUser }: ContactsPanelProps) {
       <RefreshControl
         refreshing={refreshing}
         onRefresh={() => void loadContacts(true)}
-        tintColor={Brand.colors.primary}
+        tintColor={theme.primary}
       />
     ),
-    [refreshing, loadContacts]
+    [refreshing, loadContacts, theme.primary]
   );
 
   const listEmpty = useMemo(

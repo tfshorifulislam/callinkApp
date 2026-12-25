@@ -860,38 +860,71 @@ function evictMediaForCapacity(
   }
 }
 
+function loadMediaIndexSync(): MediaCacheIndex | null {
+  if (mediaIndex) return mediaIndex;
+  try {
+    const file = getMediaIndexFile();
+    if (!file.exists) {
+      const empty: MediaCacheIndex = { version: 1, entries: {} };
+      mediaIndex = empty;
+      return empty;
+    }
+    const parsed = JSON.parse(file.textSync()) as MediaCacheIndex;
+    const entries: Record<string, MediaCacheEntry> = {};
+    const rawEntries =
+      parsed && typeof parsed.entries === 'object' && parsed.entries !== null
+        ? parsed.entries
+        : {};
+    for (const [entryKey, entry] of Object.entries(rawEntries)) {
+      if (!entry || typeof entry.localUri !== 'string') continue;
+      entries[entryKey] = { ...entry, key: entryKey };
+    }
+    mediaIndex = { version: 1, entries };
+    return mediaIndex;
+  } catch {
+    return null;
+  }
+}
+
 function resolveValidMediaEntry(
   index: MediaCacheIndex,
-  key: string
+  key: string,
+  options?: { persistTouch?: boolean }
 ): string | null {
   const entry = index.entries[key];
   if (!entry) return null;
 
+  const persistTouch = options?.persistTouch !== false;
   const file = new File(entry.localUri);
   if (!file.exists) {
     delete index.entries[key];
-    persistMediaIndex(index);
+    if (persistTouch) persistMediaIndex(index);
     return null;
   }
   if (entry.expiresAt !== null && entry.expiresAt <= Date.now()) {
     delete index.entries[key];
-    persistMediaIndex(index);
+    if (persistTouch) persistMediaIndex(index);
     deleteMediaFile(entry.localUri);
     return null;
   }
-  entry.sizeBytes = file.size || entry.sizeBytes;
-  entry.lastAccessedAt = Date.now();
-  persistMediaIndex(index);
+  if (persistTouch) {
+    entry.sizeBytes = file.size || entry.sizeBytes;
+    entry.lastAccessedAt = Date.now();
+    persistMediaIndex(index);
+  }
   return entry.localUri;
 }
 
 /**
- * Synchronous in-memory media cache lookup when `mediaIndex` is already loaded.
- * Avoids an async mount-effect tick that would otherwise fire a remote GET first.
+ * Synchronous in-memory media cache lookup, lazily hydrating `mediaIndex`
+ * from disk on cold start (read-only: never writes the index during render)
+ * so cached video poster thumbnails display immediately before autoplay.
  */
 export function getCachedMediaUriSync(key: string): string | null {
-  if (!key || !mediaIndex) return null;
-  return resolveValidMediaEntry(mediaIndex, key);
+  if (!key) return null;
+  const index = mediaIndex ?? loadMediaIndexSync();
+  if (!index) return null;
+  return resolveValidMediaEntry(index, key, { persistTouch: false });
 }
 
 export async function getCachedMediaUri(

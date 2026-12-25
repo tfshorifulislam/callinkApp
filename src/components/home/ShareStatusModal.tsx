@@ -14,7 +14,6 @@ import {
   View,
 } from 'react-native';
 
-import { Brand } from '@/constants/brand';
 import { Colors } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { shareStatus } from '@/services/api/statuses.api';
@@ -167,7 +166,7 @@ export function ShareStatusModal({
                       web: selected ? 'check_circle' : 'radio_button_unchecked',
                     }}
                     size={22}
-                    tintColor={selected ? Brand.colors.primaryRing : theme.textSecondary}
+                    tintColor={selected ? theme.primaryRing : theme.textSecondary}
                   />
                 </Pressable>
               );
@@ -180,7 +179,7 @@ export function ShareStatusModal({
             style={[
               styles.sendBtn,
               {
-                backgroundColor: Brand.colors.primary,
+                backgroundColor: theme.primary,
                 opacity: selectedIds.size === 0 || sharing ? 0.5 : 1,
               },
             ]}>

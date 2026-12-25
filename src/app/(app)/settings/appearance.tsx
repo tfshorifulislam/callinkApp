@@ -2,7 +2,6 @@ import { Check } from "lucide-react-native";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { SettingsScreenShell } from "@/components/settings/SettingsLayout";
-import { Brand } from "@/constants/brand";
 import { useTheme } from "@/hooks/use-theme";
 import { useThemePreference } from "@/providers/theme-preference-provider";
 
@@ -50,8 +49,8 @@ export default function AppearanceSettingsScreen() {
                     styles.checkCircle,
                     active
                       ? {
-                          backgroundColor: Brand.colors.primary,
-                          borderColor: Brand.colors.primary,
+                          backgroundColor: theme.primary,
+                          borderColor: theme.primary,
                         }
                       : { borderColor: theme.border },
                   ]}

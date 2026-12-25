@@ -1,26 +1,38 @@
 export const POSTER_FADE_DURATION_MS = 160;
 const ASPECT_RATIO_EPSILON = 0.02;
 
-export type VideoPosterOverlayInput = {
+export type VideoLoadingOverlayInput = {
+  hasPlayerSource: boolean;
+  isActive: boolean;
+  isUserPaused: boolean;
+  hasFinished: boolean;
   hasRenderedFirstFrame: boolean;
-  hasPosterSource: boolean;
   playerStatus?: string;
 };
 
 /**
- * Keeps the poster/thumbnail overlay visible while the VideoView surface is
- * initializing or buffering, hiding it only after the first video frame has
- * rendered (or if the player enters an error state).
+ * Keeps the loading indicator visible from mount through `readyToPlay` until
+ * `onFirstFrameRender` actually fires (preventing a blank gap while the
+ * surface is still hidden), and also during mid-playback rebuffering.
  */
-export function shouldShowPosterOverlay({
+export function shouldShowVideoLoadingOverlay({
+  hasPlayerSource,
+  isActive,
+  isUserPaused,
+  hasFinished,
   hasRenderedFirstFrame,
-  hasPosterSource,
   playerStatus,
-}: VideoPosterOverlayInput): boolean {
-  if (!hasPosterSource || playerStatus === "error") {
+}: VideoLoadingOverlayInput): boolean {
+  if (
+    !hasPlayerSource ||
+    !isActive ||
+    isUserPaused ||
+    hasFinished ||
+    playerStatus === "error"
+  ) {
     return false;
   }
-  return !hasRenderedFirstFrame;
+  return !hasRenderedFirstFrame || playerStatus === "loading";
 }
 
 /**

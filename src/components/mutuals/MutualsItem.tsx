@@ -8,7 +8,6 @@ import {
 } from "react-native";
 
 import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
-import { Brand } from "@/constants/brand";
 import type { useTheme } from "@/hooks/use-theme";
 import type {
   MutualFriend,
@@ -106,7 +105,7 @@ export const MutualIncomingRow = memo(function MutualIncomingRow({
           style={[
             styles.acceptButton,
             {
-              backgroundColor: Brand.colors.primary,
+              backgroundColor: theme.primary,
               opacity: acting ? 0.6 : 1,
             },
           ]}

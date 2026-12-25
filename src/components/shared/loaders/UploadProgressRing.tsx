@@ -1,12 +1,13 @@
 import { View } from 'react-native';
 
-import { Brand } from '@/constants/brand';
 import { Colors, withAlpha } from '@/constants/theme';
+import { useTheme } from '@/hooks/use-theme';
 
 /** Small segmented circular ring showing real upload progress
  * (0–100% of bytes). Pointer-transparent so the preview underneath
  * stays tappable/visible. */
 export function UploadProgressRing({ percent }: { percent: number }) {
+  const theme = useTheme();
   const size = 28;
   const dotSize = 3;
   const radius = 10;
@@ -37,7 +38,7 @@ export function UploadProgressRing({ percent }: { percent: number }) {
               top: size / 2 + radius * Math.sin(angle) - dotSize / 2,
               backgroundColor:
                 i < filledCount
-                  ? Brand.colors.primary
+                  ? theme.primary
                   : withAlpha(Colors.light.onMedia, 0.45),
             }}
           />

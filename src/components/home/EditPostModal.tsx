@@ -12,7 +12,6 @@ import {
   View,
 } from 'react-native';
 
-import { Brand } from '@/constants/brand';
 import { Colors } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { ApiError } from '@/services/api/client';
@@ -296,7 +295,7 @@ function EditPostModalInner({
                     <Text
                       style={[
                         styles.clearCaptionText,
-                        { color: Brand.colors.primaryRing },
+                        { color: theme.primaryRing },
                       ]}
                     >
                       Remove caption
@@ -347,7 +346,7 @@ function EditPostModalInner({
                   style={[
                     styles.actionBtn,
                     {
-                      backgroundColor: Brand.colors.primary,
+                      backgroundColor: theme.primary,
                       opacity: saveDisabled ? 0.5 : 1,
                     },
                   ]}

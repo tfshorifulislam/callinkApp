@@ -8,7 +8,6 @@ import {
   type ViewStyle,
 } from "react-native";
 
-import { Brand } from "@/constants/brand";
 import { useTheme } from "@/hooks/use-theme";
 
 export interface EmptyStateProps {
@@ -72,7 +71,7 @@ export function EmptyState({
             styles.retryBtn,
             isPrimary
               ? {
-                  backgroundColor: Brand.colors.primary,
+                  backgroundColor: theme.primary,
                   borderColor: theme.border,
                 }
               : { borderColor: theme.border },

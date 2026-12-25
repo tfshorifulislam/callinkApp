@@ -23,7 +23,6 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Brand } from '@/constants/brand';
 import { Colors } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
@@ -245,7 +244,7 @@ export function ChatOptionsModal({
         ? disappearingSummary
         : `${disappearingSummary} · Admin only`,
       Icon: Timer,
-      iconColor: disappearingActive ? Brand.colors.primaryRing : theme.text,
+      iconColor: disappearingActive ? theme.primaryRing : theme.text,
       iconBg: disappearingActive ? theme.brandSoft : iconBadgeBg,
       labelColor: theme.text,
       disabled: !canChangeDisappearing,
@@ -256,7 +255,7 @@ export function ChatOptionsModal({
       label: 'Video Call',
       subtitle: callDisabledHint ?? 'Start an encrypted video call',
       Icon: Video,
-      iconColor: Brand.colors.primaryRing,
+      iconColor: theme.primaryRing,
       iconBg: theme.brandSoft,
       labelColor: theme.text,
       disabled: callDisabled,
@@ -267,7 +266,7 @@ export function ChatOptionsModal({
       label: 'Audio Call',
       subtitle: callDisabledHint ?? 'Start an encrypted voice call',
       Icon: Phone,
-      iconColor: Brand.colors.primaryRing,
+      iconColor: theme.primaryRing,
       iconBg: theme.brandSoft,
       labelColor: theme.text,
       disabled: callDisabled,

@@ -31,7 +31,6 @@ import {
 } from 'react-native';
 
 import { ManagedRemoteImage } from '@/components/shared/ManagedRemoteImage';
-import { Brand } from '@/constants/brand';
 import { Colors, withAlpha } from '@/constants/theme';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useTheme } from '@/hooks/use-theme';
@@ -181,7 +180,7 @@ function ActionStatusButton({
         },
       ]}>
       {isDownloading ? (
-        <ActivityIndicator size="small" color={Brand.colors.primaryRing} />
+        <ActivityIndicator size="small" color={theme.primaryRing} />
       ) : isSaved ? (
         <ExternalLink size={Math.round(size * 0.46)} color={theme.text} strokeWidth={2} />
       ) : (
@@ -511,7 +510,7 @@ function ImageAttachmentCard({
         {isDownloading ? (
           <View style={styles.mediaCenterOverlay} pointerEvents="none">
             <View style={styles.centerSpinnerBadge}>
-              <ActivityIndicator size="small" color={Brand.colors.primary} />
+              <ActivityIndicator size="small" color={theme.primary} />
               {progressValue !== null ? (
                 <Text style={styles.centerSpinnerText}>{progressValue}%</Text>
               ) : null}
@@ -648,7 +647,7 @@ function VideoAttachmentCard({
         <View style={styles.mediaCenterOverlay} pointerEvents="none">
           <View style={styles.videoPlayCircle}>
             {isDownloading ? (
-              <ActivityIndicator size="small" color={Brand.colors.primary} />
+              <ActivityIndicator size="small" color={theme.primary} />
             ) : (
               <Play
                 size={22}
@@ -676,7 +675,7 @@ function VideoAttachmentCard({
             <View
               style={[
                 styles.videoProgressFill,
-                { width: `${progressValue ?? 25}%` },
+                { backgroundColor: theme.primary, width: `${progressValue ?? 25}%` },
               ]}
             />
           </View>
@@ -830,7 +829,7 @@ function AudioAttachmentCard({
     }
   };
 
-  const activeWaveColor = isDark ? Brand.colors.primary : Brand.colors.primaryRing;
+  const activeWaveColor = isDark ? theme.primary : theme.primaryRing;
   const inactiveWaveColor = theme.mutedTrack;
 
   const transferBusy = isDownloading || preparingAudio;
@@ -867,21 +866,21 @@ function AudioAttachmentCard({
         onLongPress={onLongPress}
         style={({ pressed }) => [
           styles.audioPlayBtn,
-          { opacity: pressed ? 0.82 : 1 },
+          { backgroundColor: theme.primary, opacity: pressed ? 0.82 : 1 },
         ]}>
         {preparingAudio ? (
-          <ActivityIndicator size="small" color={Brand.colors.primaryForegroundDark} />
+          <ActivityIndicator size="small" color={theme.primaryForeground} />
         ) : status.playing ? (
           <Pause
             size={17}
-            color={Brand.colors.primaryForegroundDark}
-            fill={Brand.colors.primaryForegroundDark}
+            color={theme.primaryForeground}
+            fill={theme.primaryForeground}
           />
         ) : (
           <Play
             size={17}
-            color={Brand.colors.primaryForegroundDark}
-            fill={Brand.colors.primaryForegroundDark}
+            color={theme.primaryForeground}
+            fill={theme.primaryForeground}
             style={styles.playIconNudge}
           />
         )}
@@ -1026,8 +1025,8 @@ function DocumentAttachmentCard({
               {
                 color: isSaved
                   ? isDark
-                    ? Brand.colors.primary
-                    : Brand.colors.primaryRing
+                    ? theme.primary
+                    : theme.primaryRing
                   : theme.textSecondary,
               },
             ]}>
@@ -1054,7 +1053,6 @@ const styles = StyleSheet.create({
   },
   audioPlayBtn: {
     alignItems: 'center',
-    backgroundColor: Brand.colors.primary,
     borderRadius: 20,
     height: 40,
     justifyContent: 'center',
@@ -1218,7 +1216,6 @@ const styles = StyleSheet.create({
     width: 50,
   },
   videoProgressFill: {
-    backgroundColor: Brand.colors.primary,
     height: '100%',
   },
   videoProgressTrack: {

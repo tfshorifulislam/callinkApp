@@ -10,7 +10,6 @@ import {
 } from "react-native";
 
 import { SettingsScreenShell } from "@/components/settings/SettingsLayout";
-import { Brand } from "@/constants/brand";
 import { useTheme } from "@/hooks/use-theme";
 import { useAuth } from "@/providers/auth-provider";
 import { useE2ee } from "@/providers/e2ee-provider";
@@ -136,7 +135,7 @@ export default function EncryptionSettingsScreen() {
         >
           <Text
             style={{
-              color: Brand.colors.primary,
+              color: theme.primary,
               fontSize: 14,
               fontWeight: "600",
             }}
@@ -244,10 +243,10 @@ export default function EncryptionSettingsScreen() {
                     styles.contactChip,
                     {
                       backgroundColor: selected
-                        ? Brand.colors.primary
+                        ? theme.primary
                         : theme.backgroundElement,
                       borderColor: selected
-                        ? Brand.colors.primary
+                        ? theme.primary
                         : theme.border,
                     },
                     pressed && styles.pressed,
@@ -285,7 +284,7 @@ export default function EncryptionSettingsScreen() {
             </Text>
             {safetyLoading ? (
               <ActivityIndicator
-                color={Brand.colors.primary}
+                color={theme.primary}
                 size="small"
                 style={{ marginVertical: 6 }}
               />

@@ -4,7 +4,6 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
 import { ManagedRemoteImage } from "@/components/shared/ManagedRemoteImage";
-import { Brand } from "@/constants/brand";
 import { useTheme } from "@/hooks/use-theme";
 import { resolveStatusMediaUrl } from "@/services/api/statuses.api";
 import type { AppNotification } from "@/store/api/baseApi";
@@ -178,7 +177,7 @@ export const NotificationItem = memo(function NotificationItem({
             <View
               style={[
                 styles.unreadDot,
-                { backgroundColor: Brand.colors.primary },
+                { backgroundColor: theme.primary },
               ]}
             />
           ) : null}

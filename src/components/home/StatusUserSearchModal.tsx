@@ -12,7 +12,6 @@ import {
   View,
 } from 'react-native';
 
-import { Brand } from '@/constants/brand';
 import { Colors } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useAppDispatch } from '@/store/hooks';
@@ -193,7 +192,7 @@ export function StatusUserSearchModal({
               onPress={() => onOpenPosts(aggregateUsers)}
               style={[
                 styles.aggregateBtn,
-                { backgroundColor: Brand.colors.primary },
+                { backgroundColor: theme.primary },
               ]}
             >
               <Text
@@ -218,7 +217,9 @@ export function StatusUserSearchModal({
                 onPress={() => setRetryNonce((n) => n + 1)}
                 hitSlop={8}
               >
-                <Text style={styles.retryText}>Retry</Text>
+                <Text style={[styles.retryText, { color: theme.primary }]}>
+                  Retry
+                </Text>
               </Pressable>
             </View>
           ) : displaySearched && displayResults.length === 0 ? (
@@ -340,7 +341,6 @@ const styles = StyleSheet.create({
   },
   errorText: { fontSize: 13, textAlign: 'center' },
   retryText: {
-    color: Brand.colors.primary,
     fontSize: 13,
     fontWeight: '700',
   },

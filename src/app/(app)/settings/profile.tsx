@@ -12,7 +12,6 @@ import {
 
 import { SettingsScreenShell } from "@/components/settings/SettingsLayout";
 import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
-import { Brand } from "@/constants/brand";
 import { useMySettings } from "@/hooks/use-my-settings";
 import { useTheme } from "@/hooks/use-theme";
 import { uploadProfileAvatar } from "@/services/api/users.api";
@@ -192,7 +191,7 @@ export default function EditProfileScreen() {
                 styles.avatarProgressFill,
                 {
                   width: `${avatarProgress}%`,
-                  backgroundColor: Brand.colors.primary,
+                  backgroundColor: theme.primary,
                 },
               ]}
             />
@@ -208,7 +207,7 @@ export default function EditProfileScreen() {
                 style={({ pressed }) => [
                   styles.avatarBtn,
                   {
-                    backgroundColor: Brand.colors.primary,
+                    backgroundColor: theme.primary,
                     opacity: avatarBusy ? 0.6 : 1,
                   },
                   !avatarBusy && pressed && styles.pressed,
@@ -376,7 +375,7 @@ export default function EditProfileScreen() {
         style={({ pressed }) => [
           styles.saveBtn,
           {
-            backgroundColor: Brand.colors.primary,
+            backgroundColor: theme.primary,
             opacity: saving ? 0.6 : 1,
           },
           !saving && pressed && styles.pressed,

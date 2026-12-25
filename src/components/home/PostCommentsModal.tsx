@@ -21,7 +21,6 @@ import { Ellipsis } from "lucide-react-native";
 
 import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
 import { VerifiedSeal } from "@/components/shared/VerifiedSeal";
-import { Brand } from "@/constants/brand";
 import { Colors } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
 import { useAuth } from "@/providers/auth-provider";
@@ -642,7 +641,7 @@ export function PostCommentsModal({
             return (
               <Text
                 key={index}
-                style={{ color: Brand.colors.primary, fontWeight: "600" }}
+                style={{ color: theme.primary, fontWeight: "600" }}
                 onPress={
                   mentioned
                     ? () =>
@@ -662,7 +661,7 @@ export function PostCommentsModal({
         </Text>
       );
     },
-    [theme.text, theme.textSecondary, openAuthor],
+    [theme.text, theme.textSecondary, theme.primary, openAuthor],
   );
 
   // Function declaration (hoisted) so the recursive reply rendering
@@ -812,7 +811,7 @@ export function PostCommentsModal({
             <Text
               style={[
                 styles.repliesToggleText,
-                { color: Brand.colors.primary },
+                { color: theme.primary },
               ]}
             >
               View {comment.replyCount}{" "}
@@ -826,7 +825,7 @@ export function PostCommentsModal({
             {loadingReplies && replies.length === 0 ? (
               <ActivityIndicator
                 size="small"
-                color={Brand.colors.primary}
+                color={theme.primary}
                 style={styles.repliesLoading}
               />
             ) : (
@@ -841,7 +840,7 @@ export function PostCommentsModal({
                 <Text
                   style={[
                     styles.repliesToggleText,
-                    { color: Brand.colors.primary },
+                    { color: theme.primary },
                   ]}
                 >
                   Load more replies
@@ -990,7 +989,7 @@ export function PostCommentsModal({
                 ListFooterComponent={
                   loadingMore ? (
                     <ActivityIndicator
-                      color={Brand.colors.primary}
+                      color={theme.primary}
                       style={styles.footerSpinner}
                     />
                   ) : undefined
@@ -1103,7 +1102,7 @@ export function PostCommentsModal({
                 style={[
                   styles.sendBtn,
                   {
-                    backgroundColor: Brand.colors.primary,
+                    backgroundColor: theme.primary,
                     opacity: canSend ? 1 : 0.45,
                   },
                 ]}

@@ -61,7 +61,6 @@ import {
 import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
 import { OfflineBanner } from '@/components/shared/OfflineBanner';
 import { ChatDetailSkeleton } from '@/components/shared/SkeletonLayouts';
-import { Brand } from '@/constants/brand';
 import { Colors } from '@/constants/theme';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useTheme } from '@/hooks/use-theme';
@@ -2247,7 +2246,7 @@ export default function ChatRoomScreen() {
             </Text>
             <Pressable
               onPress={() => void joinGroupCall({ callId: activeGroupCall.id })}
-              style={[styles.reqBtn, { backgroundColor: Brand.colors.primary }]}>
+              style={[styles.reqBtn, { backgroundColor: theme.primary }]}>
               <Text style={styles.reqBtnText}>Join</Text>
             </Pressable>
           </View>
@@ -2270,7 +2269,7 @@ export default function ChatRoomScreen() {
               onPress={() =>
                 void acceptMessageRequest(chat.id).then((updated) => setChat(updated))
               }
-              style={[styles.reqBtn, { backgroundColor: Brand.colors.primary }]}>
+              style={[styles.reqBtn, { backgroundColor: theme.primary }]}>
               <Text style={styles.reqBtnText}>Accept</Text>
             </Pressable>
             <Pressable
@@ -2325,7 +2324,7 @@ export default function ChatRoomScreen() {
             ListHeaderComponent={
               loadingOlder ? (
                 <View style={styles.olderLoading}>
-                  <ActivityIndicator size="small" color={Brand.colors.primary} />
+                  <ActivityIndicator size="small" color={theme.primary} />
                 </View>
               ) : undefined
             }
@@ -2350,7 +2349,7 @@ export default function ChatRoomScreen() {
               styles.replyBar,
               { backgroundColor: theme.backgroundElement, borderTopColor: theme.border },
             ]}>
-            <Text numberOfLines={1} style={[styles.replyText, { color: Brand.colors.primaryRing }]}>
+            <Text numberOfLines={1} style={[styles.replyText, { color: theme.primaryRing }]}>
               Editing: {editingMessage.content}
             </Text>
             <Pressable
@@ -2380,11 +2379,16 @@ export default function ChatRoomScreen() {
                   styles.replyBar,
                   { backgroundColor: theme.backgroundElement, borderTopColor: theme.border },
                 ]}>
-                <View style={styles.replyBarAccent} />
+                <View
+                  style={[
+                    styles.replyBarAccent,
+                    { backgroundColor: theme.primaryRing },
+                  ]}
+                />
                 <View style={styles.replyBarContent}>
                   <Text
                     numberOfLines={1}
-                    style={[styles.replyBarSender, { color: Brand.colors.primaryRing }]}>
+                    style={[styles.replyBarSender, { color: theme.primaryRing }]}>
                     Replying to {replyPreview.senderName}
                   </Text>
                   <Text
@@ -2443,7 +2447,7 @@ export default function ChatRoomScreen() {
                     <View
                       style={[
                         styles.progressFill,
-                        { width: `${uploadProgress}%`, backgroundColor: Brand.colors.primary },
+                        { width: `${uploadProgress}%`, backgroundColor: theme.primary },
                       ]}
                     />
                   </View>
@@ -2504,7 +2508,7 @@ export default function ChatRoomScreen() {
               style={({ pressed }) => [
                 styles.sendBtn,
                 {
-                  backgroundColor: Brand.colors.primary,
+                  backgroundColor: theme.primary,
                   opacity: voiceUploading ? 0.5 : pressed ? 0.85 : 1,
                 },
               ]}>
@@ -2582,7 +2586,7 @@ export default function ChatRoomScreen() {
                 style={({ pressed }) => [
                   styles.sendBtn,
                   {
-                    backgroundColor: Brand.colors.primary,
+                    backgroundColor: theme.primary,
                     opacity:
                       (!draft.trim() && !pendingAttachment) || sending
                         ? 0.5
@@ -2607,7 +2611,7 @@ export default function ChatRoomScreen() {
                 style={({ pressed }) => [
                   styles.sendBtn,
                   {
-                    backgroundColor: Brand.colors.primary,
+                    backgroundColor: theme.primary,
                     opacity: sending ? 0.5 : pressed ? 0.85 : 1,
                   },
                 ]}>
@@ -2675,7 +2679,7 @@ export default function ChatRoomScreen() {
                 </View>
                 {profileLoading ? (
                   <ActivityIndicator
-                    color={Brand.colors.primary}
+                    color={theme.primary}
                     style={{ marginVertical: 12 }}
                   />
                 ) : (
@@ -2805,7 +2809,7 @@ export default function ChatRoomScreen() {
                           : { ios: 'circle', android: 'radio_button_unchecked', web: 'radio_button_unchecked' }
                       }
                       size={20}
-                      tintColor={selected ? Brand.colors.primary : theme.textSecondary}
+                      tintColor={selected ? theme.primary : theme.textSecondary}
                     />
                   </Pressable>
                 );
@@ -2832,7 +2836,7 @@ export default function ChatRoomScreen() {
               style={[
                 styles.profileActionBtn,
                 {
-                  backgroundColor: Brand.colors.primary,
+                  backgroundColor: theme.primary,
                   alignItems: 'center',
                   opacity: forwardSelectedIds.length === 0 || forwardSending ? 0.5 : 1,
                 },
@@ -2940,7 +2944,7 @@ export default function ChatRoomScreen() {
                       styles.reportChip,
                       {
                         backgroundColor: selected
-                          ? Brand.colors.primary
+                          ? theme.primary
                           : theme.backgroundElement,
                         borderColor: theme.border,
                       },
@@ -3120,7 +3124,6 @@ const styles = StyleSheet.create({
   },
   replyBarAccent: {
     alignSelf: 'stretch',
-    backgroundColor: Brand.colors.primaryRing,
     borderRadius: 2,
     width: 3,
   },

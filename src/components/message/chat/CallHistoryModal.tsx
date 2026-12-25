@@ -22,7 +22,6 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Brand } from '@/constants/brand';
 import { Colors } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { listConversationCalls } from '@/services/api/calls.api';
@@ -212,7 +211,7 @@ export function CallHistoryModal({
 
           {loading && items.length === 0 ? (
             <View style={styles.centered}>
-              <ActivityIndicator color={Brand.colors.primary} />
+              <ActivityIndicator color={theme.primary} />
             </View>
           ) : error && items.length === 0 ? (
             <View style={styles.centered}>
@@ -267,7 +266,7 @@ export function CallHistoryModal({
               ListFooterComponent={
                 loadingMore ? (
                   <View style={{ paddingVertical: 12 }}>
-                    <ActivityIndicator color={Brand.colors.primary} />
+                    <ActivityIndicator color={theme.primary} />
                   </View>
                 ) : error && items.length > 0 ? (
                   <View style={styles.footerError}>
@@ -305,7 +304,7 @@ export function CallHistoryModal({
                   ? theme.error
                   : isNeutralEnd
                     ? theme.textSecondary
-                    : Brand.colors.primaryRing;
+                    : theme.primaryRing;
                 const iconBg = isMissedOrFailed
                   ? theme.dangerSoft
                   : isNeutralEnd
@@ -317,7 +316,7 @@ export function CallHistoryModal({
                   ? theme.error
                   : isNeutralEnd
                     ? theme.textSecondary
-                    : Brand.colors.primaryRing;
+                    : theme.primaryRing;
                 const statusPillBg = isMissedOrFailed
                   ? theme.dangerSoft
                   : isNeutralEnd

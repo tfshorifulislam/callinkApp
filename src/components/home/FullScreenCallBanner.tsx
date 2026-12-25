@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { AppState, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 
-import { Brand } from "@/constants/brand";
 import { useTheme } from "@/hooks/use-theme";
 import {
   canUseFullScreenIntent,
@@ -69,7 +68,7 @@ export function FullScreenCallBanner({
         onPress={() => void openFullScreenIntentSettings()}
         style={[
           styles.enableBtn,
-          { backgroundColor: Brand.colors.primary },
+          { backgroundColor: theme.primary },
         ]}
       >
         <Text style={[styles.enableText, { color: theme.primaryForeground }]}>

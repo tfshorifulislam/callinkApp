@@ -10,7 +10,6 @@ import {
   type StyleProp,
 } from 'react-native';
 
-import { Brand } from '@/constants/brand';
 import { Colors, withAlpha } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import {
@@ -151,7 +150,7 @@ export function EncryptedAttachmentImage({
         <Text style={[styles.errorLabel, { color: theme.textSecondary }]}>
           Unable to decrypt image
         </Text>
-        <Text style={[styles.retryLabel, { color: Brand.colors.primaryRing }]}>
+        <Text style={[styles.retryLabel, { color: theme.primaryRing }]}>
           Tap to retry
         </Text>
       </Pressable>
@@ -161,7 +160,7 @@ export function EncryptedAttachmentImage({
   if (!effectiveUri) {
     return (
       <View style={[styles.placeholder, style]}>
-        <ActivityIndicator color={Brand.colors.primary} size="small" />
+        <ActivityIndicator color={theme.primary} size="small" />
       </View>
     );
   }

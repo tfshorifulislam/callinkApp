@@ -15,7 +15,6 @@ import {
   mutualRowStyles,
 } from "@/components/mutuals/MutualsItem";
 import { EmptyState } from "@/components/shared/EmptyState";
-import { Brand } from "@/constants/brand";
 import type { MutualListState, MutualTabKey } from "@/hooks/use-mutuals-data";
 import { useTheme } from "@/hooks/use-theme";
 import type {
@@ -124,10 +123,10 @@ export const MutualsList = memo(function MutualsList({
       <RefreshControl
         refreshing={activeState.refreshing}
         onRefresh={onRefresh}
-        tintColor={Brand.colors.primary}
+        tintColor={theme.primary}
       />
     ),
-    [activeState.refreshing, onRefresh],
+    [activeState.refreshing, onRefresh, theme.primary],
   );
 
   const mutualListEmpty = useMemo(
@@ -139,10 +138,10 @@ export const MutualsList = memo(function MutualsList({
     () =>
       activeState.loadingMore ? (
         <View style={styles.footerLoading}>
-          <ActivityIndicator color={Brand.colors.primary} />
+          <ActivityIndicator color={theme.primary} />
         </View>
       ) : undefined,
-    [activeState.loadingMore],
+    [activeState.loadingMore, theme.primary],
   );
 
   if (activeState.loading && activeState.items.length === 0) {

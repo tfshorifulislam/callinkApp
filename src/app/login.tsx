@@ -128,7 +128,7 @@ export default function LoginScreen() {
                         ]}>
                         <Icon
                           size={isVeryCompactHeight ? 17 : 19}
-                          color={Brand.colors.primary}
+                          color={palette.primary}
                           strokeWidth={2}
                         />
                       </View>
@@ -168,7 +168,7 @@ export default function LoginScreen() {
                 <View style={styles.securityRow}>
                   <ShieldCheck
                     size={14}
-                    color={Brand.colors.primary}
+                    color={palette.primary}
                     strokeWidth={2.1}
                   />
                   <Text style={styles.securityText}>
@@ -264,7 +264,7 @@ const styles = StyleSheet.create({
     letterSpacing: -0.6,
   },
   brandWordmarkAccent: {
-    color: Brand.colors.primary,
+    color: palette.primary,
   },
   mainSection: {
     gap: 24,
@@ -292,7 +292,7 @@ const styles = StyleSheet.create({
     lineHeight: 32,
   },
   headlineAccent: {
-    color: Brand.colors.primary,
+    color: palette.primary,
   },
   description: {
     color: palette.textSecondary,

@@ -1,7 +1,6 @@
 import { StyleSheet, Switch, Text, View } from "react-native";
 
 import { SettingsScreenShell } from "@/components/settings/SettingsLayout";
-import { Brand } from "@/constants/brand";
 import { useMySettings } from "@/hooks/use-my-settings";
 import { useTheme } from "@/hooks/use-theme";
 
@@ -33,7 +32,7 @@ export default function PrivacySettingsScreen() {
             <Switch
               value={settings[key]}
               onValueChange={(val) => void handleToggleSetting(key, val)}
-              trackColor={{ true: Brand.colors.primary, false: theme.border }}
+              trackColor={{ true: theme.primary, false: theme.border }}
             />
           </View>
         ))}

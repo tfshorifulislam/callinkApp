@@ -5,6 +5,7 @@ import { CallOverlay } from "@/components/message/calls/CallOverlay";
 import { GroupCallOverlay } from "@/components/message/calls/GroupCallOverlay";
 import { OfflineScreen } from "@/components/shared/OfflineScreen";
 import { ForegroundMessageToast } from "@/components/shared/notifications/ForegroundMessageToast";
+import { useTheme } from "@/hooks/use-theme";
 import { CallProvider } from "@/providers/call-provider";
 import { E2eeProvider } from "@/providers/e2ee-provider";
 import { MutualUnreadProvider } from "@/providers/mutual-unread-provider";
@@ -14,6 +15,7 @@ import { shouldShowFullScreenOffline } from "@/services/network/offline-routing"
 
 
 export default function AppLayout() {
+  const theme = useTheme();
   const pathname = usePathname();
   const { isOffline } = useConnectivity();
   const showFullScreenOffline = shouldShowFullScreenOffline({
@@ -31,7 +33,12 @@ export default function AppLayout() {
                 switches, with no distracting horizontal slide. The Mutual
                 screen also owns horizontal gestures itself (main-page and
                 internal-tab swipes), so the native edge-swipe-back is off. */}
-            <Stack screenOptions={{ headerShown: false }}>
+            <Stack
+              screenOptions={{
+                headerShown: false,
+                contentStyle: { backgroundColor: theme.background },
+              }}
+            >
               <Stack.Screen name="index" options={{ animation: "none" }} />
               <Stack.Screen
                 name="mutual"

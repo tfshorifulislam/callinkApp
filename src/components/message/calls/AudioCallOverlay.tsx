@@ -245,7 +245,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
     paddingTop: 24,
     paddingBottom: 32,
-    backgroundColor: Brand.colors.splashBackground,
+    backgroundColor: Colors.dark.splashBackground,
   },
   top: {
     alignItems: "center",
@@ -253,7 +253,7 @@ const styles = StyleSheet.create({
     paddingTop: 8,
   },
   badge: {
-    color: Brand.colors.primary,
+    color: Colors.dark.primary,
     fontSize: 12,
     fontWeight: "800",
     letterSpacing: 2,
@@ -277,7 +277,7 @@ const styles = StyleSheet.create({
     padding: 5,
     borderRadius: 100,
     borderWidth: 2,
-    borderColor: withAlpha(Colors.light.primary, 0.35),
+    borderColor: withAlpha(Colors.dark.primary, 0.35),
   },
   name: {
     color: Colors.light.onMedia,
@@ -336,7 +336,7 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.light.callSurface,
   },
   activeButton: {
-    backgroundColor: Brand.colors.primary,
+    backgroundColor: Colors.dark.primary,
   },
   roundButton: {
     width: 68,
@@ -354,7 +354,7 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.light.dangerSolid,
   },
   acceptButton: {
-    backgroundColor: Brand.colors.primary,
+    backgroundColor: Colors.dark.primary,
   },
   label: {
     color: Colors.light.onMediaMuted,

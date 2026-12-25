@@ -2,7 +2,7 @@ import { useRouter } from "expo-router";
 import { memo, useMemo } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
-import { Brand } from "@/constants/brand";
+import { useTheme } from "@/hooks/use-theme";
 
 type ExpandableTextProps = {
   text: string;
@@ -55,22 +55,30 @@ const ExpandableText = memo(function ExpandableText({
   authorName,
   authorStyle,
   textStyle,
-  theme,
+  theme: themeProp,
 }: ExpandableTextProps) {
+  const theme = useTheme();
   const router = useRouter();
+  const resolvedTheme = themeProp ?? theme;
   const parts = useMemo(() => parseTextWithHashtags(text ?? ""), [text]);
 
   if (!text?.trim()) return null;
 
   return (
     <View style={styles.container}>
-      <Text style={[styles.visibleText, { color: theme?.text }, textStyle]}>
+      <Text
+        style={[
+          styles.visibleText,
+          { color: resolvedTheme.text },
+          textStyle,
+        ]}
+      >
         {authorName && <Text style={authorStyle}>{authorName} </Text>}
         {parts.map((part, i) =>
           part.type === "hashtag" ? (
             <Text
               key={`${i}-${part.tag}`}
-              style={styles.hashtag}
+              style={[styles.hashtag, { color: theme.primary }]}
               onPress={() =>
                 router.push({
                   pathname: "/hashtag",
@@ -95,7 +103,6 @@ const styles = StyleSheet.create({
   },
   visibleText: {},
   hashtag: {
-    color: Brand.colors.primary,
     fontWeight: "600",
   },
 });

@@ -10,7 +10,6 @@ import {
 } from "react-native";
 
 import { SettingsScreenShell } from "@/components/settings/SettingsLayout";
-import { Brand } from "@/constants/brand";
 import { useMySettings } from "@/hooks/use-my-settings";
 import { useTheme } from "@/hooks/use-theme";
 import {
@@ -98,7 +97,7 @@ export default function NotificationSettingsScreen() {
             onValueChange={(val) =>
               void handleToggleSetting("soundsEnabled", val)
             }
-            trackColor={{ true: Brand.colors.primary, false: theme.border }}
+            trackColor={{ true: theme.primary, false: theme.border }}
           />
         </View>
 
@@ -136,7 +135,7 @@ export default function NotificationSettingsScreen() {
                     styles.pill,
                     {
                       backgroundColor: active
-                        ? Brand.colors.primary
+                        ? theme.primary
                         : theme.backgroundElement,
                     },
                     pressed && styles.pressed,
@@ -184,7 +183,7 @@ export default function NotificationSettingsScreen() {
                 {
                   backgroundColor: fullScreenCallAllowed
                     ? theme.backgroundElement
-                    : Brand.colors.primary,
+                    : theme.primary,
                 },
                 pressed && styles.pressed,
               ]}
@@ -229,7 +228,7 @@ export default function NotificationSettingsScreen() {
                 {
                   backgroundColor: overlayCallAllowed
                     ? theme.backgroundElement
-                    : Brand.colors.primary,
+                    : theme.primary,
                 },
                 pressed && styles.pressed,
               ]}

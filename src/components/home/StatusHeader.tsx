@@ -4,7 +4,6 @@ import { memo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
-import { Brand } from "@/constants/brand";
 import { useTheme } from "@/hooks/use-theme";
 import { useMutualUnread } from "@/providers/mutual-unread-provider";
 import { useNotifications } from "@/providers/notifications-provider";
@@ -25,7 +24,7 @@ export const StatusHeader = memo(function StatusHeader() {
     <View style={styles.feedHeader}>
       <View style={styles.feedTitleWrap}>
         <Text style={styles.feedTitle}>
-          <Text style={{ color: Brand.colors.primary }}>Q</Text>
+          <Text style={{ color: theme.primary }}>Q</Text>
           <Text style={{ color: theme.text }}>Meet</Text>
         </Text>
       </View>
@@ -51,7 +50,7 @@ export const StatusHeader = memo(function StatusHeader() {
                 style={[
                   styles.notificationBadge,
                   {
-                    backgroundColor: Brand.colors.primary,
+                    backgroundColor: theme.primary,
                     borderColor: theme.background,
                   },
                 ]}
@@ -90,7 +89,7 @@ export const StatusHeader = memo(function StatusHeader() {
                 style={[
                   styles.notificationBadge,
                   {
-                    backgroundColor: Brand.colors.primary,
+                    backgroundColor: theme.primary,
                     borderColor: theme.background,
                   },
                 ]}

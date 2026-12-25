@@ -12,7 +12,6 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
-import { Brand } from '@/constants/brand';
 import { Colors, withAlpha } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/providers/auth-provider';
@@ -325,7 +324,7 @@ export function GroupCallOverlay() {
                           : { ios: 'phone.fill', android: 'call', web: 'call' }
                       }
                       size={26}
-                      tintColor={Brand.colors.primaryForegroundDark}
+                      tintColor={Colors.dark.primaryForeground}
                     />
                   </Pressable>
                   <Text style={styles.controlLabel}>Join</Text>
@@ -465,7 +464,7 @@ export function GroupCallOverlay() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: Brand.colors.splashBackground },
+  root: { flex: 1, backgroundColor: Colors.dark.splashBackground },
   safeArea: {
     flex: 1,
     justifyContent: 'space-between',
@@ -497,7 +496,7 @@ const styles = StyleSheet.create({
     letterSpacing: 0.7,
   },
   timerText: {
-    color: Brand.colors.primary,
+    color: Colors.dark.primary,
     fontSize: 14,
     fontWeight: '700',
   },
@@ -635,7 +634,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: Colors.light.callControlBg,
   },
-  controlBtnActive: { backgroundColor: Brand.colors.primary },
+  controlBtnActive: { backgroundColor: Colors.dark.primary },
   controlLabel: { color: Colors.light.onMediaMuted, fontSize: 12, fontWeight: '600' },
   roundBtn: {
     width: 66,
@@ -644,7 +643,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  acceptBtn: { backgroundColor: Brand.colors.primary },
+  acceptBtn: { backgroundColor: Colors.dark.primary },
   endBtn: { backgroundColor: Colors.light.dangerSolid },
   exitRow: { flexDirection: 'row', gap: 12 },
   leavePill: {

@@ -41,7 +41,6 @@ import {
   reconcileMountedVideoIds,
   shouldDeferVideoMountForScrollRestore,
 } from "@/components/shared/video/video-transition-state";
-import { Brand } from "@/constants/brand";
 import { useStatusFeed } from "@/hooks/use-status-feed";
 import { useTheme } from "@/hooks/use-theme";
 import { setProfilePostsScrollOffset } from "@/services/cache/profile-posts-cache";
@@ -133,6 +132,8 @@ function StatusPanelInner({
     removeAuthorStatusesLocal,
     handleCommentCountChange,
     toggleVideoMute,
+    syncMountedVideoIds,
+    flushPendingLocalVideo,
     handleAudioPlaybackStart,
     handleVideoAspectRatio,
   } = useStatusFeed({
@@ -160,6 +161,16 @@ function StatusPanelInner({
   const [mountedVideoIds, setMountedVideoIds] = useState<Set<string>>(
     () => new Set(),
   );
+  const prevMountedVideoIdsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    syncMountedVideoIds(mountedVideoIds);
+    for (const id of prevMountedVideoIdsRef.current) {
+      if (!mountedVideoIds.has(id)) {
+        flushPendingLocalVideo(id);
+      }
+    }
+    prevMountedVideoIdsRef.current = mountedVideoIds;
+  }, [mountedVideoIds, syncMountedVideoIds, flushPendingLocalVideo]);
   const visibleVideoIdsRef = useRef<Set<string>>(new Set());
   const activeVideoIdRef = useRef<string | null>(activeVideoId);
   const isPaneActiveRef = useRef(effectivePaneActive);
@@ -423,10 +434,10 @@ function StatusPanelInner({
         onRefresh={() => {
           void fetchStatuses(true);
         }}
-        tintColor={Brand.colors.primary}
+        tintColor={theme.primary}
       />
     ),
-    [refreshing, fetchStatuses],
+    [refreshing, fetchStatuses, theme.primary],
   );
 
   const feedEmpty = useMemo(
@@ -449,10 +460,10 @@ function StatusPanelInner({
     () =>
       loadingMore ? (
         <View style={styles.loadingFooter}>
-          <ActivityIndicator color={Brand.colors.primary} />
+          <ActivityIndicator color={theme.primary} />
         </View>
       ) : undefined,
-    [loadingMore],
+    [loadingMore, theme.primary],
   );
 
   const listHeader = useMemo(

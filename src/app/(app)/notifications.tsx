@@ -23,7 +23,6 @@ import {
 } from "@/components/notifications/NotificationItem";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { OfflineBanner } from "@/components/shared/OfflineBanner";
-import { Brand } from "@/constants/brand";
 import { useTheme } from "@/hooks/use-theme";
 import { useAuth } from "@/providers/auth-provider";
 import { useNotifications } from "@/providers/notifications-provider";
@@ -405,10 +404,10 @@ export default function NotificationsScreen() {
       <RefreshControl
         refreshing={refreshing}
         onRefresh={() => void loadPage(1, "refresh")}
-        tintColor={Brand.colors.primary}
+        tintColor={theme.primary}
       />
     ),
-    [refreshing, loadPage],
+    [refreshing, loadPage, theme.primary],
   );
 
   const notificationsEmpty = useMemo(
@@ -427,7 +426,7 @@ export default function NotificationsScreen() {
     () =>
       loadingMore ? (
         <View style={styles.footer}>
-          <ActivityIndicator color={Brand.colors.primary} />
+          <ActivityIndicator color={theme.primary} />
         </View>
       ) : loadMoreError ? (
         <View style={styles.footer}>

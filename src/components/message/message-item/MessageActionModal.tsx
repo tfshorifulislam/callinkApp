@@ -7,7 +7,6 @@ import {
   View,
 } from 'react-native';
 
-import { Brand } from '@/constants/brand';
 import { Colors } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import type { Message } from '@/types/chat';
@@ -107,7 +106,7 @@ export function MessageActionModal({
                           ? theme.brandSoft
                           : theme.backgroundElement,
                         borderColor: selected
-                          ? Brand.colors.primaryRing
+                          ? theme.primaryRing
                           : 'transparent',
                         opacity: pressed ? 0.75 : 1,
                       },

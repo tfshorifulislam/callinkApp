@@ -1,8 +1,7 @@
 import { Image, type ImageLoadEventData } from "expo-image";
-import type { VideoThumbnail } from "expo-video";
 import { SymbolView } from "expo-symbols";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Platform, Pressable, StyleSheet, View } from "react-native";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
 
 import { StatusAudioPlayer } from "@/components/home/StatusAudioPlayer";
 import { ManagedRemoteImage } from "@/components/shared/ManagedRemoteImage";
@@ -12,22 +11,14 @@ import { resolveStableAspectRatio } from "@/components/shared/video/video-transi
 import { useTheme } from "@/hooks/use-theme";
 import { getStatusById } from "@/services/api/statuses.api";
 import {
-  canAttemptMediaLoad,
   isWorkerMediaUrlExpired,
-  logMediaRequestDiag,
   requestStatusMediaRefresh,
   resolveSessionStableMediaUri,
-  stripMediaUrlToken,
 } from "@/services/media/status-media-urls";
-import {
-  extractVideoThumbnailSerialized,
-  getCachedVideoMeta,
-} from "@/services/media/video-meta";
 import type { StatusItem } from "@/types/chat";
 
 const imageAspectRatioCache = new Map<string, number>();
 export const FEED_VIDEO_BUFFER_SECONDS = 15;
-const THUMBNAIL_EXTRACT_DEFER_MS = 100;
 
 export function statusImageKey(statusId: string): string {
   return `status-image:${statusId}`;
@@ -79,7 +70,6 @@ export const StatusMedia = memo(function StatusMedia({
   isActiveVideo,
   isActiveAudio,
   shouldMountVideo,
-  isFeedActive = true,
   cachedVideoAspectRatio,
   videoMuted,
   onToggleMute,
@@ -110,32 +100,18 @@ export const StatusMedia = memo(function StatusMedia({
     item.type === "video" && item.videoUrl
       ? (localVideoUri ?? fallbackVideoUrl)
       : null;
-  const cachedVideoMeta =
-    (videoUri ? getCachedVideoMeta(videoUri) : undefined) ??
-    (fallbackVideoUrl && fallbackVideoUrl !== videoUri
-      ? getCachedVideoMeta(fallbackVideoUrl)
-      : undefined);
-  const [mountedVideoUri, setMountedVideoUri] = useState<string | null>(null);
-  const [videoThumbState, setVideoThumbState] = useState<{
-    uri: string;
-    thumbnail: VideoThumbnail | null;
-    aspectRatio: number | null;
-    resolved: boolean;
-  } | null>(null);
   const [firstFrameReadyUri, setFirstFrameReadyUri] = useState<string | null>(
     null,
   );
-  const attemptedRemoteThumbKeysRef = useRef<Set<string>>(new Set());
+  const [errorVideoUri, setErrorVideoUri] = useState<string | null>(null);
   useEffect(() => {
     if (!shouldMountVideo) {
-      setMountedVideoUri(null);
-      setFirstFrameReadyUri(null);
-      return;
+      setFirstFrameReadyUri((prev) => (prev === null ? prev : null));
+      setErrorVideoUri((prev) => (prev === null ? prev : null));
     }
-    setMountedVideoUri(videoUri);
-  }, [shouldMountVideo, videoUri]);
+  }, [shouldMountVideo]);
 
-  const activePlayerUri = mountedVideoUri ?? videoUri;
+  const activePlayerUri = videoUri;
 
   const handleVideoAuthOrExpired = useCallback(() => {
     if (localVideoUri || mediaUnavailableOffline) return;
@@ -151,112 +127,29 @@ export const StatusMedia = memo(function StatusMedia({
       item.type !== "video" ||
       !videoUri ||
       mediaUnavailableOffline ||
-      item.imageUrl ||
-      Platform.OS === "web"
+      !isWorkerMediaUrlExpired(videoUri)
     ) {
       return;
     }
-    if (isWorkerMediaUrlExpired(videoUri)) {
-      handleVideoAuthOrExpired();
-      return;
-    }
-    const existing =
-      getCachedVideoMeta(videoUri) ??
-      (fallbackVideoUrl && fallbackVideoUrl !== videoUri
-        ? getCachedVideoMeta(fallbackVideoUrl)
-        : undefined);
-    if (existing?.thumbnail) {
-      if (existing.aspectRatio && !cachedVideoAspectRatio) {
-        onVideoAspectRatio?.(item.id, existing.aspectRatio);
-      }
-      return;
-    }
-    // Avoid spawning a competing MediaMetadataRetriever download while
-    // StatusVideoPlayer is already mounted and loading the same remote URI,
-    // or while the feed pane/app is hidden in the background.
-    if ((shouldMountVideo && !localVideoUri) || (!localVideoUri && !isFeedActive)) {
-      return;
-    }
-    if (!canAttemptMediaLoad(videoUri)) {
-      return;
-    }
-    const isRemote = /^https?:\/\//i.test(videoUri);
-    const canonicalVideoKey = stripMediaUrlToken(videoUri);
-    if (isRemote && attemptedRemoteThumbKeysRef.current.has(canonicalVideoKey)) {
-      return;
-    }
-    let active = true;
-    // Defer remote thumbnail extraction briefly so FlatList's first viewability
-    // pass (~16-50ms) can mount StatusVideoPlayer for the active video first
-    // instead of racing MediaMetadataRetriever against ExoPlayer.
-    const timer = isRemote
-      ? setTimeout(() => {
-          if (!active) return;
-          attemptedRemoteThumbKeysRef.current.add(canonicalVideoKey);
-          logMediaRequestDiag({
-            component: "StatusMedia:thumb",
-            url: videoUri,
-            requestType: "MetadataRetriever",
-            reason: "inactive_video_thumbnail",
-            statusId: item.id,
-          });
-          void extractVideoThumbnailSerialized(videoUri, () => active).then(
-            (result) => {
-              if (!active) return;
-              if (result.aspectRatio && !cachedVideoAspectRatio) {
-                onVideoAspectRatio?.(item.id, result.aspectRatio);
-              }
-              setVideoThumbState({
-                uri: videoUri,
-                thumbnail: result.thumbnail,
-                aspectRatio: result.aspectRatio,
-                resolved: true,
-              });
-            },
-          );
-        }, THUMBNAIL_EXTRACT_DEFER_MS)
-      : null;
-
-    if (!isRemote) {
-      void extractVideoThumbnailSerialized(videoUri, () => active).then(
-        (result) => {
-          if (!active) return;
-          if (result.aspectRatio && !cachedVideoAspectRatio) {
-            onVideoAspectRatio?.(item.id, result.aspectRatio);
-          }
-          setVideoThumbState({
-            uri: videoUri,
-            thumbnail: result.thumbnail,
-            aspectRatio: result.aspectRatio,
-            resolved: true,
-          });
-        },
-      );
-    }
-    return () => {
-      active = false;
-      if (timer) clearTimeout(timer);
-    };
-  }, [
-    cachedVideoAspectRatio,
-    fallbackVideoUrl,
-    handleVideoAuthOrExpired,
-    isFeedActive,
-    item.id,
-    item.imageUrl,
-    item.type,
-    localVideoUri,
-    mediaUnavailableOffline,
-    onVideoAspectRatio,
-    shouldMountVideo,
-    videoUri,
-  ]);
+    handleVideoAuthOrExpired();
+  }, [handleVideoAuthOrExpired, item.type, mediaUnavailableOffline, videoUri]);
 
   const handleFirstFrameRender = useCallback(() => {
     if (shouldMountVideo && activePlayerUri) {
+      setErrorVideoUri(null);
       setFirstFrameReadyUri(activePlayerUri);
     }
   }, [activePlayerUri, shouldMountVideo]);
+
+  const handleFirstFrameReset = useCallback(() => {
+    setFirstFrameReadyUri(null);
+  }, []);
+
+  const handleVideoError = useCallback(() => {
+    if (activePlayerUri) {
+      setErrorVideoUri(activePlayerUri);
+    }
+  }, [activePlayerUri]);
 
   const handleAspectRatioResolved = useCallback(
     (ratio: number) => {
@@ -332,25 +225,19 @@ export const StatusMedia = memo(function StatusMedia({
   const imageKey =
     item.type === "image" && item.imageUrl ? statusImageKey(item.id) : null;
 
-  const posterUri = localImageUri ?? remoteImageUrl ?? null;
-  const thumbMatches =
-    videoThumbState !== null &&
-    (videoThumbState.uri === videoUri ||
-      (fallbackVideoUrl !== null && videoThumbState.uri === fallbackVideoUrl));
-  const resolvedThumb =
-    cachedVideoMeta?.thumbnail ??
-    (thumbMatches ? videoThumbState.thumbnail : null);
   const videoBoxAspectRatio = resolveStableAspectRatio(
     cachedVideoAspectRatio,
-    cachedVideoMeta?.aspectRatio ??
-      (thumbMatches ? videoThumbState.aspectRatio : null),
+    null,
   );
   const hasFirstFrame =
     shouldMountVideo &&
     Boolean(activePlayerUri) &&
     firstFrameReadyUri === activePlayerUri;
-  const thumbLoading =
-    !posterUri && !cachedVideoMeta && !(thumbMatches && videoThumbState.resolved);
+  const hasPlayerError =
+    shouldMountVideo &&
+    Boolean(activePlayerUri) &&
+    errorVideoUri === activePlayerUri;
+  const showLoadingOverlay = !hasFirstFrame && !hasPlayerError;
 
   let mediaContent: React.ReactNode = null;
 
@@ -379,6 +266,8 @@ export const StatusMedia = memo(function StatusMedia({
             forwardBufferSeconds={FEED_VIDEO_BUFFER_SECONDS}
             onAspectRatioResolved={handleAspectRatioResolved}
             onFirstFrameRender={handleFirstFrameRender}
+            onFirstFrameReset={handleFirstFrameReset}
+            onError={handleVideoError}
             onAuthOrExpired={handleVideoAuthOrExpired}
             onPress={handleOpenMedia}
           />
@@ -391,43 +280,19 @@ export const StatusMedia = memo(function StatusMedia({
           onPress={handleOpenMedia}
           style={[
             StyleSheet.absoluteFill,
-            hasFirstFrame && styles.hiddenPosterOverlay,
+            !showLoadingOverlay && styles.hiddenPosterOverlay,
           ]}
         >
-          {posterUri && canAttemptMediaLoad(posterUri) ? (
-            <Image
-              source={{
-                uri: posterUri,
-                cacheKey: /^https?:\/\//i.test(posterUri)
-                  ? stripMediaUrlToken(posterUri)
-                  : undefined,
-              }}
-              style={styles.mediaFill}
-              contentFit="contain"
-              cachePolicy="memory-disk"
-              transition={0}
-              recyclingKey={`${item.id}:poster`}
-            />
-          ) : resolvedThumb ? (
-            <Image
-              source={resolvedThumb}
-              style={styles.mediaFill}
-              contentFit="contain"
-              transition={0}
-              recyclingKey={`${item.id}:thumb`}
-            />
-          ) : (
-            <View
-              style={[
-                styles.videoPlaceholder,
-                { backgroundColor: theme.backgroundElement },
-              ]}
-            >
-              {thumbLoading ? (
-                <ActivityIndicator color={theme.textSecondary} />
-              ) : null}
-            </View>
-          )}
+          <View
+            style={[
+              styles.videoPlaceholder,
+              { backgroundColor: theme.backgroundElement },
+            ]}
+          >
+            {shouldMountVideo && showLoadingOverlay ? (
+              <ActivityIndicator color={theme.textSecondary} />
+            ) : null}
+          </View>
           {!shouldMountVideo ? (
             <View pointerEvents="none" style={styles.inactivePlayBadge}>
               <SymbolView
