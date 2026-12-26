@@ -27,7 +27,6 @@ import {
   Text,
   TextInput,
   View,
-  type LayoutChangeEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
@@ -332,17 +331,13 @@ export default function ChatRoomScreen() {
   // user already at the bottom (or the initial open, or after sending)
   // auto-scrolls.
   const isNearBottomRef = useRef(true);
-  const initialLoadCompleteRef = useRef(false);
-  const initialScrollDoneRef = useRef(false);
-  const [initialScrollDoneForId, setInitialScrollDoneForId] = useState<string | null>(null);
-  const initialScrollDone = Boolean(conversationId && initialScrollDoneForId === conversationId);
-  const listViewportHeightRef = useRef(0);
   // Timestamp until which scroll events are programmatic (our own
   // scroll-to-latest animation). Intermediate onScroll events during
-  // that animation report distance > threshold and would otherwise
+  // that animation report offset > threshold and would otherwise
   // flip isNearBottomRef to false mid-flight.
   const programmaticScrollUntilRef = useRef(0);
   const scrollToLatestTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const invertedMessages = useMemo(() => [...messages].reverse(), [messages]);
   const scrollToLatestMessage = useCallback((animated: boolean) => {
     isNearBottomRef.current = true;
     programmaticScrollUntilRef.current = Date.now() + 450;
@@ -350,7 +345,7 @@ export default function ChatRoomScreen() {
     scrollToLatestTimersRef.current = [];
     requestAnimationFrame(() => {
       if (isNearBottomRef.current) {
-        listRef.current?.scrollToEnd({ animated });
+        listRef.current?.scrollToOffset({ offset: 0, animated });
       }
     });
   }, []);
@@ -659,15 +654,6 @@ export default function ChatRoomScreen() {
         );
         return merged;
       });
-      initialLoadCompleteRef.current = true;
-      if (!initialScrollDoneRef.current && isNearBottomRef.current && !loadingOlderRef.current) {
-        requestAnimationFrame(() => {
-          if (isNearBottomRef.current && !loadingOlderRef.current) {
-            programmaticScrollUntilRef.current = Date.now() + 450;
-            listRef.current?.scrollToEnd({ animated: false });
-          }
-        });
-      }
       setIsOffline(false);
       if (conv.unreadCount > 0) {
         markReadAndApplyExpirations();
@@ -694,8 +680,6 @@ export default function ChatRoomScreen() {
     // A newly opened conversation always starts at the latest message,
     // even when this screen instance is reused across conversations.
     isNearBottomRef.current = true;
-    initialLoadCompleteRef.current = false;
-    initialScrollDoneRef.current = false;
     lastFullLoadAtRef.current = Date.now();
     setActivePushConversationId(conversationId);
     // Opening the conversation reads it: clear its pushed
@@ -753,15 +737,6 @@ export default function ChatRoomScreen() {
             decryptedItems
           )
         );
-        initialLoadCompleteRef.current = true;
-        if (!initialScrollDoneRef.current && isNearBottomRef.current && !loadingOlderRef.current) {
-          requestAnimationFrame(() => {
-            if (active && isNearBottomRef.current && !loadingOlderRef.current) {
-              programmaticScrollUntilRef.current = Date.now() + 450;
-              listRef.current?.scrollToEnd({ animated: false });
-            }
-          });
-        }
         setIsOffline(false);
         setError(null);
       })
@@ -2133,7 +2108,7 @@ export default function ChatRoomScreen() {
           Alert.alert('Reply', 'Original message unavailable');
           return;
         }
-        scrollToMessageIndex(existingIndex, targetId);
+        scrollToMessageIndex(currentList.length - 1 - existingIndex, targetId);
         return;
       }
 
@@ -2165,7 +2140,12 @@ export default function ChatRoomScreen() {
           setTimeout(() => {
             if (loadGenerationRef.current !== startGen) return;
             const liveIdx = messagesRef.current.findIndex((m) => m.id === targetId);
-            if (liveIdx >= 0) scrollToMessageIndex(liveIdx, targetId);
+            if (liveIdx >= 0) {
+              scrollToMessageIndex(
+                messagesRef.current.length - 1 - liveIdx,
+                targetId
+              );
+            }
           }, 80);
         } else {
           Alert.alert('Reply', 'Original message unavailable');
@@ -2197,65 +2177,23 @@ export default function ChatRoomScreen() {
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
       const { contentOffset, contentSize, layoutMeasurement } =
         event.nativeEvent;
-      if (!initialScrollDoneRef.current) {
-        if (
-          initialLoadCompleteRef.current &&
-          contentSize.height > 0 &&
-          layoutMeasurement.height > 0 &&
-          contentSize.height - (contentOffset.y + layoutMeasurement.height) < 24
-        ) {
-          initialScrollDoneRef.current = true;
-          if (conversationId) setInitialScrollDoneForId(conversationId);
-        }
-        return;
-      }
-      // Ignore near-bottom updates from our own programmatic scroll (see
-      // programmaticScrollUntilRef); user drags still update it, and the
-      // older-page trigger below remains active regardless.
+      // Inverted FlatList: offset 0 is the newest message (bottom).
+      // Ignore near-bottom updates during our own programmatic scroll.
       if (Date.now() >= programmaticScrollUntilRef.current) {
-        isNearBottomRef.current =
-          contentSize.height -
-            (contentOffset.y + layoutMeasurement.height) <
-          120;
+        isNearBottomRef.current = contentOffset.y < 120;
       }
-      if (contentOffset.y < 80) {
+      // Scrolling upward toward older history increases contentOffset.y
+      // toward the end of the inverted list.
+      if (
+        contentOffset.y > 0 &&
+        contentSize.height > layoutMeasurement.height &&
+        contentSize.height - (contentOffset.y + layoutMeasurement.height) < 120
+      ) {
         void loadOlderMessages();
       }
     },
-    [conversationId, loadOlderMessages]
+    [loadOlderMessages]
   );
-
-  const handleContentSizeChange = useCallback((_w: number, h: number) => {
-    if (isNearBottomRef.current && !loadingOlderRef.current) {
-      if (
-        initialLoadCompleteRef.current &&
-        !initialScrollDoneRef.current &&
-        listViewportHeightRef.current > 0 &&
-        h > 0 &&
-        h <= listViewportHeightRef.current
-      ) {
-        initialScrollDoneRef.current = true;
-        if (conversationId) setInitialScrollDoneForId(conversationId);
-        return;
-      }
-      if (h > 0) {
-        // Content (re)measured — keep user at the latest message without
-        // jumping while older history is being prepended.
-        programmaticScrollUntilRef.current = Date.now() + 450;
-        listRef.current?.scrollToEnd({ animated: false });
-      }
-    }
-  }, [conversationId]);
-
-  const handleListLayout = useCallback((event: LayoutChangeEvent) => {
-    listViewportHeightRef.current = event.nativeEvent.layout.height;
-    if (isNearBottomRef.current && !loadingOlderRef.current) {
-      // Viewport resized (e.g. keyboard opened/closed or reply banner shown);
-      // keep the latest message visible above the composer without fixed delays.
-      programmaticScrollUntilRef.current = Date.now() + 450;
-      listRef.current?.scrollToEnd({ animated: false });
-    }
-  }, []);
 
   const renderMessageItem = useCallback(
     ({ item }: { item: Message }) => {
@@ -2501,14 +2439,13 @@ export default function ChatRoomScreen() {
         ) : (
           <FlatList
             ref={listRef}
-            data={messages}
+            inverted
+            data={invertedMessages}
             keyExtractor={messageKeyExtractor}
             contentContainerStyle={styles.msgList}
             initialNumToRender={MESSAGE_PAGE_SIZE}
             windowSize={7}
             maxToRenderPerBatch={6}
-            onContentSizeChange={handleContentSizeChange}
-            onLayout={handleListLayout}
             onScroll={handleScroll}
             onScrollToIndexFailed={(info) => {
               const offset = info.averageItemLength * info.index;
@@ -2524,10 +2461,8 @@ export default function ChatRoomScreen() {
               }, 100);
             }}
             scrollEventThrottle={16}
-            maintainVisibleContentPosition={
-              initialScrollDone ? { minIndexForVisible: 0 } : undefined
-            }
-            ListHeaderComponent={
+            maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+            ListFooterComponent={
               loadingOlder ? (
                 <View style={styles.olderLoading}>
                   <ActivityIndicator size="small" color={theme.primary} />
@@ -2535,15 +2470,17 @@ export default function ChatRoomScreen() {
               ) : undefined
             }
             ListEmptyComponent={
-              loading ? (
-                <ChatDetailSkeleton />
-              ) : (
-                <View style={styles.centered}>
-                  <Text style={{ color: theme.textSecondary, fontSize: 13 }}>
-                    No messages yet. Say hello!
-                  </Text>
-                </View>
-              )
+              <View style={styles.emptyInverted}>
+                {loading ? (
+                  <ChatDetailSkeleton />
+                ) : (
+                  <View style={styles.centered}>
+                    <Text style={{ color: theme.textSecondary, fontSize: 13 }}>
+                      No messages yet. Say hello!
+                    </Text>
+                  </View>
+                )}
+              </View>
             }
             renderItem={renderMessageItem}
           />
@@ -3305,9 +3242,13 @@ const styles = StyleSheet.create({
   msgList: {
     flexGrow: 1,
     gap: 8,
-    paddingBottom: 20,
+    paddingBottom: 12,
     paddingHorizontal: 12,
-    paddingTop: 12,
+    paddingTop: 20,
+  },
+  emptyInverted: {
+    flex: 1,
+    transform: [{ scaleY: -1 }],
   },
   olderLoading: {
     alignItems: 'center',
