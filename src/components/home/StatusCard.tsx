@@ -237,7 +237,7 @@ export const StatusCard = memo(function StatusCard({
       <View
         style={[
           styles.postDivider,
-          { backgroundColor: withAlpha(theme.border, 0.6) },
+          { backgroundColor: withAlpha(theme.border, 0.45) },
         ]}
       />
     </View>
@@ -250,7 +250,7 @@ const styles = StyleSheet.create({
     width: "100%",
   },
   postDivider: {
-    height: StyleSheet.hairlineWidth,
+    height: 1,
     width: "100%",
   },
   postRow: {

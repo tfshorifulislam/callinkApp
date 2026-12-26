@@ -20,7 +20,7 @@
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#02B6FF",
+        "backgroundColor": "#1D9BF0",
         "foregroundImage": "./assets/images/android-icon-foreground.png"
       },
       "predictiveBackGestureEnabled": false,
@@ -63,7 +63,7 @@
         "expo-notifications",
         {
           "icon": "./assets/images/notification icon.png",
-          "color": "#02B6FF",
+          "color": "#1D9BF0",
           "defaultChannel": "messages_v2",
           "sounds": [
             "assets/sounds/incoming_call_tone.mp3",

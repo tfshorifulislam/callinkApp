@@ -33,10 +33,12 @@ import {
   getActiveGroupCalls,
   rejectCallViaApi,
 } from '@/services/api/calls.api';
+import { resolveAndroidAudioRoute } from '@/services/calls/audio-routing-helpers';
 import {
   getRingtoneMode,
   startIncomingCallRingtone,
   startOutgoingCallTone,
+  stopAllCallTones,
   stopIncomingCallRingtone,
   stopOutgoingCallTone,
 } from '@/services/calls/call-ringtone';
@@ -134,7 +136,9 @@ async function selectOutputRoute(speakerOn: boolean) {
   if (Platform.OS === 'web') return;
   try {
     if (Platform.OS === 'android') {
-      await AudioSession.selectAudioOutput(speakerOn ? 'speaker' : 'earpiece');
+      const available = await AudioSession.getAudioOutputs().catch(() => []);
+      const target = resolveAndroidAudioRoute(speakerOn, available);
+      await AudioSession.selectAudioOutput(target);
     } else {
       await AudioSession.selectAudioOutput(speakerOn ? 'force_speaker' : 'default');
     }
@@ -424,6 +428,9 @@ export function CallProvider({ children }: PropsWithChildren) {
         setIsSpeakerOn(defaultSpeaker);
 
         if (Platform.OS !== 'web') {
+          // Ensure any ringtone/ringback expo-audio mode reset completes before
+          // LiveKit configures MODE_IN_COMMUNICATION + earpiece routing.
+          await stopAllCallTones();
           await AudioSession.configureAudio({
             android: {
               audioTypeOptions: AndroidAudioTypePresets.communication,
@@ -437,7 +444,9 @@ export function CallProvider({ children }: PropsWithChildren) {
           });
           await AudioSession.startAudioSession();
           audioStartedRef.current = true;
-          await selectOutputRoute(defaultSpeaker);
+          if (!defaultSpeaker) {
+            await selectOutputRoute(false);
+          }
         }
 
         const room = new Room({
@@ -1115,6 +1124,9 @@ export function CallProvider({ children }: PropsWithChildren) {
         setCallType(type);
 
         if (Platform.OS !== 'web') {
+          // Ensure any ringtone/ringback expo-audio mode reset completes before
+          // LiveKit configures MODE_IN_COMMUNICATION + earpiece routing.
+          await stopAllCallTones();
           await AudioSession.configureAudio({
             android: {
               audioTypeOptions: AndroidAudioTypePresets.communication,
@@ -1128,7 +1140,9 @@ export function CallProvider({ children }: PropsWithChildren) {
           });
           await AudioSession.startAudioSession();
           audioStartedRef.current = true;
-          await selectOutputRoute(defaultSpeaker);
+          if (!defaultSpeaker) {
+            await selectOutputRoute(false);
+          }
         }
 
         const room = new Room({

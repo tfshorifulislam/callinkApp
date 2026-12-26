@@ -18,6 +18,10 @@ import { useAuth } from '@/providers/auth-provider';
 import { useCall } from '@/providers/call-provider';
 import { useE2ee } from '@/providers/e2ee-provider';
 import {
+  getConversation,
+  getConversationParticipants,
+} from '@/services/api/conversations.api';
+import {
   loadCachedConversations,
   loadCachedProfile,
 } from '@/services/cache/offline-cache';
@@ -27,6 +31,7 @@ import {
   SOCKET_EVENTS,
 } from '@/services/socket';
 import type { Message } from '@/types/chat';
+import { ToastIdentityResolver } from './foreground-toast-helpers';
 
 type ToastState = {
   messageId: string;
@@ -113,6 +118,9 @@ export function ForegroundMessageToast() {
   const dismissTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const seenIds = useRef<Set<string>>(new Set());
   const toastRef = useRef<ToastState | null>(null);
+  const identityResolverRef = useRef<ToastIdentityResolver>(
+    new ToastIdentityResolver()
+  );
 
   const hide = useCallback(() => {
     if (dismissTimer.current) {
@@ -134,14 +142,26 @@ export function ForegroundMessageToast() {
   }, [toast]);
 
   useEffect(() => {
+    identityResolverRef.current.clear();
     if (!currentUserId) return;
     let cancelled = false;
 
     const showToast = async (msg: Message) => {
       // Resolve identity + preview off the render path.
-      const [decrypted, chats, profile] = await Promise.all([
+      const [decrypted, identity, profile] = await Promise.all([
         decryptMessage(msg).catch(() => msg),
-        loadCachedConversations(currentUserId).catch(() => []),
+        identityResolverRef.current.resolve(
+          {
+            currentUserId,
+            conversationId: msg.conversationId,
+            senderId: msg.senderId,
+          },
+          {
+            loadCachedConversations,
+            getConversation,
+            getConversationParticipants,
+          }
+        ),
         loadCachedProfile(currentUserId).catch(() => null),
       ]);
       if (cancelled) return;
@@ -150,14 +170,7 @@ export function ForegroundMessageToast() {
       if (getActivePushConversationId() === msg.conversationId) return;
       if (AppState.currentState !== 'active') return;
 
-      const chat = chats.find((c) => c.id === msg.conversationId);
-      const isGroup = chat?.type === 'group';
-      const title =
-        chat?.name?.trim() ||
-        (isGroup ? 'Group' : chat?.participant?.name?.trim() || 'New message');
-      const avatarUrl = isGroup
-        ? chat?.avatar ?? null
-        : chat?.participant?.avatarUrl ?? chat?.avatar ?? null;
+      const { title, avatarUrl } = identity;
 
       let preview: string;
       if (decrypted.decryptionError) {

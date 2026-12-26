@@ -15,6 +15,7 @@ import type {
   MessageStatus,
 } from '@/types/chat';
 import { apiRequest, getApiAccessToken } from './api/client';
+import { waitForSocketConnected } from './socket-helpers';
 
 export const SOCKET_EVENTS = {
   CONVERSATION_JOIN: 'conversation:join',
@@ -198,6 +199,26 @@ export function disconnectMobileSocket(): void {
   }
 }
 
+export async function ensureMobileSocketConnected(
+  timeoutMs = 8000
+): Promise<Socket | null> {
+  if (socketInstance?.connected) {
+    return socketInstance;
+  }
+
+  const socket = await connectMobileSocket();
+  if (!socket) {
+    return null;
+  }
+
+  if (socket.connected) {
+    return socket;
+  }
+
+  const connected = await waitForSocketConnected(socket, timeoutMs);
+  return connected && socket.connected ? socket : null;
+}
+
 registerSocketReconnectHandler(() => {
   if (getApiAccessToken() && !socketInstance?.connected) {
     void connectMobileSocket();
@@ -310,17 +331,20 @@ export type ConversationDisappearingUpdatedPayload = {
   disappearingTtlSeconds: number | null;
 };
 
-function emitWithAck<T = unknown>(
+async function emitWithAck<T = unknown>(
   event: string,
   payload: Record<string, unknown>,
   timeoutMs = 10000
 ): Promise<CallSocketAck<T>> {
-  return new Promise((resolve) => {
-    if (!socketInstance?.connected) {
-      resolve({ ok: false, error: 'Not connected to call server.' });
-      return;
-    }
+  const socket = socketInstance?.connected
+    ? socketInstance
+    : await ensureMobileSocketConnected(Math.min(timeoutMs, 8000));
 
+  if (!socket?.connected) {
+    return { ok: false, error: 'Not connected to call server.' };
+  }
+
+  return new Promise((resolve) => {
     let settled = false;
     const timer = setTimeout(() => {
       if (!settled) {
@@ -329,7 +353,7 @@ function emitWithAck<T = unknown>(
       }
     }, timeoutMs);
 
-    socketInstance.emit(event, payload, (response?: CallSocketAck<T>) => {
+    socket.emit(event, payload, (response?: CallSocketAck<T>) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);

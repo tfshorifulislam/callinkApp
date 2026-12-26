@@ -215,10 +215,12 @@ export async function displayFullScreenIncomingCall(input: {
       },
       android: {
         channelId: INCOMING_CHANNEL_ID,
+        smallIcon: 'notification_icon',
+        color: '#1D9BF0',
         category: AndroidCategory.CALL,
         importance: AndroidImportance.HIGH,
         visibility: AndroidVisibility.PUBLIC,
-        largeIcon: input.callerAvatarUrl ?? undefined,
+        largeIcon: input.callerAvatarUrl || 'ic_launcher',
         ongoing: true,
         autoCancel: false,
         pressAction: {
@@ -300,6 +302,8 @@ export async function startActiveCallForegroundNotification(input: {
       data: { callId: input.callId },
       android: {
         channelId: ACTIVE_CHANNEL_ID,
+        smallIcon: 'notification_icon',
+        color: '#1D9BF0',
         category: AndroidCategory.CALL,
         importance: AndroidImportance.DEFAULT,
         asForegroundService: true,

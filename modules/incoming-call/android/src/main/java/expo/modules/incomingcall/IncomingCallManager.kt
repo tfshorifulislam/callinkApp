@@ -570,7 +570,7 @@ object IncomingCallManager {
       .setCategory(NotificationCompat.CATEGORY_CALL)
       .setPriority(NotificationCompat.PRIORITY_MAX)
       .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-      .setColor(0xFFBFD535.toInt())
+      .setColor(0xFF1D9BF0.toInt())
       .setOngoing(true)
       .setAutoCancel(false)
       .setOnlyAlertOnce(avatarBitmap != null)
@@ -585,8 +585,11 @@ object IncomingCallManager {
         )
       )
 
-    if (avatarBitmap != null) {
-      builder.setLargeIcon(avatarBitmap)
+    val largeIconBitmap = avatarBitmap ?: runCatching {
+      BitmapFactory.decodeResource(appContext.resources, appContext.applicationInfo.icon)
+    }.getOrNull()
+    if (largeIconBitmap != null) {
+      builder.setLargeIcon(largeIconBitmap)
     }
 
     return builder.build()

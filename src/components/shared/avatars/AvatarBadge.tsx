@@ -29,6 +29,7 @@ export const AvatarBadge = memo(function AvatarBadge({
     uri: string;
     localUri: string | null;
   } | null>(null);
+  const [failedUri, setFailedUri] = useState<string | null>(null);
 
   useEffect(() => {
     if (!uri || !/^https?:\/\//i.test(uri)) return;
@@ -58,6 +59,7 @@ export const AvatarBadge = memo(function AvatarBadge({
 
   const displayUri =
     resolvedUri && resolvedUri.uri === uri ? resolvedUri.localUri : null;
+  const showImage = Boolean(uri && failedUri !== uri);
   const initials =
     name
       .trim()
@@ -70,9 +72,9 @@ export const AvatarBadge = memo(function AvatarBadge({
 
   return (
     <View style={[styles.wrap, { width: size, height: size }]}>
-      {uri ? (
+      {showImage ? (
         <Image
-          source={{ uri: displayUri ?? uri }}
+          source={{ uri: displayUri ?? uri! }}
           style={{
             width: size,
             height: size,
@@ -81,7 +83,8 @@ export const AvatarBadge = memo(function AvatarBadge({
           }}
           contentFit="cover"
           cachePolicy="memory-disk"
-          recyclingKey={uri}
+          recyclingKey={uri ?? undefined}
+          onError={() => setFailedUri(uri ?? null)}
         />
       ) : (
         <View

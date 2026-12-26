@@ -5,13 +5,17 @@ import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Animated,
+  type LayoutChangeEvent,
+  PixelRatio,
   Platform,
   Pressable,
   StyleSheet,
+  useWindowDimensions,
   View,
 } from "react-native";
 
 import { StatusAudioPlayer } from "@/components/home/StatusAudioPlayer";
+import { buildMediaBoxSizingStyle } from "@/components/home/status-media-layout";
 import { ManagedRemoteImage } from "@/components/shared/ManagedRemoteImage";
 import { StatusVideoPlayer } from "@/components/shared/video/StatusVideoPlayer";
 import { Colors, withAlpha } from "@/constants/theme";
@@ -105,6 +109,20 @@ export const StatusMedia = memo(function StatusMedia({
     id: string;
     ratio: number;
   } | null>(null);
+  const { width: windowWidth } = useWindowDimensions();
+  // StatusCard postRow horizontal padding (32) + avatarRail (40) + gap (12) = 84.
+  const estimatedMediaWidth = Math.max(0, windowWidth - 84);
+  const [measuredWidth, setMeasuredWidth] = useState<number | null>(null);
+  const effectiveMediaWidth = measuredWidth ?? estimatedMediaWidth;
+
+  const handleMediaBoxLayout = useCallback((event: LayoutChangeEvent) => {
+    const nextWidth = event.nativeEvent.layout.width;
+    if (nextWidth > 0) {
+      setMeasuredWidth((prev) =>
+        prev !== null && Math.abs(prev - nextWidth) < 0.5 ? prev : nextWidth,
+      );
+    }
+  }, []);
   const [refreshedVideoEntry, setRefreshedVideoEntry] = useState<{
     id: string;
     url: string;
@@ -347,9 +365,13 @@ export const StatusMedia = memo(function StatusMedia({
     () => [
       styles.mediaBox,
       mediaSurfaceStyle,
-      { aspectRatio: imageAspectRatio ?? 4 / 5 },
+      buildMediaBoxSizingStyle(
+        effectiveMediaWidth,
+        imageAspectRatio ?? 4 / 5,
+        PixelRatio.roundToNearestPixel,
+      ),
     ],
-    [imageAspectRatio, mediaSurfaceStyle],
+    [effectiveMediaWidth, imageAspectRatio, mediaSurfaceStyle],
   );
 
   const unavailableMediaPlaceholder = (
@@ -476,10 +498,15 @@ export const StatusMedia = memo(function StatusMedia({
       unavailableMediaPlaceholder
     ) : (
       <View
+        onLayout={handleMediaBoxLayout}
         style={[
           styles.mediaBox,
           mediaSurfaceStyle,
-          { aspectRatio: videoBoxAspectRatio },
+          buildMediaBoxSizingStyle(
+            effectiveMediaWidth,
+            videoBoxAspectRatio,
+            PixelRatio.roundToNearestPixel,
+          ),
         ]}
       >
         {shouldMountVideo ? (
@@ -621,7 +648,7 @@ export const StatusMedia = memo(function StatusMedia({
           onPress={handleOpenMedia}
           style={({ pressed }) => (pressed ? styles.mediaPressed : undefined)}
         >
-          <View style={imageBoxStyle}>
+          <View onLayout={handleMediaBoxLayout} style={imageBoxStyle}>
             <ManagedRemoteImage
               cacheKey={imageKey}
               statusId={item.id}
@@ -650,7 +677,7 @@ export const StatusMedia = memo(function StatusMedia({
           onPress={handleOpenMedia}
           style={({ pressed }) => (pressed ? styles.mediaPressed : undefined)}
         >
-          <View style={imageBoxStyle}>
+          <View onLayout={handleMediaBoxLayout} style={imageBoxStyle}>
             <Image
               source={{ uri: localImageUri }}
               style={[
@@ -679,7 +706,7 @@ export const StatusMedia = memo(function StatusMedia({
 const styles = StyleSheet.create({
   mediaBox: {
     borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: 1,
     marginTop: 10,
     overflow: "hidden",
     width: "100%",
@@ -690,7 +717,7 @@ const styles = StyleSheet.create({
   },
   videoMediaBox: {
     borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: 1,
     marginTop: 10,
     overflow: "hidden",
     width: "100%",

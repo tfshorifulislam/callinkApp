@@ -1,6 +1,7 @@
 import { StatusBar } from 'expo-status-bar';
 import { Lock, ShieldCheck, Sparkles, Users } from 'lucide-react-native';
 import {
+  Image,
   ScrollView,
   StyleSheet,
   Text,
@@ -19,7 +20,7 @@ const BENEFITS = [
     id: 'private-messaging',
     icon: Lock,
     title: 'Private Messaging',
-    description: 'Your conversations stay private and secure.',
+    description: 'End-to-end encrypted chats that stay between you and your people.',
   },
   {
     id: 'connect-everyone',
@@ -42,20 +43,18 @@ export default function LoginScreen() {
 
   const isCompactHeight = height < 700;
   const isVeryCompactHeight = height < 630;
-  const contentWidth = Math.min(Math.max(width - 44, 0), 420);
+  const contentWidth = Math.min(Math.max(width - 40, 0), 420);
 
   return (
     <View style={styles.screen}>
       <StatusBar style="light" />
 
-      {/* Subtle ambient brand glows */}
+      {/* Subtle ambient brand glow */}
       <View style={StyleSheet.absoluteFill} pointerEvents="none">
-        <View style={styles.topRightGlowOuter}>
-          <View style={styles.topRightGlowInner} />
+        <View style={styles.topGlowOuter}>
+          <View style={styles.topGlowInner} />
         </View>
-        <View style={styles.bottomLeftGlowOuter}>
-          <View style={styles.bottomLeftGlowInner} />
-        </View>
+        <View style={styles.bottomGlowOuter} />
       </View>
 
       <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
@@ -68,27 +67,42 @@ export default function LoginScreen() {
             isCompactHeight && styles.scrollContentCompact,
           ]}>
           <View style={[styles.container, { width: contentWidth }]}>
-            {/* Top-center brand wordmark */}
+            {/* Original QMeet logo: Q icon + "meet" wordmark */}
             <View
               style={[
                 styles.brandHeader,
                 isCompactHeight && styles.brandHeaderCompact,
               ]}>
-              <Text
+              <View
+                style={styles.brandLogoRow}
+                accessible
                 accessibilityRole="header"
-                accessibilityLabel={Brand.name}
-                style={styles.brandWordmark}>
-                <Text style={styles.brandWordmarkAccent}>Q</Text>Meet
-              </Text>
+                accessibilityLabel={Brand.name}>
+                <Image
+                  source={require('@/assets/images/header-logo.png')}
+                  style={styles.brandLogoIcon}
+                  resizeMode="contain"
+                />
+                <Text style={styles.brandWordmark}>meet</Text>
+              </View>
             </View>
 
-            {/* Main value proposition + benefit highlights */}
+            {/* Hero & feature highlights */}
             <View
               style={[
                 styles.mainSection,
                 isCompactHeight && styles.mainSectionCompact,
               ]}>
               <View style={styles.headlineBlock}>
+                <View style={styles.eyebrowPill}>
+                  <ShieldCheck
+                    size={13}
+                    color={palette.primary}
+                    strokeWidth={2.2}
+                  />
+                  <Text style={styles.eyebrowText}>Private by design</Text>
+                </View>
+
                 <Text
                   style={[
                     styles.headline,
@@ -97,13 +111,14 @@ export default function LoginScreen() {
                   Connect Privately.{'\n'}
                   <Text style={styles.headlineAccent}>Grow Together.</Text>
                 </Text>
+
                 <Text
                   style={[
                     styles.description,
                     isCompactHeight && styles.descriptionCompact,
                   ]}>
-                  Your private conversations, meaningful connections, and
-                  opportunities to earn—all in one place.
+                  Encrypted conversations, crystal-clear calls, and new ways to
+                  earn—all in one place.
                 </Text>
               </View>
 
@@ -144,7 +159,7 @@ export default function LoginScreen() {
               </View>
             </View>
 
-            {/* Primary authentication action & footer */}
+            {/* Google Sign-In CTA & legal footer */}
             <View
               style={[
                 styles.bottomSection,
@@ -166,13 +181,13 @@ export default function LoginScreen() {
                 ) : null}
 
                 <View style={styles.securityRow}>
-                  <ShieldCheck
-                    size={14}
-                    color={palette.primary}
-                    strokeWidth={2.1}
+                  <Lock
+                    size={12.5}
+                    color={palette.textSecondary}
+                    strokeWidth={2}
                   />
                   <Text style={styles.securityText}>
-                    Private, encrypted &amp; secure sign-in
+                    Secured with Google authentication
                   </Text>
                 </View>
               </View>
@@ -198,52 +213,44 @@ const styles = StyleSheet.create({
     flex: 1,
     overflow: 'hidden',
   },
-  topRightGlowOuter: {
+  topGlowOuter: {
     alignItems: 'center',
-    backgroundColor: withAlpha(Colors.dark.primary, 0.05),
-    borderRadius: 180,
-    height: 360,
+    backgroundColor: withAlpha(palette.primary, 0.06),
+    borderRadius: 210,
+    height: 420,
     justifyContent: 'center',
     position: 'absolute',
-    right: -130,
-    top: -120,
-    width: 360,
+    right: -110,
+    top: -170,
+    width: 420,
   },
-  topRightGlowInner: {
-    backgroundColor: withAlpha(Colors.dark.primary, 0.07),
-    borderRadius: 110,
-    height: 220,
-    width: 220,
+  topGlowInner: {
+    backgroundColor: withAlpha(palette.primary, 0.08),
+    borderRadius: 120,
+    height: 240,
+    width: 240,
   },
-  bottomLeftGlowOuter: {
-    alignItems: 'center',
-    backgroundColor: withAlpha(Colors.dark.primary, 0.04),
+  bottomGlowOuter: {
+    backgroundColor: withAlpha(palette.primary, 0.04),
     borderRadius: 160,
-    bottom: -140,
+    bottom: -160,
     height: 320,
-    justifyContent: 'center',
     left: -130,
     position: 'absolute',
     width: 320,
-  },
-  bottomLeftGlowInner: {
-    backgroundColor: withAlpha(Colors.dark.primary, 0.06),
-    borderRadius: 95,
-    height: 190,
-    width: 190,
   },
   safeArea: {
     flex: 1,
   },
   scrollContent: {
     flexGrow: 1,
-    paddingBottom: 16,
-    paddingHorizontal: 22,
-    paddingTop: 14,
+    paddingBottom: 20,
+    paddingHorizontal: 20,
+    paddingTop: 18,
   },
   scrollContentCompact: {
-    paddingBottom: 12,
-    paddingTop: 8,
+    paddingBottom: 14,
+    paddingTop: 10,
   },
   container: {
     alignSelf: 'center',
@@ -252,22 +259,31 @@ const styles = StyleSheet.create({
   },
   brandHeader: {
     alignItems: 'center',
-    paddingTop: 4,
+    paddingTop: 6,
   },
   brandHeaderCompact: {
-    paddingTop: 0,
+    paddingTop: 2,
+  },
+  brandLogoRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 3,
+  },
+  brandLogoIcon: {
+    borderRadius: 8,
+    height: 32,
+    width: 32,
   },
   brandWordmark: {
-    color: palette.text,
-    fontSize: 26,
-    fontWeight: '800',
-    letterSpacing: -0.6,
-  },
-  brandWordmarkAccent: {
     color: palette.primary,
+    fontSize: 25,
+    fontWeight: '600',
+    includeFontPadding: false,
+    letterSpacing: -0.5,
+    lineHeight: 30,
   },
   mainSection: {
-    gap: 24,
+    gap: 26,
     justifyContent: 'center',
     paddingVertical: 16,
   },
@@ -277,19 +293,36 @@ const styles = StyleSheet.create({
   },
   headlineBlock: {
     alignItems: 'center',
-    gap: 10,
+    gap: 12,
+  },
+  eyebrowPill: {
+    alignItems: 'center',
+    backgroundColor: withAlpha(palette.primary, 0.1),
+    borderColor: withAlpha(palette.primary, 0.25),
+    borderRadius: 999,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+  },
+  eyebrowText: {
+    color: palette.primary,
+    fontSize: 12,
+    fontWeight: '600',
+    letterSpacing: 0.2,
   },
   headline: {
     color: palette.text,
-    fontSize: 30,
+    fontSize: 32,
     fontWeight: '700',
-    letterSpacing: -0.7,
-    lineHeight: 37,
+    letterSpacing: -0.8,
+    lineHeight: 38,
     textAlign: 'center',
   },
   headlineCompact: {
-    fontSize: 26,
-    lineHeight: 32,
+    fontSize: 27,
+    lineHeight: 33,
   },
   headlineAccent: {
     color: palette.primary,
@@ -299,7 +332,7 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '400',
     lineHeight: 22,
-    maxWidth: 340,
+    maxWidth: 330,
     textAlign: 'center',
   },
   descriptionCompact: {
@@ -307,21 +340,21 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
   benefitsList: {
-    gap: 11,
+    gap: 10,
   },
   benefitsListCompact: {
-    gap: 9,
+    gap: 8,
   },
   benefitCard: {
     alignItems: 'center',
-    backgroundColor: withAlpha(palette.card, 0.88),
-    borderColor: palette.border,
+    backgroundColor: palette.card,
+    borderColor: 'rgba(255, 255, 255, 0.08)',
     borderRadius: 16,
     borderWidth: 1,
     flexDirection: 'row',
     gap: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 13,
+    paddingHorizontal: 15,
+    paddingVertical: 14,
   },
   benefitCardCompact: {
     borderRadius: 14,
@@ -332,7 +365,7 @@ const styles = StyleSheet.create({
   benefitIconWrap: {
     alignItems: 'center',
     backgroundColor: palette.brandSoft,
-    borderColor: withAlpha(palette.primary, 0.24),
+    borderColor: withAlpha(palette.primary, 0.22),
     borderRadius: 12,
     borderWidth: 1,
     height: 40,
@@ -352,7 +385,7 @@ const styles = StyleSheet.create({
     color: palette.text,
     fontSize: 14.5,
     fontWeight: '600',
-    letterSpacing: -0.1,
+    letterSpacing: -0.15,
     lineHeight: 19,
   },
   benefitDescription: {
@@ -362,15 +395,15 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   bottomSection: {
-    gap: 16,
-    paddingTop: 4,
+    gap: 14,
+    paddingTop: 6,
   },
   bottomSectionCompact: {
-    gap: 12,
+    gap: 10,
     paddingTop: 2,
   },
   actions: {
-    gap: 12,
+    gap: 10,
   },
   error: {
     color: Brand.colors.errorDark,
@@ -384,6 +417,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 6,
     justifyContent: 'center',
+    paddingTop: 2,
   },
   securityText: {
     color: palette.textSecondary,
@@ -394,7 +428,7 @@ const styles = StyleSheet.create({
     color: palette.textSecondary,
     fontSize: 11.5,
     lineHeight: 17,
-    paddingHorizontal: 10,
+    paddingHorizontal: 12,
     textAlign: 'center',
   },
   legalLink: {
