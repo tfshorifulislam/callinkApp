@@ -197,6 +197,7 @@ function formatDurationMs(ms: number): string {
   return `${mins}:${String(secs).padStart(2, '0')}`;
 }
 
+const MESSAGE_PAGE_SIZE = 15;
 const messageKeyExtractor = (item: Message) => item.id;
 
 export default function ChatRoomScreen() {
@@ -338,23 +339,14 @@ export default function ChatRoomScreen() {
   const scrollToLatestTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   const scrollToLatestMessage = useCallback((animated: boolean) => {
     isNearBottomRef.current = true;
-    programmaticScrollUntilRef.current = Date.now() + 600;
-    // The appended item may not be rendered/measured yet (virtualized
-    // list batches), so a single-frame scrollToEnd can land short.
-    // Retry on the next frame and once more shortly after; retries are
-    // no-ops once the end is reached and stop if the user scrolls away.
+    programmaticScrollUntilRef.current = Date.now() + 450;
     for (const t of scrollToLatestTimersRef.current) clearTimeout(t);
     scrollToLatestTimersRef.current = [];
     requestAnimationFrame(() => {
-      listRef.current?.scrollToEnd({ animated });
-    });
-    const retry = setTimeout(() => {
       if (isNearBottomRef.current) {
-        programmaticScrollUntilRef.current = Date.now() + 400;
-        listRef.current?.scrollToEnd({ animated: false });
+        listRef.current?.scrollToEnd({ animated });
       }
-    }, 180);
-    scrollToLatestTimersRef.current.push(retry);
+    });
   }, []);
   useEffect(() => {
     messagesRef.current = messages;
@@ -624,7 +616,7 @@ export default function ChatRoomScreen() {
     try {
       const [conv, msgRes] = await Promise.all([
         getConversation(conversationId),
-        getMessages(conversationId, { page: 1, limit: 25 }),
+        getMessages(conversationId, { page: 1, limit: MESSAGE_PAGE_SIZE }),
       ]);
       if (generation !== loadGenerationRef.current) return;
       // Progressive rendering: merge each message as its decryption
@@ -644,7 +636,7 @@ export default function ChatRoomScreen() {
         msgRes.pagination?.hasMore ??
         (msgRes.pagination?.totalPages
           ? msgRes.pagination.totalPages > 1
-          : msgRes.items.length >= 25);
+          : msgRes.items.length >= MESSAGE_PAGE_SIZE);
       setChat(conv);
       if (conv.type === 'group') {
         void getConversationParticipants(conversationId)
@@ -719,7 +711,7 @@ export default function ChatRoomScreen() {
       })
       .catch(() => {});
 
-    void getMessages(conversationId, { page: 1, limit: 25 })
+    void getMessages(conversationId, { page: 1, limit: MESSAGE_PAGE_SIZE })
       .then(async (msgRes) => {
         if (!active || generation !== loadGenerationRef.current) return;
         olderPageRef.current = 1;
@@ -728,7 +720,7 @@ export default function ChatRoomScreen() {
           msgRes.pagination?.hasMore ??
           (msgRes.pagination?.totalPages
             ? msgRes.pagination.totalPages > 1
-            : msgRes.items.length >= 25);
+            : msgRes.items.length >= MESSAGE_PAGE_SIZE);
         const decryptedItems = (
           await decryptMessages(msgRes.items, (m) => {
             if (!active || generation !== loadGenerationRef.current || m.isKeyDistribution) return;
@@ -2040,7 +2032,9 @@ export default function ChatRoomScreen() {
     try {
       const res = await getMessages(
         conversationId,
-        cursor ? { limit: 25, before: cursor } : { page: nextPage, limit: 25 }
+        cursor
+          ? { limit: MESSAGE_PAGE_SIZE, before: cursor }
+          : { page: nextPage, limit: MESSAGE_PAGE_SIZE }
       );
       // Progressive prepend: merge older items as they decrypt.
       const decrypted = (
@@ -2060,7 +2054,7 @@ export default function ChatRoomScreen() {
         (res.pagination?.hasMore ??
           (res.pagination?.totalPages
             ? res.pagination.totalPages > nextPage
-            : res.items.length >= 25));
+            : res.items.length >= MESSAGE_PAGE_SIZE));
       if (decrypted.length > 0) {
         // Prepend-only union merge; maintainVisibleContentPosition on
         // the list keeps the reading position stable. Not written to
@@ -2193,9 +2187,9 @@ export default function ChatRoomScreen() {
   );
 
   const handleContentSizeChange = useCallback(() => {
-    if (isNearBottomRef.current) {
-      // Content (re)measured — this is also the retry point for a
-      // scroll-to-latest issued before the new item was laid out.
+    if (isNearBottomRef.current && !loadingOlderRef.current) {
+      // Content (re)measured — keep user at the latest message without
+      // jumping while older history is being prepended.
       programmaticScrollUntilRef.current = Date.now() + 300;
       listRef.current?.scrollToEnd({ animated: false });
     }

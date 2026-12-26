@@ -30,7 +30,7 @@ export async function getMessages(
       method: 'GET',
       query: {
         page: params.page ?? 1,
-        limit: params.limit ?? 50,
+        limit: params.limit ?? 15,
         ...(params.before ? { before: params.before } : {}),
       },
     }
