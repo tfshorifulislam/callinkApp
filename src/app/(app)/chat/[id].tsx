@@ -45,6 +45,10 @@ import {
   type ChatOptionsAnchor,
 } from '@/components/message/chat/ChatOptionsModal';
 import {
+  INVERTED_NEAR_BOTTOM_THRESHOLD,
+  computeInvertedScrollState,
+} from '@/components/message/chat/scroll-helpers';
+import {
   DISAPPEARING_MAX_SECONDS,
   DISAPPEARING_MIN_SECONDS,
   DISAPPEARING_PRESETS,
@@ -681,6 +685,7 @@ export default function ChatRoomScreen() {
     // even when this screen instance is reused across conversations.
     isNearBottomRef.current = true;
     lastFullLoadAtRef.current = Date.now();
+    listRef.current?.scrollToOffset({ offset: 0, animated: false });
     setActivePushConversationId(conversationId);
     // Opening the conversation reads it: clear its pushed
     // notifications from the shade.
@@ -737,6 +742,14 @@ export default function ChatRoomScreen() {
             decryptedItems
           )
         );
+        if (isNearBottomRef.current && !loadingOlderRef.current) {
+          requestAnimationFrame(() => {
+            if (active && isNearBottomRef.current && !loadingOlderRef.current) {
+              programmaticScrollUntilRef.current = Date.now() + 450;
+              listRef.current?.scrollToOffset({ offset: 0, animated: false });
+            }
+          });
+        }
         setIsOffline(false);
         setError(null);
       })
@@ -2179,16 +2192,16 @@ export default function ChatRoomScreen() {
         event.nativeEvent;
       // Inverted FlatList: offset 0 is the newest message (bottom).
       // Ignore near-bottom updates during our own programmatic scroll.
-      if (Date.now() >= programmaticScrollUntilRef.current) {
-        isNearBottomRef.current = contentOffset.y < 120;
+      const { isNearBottom, shouldLoadOlder } = computeInvertedScrollState({
+        contentOffsetY: contentOffset.y,
+        contentHeight: contentSize.height,
+        viewportHeight: layoutMeasurement.height,
+        updateNearBottom: Date.now() >= programmaticScrollUntilRef.current,
+      });
+      if (typeof isNearBottom === 'boolean') {
+        isNearBottomRef.current = isNearBottom;
       }
-      // Scrolling upward toward older history increases contentOffset.y
-      // toward the end of the inverted list.
-      if (
-        contentOffset.y > 0 &&
-        contentSize.height > layoutMeasurement.height &&
-        contentSize.height - (contentOffset.y + layoutMeasurement.height) < 120
-      ) {
+      if (shouldLoadOlder) {
         void loadOlderMessages();
       }
     },
@@ -2440,6 +2453,7 @@ export default function ChatRoomScreen() {
           <FlatList
             ref={listRef}
             inverted
+            style={styles.flex}
             data={invertedMessages}
             keyExtractor={messageKeyExtractor}
             contentContainerStyle={styles.msgList}
@@ -2461,7 +2475,10 @@ export default function ChatRoomScreen() {
               }, 100);
             }}
             scrollEventThrottle={16}
-            maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+            maintainVisibleContentPosition={{
+              minIndexForVisible: 0,
+              autoscrollToTopThreshold: INVERTED_NEAR_BOTTOM_THRESHOLD,
+            }}
             ListFooterComponent={
               loadingOlder ? (
                 <View style={styles.olderLoading}>
@@ -3190,7 +3207,7 @@ export default function ChatRoomScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  flex: { flex: 1 },
+  flex: { flex: 1, minHeight: 0 },
   header: {
     alignItems: 'center',
     borderBottomWidth: StyleSheet.hairlineWidth,

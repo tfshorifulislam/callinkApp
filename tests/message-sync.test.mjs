@@ -225,4 +225,77 @@ describe('Message synchronization mergeMessages', () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  it('computes inverted scroll state without force-scrolling readers or firing older-load at offset 0', async () => {
+    const {
+      computeInvertedScrollState,
+      INVERTED_NEAR_BOTTOM_THRESHOLD,
+    } = await import('../src/components/message/chat/scroll-helpers.ts');
+
+    assert.deepEqual(
+      computeInvertedScrollState({
+        contentOffsetY: 0,
+        contentHeight: 2400,
+        viewportHeight: 700,
+        updateNearBottom: true,
+      }),
+      { isNearBottom: true, shouldLoadOlder: false }
+    );
+
+    assert.deepEqual(
+      computeInvertedScrollState({
+        contentOffsetY: INVERTED_NEAR_BOTTOM_THRESHOLD - 1,
+        contentHeight: 2400,
+        viewportHeight: 700,
+        updateNearBottom: true,
+      }),
+      { isNearBottom: true, shouldLoadOlder: false }
+    );
+
+    assert.deepEqual(
+      computeInvertedScrollState({
+        contentOffsetY: INVERTED_NEAR_BOTTOM_THRESHOLD,
+        contentHeight: 2400,
+        viewportHeight: 700,
+        updateNearBottom: true,
+      }),
+      { isNearBottom: false, shouldLoadOlder: false }
+    );
+
+    assert.deepEqual(
+      computeInvertedScrollState({
+        contentOffsetY: 1620,
+        contentHeight: 2400,
+        viewportHeight: 700,
+        updateNearBottom: true,
+      }),
+      { isNearBottom: false, shouldLoadOlder: true }
+    );
+
+    assert.deepEqual(
+      computeInvertedScrollState({
+        contentOffsetY: 300,
+        contentHeight: 2400,
+        viewportHeight: 700,
+        updateNearBottom: false,
+      }),
+      { shouldLoadOlder: false }
+    );
+  });
+
+  it('configures chat FlatList with flex layout, autoscrollToTopThreshold, and conversation-switch offset reset', () => {
+    const chatSource = fs.readFileSync(
+      path.join(srcRoot, 'app', '(app)', 'chat', '[id].tsx'),
+      'utf8'
+    );
+    assert.match(chatSource, /<FlatList[\s\S]*?inverted[\s\S]*?style=\{styles\.flex\}/);
+    assert.match(
+      chatSource,
+      /maintainVisibleContentPosition=\{\{[\s\S]*?minIndexForVisible:\s*0,[\s\S]*?autoscrollToTopThreshold:\s*INVERTED_NEAR_BOTTOM_THRESHOLD/
+    );
+    assert.match(
+      chatSource,
+      /listRef\.current\?\.scrollToOffset\(\{\s*offset:\s*0,\s*animated:\s*false\s*\}\)/
+    );
+  });
 });
