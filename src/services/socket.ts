@@ -79,6 +79,7 @@ export const SOCKET_EVENTS = {
 
 let socketInstance: Socket | null = null;
 let connectPromise: Promise<Socket | null> | null = null;
+let connectionEpoch = 0;
 
 const INITIAL_CONNECT_ATTEMPTS = 3;
 
@@ -112,7 +113,13 @@ function createSocket(): Socket {
         .getToken()
         .then((token) => {
           const deviceId = getApiDeviceId();
-          cb(deviceId ? { token, deviceId } : { token });
+          const validDeviceId =
+            typeof deviceId === 'number' &&
+            Number.isInteger(deviceId) &&
+            deviceId > 0
+              ? deviceId
+              : null;
+          cb(validDeviceId ? { token, deviceId: validDeviceId } : { token });
         })
         .catch(() => cb({}));
     },
@@ -123,10 +130,17 @@ function createSocket(): Socket {
   socket.on('connect', () => {
     connectivityStore.setSocketConnected(true);
   });
-  socket.on('disconnect', () => {
+  socket.on('disconnect', (reason: string) => {
     connectivityStore.setSocketConnected(false);
+    // Socket.IO v4 does not auto-reconnect after 'io server disconnect'.
+    // Refresh the short-lived socket JWT and reconnect if still signed in.
+    if (reason === 'io server disconnect' && getApiAccessToken()) {
+      socketAuthProvider.invalidate();
+      socket.connect();
+    }
   });
   socket.on('connect_error', (err: Error) => {
+    console.warn('[CallinkSocket] connect_error:', err?.message ?? err);
     if (isAuthConnectError(err)) {
       socketAuthProvider.invalidate();
     }
@@ -157,12 +171,16 @@ export async function connectMobileSocket(): Promise<Socket | null> {
     return connectPromise;
   }
 
+  const epoch = connectionEpoch;
   connectPromise = (async () => {
     try {
       if (!getApiAccessToken()) {
         return null;
       }
       const socketToken = await fetchSocketTokenWithRetry();
+      if (epoch !== connectionEpoch || !getApiAccessToken()) {
+        return null;
+      }
       socketAuthProvider.seed(socketToken);
 
       if (!socketInstance) {
@@ -185,6 +203,8 @@ export async function connectMobileSocket(): Promise<Socket | null> {
 }
 
 export function disconnectMobileSocket(): void {
+  connectionEpoch += 1;
+  connectPromise = null;
   connectivityStore.setSocketConnected(false);
   socketAuthProvider.invalidate();
   if (socketInstance) {
@@ -215,6 +235,9 @@ export async function ensureMobileSocketConnected(
 
 registerSocketReconnectHandler(() => {
   if (getApiAccessToken() && !socketInstance?.connected) {
+    // Drop any cached 2-minute socket JWT before reconnecting after
+    // backgrounding or network loss so handshake uses a fresh token.
+    socketAuthProvider.invalidate();
     void connectMobileSocket();
   }
 });

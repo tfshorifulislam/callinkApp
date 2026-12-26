@@ -25,7 +25,7 @@ import {
   registerDevicePushToken,
   unregisterDevicePushToken,
 } from '@/services/notifications/push-notifications';
-import { disconnectMobileSocket } from '@/services/socket';
+import { connectMobileSocket, disconnectMobileSocket } from '@/services/socket';
 import { useAppDispatch } from '@/store/hooks';
 import { clearAuth, setSession as setReduxSession, setAuthUser } from '@/store/slices/authSlice';
 import { clearUser } from '@/store/slices/userSlice';
@@ -114,6 +114,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
 
         applySession(storedSession);
         setStatus('authenticated');
+        void connectMobileSocket();
 
         // Verify stored token against callink-server in background
         try {
@@ -167,6 +168,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
     dispatch(baseApi.util.resetApiState());
     applySession(nextSession);
     setStatus('authenticated');
+    void connectMobileSocket();
   }, [applySession, dispatch]);
 
   const signInWithGoogle = useCallback(async () => {

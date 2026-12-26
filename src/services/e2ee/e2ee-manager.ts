@@ -123,10 +123,7 @@ export class MobileE2eeManager {
     ) {
       return cached.bundles;
     }
-    const rawBundles = await this.api.getUserPreKeyBundles(userId, undefined, false);
-    const bundles = rawBundles.some((b) => typeof b.isPrimary === 'boolean')
-      ? rawBundles.filter((b) => b.isPrimary === true)
-      : rawBundles;
+    const bundles = await this.api.getUserPreKeyBundles(userId, undefined, false);
     this.bundleListCache.set(userId, { bundles, fetchedAt: Date.now() });
     return bundles;
   }

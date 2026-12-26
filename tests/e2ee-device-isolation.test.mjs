@@ -141,10 +141,6 @@ function createInMemoryBackend() {
     registerDevice: async (input) => {
       const userMap = getDevicesMap(userId);
       const existing = userMap.get(input.deviceId);
-      const hasPrimary = Array.from(userMap.values()).some(
-        (d) => !d.isRevoked && d.isPrimary
-      );
-      const isPrimary = existing?.isPrimary ?? !hasPrimary;
       const preKeys = existing ? existing.preKeys : [];
       for (const pk of input.oneTimePreKeys) {
         if (!preKeys.some((p) => p.keyId === pk.keyId)) {
@@ -159,7 +155,6 @@ function createInMemoryBackend() {
         identityKey: input.identityKey,
         signedPreKey: input.signedPreKey,
         preKeys,
-        isPrimary,
         isRevoked: false,
       });
       return {
@@ -171,7 +166,6 @@ function createInMemoryBackend() {
         identityKey: input.identityKey,
         signedPreKeyId: input.signedPreKey.keyId,
         availablePreKeys: preKeys.filter((p) => !p.consumed).length,
-        isPrimary,
         isRevoked: false,
         revokedAt: null,
         createdAt: new Date().toISOString(),
@@ -210,9 +204,7 @@ function createInMemoryBackend() {
     getUserPreKeyBundles: async (targetUserId, specificDeviceId, consume = true) => {
       const targetMap = getDevicesMap(targetUserId);
       const list = Array.from(targetMap.values()).filter(
-        (d) =>
-          !d.isRevoked &&
-          (specificDeviceId ? d.deviceId === specificDeviceId : d.isPrimary)
+        (d) => !d.isRevoked && (!specificDeviceId || d.deviceId === specificDeviceId)
       );
       return list.map((d) => {
         let oneTimePreKey = null;
@@ -226,7 +218,6 @@ function createInMemoryBackend() {
         return {
           userId: d.userId,
           deviceId: d.deviceId,
-          isPrimary: d.isPrimary,
           registrationId: d.registrationId,
           identityKey: d.identityKey,
           signedPreKey: d.signedPreKey,
@@ -430,7 +421,7 @@ describe('E2EE Strict Device-Level Message Isolation', () => {
       /No encrypted envelope addressed to this device/
     );
 
-    // User B replies to TF account -> ONLY Phone 1 (primary) receives a Signal envelope; Phone 2 must fail
+    // User B replies to TF account -> both Phone 1 and Phone 2 receive their own Signal envelopes
     const encReply = await userB.encryptPairwiseText([tfUserId], 'Reply from User B');
     const msgReply = backend.sendMessage(
       convId,
@@ -444,17 +435,14 @@ describe('E2EE Strict Device-Level Message Isolation', () => {
       msgReply.encryptedEnvelopes.filter((e) => e.recipientUserId === tfUserId),
       msgReply.id
     );
-    assert.equal(decReplyPhone1.text, 'Reply from User B');
-    await assert.rejects(
-      () =>
-        phone2Restarted.decryptEnvelopes(
-          msgReply.senderId,
-          msgReply.senderDeviceId,
-          msgReply.encryptedEnvelopes.filter((e) => e.recipientUserId === tfUserId),
-          msgReply.id
-        ),
-      /No encrypted envelope addressed to this device/
+    const decReplyPhone2 = await phone2Restarted.decryptEnvelopes(
+      msgReply.senderId,
+      msgReply.senderDeviceId,
+      msgReply.encryptedEnvelopes.filter((e) => e.recipientUserId === tfUserId),
+      msgReply.id
     );
+    assert.equal(decReplyPhone1.text, 'Reply from User B');
+    assert.equal(decReplyPhone2.text, 'Reply from User B');
   });
 
   it('8: Group messages also isolate sender devices so Phone 2 cannot decrypt Phone 1 outgoing group messages', async () => {
@@ -625,10 +613,10 @@ describe('E2EE Strict Device-Level Message Isolation', () => {
     );
   });
 
-  it('encrypts incoming text/media/voice exclusively for User B primary Phone 1 even when Phone 2 and Phone 3 are already registered', async () => {
+  it('encrypts incoming text/media/voice for all active User B devices with per-device envelopes', async () => {
     const backend = createInMemoryBackend();
-    const userAId = 'user-a-strict';
-    const userBId = 'user-b-strict';
+    const userAId = 'user-a-multi';
+    const userBId = 'user-b-multi';
 
     const userAKv = new MemoryKeyValueAdapter();
     const phone1Kv = new MemoryKeyValueAdapter();
@@ -657,39 +645,32 @@ describe('E2EE Strict Device-Level Message Isolation', () => {
     const phone2DeviceId = await phone2.ensureInitialized();
     const phone3DeviceId = await phone3.ensureInitialized();
 
-    const encText = await userA.encryptPairwiseText([userBId], 'Only for Phone 1');
+    const encText = await userA.encryptPairwiseText([userBId], 'Multi-device E2EE');
     const recipientEnvs = encText.envelopes.filter((e) => e.recipientUserId === userBId);
-    assert.equal(recipientEnvs.length, 1);
-    assert.equal(recipientEnvs[0].recipientDeviceId, phone1DeviceId);
-
-    const decPhone1 = await phone1.decryptEnvelopes(
-      userAId,
-      userADeviceId,
-      recipientEnvs,
-      'strict-1'
+    assert.equal(recipientEnvs.length, 3);
+    assert.deepEqual(
+      recipientEnvs.map((e) => e.recipientDeviceId).sort((a, b) => a - b),
+      [phone1DeviceId, phone2DeviceId, phone3DeviceId].sort((a, b) => a - b)
     );
-    assert.equal(decPhone1.text, 'Only for Phone 1');
 
-    for (const [label, mgr] of [
-      ['Phone 2', phone2],
-      ['Phone 3', phone3],
-    ]) {
-      await assert.rejects(
-        () => mgr.decryptEnvelopes(userAId, userADeviceId, recipientEnvs, 'strict-1'),
-        /No encrypted envelope addressed to this device/,
-        `${label} must not decrypt Phone 1's message`
+    for (const mgr of [phone1, phone2, phone3]) {
+      const dec = await mgr.decryptEnvelopes(
+        userAId,
+        userADeviceId,
+        recipientEnvs,
+        'multi-1'
       );
+      assert.equal(dec.text, 'Multi-device E2EE');
     }
 
-    // Secondary Phone 2 can still send independently to User A
+    // Secondary Phone 2 can also send independently to User A
     const fromPhone2 = await phone2.encryptPairwiseText([userAId], 'Reply from Phone 2');
     assert.equal(fromPhone2.senderDeviceId, phone2DeviceId);
-    assert.notEqual(phone2DeviceId, phone3DeviceId);
     const decAtA = await userA.decryptEnvelopes(
       userBId,
       phone2DeviceId,
       fromPhone2.envelopes.filter((e) => e.recipientUserId === userAId),
-      'strict-2'
+      'multi-2'
     );
     assert.equal(decAtA.text, 'Reply from Phone 2');
   });
