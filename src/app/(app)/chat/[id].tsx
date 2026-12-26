@@ -2195,6 +2195,15 @@ export default function ChatRoomScreen() {
     }
   }, []);
 
+  const handleListLayout = useCallback(() => {
+    if (isNearBottomRef.current && !loadingOlderRef.current) {
+      // Viewport resized (e.g. keyboard opened/closed or reply banner shown);
+      // keep the latest message visible above the composer without fixed delays.
+      programmaticScrollUntilRef.current = Date.now() + 300;
+      listRef.current?.scrollToEnd({ animated: false });
+    }
+  }, []);
+
   const renderMessageItem = useCallback(
     ({ item }: { item: Message }) => {
       const replyOriginal = item.replyToId
@@ -2445,6 +2454,7 @@ export default function ChatRoomScreen() {
             windowSize={7}
             maxToRenderPerBatch={6}
             onContentSizeChange={handleContentSizeChange}
+            onLayout={handleListLayout}
             onScroll={handleScroll}
             onScrollToIndexFailed={(info) => {
               const offset = info.averageItemLength * info.index;
@@ -2692,18 +2702,6 @@ export default function ChatRoomScreen() {
             <TextInput
               value={draft}
               onChangeText={handleDraftChange}
-              onFocus={() => {
-                // Keyboard opening shrinks the list viewport (KAV
-                // padding); keep the latest messages visible above
-                // the keyboard once the adjustment settles — but only
-                // when the user is already at the bottom. If they had
-                // scrolled up to read history, preserve that position
-                // instead of yanking them down on focus.
-                if (!isNearBottomRef.current) return;
-                setTimeout(() => {
-                  listRef.current?.scrollToEnd({ animated: false });
-                }, 250);
-              }}
               placeholder={pendingAttachment ? 'Add a caption (optional)...' : 'Message...'}
               placeholderTextColor={theme.textSecondary}
               multiline
@@ -3248,7 +3246,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 8,
   },
-  msgList: { flexGrow: 1, gap: 8, padding: 12 },
+  msgList: {
+    flexGrow: 1,
+    gap: 8,
+    paddingBottom: 20,
+    paddingHorizontal: 12,
+    paddingTop: 12,
+  },
   olderLoading: {
     alignItems: 'center',
     paddingVertical: 8,

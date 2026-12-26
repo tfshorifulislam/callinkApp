@@ -31,6 +31,19 @@ registerHooks({
     if (specifier === 'react-native') {
       return { url: 'virtual:react-native', shortCircuit: true };
     }
+    if (
+      (specifier.startsWith('./') || specifier.startsWith('../')) &&
+      context.parentURL?.startsWith('file://')
+    ) {
+      const parentDir = path.dirname(fileURLToPath(context.parentURL));
+      const targetBase = path.resolve(parentDir, specifier);
+      for (const ext of ['.ts', '.tsx', '.js', '.mjs']) {
+        const candidate = `${targetBase}${ext}`;
+        if (fs.existsSync(candidate)) {
+          return { url: pathToFileURL(candidate).href, shortCircuit: true };
+        }
+      }
+    }
     return nextResolve(specifier, context);
   },
   load(url, context, nextLoad) {
@@ -172,5 +185,44 @@ describe('Message synchronization mergeMessages', () => {
       merged2.map((m) => m.id),
       [a.id, b.id]
     );
+  });
+
+  it('sends limit=15 by default and preserves before cursor in getMessages', async () => {
+    const requestedUrls = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async (url) => {
+      requestedUrls.push(String(url));
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: [],
+          pagination: {
+            page: 1,
+            limit: 15,
+            total: 0,
+            totalPages: 1,
+            hasMore: false,
+            nextCursor: null,
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    };
+
+    try {
+      const { getMessages } = await import('../src/services/api/messages.api.ts');
+      await getMessages('conv-15');
+      await getMessages('conv-15', { limit: 15, before: 'cur-123' });
+
+      const firstUrl = new URL(requestedUrls[0]);
+      assert.equal(firstUrl.searchParams.get('limit'), '15');
+      assert.equal(firstUrl.searchParams.get('page'), '1');
+
+      const secondUrl = new URL(requestedUrls[1]);
+      assert.equal(secondUrl.searchParams.get('limit'), '15');
+      assert.equal(secondUrl.searchParams.get('before'), 'cur-123');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });
