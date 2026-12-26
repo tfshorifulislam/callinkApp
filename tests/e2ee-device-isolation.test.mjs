@@ -141,6 +141,10 @@ function createInMemoryBackend() {
     registerDevice: async (input) => {
       const userMap = getDevicesMap(userId);
       const existing = userMap.get(input.deviceId);
+      const hasPrimary = Array.from(userMap.values()).some(
+        (d) => !d.isRevoked && d.isPrimary
+      );
+      const isPrimary = existing?.isPrimary ?? !hasPrimary;
       const preKeys = existing ? existing.preKeys : [];
       for (const pk of input.oneTimePreKeys) {
         if (!preKeys.some((p) => p.keyId === pk.keyId)) {
@@ -155,6 +159,7 @@ function createInMemoryBackend() {
         identityKey: input.identityKey,
         signedPreKey: input.signedPreKey,
         preKeys,
+        isPrimary,
         isRevoked: false,
       });
       return {
@@ -166,6 +171,7 @@ function createInMemoryBackend() {
         identityKey: input.identityKey,
         signedPreKeyId: input.signedPreKey.keyId,
         availablePreKeys: preKeys.filter((p) => !p.consumed).length,
+        isPrimary,
         isRevoked: false,
         revokedAt: null,
         createdAt: new Date().toISOString(),
@@ -204,7 +210,9 @@ function createInMemoryBackend() {
     getUserPreKeyBundles: async (targetUserId, specificDeviceId, consume = true) => {
       const targetMap = getDevicesMap(targetUserId);
       const list = Array.from(targetMap.values()).filter(
-        (d) => !d.isRevoked && (!specificDeviceId || d.deviceId === specificDeviceId)
+        (d) =>
+          !d.isRevoked &&
+          (specificDeviceId ? d.deviceId === specificDeviceId : d.isPrimary)
       );
       return list.map((d) => {
         let oneTimePreKey = null;
@@ -218,6 +226,7 @@ function createInMemoryBackend() {
         return {
           userId: d.userId,
           deviceId: d.deviceId,
+          isPrimary: d.isPrimary,
           registrationId: d.registrationId,
           identityKey: d.identityKey,
           signedPreKey: d.signedPreKey,
@@ -421,7 +430,7 @@ describe('E2EE Strict Device-Level Message Isolation', () => {
       /No encrypted envelope addressed to this device/
     );
 
-    // User B replies to TF account -> both Phone 1 and Phone 2 receive their own Signal envelopes
+    // User B replies to TF account -> ONLY Phone 1 (primary) receives a Signal envelope; Phone 2 must fail
     const encReply = await userB.encryptPairwiseText([tfUserId], 'Reply from User B');
     const msgReply = backend.sendMessage(
       convId,
@@ -435,14 +444,17 @@ describe('E2EE Strict Device-Level Message Isolation', () => {
       msgReply.encryptedEnvelopes.filter((e) => e.recipientUserId === tfUserId),
       msgReply.id
     );
-    const decReplyPhone2 = await phone2Restarted.decryptEnvelopes(
-      msgReply.senderId,
-      msgReply.senderDeviceId,
-      msgReply.encryptedEnvelopes.filter((e) => e.recipientUserId === tfUserId),
-      msgReply.id
-    );
     assert.equal(decReplyPhone1.text, 'Reply from User B');
-    assert.equal(decReplyPhone2.text, 'Reply from User B');
+    await assert.rejects(
+      () =>
+        phone2Restarted.decryptEnvelopes(
+          msgReply.senderId,
+          msgReply.senderDeviceId,
+          msgReply.encryptedEnvelopes.filter((e) => e.recipientUserId === tfUserId),
+          msgReply.id
+        ),
+      /No encrypted envelope addressed to this device/
+    );
   });
 
   it('8: Group messages also isolate sender devices so Phone 2 cannot decrypt Phone 1 outgoing group messages', async () => {
@@ -512,5 +524,173 @@ describe('E2EE Strict Device-Level Message Isolation', () => {
         ),
       /No encrypted envelope addressed to this device/
     );
+  });
+
+  it('isolates E2EE voice messages per recipientDeviceId, including after app restart and cache reload', async () => {
+    const backend = createInMemoryBackend();
+    const userAId = 'user-a-voice';
+    const userBId = 'user-b-voice';
+
+    const userAKv = new MemoryKeyValueAdapter();
+    const phone1Kv = new MemoryKeyValueAdapter();
+    const phone2Kv = new MemoryKeyValueAdapter();
+
+    const userA = new MobileE2eeManager(userAId, {
+      store: new CallinkMobileSignalStore(userAId, userAKv),
+      api: backend.apiForUser(userAId),
+    });
+    const phone1 = new MobileE2eeManager(userBId, {
+      store: new CallinkMobileSignalStore(userBId, phone1Kv),
+      api: backend.apiForUser(userBId),
+    });
+    const phone2 = new MobileE2eeManager(userBId, {
+      store: new CallinkMobileSignalStore(userBId, phone2Kv),
+      api: backend.apiForUser(userBId),
+    });
+
+    const userADeviceId = await userA.ensureInitialized();
+    const phone1DeviceId = await phone1.ensureInitialized();
+
+    // User A encrypts a voice attachment + wraps its key ONLY for User B's Phone 1 (Phone 2 not registered yet)
+    const plainVoiceBytes = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
+    const keyBytes = new Uint8Array(32).fill(9);
+    const iv = new Uint8Array(12).fill(3);
+    const { gcm } = await import('@noble/ciphers/aes.js');
+    const ciphertext = gcm(keyBytes, iv).encrypt(plainVoiceBytes);
+    const voiceMedia = {
+      keyBase64: Buffer.from(keyBytes).toString('base64'),
+      ivBase64: Buffer.from(iv).toString('base64'),
+      sha256Base64: Buffer.from(new Uint8Array(32).fill(1)).toString('base64'),
+      fileName: 'voice-message.m4a',
+      mimeType: 'audio/mp4',
+      byteSize: plainVoiceBytes.byteLength,
+      durationMs: 2400,
+      isVoice: true,
+    };
+
+    const encVoice = await userA.encryptPairwiseMedia([userBId], voiceMedia);
+    const phone1Envelopes = encVoice.envelopes.filter(
+      (e) => e.recipientUserId === userBId
+    );
+    assert.equal(phone1Envelopes.length, 1);
+    assert.equal(phone1Envelopes[0].recipientDeviceId, phone1DeviceId);
+
+    // Phone 2 registers later on the same User B account
+    const phone2DeviceId = await phone2.ensureInitialized();
+    assert.notEqual(phone2DeviceId, phone1DeviceId);
+
+    // Phone 1 (targeted device) decrypts the voice key descriptor and ciphertext
+    const decPhone1 = await phone1.decryptEnvelopes(
+      userAId,
+      userADeviceId,
+      phone1Envelopes,
+      'voice-msg-1'
+    );
+    assert.equal(decPhone1.kind, 'media');
+    assert.equal(decPhone1.media.isVoice, true);
+    assert.equal(decPhone1.media.durationMs, 2400);
+    const decryptedAudio = gcm(
+      new Uint8Array(Buffer.from(decPhone1.media.keyBase64, 'base64')),
+      new Uint8Array(Buffer.from(decPhone1.media.ivBase64, 'base64'))
+    ).decrypt(ciphertext);
+    assert.deepEqual(decryptedAudio, plainVoiceBytes);
+
+    // Phone 2 MUST fail to decrypt the voice envelope or obtain the key
+    await assert.rejects(
+      () =>
+        phone2.decryptEnvelopes(
+          userAId,
+          userADeviceId,
+          phone1Envelopes,
+          'voice-msg-1'
+        ),
+      /No encrypted envelope addressed to this device/
+    );
+
+    // Simulate app restart & cache reload on Phone 2 (new manager over same persisted KV store)
+    const phone2Restarted = new MobileE2eeManager(userBId, {
+      store: new CallinkMobileSignalStore(userBId, phone2Kv),
+      api: backend.apiForUser(userBId),
+    });
+    await phone2Restarted.ensureInitialized();
+    await assert.rejects(
+      () =>
+        phone2Restarted.decryptEnvelopes(
+          userAId,
+          userADeviceId,
+          phone1Envelopes,
+          'voice-msg-1'
+        ),
+      /No encrypted envelope addressed to this device/
+    );
+  });
+
+  it('encrypts incoming text/media/voice exclusively for User B primary Phone 1 even when Phone 2 and Phone 3 are already registered', async () => {
+    const backend = createInMemoryBackend();
+    const userAId = 'user-a-strict';
+    const userBId = 'user-b-strict';
+
+    const userAKv = new MemoryKeyValueAdapter();
+    const phone1Kv = new MemoryKeyValueAdapter();
+    const phone2Kv = new MemoryKeyValueAdapter();
+    const phone3Kv = new MemoryKeyValueAdapter();
+
+    const userA = new MobileE2eeManager(userAId, {
+      store: new CallinkMobileSignalStore(userAId, userAKv),
+      api: backend.apiForUser(userAId),
+    });
+    const phone1 = new MobileE2eeManager(userBId, {
+      store: new CallinkMobileSignalStore(userBId, phone1Kv),
+      api: backend.apiForUser(userBId),
+    });
+    const phone2 = new MobileE2eeManager(userBId, {
+      store: new CallinkMobileSignalStore(userBId, phone2Kv),
+      api: backend.apiForUser(userBId),
+    });
+    const phone3 = new MobileE2eeManager(userBId, {
+      store: new CallinkMobileSignalStore(userBId, phone3Kv),
+      api: backend.apiForUser(userBId),
+    });
+
+    const userADeviceId = await userA.ensureInitialized();
+    const phone1DeviceId = await phone1.ensureInitialized();
+    const phone2DeviceId = await phone2.ensureInitialized();
+    const phone3DeviceId = await phone3.ensureInitialized();
+
+    const encText = await userA.encryptPairwiseText([userBId], 'Only for Phone 1');
+    const recipientEnvs = encText.envelopes.filter((e) => e.recipientUserId === userBId);
+    assert.equal(recipientEnvs.length, 1);
+    assert.equal(recipientEnvs[0].recipientDeviceId, phone1DeviceId);
+
+    const decPhone1 = await phone1.decryptEnvelopes(
+      userAId,
+      userADeviceId,
+      recipientEnvs,
+      'strict-1'
+    );
+    assert.equal(decPhone1.text, 'Only for Phone 1');
+
+    for (const [label, mgr] of [
+      ['Phone 2', phone2],
+      ['Phone 3', phone3],
+    ]) {
+      await assert.rejects(
+        () => mgr.decryptEnvelopes(userAId, userADeviceId, recipientEnvs, 'strict-1'),
+        /No encrypted envelope addressed to this device/,
+        `${label} must not decrypt Phone 1's message`
+      );
+    }
+
+    // Secondary Phone 2 can still send independently to User A
+    const fromPhone2 = await phone2.encryptPairwiseText([userAId], 'Reply from Phone 2');
+    assert.equal(fromPhone2.senderDeviceId, phone2DeviceId);
+    assert.notEqual(phone2DeviceId, phone3DeviceId);
+    const decAtA = await userA.decryptEnvelopes(
+      userBId,
+      phone2DeviceId,
+      fromPhone2.envelopes.filter((e) => e.recipientUserId === userAId),
+      'strict-2'
+    );
+    assert.equal(decAtA.text, 'Reply from Phone 2');
   });
 });

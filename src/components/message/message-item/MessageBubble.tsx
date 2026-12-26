@@ -77,13 +77,18 @@ export const MessageBubble = memo(function MessageBubble({
           resolveSenderName: () => replySenderName || 'User',
         })
       : null;
-  const attachment = !isDeleted ? item.attachment : null;
-  const voice = !isDeleted ? item.voice : null;
+  const canRenderMedia =
+    !isDeleted && !(item.isEncrypted && Boolean(item.decryptionError));
+  const isEncryptedVoice =
+    canRenderMedia &&
+    Boolean(item.isEncrypted && item.e2eeMedia?.isVoice && item.attachment);
+  const attachment = canRenderMedia && !isEncryptedVoice ? item.attachment : null;
+  const voice = canRenderMedia && !item.isEncrypted ? item.voice : null;
   const showTextLine =
     isDeleted ||
     Boolean(item.decryptionError) ||
     Boolean(item.content) ||
-    (!attachment && !voice);
+    (!attachment && !voice && !isEncryptedVoice);
 
   return (
     <Pressable
@@ -199,7 +204,14 @@ export const MessageBubble = memo(function MessageBubble({
           ) : null}
         </View>
       ) : null}
-      {voice ? <VoiceMessageBubble voice={voice} /> : null}
+      {isEncryptedVoice && item.attachment && item.e2eeMedia ? (
+        <VoiceMessageBubble
+          attachment={item.attachment}
+          e2eeMedia={item.e2eeMedia}
+        />
+      ) : voice ? (
+        <VoiceMessageBubble voice={voice} />
+      ) : null}
       {showTextLine ? (
         <Text
           style={[

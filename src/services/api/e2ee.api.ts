@@ -14,6 +14,7 @@ export type DeviceSummaryDto = {
   identityKey: string;
   signedPreKeyId: number;
   availablePreKeys: number;
+  isPrimary?: boolean;
   isRevoked: boolean;
   revokedAt: string | null;
   createdAt: string;
@@ -23,6 +24,7 @@ export type DeviceSummaryDto = {
 export type DevicePreKeyBundleDto = {
   userId: string;
   deviceId: number;
+  isPrimary?: boolean;
   registrationId: number;
   identityKey: string;
   signedPreKey: {
@@ -79,6 +81,17 @@ export async function revokeE2eeDevice(
   const res = await apiRequest<
     DataResponse<{ deviceId: number; revokedAt: string }>
   >(`/e2ee/devices/${deviceId}`, { method: 'DELETE' });
+  return res.data;
+}
+
+export async function setPrimaryE2eeDevice(
+  deviceId: number,
+  confirmTransfer = true
+): Promise<DeviceSummaryDto> {
+  const res = await apiRequest<DataResponse<DeviceSummaryDto>>(
+    `/e2ee/devices/${deviceId}/primary`,
+    { method: 'POST', body: { confirmTransfer } }
+  );
   return res.data;
 }
 

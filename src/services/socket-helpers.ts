@@ -48,3 +48,48 @@ export function waitForSocketConnected(
     }
   });
 }
+
+export type CachedSocketToken = {
+  token: string;
+  fetchedAt: number;
+};
+
+const SOCKET_TOKEN_FRESH_MS = 60_000;
+
+/**
+ * Provides a fresh Socket.IO auth token on every connect/reconnect attempt,
+ * reusing a recently fetched token within the 60s window (well under the
+ * backend's 2-minute socket JWT TTL).
+ */
+export function createSocketAuthProvider(
+  fetchToken: () => Promise<string>,
+  now: () => number = Date.now
+) {
+  let cached: CachedSocketToken | null = null;
+  let inFlight: Promise<string> | null = null;
+
+  return {
+    seed(token: string) {
+      cached = { token, fetchedAt: now() };
+    },
+    invalidate() {
+      cached = null;
+    },
+    async getToken(): Promise<string> {
+      if (cached && now() - cached.fetchedAt < SOCKET_TOKEN_FRESH_MS) {
+        return cached.token;
+      }
+      if (!inFlight) {
+        inFlight = fetchToken()
+          .then((token) => {
+            cached = { token, fetchedAt: now() };
+            return token;
+          })
+          .finally(() => {
+            inFlight = null;
+          });
+      }
+      return inFlight;
+    },
+  };
+}

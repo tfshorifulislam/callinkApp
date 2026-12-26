@@ -177,6 +177,8 @@ export type Message = {
     fileName: string;
     mimeType: string;
     byteSize: number;
+    durationMs?: number;
+    isVoice?: boolean;
   } | null;
   reactions?: MessageReactionSummary[];
   isPinned?: boolean;

@@ -14,8 +14,15 @@ import type {
   Message,
   MessageStatus,
 } from '@/types/chat';
-import { apiRequest, getApiAccessToken } from './api/client';
-import { waitForSocketConnected } from './socket-helpers';
+import {
+  apiRequest,
+  getApiAccessToken,
+  getApiDeviceId,
+} from './api/client';
+import {
+  createSocketAuthProvider,
+  waitForSocketConnected,
+} from './socket-helpers';
 
 export const SOCKET_EVENTS = {
   CONVERSATION_JOIN: 'conversation:join',
@@ -72,10 +79,7 @@ export const SOCKET_EVENTS = {
 
 let socketInstance: Socket | null = null;
 let connectPromise: Promise<Socket | null> | null = null;
-let tokenRefreshInFlight = false;
-let lastTokenRefreshAt = 0;
 
-const TOKEN_REFRESH_MIN_INTERVAL_MS = 5000;
 const INITIAL_CONNECT_ATTEMPTS = 3;
 
 export function getSocket(): Socket | null {
@@ -90,25 +94,7 @@ async function fetchSocketToken(): Promise<string> {
   return res.data.token;
 }
 
-// Socket auth tokens expire in ~2 minutes. On connect_error (stale token after
-// auto-reconnect) fetch a fresh token; socket.io retries with the updated auth.
-async function refreshSocketAuthToken(): Promise<void> {
-  if (!socketInstance || tokenRefreshInFlight) return;
-  const now = Date.now();
-  if (now - lastTokenRefreshAt < TOKEN_REFRESH_MIN_INTERVAL_MS) return;
-  tokenRefreshInFlight = true;
-  lastTokenRefreshAt = now;
-  try {
-    const token = await fetchSocketToken();
-    if (socketInstance) {
-      socketInstance.auth = { token };
-    }
-  } catch (err) {
-    console.warn('[CallinkSocket] Failed to refresh socket token', err);
-  } finally {
-    tokenRefreshInFlight = false;
-  }
-}
+const socketAuthProvider = createSocketAuthProvider(fetchSocketToken);
 
 function isAuthConnectError(err: unknown): boolean {
   const message =
@@ -116,11 +102,20 @@ function isAuthConnectError(err: unknown): boolean {
   return /auth|token|unauthori[sz]ed|jwt|expired/i.test(message);
 }
 
-function createSocket(token: string): Socket {
+function createSocket(): Socket {
   const socket = io(SOCKET_URL, {
     autoConnect: false,
     transports: ['websocket', 'polling'],
-    auth: { token },
+    tryAllTransports: true,
+    auth: (cb) => {
+      void socketAuthProvider
+        .getToken()
+        .then((token) => {
+          const deviceId = getApiDeviceId();
+          cb(deviceId ? { token, deviceId } : { token });
+        })
+        .catch(() => cb({}));
+    },
     reconnection: true,
     reconnectionDelay: 1000,
     reconnectionDelayMax: 10000,
@@ -133,7 +128,7 @@ function createSocket(token: string): Socket {
   });
   socket.on('connect_error', (err: Error) => {
     if (isAuthConnectError(err)) {
-      void refreshSocketAuthToken();
+      socketAuthProvider.invalidate();
     }
   });
   return socket;
@@ -168,11 +163,10 @@ export async function connectMobileSocket(): Promise<Socket | null> {
         return null;
       }
       const socketToken = await fetchSocketTokenWithRetry();
+      socketAuthProvider.seed(socketToken);
 
       if (!socketInstance) {
-        socketInstance = createSocket(socketToken);
-      } else {
-        socketInstance.auth = { token: socketToken };
+        socketInstance = createSocket();
       }
 
       if (!socketInstance.connected) {
@@ -192,8 +186,8 @@ export async function connectMobileSocket(): Promise<Socket | null> {
 
 export function disconnectMobileSocket(): void {
   connectivityStore.setSocketConnected(false);
+  socketAuthProvider.invalidate();
   if (socketInstance) {
-    socketInstance.auth = {};
     socketInstance.disconnect();
     socketInstance = null;
   }

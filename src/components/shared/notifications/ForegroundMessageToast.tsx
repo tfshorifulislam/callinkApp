@@ -75,6 +75,9 @@ function stopMessageTone(): void {
 }
 
 function mediaLabel(message: Message): string {
+  if (message.e2eeMedia?.isVoice) {
+    return 'Voice message';
+  }
   switch (message.messageType) {
     case 'image':
       return 'Photo';

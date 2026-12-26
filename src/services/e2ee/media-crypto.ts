@@ -11,6 +11,8 @@ export type E2eeMediaDescriptor = {
   fileName: string;
   mimeType: string;
   byteSize: number;
+  durationMs?: number;
+  isVoice?: boolean;
 };
 
 export type EncryptedMediaBytesResult = {

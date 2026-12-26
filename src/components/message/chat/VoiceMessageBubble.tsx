@@ -12,10 +12,16 @@ import {
   cacheMediaFile,
   getCachedMediaUri,
 } from '@/services/cache/offline-cache';
+import {
+  ensureAttachmentLocalFile,
+  getCachedAttachmentUriSync,
+} from '@/services/chat/attachment-files';
 import type { Message } from '@/types/chat';
 
 type VoiceMessageBubbleProps = {
-  voice: NonNullable<Message['voice']>;
+  voice?: NonNullable<Message['voice']> | null;
+  attachment?: Message['attachment'];
+  e2eeMedia?: Message['e2eeMedia'];
 };
 
 function formatSeconds(totalSeconds: number): string {
@@ -25,21 +31,39 @@ function formatSeconds(totalSeconds: number): string {
   return `${mins}:${String(secs).padStart(2, '0')}`;
 }
 
-export function VoiceMessageBubble({ voice }: VoiceMessageBubbleProps) {
+export function VoiceMessageBubble({
+  voice,
+  attachment,
+  e2eeMedia,
+}: VoiceMessageBubbleProps) {
   const theme = useTheme();
   const isDark = useColorScheme() === 'dark';
-  const url = resolveAttachmentUrl(voice.url);
+  const isE2ee = Boolean(e2eeMedia && attachment);
+  const url = isE2ee ? null : voice ? resolveAttachmentUrl(voice.url) : null;
   const token = getApiAccessToken();
-  const [localUri, setLocalUri] = useState<string | null>(null);
+  const [localUri, setLocalUri] = useState<string | null>(() =>
+    isE2ee && attachment
+      ? getCachedAttachmentUriSync(
+          attachment.id,
+          e2eeMedia?.fileName || attachment.fileName || 'voice-message.m4a',
+          true
+        )
+      : null
+  );
   const [activated, setActivated] = useState(false);
   const autoPlayPendingRef = useRef(false);
 
-  const resolvedSourceUri = localUri ?? url;
+  const resolvedSourceUri = isE2ee ? localUri : (localUri ?? url);
   const player = useAudioPlayer(
     activated && resolvedSourceUri
       ? {
           uri: resolvedSourceUri,
-          headers: localUri ? undefined : token ? { Authorization: `Bearer ${token}` } : undefined,
+          headers:
+            localUri || isE2ee
+              ? undefined
+              : token
+                ? { Authorization: `Bearer ${token}` }
+                : undefined,
         }
       : null,
     { updateInterval: 250 }
@@ -57,7 +81,23 @@ export function VoiceMessageBubble({ voice }: VoiceMessageBubbleProps) {
   }, [activated, player, status.isLoaded]);
 
   useEffect(() => {
-    if (!url) return;
+    if (isE2ee && attachment && e2eeMedia) {
+      let active = true;
+      void ensureAttachmentLocalFile({ attachment, e2eeMedia })
+        .then((res) => {
+          if (active && res.fileUri && !player.playing) {
+            setLocalUri(res.fileUri);
+          }
+        })
+        .catch(() => {
+          // Decryption or download failed for this device; never fall back to raw URL
+        });
+      return () => {
+        active = false;
+      };
+    }
+
+    if (!url || !voice) return;
     let active = true;
     const cacheKey = `voice:${voice.id}`;
     void getCachedMediaUri(cacheKey).then((uri) => {
@@ -83,10 +123,12 @@ export function VoiceMessageBubble({ voice }: VoiceMessageBubbleProps) {
     return () => {
       active = false;
     };
-  }, [player, token, url, voice.id]);
+  }, [attachment, e2eeMedia, isE2ee, player, token, url, voice]);
 
+  const rawDurationMs = e2eeMedia?.durationMs ?? voice?.durationMs ?? 0;
+  const seedId = attachment?.id ?? voice?.id ?? 'voice';
   const durationSec =
-    status.duration > 0 ? status.duration : voice.durationMs / 1000;
+    status.duration > 0 ? status.duration : rawDurationMs / 1000;
   const currentSec = status.currentTime > 0 ? status.currentTime : 0;
   const progress =
     durationSec > 0 ? Math.min(1, Math.max(0, currentSec / durationSec)) : 0;
@@ -132,7 +174,7 @@ export function VoiceMessageBubble({ voice }: VoiceMessageBubbleProps) {
 
       <View style={styles.trackCol}>
         <AudioWaveformBar
-          seedId={voice.id}
+          seedId={seedId}
           progress={progress}
           barCount={24}
           maxHeight={20}

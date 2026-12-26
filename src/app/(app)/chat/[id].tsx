@@ -88,7 +88,6 @@ import {
   pinMessage,
   resolveAttachmentUrl,
   sendMessage,
-  sendVoiceMessage,
   starMessage,
   toggleMessageReaction,
   unstarMessage,
@@ -1149,20 +1148,110 @@ export default function ChatRoomScreen() {
       if (!uri) {
         throw new Error('Voice recording file unavailable.');
       }
-      const sent = await sendVoiceMessage(
+
+      const plainBuffer = await readLocalFileAsArrayBuffer(uri);
+      if (plainBuffer.byteLength <= 0) {
+        throw new Error('Voice recording cannot be empty.');
+      }
+      if (plainBuffer.byteLength > 25 * 1024 * 1024) {
+        throw new Error('Encrypted attachments are limited to 25 MB on mobile.');
+      }
+
+      const plainBytes = new Uint8Array(plainBuffer);
+      const encryptedMedia = await encryptMediaBytes(plainBytes);
+      const mediaDescriptor = {
+        keyBase64: encryptedMedia.keyBase64,
+        ivBase64: encryptedMedia.ivBase64,
+        sha256Base64: encryptedMedia.sha256Base64,
+        fileName: 'voice-message.m4a',
+        mimeType: 'audio/mp4',
+        byteSize: plainBytes.byteLength,
+        durationMs,
+        isVoice: true,
+      };
+
+      const uploaded = await uploadEncryptedMessageAttachment(
         conversationId,
-        {
-          uri,
-          durationMs,
-          mimeType: 'audio/mp4',
-          replyToId: replyingTo?.id,
-          clientMessageId: createClientMessageId(),
-        },
-        setUploadProgress
+        encryptedMedia.ciphertext,
+        mediaDescriptor.fileName,
+        setUploadProgress,
+        mediaDescriptor.mimeType
       );
+
+      let sent: Message;
+      const clientMessageId = createClientMessageId();
+      if (chat?.type === 'private') {
+        const recipientUserId = chat.participant?.id;
+        if (!recipientUserId) {
+          throw new Error(
+            'Recipient details unavailable for end-to-end encryption.'
+          );
+        }
+        const encrypted = await encryptPrivateMediaMessage(
+          recipientUserId,
+          mediaDescriptor
+        );
+        sent = await sendMessage(conversationId, {
+          content: '[Encrypted message]',
+          messageType: 'file',
+          replyToId: replyingTo?.id,
+          attachmentToken: uploaded.attachmentToken,
+          isEncrypted: true,
+          encryptionVersion: 1,
+          senderDeviceId: encrypted.senderDeviceId,
+          encryptedEnvelopes: encrypted.envelopes,
+          clientMessageId,
+        });
+      } else if (chat?.type === 'group') {
+        const memberIds = await getGroupMemberIds(conversationId);
+        const encrypted = await encryptGroupMediaMessage(
+          conversationId,
+          memberIds,
+          mediaDescriptor
+        );
+        if (
+          encrypted.distributionEnvelopes &&
+          encrypted.distributionEnvelopes.length > 0
+        ) {
+          await sendMessage(conversationId, {
+            content: '[Encrypted group key]',
+            messageType: 'text',
+            isEncrypted: true,
+            encryptionVersion: 1,
+            senderDeviceId: encrypted.senderDeviceId,
+            encryptedEnvelopes: encrypted.distributionEnvelopes,
+            clientMessageId: createClientMessageId(),
+          });
+        }
+        sent = await sendMessage(conversationId, {
+          content: '[Encrypted message]',
+          messageType: 'file',
+          replyToId: replyingTo?.id,
+          attachmentToken: uploaded.attachmentToken,
+          isEncrypted: true,
+          encryptionVersion: 1,
+          senderDeviceId: encrypted.senderDeviceId,
+          encryptedEnvelopes: encrypted.envelopes,
+          clientMessageId,
+        });
+      } else {
+        throw new Error('Conversation type unavailable for E2EE voice message.');
+      }
+
+      if (sent.attachment?.id) {
+        seedDecryptedAttachmentCache({
+          attachmentId: sent.attachment.id,
+          fileName: mediaDescriptor.fileName,
+          mimeType: mediaDescriptor.mimeType,
+          remoteUrl: sent.attachment.url,
+          plainBytes,
+        });
+      }
+
+      const decryptedSent = await decryptMessage(sent);
       setReplyingTo(null);
       setMessages((prev) => {
-        const next = mergeMessages(prev, [sent]);
+        const next = mergeMessages(prev, [decryptedSent]);
         return next;
       });
       scrollToLatestMessage(true);

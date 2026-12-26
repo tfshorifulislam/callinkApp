@@ -10,6 +10,7 @@ import {
 import { AppState } from 'react-native';
 
 import { useAuth } from '@/providers/auth-provider';
+import { registerApiDeviceIdGetter } from '@/services/api/client';
 import type {
   DevicePreKeyBundleDto,
   DeviceSummaryDto,
@@ -142,6 +143,7 @@ export function E2eeProvider({ children }: PropsWithChildren) {
       const id = await manager.ensureInitialized();
       await manager.replenishPreKeysIfLow();
       const currentId = manager.getCurrentDeviceId() ?? id;
+      registerApiDeviceIdGetter(() => getMobileE2eeManager(userId).getCurrentDeviceId());
       const list = await manager.listDevices();
       setDeviceId(currentId);
       setDevices(list);
@@ -156,6 +158,7 @@ export function E2eeProvider({ children }: PropsWithChildren) {
 
   useEffect(() => {
     if (!isAuthenticated || !userId) {
+      registerApiDeviceIdGetter(() => null);
       const timer = setTimeout(() => {
         setIsReady(false);
         setDeviceId(null);

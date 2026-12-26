@@ -4,6 +4,7 @@ import { connectivityStore } from '@/services/network/connectivity-store';
 const REQUEST_TIMEOUT_MS = 15_000;
 
 let tokenGetter: (() => string | null) | null = null;
+let deviceIdGetter: (() => number | null) | null = null;
 
 export function registerApiTokenGetter(getter: () => string | null): void {
   tokenGetter = getter;
@@ -11,6 +12,14 @@ export function registerApiTokenGetter(getter: () => string | null): void {
 
 export function getApiAccessToken(): string | null {
   return tokenGetter?.() ?? null;
+}
+
+export function registerApiDeviceIdGetter(getter: () => number | null): void {
+  deviceIdGetter = getter;
+}
+
+export function getApiDeviceId(): number | null {
+  return deviceIdGetter?.() ?? null;
 }
 
 export type RateLimitWindowInfo = {
@@ -146,6 +155,11 @@ export async function apiRequest<T>(
   const token = tokenGetter?.();
   if (token && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${token}`);
+  }
+
+  const deviceId = deviceIdGetter?.();
+  if (deviceId && !headers.has('x-e2ee-device-id')) {
+    headers.set('x-e2ee-device-id', String(deviceId));
   }
 
   let requestBody: BodyInit | undefined;
