@@ -1,0 +1,176 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { registerHooks } from 'node:module';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import ts from 'typescript';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const projectRoot = path.resolve(__dirname, '..');
+const srcRoot = path.join(projectRoot, 'src');
+
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier.startsWith('@/')) {
+      const targetBase = path.join(srcRoot, specifier.slice(2));
+      for (const ext of ['.ts', '.tsx', '.js', '.mjs']) {
+        const candidate = `${targetBase}${ext}`;
+        if (fs.existsSync(candidate)) {
+          return { url: pathToFileURL(candidate).href, shortCircuit: true };
+        }
+      }
+    }
+    if (specifier === 'expo-file-system') {
+      return { url: 'virtual:expo-file-system', shortCircuit: true };
+    }
+    if (specifier.startsWith('expo-')) {
+      return { url: 'virtual:expo-stub', shortCircuit: true };
+    }
+    if (specifier === 'react-native') {
+      return { url: 'virtual:react-native', shortCircuit: true };
+    }
+    return nextResolve(specifier, context);
+  },
+  load(url, context, nextLoad) {
+    if (url === 'virtual:expo-file-system') {
+      return {
+        format: 'module',
+        source: 'export class Directory {}; export class File {}; export const Paths = { document: "" };',
+        shortCircuit: true,
+      };
+    }
+    if (url === 'virtual:expo-stub') {
+      return {
+        format: 'module',
+        source: 'export default {}; export const CryptoDigestAlgorithm = { SHA256: "SHA-256" }; export async function digestStringAsync() { return "0".repeat(64); }',
+        shortCircuit: true,
+      };
+    }
+    if (url === 'virtual:react-native') {
+      return {
+        format: 'module',
+        source: 'export const Platform = { OS: "android" };',
+        shortCircuit: true,
+      };
+    }
+    if (url.startsWith('file://') && (url.endsWith('.ts') || url.endsWith('.tsx'))) {
+      const source = fs.readFileSync(fileURLToPath(url), 'utf8');
+      const transpiled = ts.transpileModule(source, {
+        compilerOptions: {
+          module: ts.ModuleKind.ESNext,
+          target: ts.ScriptTarget.ES2022,
+        },
+      });
+      return { format: 'module', source: transpiled.outputText, shortCircuit: true };
+    }
+    return nextLoad(url, context);
+  },
+});
+
+const { mergeMessages } = await import('../src/services/cache/offline-cache.ts');
+
+describe('Message synchronization mergeMessages', () => {
+  it('merges socket bursts, REST history pages, and optimistic echoes without duplicates or omissions', () => {
+    const m1 = {
+      id: 'srv-1',
+      conversationId: 'c1',
+      senderId: 'user-a',
+      content: 'First',
+      messageType: 'text',
+      status: 'sent',
+      createdAt: '2026-12-26T10:00:01.000Z',
+      updatedAt: '2026-12-26T10:00:01.000Z',
+      deletedAt: null,
+      replyToId: null,
+    };
+    const m2 = {
+      id: 'srv-2',
+      conversationId: 'c1',
+      senderId: 'user-a',
+      content: 'Second',
+      messageType: 'text',
+      status: 'sent',
+      createdAt: '2026-12-26T10:00:02.000Z',
+      updatedAt: '2026-12-26T10:00:02.000Z',
+      deletedAt: null,
+      replyToId: null,
+    };
+    const m3Optimistic = {
+      id: 'temp-1',
+      clientKey: 'cmid-3',
+      clientMessageId: 'cmid-3',
+      conversationId: 'c1',
+      senderId: 'user-b',
+      content: 'Third',
+      messageType: 'text',
+      status: 'sending',
+      createdAt: '2026-12-26T10:00:03.000Z',
+      updatedAt: '2026-12-26T10:00:03.000Z',
+      deletedAt: null,
+      replyToId: null,
+    };
+    const m3Server = {
+      id: 'srv-3',
+      clientMessageId: 'cmid-3',
+      conversationId: 'c1',
+      senderId: 'user-b',
+      content: 'Third',
+      messageType: 'text',
+      status: 'sent',
+      createdAt: '2026-12-26T10:00:03.500Z',
+      updatedAt: '2026-12-26T10:00:03.500Z',
+      deletedAt: null,
+      replyToId: null,
+    };
+
+    let state = mergeMessages([], [m2, m3Optimistic]);
+    state = mergeMessages(state, [m3Server]);
+    state = mergeMessages(state, [m1, m2]);
+
+    assert.deepEqual(
+      state.map((m) => m.id),
+      ['srv-1', 'srv-2', 'srv-3']
+    );
+  });
+
+  it('orders same-millisecond messages deterministically by id matching backend (created_at, id) order', () => {
+    const ts = '2026-12-26T10:00:05.000Z';
+    const b = {
+      id: '00000000-0000-4000-8000-000000000002',
+      conversationId: 'c1',
+      senderId: 'user-a',
+      content: 'B',
+      messageType: 'text',
+      status: 'sent',
+      createdAt: ts,
+      updatedAt: ts,
+      deletedAt: null,
+      replyToId: null,
+    };
+    const a = {
+      id: '00000000-0000-4000-8000-000000000001',
+      conversationId: 'c1',
+      senderId: 'user-a',
+      content: 'A',
+      messageType: 'text',
+      status: 'sent',
+      createdAt: ts,
+      updatedAt: ts,
+      deletedAt: null,
+      replyToId: null,
+    };
+
+    const merged1 = mergeMessages([], [b, a]);
+    const merged2 = mergeMessages([], [a, b]);
+    assert.deepEqual(
+      merged1.map((m) => m.id),
+      [a.id, b.id]
+    );
+    assert.deepEqual(
+      merged2.map((m) => m.id),
+      [a.id, b.id]
+    );
+  });
+});

@@ -22,7 +22,7 @@ type DataResponse<T> = {
 
 export async function getMessages(
   conversationId: string,
-  params: { page?: number; limit?: number } = {}
+  params: { page?: number; limit?: number; before?: string | null } = {}
 ): Promise<{ items: Message[]; pagination: PaginationMeta }> {
   const response = await apiRequest<ListMessagesResponse>(
     `/conversations/${encodeURIComponent(conversationId)}/messages`,
@@ -31,6 +31,7 @@ export async function getMessages(
       query: {
         page: params.page ?? 1,
         limit: params.limit ?? 50,
+        ...(params.before ? { before: params.before } : {}),
       },
     }
   );

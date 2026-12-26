@@ -218,10 +218,12 @@ export function mergeMessages(
     indexMessage(next);
   }
 
-  return Array.from(byId.values()).sort(
-    (a, b) =>
-      new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
-  );
+  return Array.from(byId.values()).sort((a, b) => {
+    const timeDiff =
+      new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+    if (timeDiff !== 0) return timeDiff;
+    return a.id.localeCompare(b.id);
+  });
 }
 
 // Non-Home offline caches (conversations, messages, notifications, contacts,

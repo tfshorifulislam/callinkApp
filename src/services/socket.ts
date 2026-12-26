@@ -245,7 +245,13 @@ registerSocketReconnectHandler(() => {
 export function joinConversationRoom(conversationId: string): void {
   if (socketInstance?.connected) {
     socketInstance.emit(SOCKET_EVENTS.CONVERSATION_JOIN, { conversationId });
+    return;
   }
+  void ensureMobileSocketConnected().then((sock) => {
+    if (sock?.connected) {
+      sock.emit(SOCKET_EVENTS.CONVERSATION_JOIN, { conversationId });
+    }
+  });
 }
 
 export function leaveConversationRoom(conversationId: string): void {

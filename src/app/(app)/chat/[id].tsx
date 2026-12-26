@@ -239,6 +239,7 @@ export default function ChatRoomScreen() {
   // list (header/composer included) is never replaced by a spinner.
   const [loadingOlder, setLoadingOlder] = useState(false);
   const olderPageRef = useRef(1);
+  const olderCursorRef = useRef<string | null>(null);
   const hasOlderRef = useRef(false);
   const loadingOlderRef = useRef(false);
   const loadGenerationRef = useRef(0);
@@ -613,7 +614,9 @@ export default function ChatRoomScreen() {
       }
       lastFullLoadAtRef.current = now;
       loadGenerationRef.current += 1;
+      const generation = loadGenerationRef.current;
     olderPageRef.current = 1;
+    olderCursorRef.current = null;
     hasOlderRef.current = false;
     setLoading(true);
     setError(null);
@@ -623,20 +626,25 @@ export default function ChatRoomScreen() {
         getConversation(conversationId),
         getMessages(conversationId, { page: 1, limit: 25 }),
       ]);
+      if (generation !== loadGenerationRef.current) return;
       // Progressive rendering: merge each message as its decryption
       // completes instead of blanking the page until the slowest item
       // finishes.
       const decryptedItems = (
         await decryptMessages(msgRes.items, (m) => {
-          if (m.isKeyDistribution) return;
+          if (generation !== loadGenerationRef.current || m.isKeyDistribution) return;
           setMessages((prev) => mergeMessages(prev, [m]));
           setLoading(false);
         })
       ).filter((m) => !m.isKeyDistribution);
+      if (generation !== loadGenerationRef.current) return;
       olderPageRef.current = 1;
-      hasOlderRef.current = msgRes.pagination?.totalPages
-        ? msgRes.pagination.totalPages > 1
-        : msgRes.items.length >= 25;
+      olderCursorRef.current = msgRes.pagination?.nextCursor ?? null;
+      hasOlderRef.current =
+        msgRes.pagination?.hasMore ??
+        (msgRes.pagination?.totalPages
+          ? msgRes.pagination.totalPages > 1
+          : msgRes.items.length >= 25);
       setChat(conv);
       if (conv.type === 'group') {
         void getConversationParticipants(conversationId)
@@ -673,6 +681,7 @@ export default function ChatRoomScreen() {
     if (!conversationId) return;
     loadGenerationRef.current += 1;
     olderPageRef.current = 1;
+    olderCursorRef.current = null;
     hasOlderRef.current = false;
     loadingOlderRef.current = false;
     // A newly opened conversation always starts at the latest message,
@@ -691,6 +700,7 @@ export default function ChatRoomScreen() {
   useEffect(() => {
     if (!conversationId) return;
     let active = true;
+    const generation = ++loadGenerationRef.current;
 
     void getConversation(conversationId)
       .then((conv) => {
@@ -711,19 +721,22 @@ export default function ChatRoomScreen() {
 
     void getMessages(conversationId, { page: 1, limit: 25 })
       .then(async (msgRes) => {
-        if (!active) return;
+        if (!active || generation !== loadGenerationRef.current) return;
         olderPageRef.current = 1;
-        hasOlderRef.current = msgRes.pagination?.totalPages
-          ? msgRes.pagination.totalPages > 1
-          : msgRes.items.length >= 25;
+        olderCursorRef.current = msgRes.pagination?.nextCursor ?? null;
+        hasOlderRef.current =
+          msgRes.pagination?.hasMore ??
+          (msgRes.pagination?.totalPages
+            ? msgRes.pagination.totalPages > 1
+            : msgRes.items.length >= 25);
         const decryptedItems = (
           await decryptMessages(msgRes.items, (m) => {
-            if (!active || m.isKeyDistribution) return;
+            if (!active || generation !== loadGenerationRef.current || m.isKeyDistribution) return;
             setMessages((prev) => mergeMessages(prev, [m]));
             setLoading(false);
           })
         ).filter((m) => !m.isKeyDistribution);
-        if (!active) return;
+        if (!active || generation !== loadGenerationRef.current) return;
         setMessages((prev) =>
           mergeMessages(
             pruneServerDeletedMessages(prev, decryptedItems),
@@ -765,6 +778,9 @@ export default function ChatRoomScreen() {
             const next = mergeIncomingMessage(prev, decrypted);
             return next;
           });
+          if (isNearBottomRef.current) {
+            scrollToLatestMessage(true);
+          }
         });
       if (msg.senderId !== currentUserId) {
         markReadAndApplyExpirations();
@@ -898,7 +914,6 @@ export default function ChatRoomScreen() {
     void connectMobileSocket().then((sock) => {
       if (!sock || !active) return;
       activeSocket = sock;
-      joinConversationRoom(conversationId);
       sock.on('connect', handleSocketReconnect);
       sock.on('disconnect', handleSocketDisconnect);
       sock.on(SOCKET_EVENTS.MESSAGE_NEW, handleNew);
@@ -914,14 +929,16 @@ export default function ChatRoomScreen() {
       );
       sock.on(SOCKET_EVENTS.TYPING_START, handleTypingStart);
       sock.on(SOCKET_EVENTS.TYPING_STOP, handleTypingStop);
+      joinConversationRoom(conversationId);
     });
 
-    // Foreground: re-kick the socket so missed reconnects resume immediately.
+    // Foreground: re-kick the socket and sync missed messages immediately.
     const appStateSub = AppState.addEventListener('change', (nextState) => {
       if (nextState !== 'active' || !active) return;
       void connectMobileSocket().then((sock) => {
         if (sock && active) joinConversationRoom(conversationId);
       });
+      void loadChatAndMessages({ force: true });
     });
 
     return () => {
@@ -949,7 +966,7 @@ export default function ChatRoomScreen() {
       }
       if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
     };
-  }, [conversationId, currentUserId, decryptMessage, loadChatAndMessages, mergeIncomingMessage, applyExpirationsToState, markReadAndApplyExpirations]);
+  }, [conversationId, currentUserId, decryptMessage, loadChatAndMessages, mergeIncomingMessage, applyExpirationsToState, markReadAndApplyExpirations, scrollToLatestMessage]);
 
   const handleDraftChange = (val: string) => {
     setDraft(val);
@@ -2017,10 +2034,14 @@ export default function ChatRoomScreen() {
     }
     const generation = loadGenerationRef.current;
     const nextPage = olderPageRef.current + 1;
+    const cursor = olderCursorRef.current;
     loadingOlderRef.current = true;
     setLoadingOlder(true);
     try {
-      const res = await getMessages(conversationId, { page: nextPage, limit: 25 });
+      const res = await getMessages(
+        conversationId,
+        cursor ? { limit: 25, before: cursor } : { page: nextPage, limit: 25 }
+      );
       // Progressive prepend: merge older items as they decrypt.
       const decrypted = (
         await decryptMessages(res.items, (m) => {
@@ -2033,11 +2054,13 @@ export default function ChatRoomScreen() {
       // while this page was in flight: discard the stale response.
       if (generation !== loadGenerationRef.current) return false;
       olderPageRef.current = nextPage;
+      olderCursorRef.current = res.pagination?.nextCursor ?? null;
       hasOlderRef.current =
         decrypted.length > 0 &&
-        (res.pagination?.totalPages
-          ? res.pagination.totalPages > nextPage
-          : res.items.length >= 25);
+        (res.pagination?.hasMore ??
+          (res.pagination?.totalPages
+            ? res.pagination.totalPages > nextPage
+            : res.items.length >= 25));
       if (decrypted.length > 0) {
         // Prepend-only union merge; maintainVisibleContentPosition on
         // the list keeps the reading position stable. Not written to
