@@ -1,16 +1,34 @@
+import { File } from "expo-file-system";
+import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import { createVideoPlayer, type VideoThumbnail } from "expo-video";
 import { Platform } from "react-native";
 
 import {
   canAttemptMediaLoad,
   classifyMediaError,
+  clearMediaLoadFailure,
+  recordMediaLoadFailure,
   stripMediaUrlToken,
 } from "@/services/media/status-media-urls";
+import {
+  compressThumbnailAdaptively,
+  MAX_PREVIEW_BYTES,
+  type EncodedThumbnailCandidate,
+} from "@/services/media/thumbnail-compression";
 
 export type VideoMetaEntry = {
   thumbnail: VideoThumbnail | null;
+  thumbnailUri?: string | null;
   durationSec: number | null;
   aspectRatio: number | null;
+};
+
+export type SavedVideoThumbnail = {
+  uri: string;
+  width: number;
+  height: number;
+  aspectRatio: number | null;
+  sizeBytes?: number;
 };
 
 const MAX_VIDEO_META_CACHE_ENTRIES = 60;
@@ -21,7 +39,7 @@ let videoMetaQueue: Promise<void> = Promise.resolve();
 function setCachedVideoMeta(uri: string, entry: VideoMetaEntry): void {
   // Only cache when we actually have a thumbnail or duration so transient
   // network failures can retry later instead of sticking blank.
-  if (!entry.thumbnail && entry.durationSec === null) return;
+  if (!entry.thumbnail && !entry.thumbnailUri && entry.durationSec === null) return;
   const key = stripMediaUrlToken(uri);
   if (videoMetaCache.size >= MAX_VIDEO_META_CACHE_ENTRIES) {
     const oldestKey = videoMetaCache.keys().next().value;
@@ -30,8 +48,141 @@ function setCachedVideoMeta(uri: string, entry: VideoMetaEntry): void {
   videoMetaCache.set(key, entry);
 }
 
+/**
+ * Associates a locally persisted thumbnail WebP URI with a video URL or key
+ * in the in-memory metadata cache so feeds and viewers reuse it instantly.
+ */
+export function setCachedVideoThumbnailMeta(
+  uri: string,
+  meta: { thumbnailUri: string; aspectRatio?: number | null }
+): void {
+  if (!uri || !meta.thumbnailUri) return;
+  const key = stripMediaUrlToken(uri);
+  const existing = videoMetaCache.get(key);
+  setCachedVideoMeta(uri, {
+    thumbnail: existing?.thumbnail ?? null,
+    thumbnailUri: meta.thumbnailUri,
+    durationSec: existing?.durationSec ?? null,
+    aspectRatio: meta.aspectRatio ?? existing?.aspectRatio ?? null,
+  });
+}
+
 export function getCachedVideoMeta(uri: string): VideoMetaEntry | undefined {
   return videoMetaCache.get(stripMediaUrlToken(uri));
+}
+
+export function deleteTempThumbnailFile(uri: string | null | undefined): void {
+  if (!uri || Platform.OS === "web" || /^https?:\/\//i.test(uri)) return;
+  try {
+    const file = new File(uri);
+    if (file.exists) file.delete();
+  } catch {
+    // Best-effort cleanup only.
+  }
+}
+
+/**
+ * Compresses an already-captured `VideoThumbnail` (from an existing local
+ * `VideoPlayer` instance) into a small local WebP preview targeting 10-20 KB —
+ * preserving original dimensions/aspect ratio whenever possible and resizing
+ * proportionally only when necessary, with a 250 KB hard limit.
+ */
+export async function compressAndSaveVideoThumbnail(
+  thumbnail: VideoThumbnail
+): Promise<SavedVideoThumbnail | null> {
+  if (Platform.OS === "web" || !thumbnail) return null;
+  const renderedCache = new Map<
+    number | "orig",
+    {
+      context: ReturnType<typeof ImageManipulator.manipulate>;
+      rendered: Awaited<
+        ReturnType<ReturnType<typeof ImageManipulator.manipulate>["renderAsync"]>
+      >;
+    }
+  >();
+
+  try {
+    const getRendered = async (targetWidth: number | null) => {
+      const key = targetWidth ?? "orig";
+      const existing = renderedCache.get(key);
+      if (existing) return existing.rendered;
+      const context = ImageManipulator.manipulate(thumbnail);
+      if (targetWidth !== null && targetWidth > 0) {
+        context.resize({ width: targetWidth });
+      }
+      const rendered = await context.renderAsync();
+      renderedCache.set(key, { context, rendered });
+      return rendered;
+    };
+
+    const result = await compressThumbnailAdaptively({
+      originalWidth: thumbnail.width,
+      originalHeight: thumbnail.height,
+      deleteFile: deleteTempThumbnailFile,
+      encode: async (
+        targetWidth,
+        compress
+      ): Promise<EncodedThumbnailCandidate | null> => {
+        const rendered = await getRendered(targetWidth);
+        const saved = await rendered.saveAsync({
+          compress,
+          format: SaveFormat.WEBP,
+        });
+        if (!saved?.uri) return null;
+        let sizeBytes = 0;
+        let fileExists = false;
+        try {
+          const savedFile = new File(saved.uri);
+          fileExists = savedFile.exists;
+          sizeBytes = fileExists ? savedFile.size || 0 : 0;
+        } catch {
+          fileExists = false;
+          sizeBytes = 0;
+        }
+        if (!fileExists || sizeBytes <= 0 || sizeBytes > MAX_PREVIEW_BYTES) {
+          deleteTempThumbnailFile(saved.uri);
+          return null;
+        }
+        const aspectRatio =
+          saved.width > 0 && saved.height > 0
+            ? saved.width / saved.height
+            : thumbnail.width > 0 && thumbnail.height > 0
+              ? thumbnail.width / thumbnail.height
+              : null;
+        return {
+          uri: saved.uri,
+          width: saved.width,
+          height: saved.height,
+          aspectRatio,
+          sizeBytes,
+        };
+      },
+    });
+
+    if (!result) {
+      console.warn(
+        "[video-meta] WebP thumbnail compression produced no valid file <= 250 KB"
+      );
+    }
+    return result;
+  } catch (err) {
+    console.warn("[video-meta] WebP thumbnail compression failed:", err);
+    return null;
+  } finally {
+    for (const entry of renderedCache.values()) {
+      try {
+        entry.rendered.release();
+      } catch {
+        // Ignore native cleanup
+      }
+      try {
+        entry.context.release();
+      } catch {
+        // Ignore native cleanup
+      }
+    }
+    renderedCache.clear();
+  }
 }
 
 async function generateFirstThumbnail(
@@ -108,6 +259,53 @@ function enqueueVideoTask(
     () => undefined
   );
   return task;
+}
+
+/**
+ * Extracts a thumbnail and aspect ratio from a LOCAL cached video file only.
+ * Never creates a throwaway ExoPlayer or MediaMetadataRetriever HTTP request
+ * for remote `http(s)` URLs, protecting the Cloudflare Worker CDN cache and
+ * avoiding canceled or competing Range requests.
+ */
+export function extractVideoThumbnailSerialized(
+  uri: string,
+  shouldRun?: () => boolean
+): Promise<VideoMetaEntry> {
+  if (
+    Platform.OS === "web" ||
+    !uri ||
+    /^https?:\/\//i.test(uri) ||
+    !canAttemptMediaLoad(uri)
+  ) {
+    return Promise.resolve(EMPTY_VIDEO_META);
+  }
+  return enqueueVideoTask(
+    uri,
+    async () => {
+      let player: ReturnType<typeof createVideoPlayer> | null = null;
+      try {
+        player = createVideoPlayer(uri);
+        const { thumbnail, aspectRatio, lastError } =
+          await generateFirstThumbnail(player);
+        if (thumbnail) {
+          clearMediaLoadFailure(uri);
+        } else {
+          recordMediaLoadFailure(uri, lastError ?? "thumbnail unavailable");
+        }
+        return { thumbnail, durationSec: null, aspectRatio };
+      } catch (err) {
+        recordMediaLoadFailure(uri, err);
+        return EMPTY_VIDEO_META;
+      } finally {
+        try {
+          player?.release();
+        } catch {
+          // Ignore native player teardown errors
+        }
+      }
+    },
+    shouldRun
+  );
 }
 
 /**

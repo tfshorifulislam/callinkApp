@@ -1,7 +1,7 @@
 import { useRouter } from "expo-router";
 import { Bell, User } from "lucide-react-native";
 import { memo } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Image, Pressable, StyleSheet, Text, View } from "react-native";
 
 import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
 import { useTheme } from "@/hooks/use-theme";
@@ -10,7 +10,7 @@ import { useNotifications } from "@/providers/notifications-provider";
 import type { UserProfile } from "@/types/chat";
 
 /**
- * Top bar for the home Status feed: left-aligned QMeet branding with Mutual
+ * Top bar for the home Status feed: left-aligned QMeet logo with Mutual
  * and Notifications shortcut badges on the right. Reads unread counts directly
  * so badge updates never re-render the feed list.
  */
@@ -22,11 +22,17 @@ export const StatusHeader = memo(function StatusHeader() {
 
   return (
     <View style={styles.feedHeader}>
-      <View style={styles.feedTitleWrap}>
-        <Text style={styles.feedTitle}>
-          <Text style={{ color: theme.primary }}>Q</Text>
-          <Text style={{ color: theme.text }}>Meet</Text>
-        </Text>
+      <View
+        style={styles.feedTitleWrap}
+        accessible
+        accessibilityLabel="QMeet"
+      >
+        <Image
+          source={require("@/assets/images/header-logo.png")}
+          style={styles.headerLogo}
+          resizeMode="contain"
+        />
+        <Text style={styles.headerWordmark}>meet</Text>
       </View>
       <View style={styles.feedHeaderSideRight}>
         <Pressable
@@ -174,8 +180,10 @@ const styles = StyleSheet.create({
     paddingTop: 4,
   },
   feedTitleWrap: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 2,
     height: 34,
-    justifyContent: "center",
   },
   feedHeaderSideRight: {
     alignItems: "center",
@@ -190,13 +198,18 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     width: 28,
   },
-  feedTitle: {
-    fontSize: 23,
-    fontWeight: "800",
+  headerLogo: {
+    borderRadius: 7,
+    height: 28,
+    width: 28,
+  },
+  headerWordmark: {
+    color: "#1D9BF0",
+    fontSize: 21,
+    fontWeight: "600",
     includeFontPadding: false,
-    letterSpacing: -0.6,
-    lineHeight: 28,
-    textAlignVertical: "center",
+    letterSpacing: -0.4,
+    lineHeight: 26,
   },
   notificationBadgeWrap: {
     position: "relative",

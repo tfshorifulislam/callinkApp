@@ -41,9 +41,12 @@ export function useMySettings() {
     profile?.settings ?? DEFAULT_SETTINGS,
   );
 
-  const { data: myProfileData } = useGetMyProfileQuery(undefined, {
-    skip: !userId,
-  });
+  const { data: myProfileData, refetch: refetchProfile } = useGetMyProfileQuery(
+    undefined,
+    {
+      skip: !userId,
+    },
+  );
   const [updateMyProfileMutation] = useUpdateMyProfileMutation();
   const [updateMySettingsMutation] = useUpdateMySettingsMutation();
 
@@ -102,6 +105,7 @@ export function useMySettings() {
     settings,
     handleProfileUpdated,
     handleToggleSetting,
+    refetchProfile,
     updateMyProfileMutation,
   };
 }

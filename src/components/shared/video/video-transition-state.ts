@@ -1,6 +1,54 @@
 export const POSTER_FADE_DURATION_MS = 160;
 const ASPECT_RATIO_EPSILON = 0.02;
 
+export type VideoPosterOverlayInput = {
+  hasRenderedFirstFrame: boolean;
+  hasPosterSource: boolean;
+  playerStatus?: string;
+};
+
+/**
+ * Keeps the poster/thumbnail overlay visible while the VideoView surface is
+ * initializing or buffering, hiding it only after `onFirstFrameRender` confirms
+ * the actual video frame is visible (or if the player enters an error state).
+ */
+export function shouldShowPosterOverlay({
+  hasRenderedFirstFrame,
+  hasPosterSource,
+  playerStatus,
+}: VideoPosterOverlayInput): boolean {
+  if (!hasPosterSource || playerStatus === "error") {
+    return false;
+  }
+  return !hasRenderedFirstFrame;
+}
+
+export type ResolveVideoPosterUriInput = {
+  candidates: readonly (string | null | undefined)[];
+  failedUris?: ReadonlySet<string>;
+  canAttempt?: (uri: string) => boolean;
+};
+
+/**
+ * Picks the first usable poster URI (preferring local cached WebP thumbnails),
+ * skipping empty, previously failed, or blocked URIs.
+ */
+export function resolveVideoPosterUri({
+  candidates,
+  failedUris,
+  canAttempt,
+}: ResolveVideoPosterUriInput): string | null {
+  for (const raw of candidates) {
+    if (!raw || typeof raw !== "string") continue;
+    const uri = raw.trim();
+    if (!uri) continue;
+    if (failedUris?.has(uri)) continue;
+    if (canAttempt && !canAttempt(uri)) continue;
+    return uri;
+  }
+  return null;
+}
+
 export type VideoLoadingOverlayInput = {
   hasPlayerSource: boolean;
   isActive: boolean;

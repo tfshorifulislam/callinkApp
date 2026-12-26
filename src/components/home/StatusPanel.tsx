@@ -11,7 +11,6 @@ import {
 import {
   ActivityIndicator,
   FlatList,
-  Platform,
   RefreshControl,
   StyleSheet,
   View,
@@ -32,7 +31,9 @@ import {
   statusAudioKey,
   statusImageKey,
   statusVideoKey,
+  statusVideoThumbKey,
 } from "@/components/home/StatusMedia";
+import { getCachedMediaUriSync } from "@/services/cache/offline-cache";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { FeedSkeleton } from "@/components/shared/SkeletonLayouts";
 import { OfflineBanner } from "@/components/shared/OfflineBanner";
@@ -56,6 +57,8 @@ export type StatusPanelProps = {
   chats: Chat[];
   /** Bump after a new post is created to refresh the feed. */
   refreshKey?: number;
+  /** Bump when the active Home/Status tab is reselected to scroll to top and refresh. */
+  reselectKey?: number;
   /** Connectivity signal from the home shell (socket/API failures). */
   isOffline?: boolean;
   /** Search-results mode: show posts authored by these users only. */
@@ -76,6 +79,7 @@ function StatusPanelInner({
   currentUserId,
   chats,
   refreshKey,
+  reselectKey,
   isOffline: isOfflineProp,
   authorFilterUserIds,
   hideFeedHeader,
@@ -140,6 +144,7 @@ function StatusPanelInner({
     currentUserId,
     authorFilterUserIds,
     refreshKey,
+    reselectKey,
     isOfflineProp,
     isPaneActive,
     focusStatus,
@@ -294,11 +299,17 @@ function StatusPanelInner({
       const isAudio = item.type === "audio" && Boolean(item.audioUrl);
       const videoKey = isVideo ? statusVideoKey(item.id) : null;
       const audioKey = isAudio ? statusAudioKey(item.id) : null;
+      const thumbKey =
+        isVideo && !item.imageUrl ? statusVideoThumbKey(item.id) : null;
       const imageKey =
         item.type === "image" && item.imageUrl ? statusImageKey(item.id) : null;
       const localVideoUri = videoKey ? localMedia[videoKey] : undefined;
       const localAudioUri = audioKey ? localMedia[audioKey] : undefined;
-      const localImageUri = imageKey ? localMedia[imageKey] : undefined;
+      const localImageUri = imageKey
+        ? (localMedia[imageKey] ?? getCachedMediaUriSync(imageKey) ?? undefined)
+        : thumbKey
+          ? (localMedia[thumbKey] ?? getCachedMediaUriSync(thumbKey) ?? undefined)
+          : undefined;
       const mediaUnavailableOffline =
         effectiveOffline &&
         ((videoKey !== null &&
@@ -513,7 +524,6 @@ function StatusPanelInner({
           windowSize={7}
           maxToRenderPerBatch={3}
           updateCellsBatchingPeriod={50}
-          removeClippedSubviews={Platform.OS === "android"}
           viewabilityConfigCallbackPairs={viewabilityConfigCallbackPairs}
           onEndReached={handleEndReached}
           onEndReachedThreshold={1.5}

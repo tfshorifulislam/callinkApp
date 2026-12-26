@@ -1,4 +1,5 @@
 import { Image } from 'expo-image';
+import type { VideoThumbnail } from 'expo-video';
 import { SymbolView } from 'expo-symbols';
 import { Pause, Play, Square, X } from 'lucide-react-native';
 import {
@@ -24,6 +25,9 @@ export interface StatusPickedMediaPreviewProps {
   uri: string;
   durationSeconds?: number;
   waveform?: number[];
+  thumbnailUri?: string | null;
+  onVideoThumbnailCaptured?: (thumbnail: VideoThumbnail, uri: string) => void;
+  onVideoThumbnailFailed?: (uri: string) => void;
   onRemove: () => void;
 }
 
@@ -36,6 +40,9 @@ export function StatusPickedMediaPreview({
   uri,
   durationSeconds,
   waveform,
+  thumbnailUri,
+  onVideoThumbnailCaptured,
+  onVideoThumbnailFailed,
   onRemove,
 }: StatusPickedMediaPreviewProps) {
   if (mediaType === 'audio') {
@@ -64,6 +71,10 @@ export function StatusPickedMediaPreview({
           uri={uri}
           style={styles.pickedPreview}
           loop
+          posterSource={thumbnailUri ? { uri: thumbnailUri } : null}
+          posterRecyclingKey={`composer:${uri}`}
+          onLocalThumbnailCaptured={onVideoThumbnailCaptured}
+          onLocalThumbnailFailed={onVideoThumbnailFailed}
         />
       ) : (
         <Image

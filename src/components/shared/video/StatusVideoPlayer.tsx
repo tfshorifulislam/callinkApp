@@ -1,11 +1,14 @@
+import { Image, type ImageSource } from "expo-image";
 import { SymbolView } from "expo-symbols";
 import { useVideoPlayer, VideoView } from "expo-video";
-import type { VideoPlayer } from "expo-video";
+import type { VideoPlayer, VideoThumbnail } from "expo-video";
 import { useEvent, useEventListener } from "expo";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Animated,
   PanResponder,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -16,9 +19,11 @@ import type { StyleProp, ViewStyle } from "react-native";
 import { useTheme } from "@/hooks/use-theme";
 import { Colors } from "@/constants/theme";
 import {
+  POSTER_FADE_DURATION_MS,
   resolveEffectiveMute,
   resolveStableAspectRatio,
   shouldPlayVideo,
+  shouldShowPosterOverlay,
   shouldShowVideoLoadingOverlay,
 } from "@/components/shared/video/video-transition-state";
 import {
@@ -72,10 +77,24 @@ type StatusVideoPlayerProps = {
   onAspectRatioResolved?: (aspectRatio: number) => void;
   /** Optional identifier for dev-only playback timing diagnostics. */
   videoId?: string;
+  /** Optional poster/thumbnail displayed until the first video frame renders. */
+  posterSource?: ImageSource | VideoThumbnail | null;
+  /** Optional recyclingKey for the poster image. */
+  posterRecyclingKey?: string;
   /** Optional callback fired when VideoView renders its first video frame. */
   onFirstFrameRender?: () => void;
   /** Optional callback fired when the player resets source before a new first frame renders. */
   onFirstFrameReset?: () => void;
+  /** Optional callback fired when a URI-based poster image fails to load. */
+  onPosterError?: (uri: string) => void;
+  /**
+   * Optional callback for local video previews to capture a VideoThumbnail
+   * from this player's existing VideoPlayer instance (no throwaway ExoPlayer,
+   * no remote HTTP request).
+   */
+  onLocalThumbnailCaptured?: (thumbnail: VideoThumbnail, uri: string) => void;
+  /** Optional callback when local thumbnail capture fails or produces no frame. */
+  onLocalThumbnailFailed?: (uri: string) => void;
   /** Optional callback fired when the video surface is tapped. */
   onPress?: () => void;
   /** Optional callback fired when a Worker media token is expired or returns 401/403. */
@@ -234,8 +253,13 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
   initialAspectRatio = null,
   onAspectRatioResolved,
   videoId,
+  posterSource = null,
+  posterRecyclingKey,
   onFirstFrameRender,
   onFirstFrameReset,
+  onPosterError,
+  onLocalThumbnailCaptured,
+  onLocalThumbnailFailed,
   onPlaybackStall,
   onPress,
   onAuthOrExpired,
@@ -267,6 +291,9 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
   const reportedExpiredUriRef = useRef<string | null>(null);
   const failedUriRef = useRef<string | null>(null);
   const loggedSourceRef = useRef<string | null>(null);
+  const capturedThumbUriRef = useRef<string | null>(null);
+  const [posterOpacity] = useState(() => new Animated.Value(1));
+  const [posterFadeDoneUri, setPosterFadeDoneUri] = useState<string | null>(null);
 
   const playerSource = useMemo(() => {
     if (isBlocked || hasTerminalError) return null;
@@ -412,6 +439,59 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
     }
   }, [player, activeUri, videoId]);
 
+  useEffect(() => {
+    if (
+      !onLocalThumbnailCaptured ||
+      Platform.OS === "web" ||
+      !playerSource ||
+      !activeUri ||
+      /^https?:\/\//i.test(activeUri) ||
+      capturedThumbUriRef.current === activeUri
+    ) {
+      return;
+    }
+    capturedThumbUriRef.current = activeUri;
+    let active = true;
+    const captureFromPlayer = async () => {
+      let lastErr: unknown = null;
+      for (const timeSec of [0, 0.5]) {
+        if (!active) return;
+        try {
+          const thumbs = await player.generateThumbnailsAsync([timeSec]);
+          const first = thumbs[0] ?? null;
+          if (first) {
+            if (active) {
+              onLocalThumbnailCaptured(first, activeUri);
+            } else {
+              try {
+                first.release();
+              } catch {
+                // Ignore native cleanup
+              }
+            }
+            return;
+          }
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      if (active) {
+        console.warn("[StatusVideoPlayer] local thumbnail extraction failed:", lastErr ?? "no frame returned");
+        onLocalThumbnailFailed?.(activeUri);
+      }
+    };
+    void captureFromPlayer();
+    return () => {
+      active = false;
+    };
+  }, [
+    activeUri,
+    onLocalThumbnailCaptured,
+    onLocalThumbnailFailed,
+    player,
+    playerSource,
+  ]);
+
   useEventListener(player, "playToEnd", () => {
     if (!loop) setHasEnded(true);
   });
@@ -420,6 +500,9 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
     setHasRenderedFirstFrame(false);
     readyAtMsRef.current = null;
     firstFrameAtMsRef.current = null;
+    posterOpacity.stopAnimation();
+    posterOpacity.setValue(1);
+    setPosterFadeDoneUri(null);
     onFirstFrameReset?.();
     logVideoTiming(videoId, "source_changed");
   });
@@ -694,8 +777,18 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
       );
     }
     setHasRenderedFirstFrame(true);
+    posterOpacity.stopAnimation();
+    Animated.timing(posterOpacity, {
+      toValue: 0,
+      duration: POSTER_FADE_DURATION_MS,
+      useNativeDriver: true,
+    }).start(({ finished }) => {
+      if (finished) {
+        setPosterFadeDoneUri(activeUri);
+      }
+    });
     onFirstFrameRender?.();
-  }, [onFirstFrameRender, player, videoId]);
+  }, [activeUri, onFirstFrameRender, player, posterOpacity, videoId]);
 
   if (hasTerminalError || statusEvent.status === "error" || (isBlocked && !isExpiredToken)) {
     return (
@@ -732,6 +825,43 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
         surfaceType="textureView"
         onFirstFrameRender={handleFirstFrameRender}
       />
+      {posterSource &&
+      playerStatus !== "error" &&
+      (shouldShowPosterOverlay({
+        hasRenderedFirstFrame,
+        hasPosterSource: Boolean(posterSource),
+        playerStatus,
+      }) ||
+        posterFadeDoneUri !== activeUri) ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            { opacity: posterOpacity },
+          ]}
+        >
+          <Image
+            source={posterSource}
+            style={styles.fill}
+            contentFit={contentFit}
+            cachePolicy={
+              typeof posterSource === "object" &&
+              typeof (posterSource as ImageSource).uri === "string"
+                ? "memory-disk"
+                : undefined
+            }
+            transition={0}
+            recyclingKey={posterRecyclingKey}
+            onError={
+              onPosterError &&
+              typeof posterSource === "object" &&
+              typeof (posterSource as ImageSource).uri === "string"
+                ? () => onPosterError((posterSource as ImageSource).uri!)
+                : undefined
+            }
+          />
+        </Animated.View>
+      ) : null}
       {/* Tap layer: toggles the custom controller. Sibling overlays rendered
           later (e.g. the feed's mute button) stay on top and unaffected. */}
       <Pressable

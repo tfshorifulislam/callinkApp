@@ -7,6 +7,7 @@ import {
 } from 'expo-audio';
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
+import type { VideoThumbnail } from 'expo-video';
 import { SymbolView } from 'expo-symbols';
 import { Mic, Upload, X } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -46,6 +47,11 @@ import {
 } from '@/services/api/statuses.api';
 import { readLocalFileAsArrayBuffer } from '@/services/api/upload-utils';
 import { ApiError } from '@/services/api/client';
+import {
+  compressAndSaveVideoThumbnail,
+  deleteTempThumbnailFile,
+  type SavedVideoThumbnail,
+} from '@/services/media/video-meta';
 import {
   AUDIO_WAVEFORM_BAR_COUNT,
   buildFallbackAudioWaveform,
@@ -168,6 +174,17 @@ export function StatusComposerModal({
   const [content, setContent] = useState('');
   const [mediaType, setMediaType] = useState<MediaType>('none');
   const [pickedMedia, setPickedMedia] = useState<PickedMedia | null>(null);
+  const [videoThumbnailUri, setVideoThumbnailUri] = useState<string | null>(null);
+  const pickedVideoUriRef = useRef<string | null>(null);
+  const thumbResultRef = useRef<{
+    uri: string;
+    saved: SavedVideoThumbnail | null;
+  } | null>(null);
+  const thumbWaiterRef = useRef<{
+    uri: string;
+    promise: Promise<SavedVideoThumbnail | null>;
+    resolve: (value: SavedVideoThumbnail | null) => void;
+  } | null>(null);
   const [posting, setPosting] = useState(false);
   // Synchronous in-flight guard: `posting` state only takes effect after a
   // re-render, so two rapid Publish taps could both start an upload (each
@@ -300,6 +317,22 @@ export function StatusComposerModal({
       return;
     }
 
+    if (videoThumbnailUri) {
+      deleteTempThumbnailFile(videoThumbnailUri);
+      setVideoThumbnailUri(null);
+    }
+    pickedVideoUriRef.current = asset.uri;
+    thumbResultRef.current = null;
+    let resolveThumb!: (value: SavedVideoThumbnail | null) => void;
+    const promise = new Promise<SavedVideoThumbnail | null>((resolve) => {
+      resolveThumb = resolve;
+    });
+    thumbWaiterRef.current = {
+      uri: asset.uri,
+      promise,
+      resolve: resolveThumb,
+    };
+
     setPickedMedia({
       uri: asset.uri,
       fileName: asset.fileName || `status-${Date.now()}.mp4`,
@@ -313,7 +346,57 @@ export function StatusComposerModal({
     setError(null);
   };
 
+  const handleVideoThumbnailCaptured = useCallback(
+    (thumbnail: VideoThumbnail, sourceUri: string) => {
+      void (async () => {
+        let saved: SavedVideoThumbnail | null = null;
+        try {
+          saved = await compressAndSaveVideoThumbnail(thumbnail);
+        } finally {
+          try {
+            thumbnail.release();
+          } catch {
+            // Ignore native Thumbnail release errors
+          }
+        }
+        if (pickedVideoUriRef.current !== sourceUri) {
+          deleteTempThumbnailFile(saved?.uri);
+          return;
+        }
+        thumbResultRef.current = { uri: sourceUri, saved };
+        if (saved?.uri) {
+          setVideoThumbnailUri(saved.uri);
+        }
+        if (thumbWaiterRef.current?.uri === sourceUri) {
+          thumbWaiterRef.current.resolve(saved);
+        }
+      })();
+    },
+    []
+  );
+
+  const handleVideoThumbnailFailed = useCallback((sourceUri: string) => {
+    if (pickedVideoUriRef.current !== sourceUri) return;
+    thumbResultRef.current = { uri: sourceUri, saved: null };
+    if (thumbWaiterRef.current?.uri === sourceUri) {
+      thumbWaiterRef.current.resolve(null);
+    }
+  }, []);
+
   const handleRemoveMedia = () => {
+    pickedVideoUriRef.current = null;
+    if (thumbWaiterRef.current) {
+      thumbWaiterRef.current.resolve(null);
+      thumbWaiterRef.current = null;
+    }
+    if (thumbResultRef.current?.saved?.uri) {
+      deleteTempThumbnailFile(thumbResultRef.current.saved.uri);
+    }
+    thumbResultRef.current = null;
+    if (videoThumbnailUri) {
+      deleteTempThumbnailFile(videoThumbnailUri);
+      setVideoThumbnailUri(null);
+    }
     setPickedMedia(null);
     setMediaType('none');
     setError(null);
@@ -354,6 +437,15 @@ export function StatusComposerModal({
             text: 'Discard',
             style: 'destructive',
             onPress: () => {
+              pickedVideoUriRef.current = null;
+              if (thumbWaiterRef.current) {
+                thumbWaiterRef.current.resolve(null);
+                thumbWaiterRef.current = null;
+              }
+              deleteTempThumbnailFile(thumbResultRef.current?.saved?.uri);
+              thumbResultRef.current = null;
+              deleteTempThumbnailFile(videoThumbnailUri);
+              setVideoThumbnailUri(null);
               void resetRecordingState();
               onClose();
             },
@@ -362,9 +454,18 @@ export function StatusComposerModal({
       );
       return;
     }
+    pickedVideoUriRef.current = null;
+    if (thumbWaiterRef.current) {
+      thumbWaiterRef.current.resolve(null);
+      thumbWaiterRef.current = null;
+    }
+    deleteTempThumbnailFile(thumbResultRef.current?.saved?.uri);
+    thumbResultRef.current = null;
+    deleteTempThumbnailFile(videoThumbnailUri);
+    setVideoThumbnailUri(null);
     void resetRecordingState();
     onClose();
-  }, [asScreen, content, onClose, pickedMedia, posting, recordMode, resetRecordingState]);
+  }, [asScreen, content, onClose, pickedMedia, posting, recordMode, resetRecordingState, videoThumbnailUri]);
 
   useEffect(() => {
     if (!asScreen || !visible) return;
@@ -643,6 +744,24 @@ export function StatusComposerModal({
           (pct) => setUploadProgress(pct)
         );
       } else if (mediaType === 'video' && pickedMedia) {
+        let savedThumb: SavedVideoThumbnail | null =
+          thumbResultRef.current?.uri === pickedMedia.uri
+            ? thumbResultRef.current.saved
+            : null;
+        if (
+          !savedThumb &&
+          thumbWaiterRef.current?.uri === pickedMedia.uri &&
+          thumbResultRef.current?.uri !== pickedMedia.uri
+        ) {
+          try {
+            savedThumb = await Promise.race([
+              thumbWaiterRef.current.promise,
+              new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
+            ]);
+          } catch {
+            savedThumb = null;
+          }
+        }
         await createVideoStatus(
           {
             uri: pickedMedia.uri,
@@ -653,6 +772,8 @@ export function StatusComposerModal({
             width: pickedMedia.width,
             height: pickedMedia.height,
             caption: trimmed,
+            thumbnailUri: savedThumb?.uri ?? videoThumbnailUri ?? null,
+            thumbnailAspectRatio: savedThumb?.aspectRatio ?? null,
           },
           (pct) => setUploadProgress(pct)
         );
@@ -675,6 +796,10 @@ export function StatusComposerModal({
         });
       }
 
+      pickedVideoUriRef.current = null;
+      thumbWaiterRef.current = null;
+      thumbResultRef.current = null;
+      setVideoThumbnailUri(null);
       setContent('');
       setPickedMedia(null);
       setMediaType('none');
@@ -835,6 +960,9 @@ export function StatusComposerModal({
                     uri={pickedMedia.uri}
                     durationSeconds={pickedMedia.durationSeconds}
                     waveform={pickedMedia.waveform}
+                    thumbnailUri={videoThumbnailUri}
+                    onVideoThumbnailCaptured={handleVideoThumbnailCaptured}
+                    onVideoThumbnailFailed={handleVideoThumbnailFailed}
                     onRemove={handleRemoveMedia}
                   />
                 ) : null}
@@ -1047,6 +1175,9 @@ export function StatusComposerModal({
                 uri={pickedMedia.uri}
                 durationSeconds={pickedMedia.durationSeconds}
                 waveform={pickedMedia.waveform}
+                thumbnailUri={videoThumbnailUri}
+                onVideoThumbnailCaptured={handleVideoThumbnailCaptured}
+                onVideoThumbnailFailed={handleVideoThumbnailFailed}
                 onRemove={handleRemoveMedia}
               />
             ) : null}

@@ -36,6 +36,10 @@ export type PostEditQuota = {
 export type UserProfile = PublicUser & {
   email: string;
   createdAt: string;
+  nameUpdatedAt?: string | null;
+  usernameUpdatedAt?: string | null;
+  nextNameUpdateAt?: string | null;
+  nextUsernameUpdateAt?: string | null;
   settings?: UserPrivacySettings;
   postEditQuota?: PostEditQuota;
 };
@@ -240,6 +244,9 @@ export type StatusItem = {
   backgroundColor: string | null;
   imageUrl: string | null;
   videoUrl?: string | null;
+  videoPreviewUrl?: string | null;
+  videoWidth?: number | null;
+  videoHeight?: number | null;
   audioUrl?: string | null;
   audioMimeType?: string | null;
   audioByteSize?: number | null;

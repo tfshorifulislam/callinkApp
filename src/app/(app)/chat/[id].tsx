@@ -217,6 +217,7 @@ export default function ChatRoomScreen() {
     activeGroupCallsByConversation,
   } = useCall();
   const {
+    isReady: e2eeReady,
     encryptPrivateTextMessage,
     encryptGroupTextMessage,
     encryptPrivateMediaMessage,
@@ -358,6 +359,36 @@ export default function ChatRoomScreen() {
   useEffect(() => {
     messagesRef.current = messages;
   }, [messages]);
+
+  const retryFailedEncryptedMessages = useCallback(
+    async (list: Message[]) => {
+      const failed = list.filter(
+        (m) =>
+          m.isEncrypted &&
+          !m.deletedAt &&
+          Boolean(m.decryptionError) &&
+          (m.encryptedEnvelopes?.length ?? 0) > 0
+      );
+      if (failed.length === 0) return;
+      const retried = await decryptMessages(failed, (m) => {
+        if (m.isKeyDistribution) return;
+        setMessages((prev) => mergeMessages(prev, [m]));
+      });
+      const usable = retried.filter((m) => !m.isKeyDistribution);
+      if (usable.length > 0) {
+        setMessages((prev) => mergeMessages(prev, usable));
+      }
+    },
+    [decryptMessages]
+  );
+
+  const prevE2eeReadyRef = useRef(e2eeReady);
+  useEffect(() => {
+    if (!prevE2eeReadyRef.current && e2eeReady) {
+      void retryFailedEncryptedMessages(messagesRef.current);
+    }
+    prevE2eeReadyRef.current = e2eeReady;
+  }, [e2eeReady, retryFailedEncryptedMessages]);
 
   useEffect(() => {
     const timers = scrollToLatestTimersRef.current;
@@ -2267,7 +2298,10 @@ export default function ChatRoomScreen() {
           <View style={styles.requestActions}>
             <Pressable
               onPress={() =>
-                void acceptMessageRequest(chat.id).then((updated) => setChat(updated))
+                void acceptMessageRequest(chat.id).then((updated) => {
+                  setChat(updated);
+                  void retryFailedEncryptedMessages(messagesRef.current);
+                })
               }
               style={[styles.reqBtn, { backgroundColor: theme.primary }]}>
               <Text style={styles.reqBtnText}>Accept</Text>

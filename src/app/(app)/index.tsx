@@ -84,6 +84,7 @@ export default function HomeScreen() {
   const [newGroupOpen, setNewGroupOpen] = useState(false);
   const [menuChat, setMenuChat] = useState<Chat | null>(null);
   const [statusRefreshKey, setStatusRefreshKey] = useState(0);
+  const [statusReselectKey, setStatusReselectKey] = useState(0);
   const [showExitToast, setShowExitToast] = useState(false);
 
   const {
@@ -278,15 +279,24 @@ export default function HomeScreen() {
 
   const handleSelectTab = useCallback(
     (tab: HomeBottomTab) => {
+      const isAlreadyOnStatus =
+        tab === "status" &&
+        isScreenFocused &&
+        !viewingUser &&
+        activeTab === "status";
       setViewingUser(null);
       if (tab === "search") {
         router.push("/status-search" as never);
         return;
       }
       if (tab !== "status") disarmExitToast();
+      if (isAlreadyOnStatus) {
+        setStatusReselectKey((k) => k + 1);
+        return;
+      }
       setActiveTab(tab);
     },
-    [disarmExitToast],
+    [activeTab, disarmExitToast, isScreenFocused, viewingUser],
   );
 
   const handleMainPageSwipe = useCallback(
@@ -549,6 +559,7 @@ export default function HomeScreen() {
               currentUserId={currentUserId}
               chats={chats}
               refreshKey={statusRefreshKey}
+              reselectKey={statusReselectKey}
               isOffline={isOffline}
               focusStatus={focusStatus}
               isPaneActive={

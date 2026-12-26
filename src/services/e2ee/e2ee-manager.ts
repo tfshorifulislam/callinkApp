@@ -186,13 +186,26 @@ export class MobileE2eeManager {
         }
       }
 
-      let signedPreKey = await this.store.loadSignedPreKey(SIGNED_PREKEY_ID);
-      const signed = await KeyHelper.generateSignedPreKey(
-        identityKeyPair,
-        SIGNED_PREKEY_ID
-      );
-      signedPreKey = signed.keyPair;
-      await this.store.storeSignedPreKey(SIGNED_PREKEY_ID, signedPreKey);
+      let signedPreKey = forceNewIdentity
+        ? undefined
+        : await this.store.loadSignedPreKey(SIGNED_PREKEY_ID);
+      let signedPreKeySignature = forceNewIdentity
+        ? undefined
+        : await this.store.getSignedPreKeySignature(SIGNED_PREKEY_ID);
+
+      if (!signedPreKey || !signedPreKeySignature) {
+        const signed = await KeyHelper.generateSignedPreKey(
+          identityKeyPair,
+          SIGNED_PREKEY_ID
+        );
+        signedPreKey = signed.keyPair;
+        signedPreKeySignature = arrayBufferToBase64(signed.signature);
+        await this.store.storeSignedPreKey(SIGNED_PREKEY_ID, signedPreKey);
+        await this.store.setSignedPreKeySignature(
+          SIGNED_PREKEY_ID,
+          signedPreKeySignature
+        );
+      }
 
       const nextPreKeyId = await this.store.getNextPreKeyId();
       const oneTimePreKeys: { keyId: number; publicKey: string }[] = [];
@@ -219,7 +232,7 @@ export class MobileE2eeManager {
         signedPreKey: {
           keyId: SIGNED_PREKEY_ID,
           publicKey: arrayBufferToBase64(signedPreKey.pubKey),
-          signature: arrayBufferToBase64(signed.signature),
+          signature: signedPreKeySignature,
         },
         oneTimePreKeys,
       });
@@ -402,35 +415,34 @@ export class MobileE2eeManager {
     const plaintextBuffer = utf8ToArrayBuffer(payloadJson);
     const envelopes: EncryptedEnvelope[] = [];
 
-    const uniqueUsers = Array.from(new Set([...recipientUserIds, this.userId]));
+    const uniqueRecipients = Array.from(
+      new Set(recipientUserIds.filter((id) => id !== this.userId))
+    );
     let recipientDeviceCount = 0;
+
+    // Sender only encrypts a local self-envelope for this originating device;
+    // never encrypt or distribute sender plaintext to other devices on the
+    // same account.
+    envelopes.push(
+      await this.encryptSelfEnvelope(senderDeviceId, payloadJson)
+    );
 
     // Fetch every recipient's device bundles concurrently: these are
     // independent reads, and serializing them added a full REST round
     // trip per recipient to send latency.
     const bundlesByRecipient = await Promise.all(
-      uniqueUsers.map(async (targetUserId) => ({
+      uniqueRecipients.map(async (targetUserId) => ({
         targetUserId,
         deviceBundles: await this.fetchBundleList(targetUserId),
       }))
     );
 
-    for (const { targetUserId, deviceBundles } of bundlesByRecipient) {
-      if (targetUserId !== this.userId && deviceBundles.length === 0) {
+    for (const { deviceBundles } of bundlesByRecipient) {
+      if (deviceBundles.length === 0) {
         continue;
       }
 
       for (const devInfo of deviceBundles) {
-        if (
-          devInfo.userId === this.userId &&
-          devInfo.deviceId === senderDeviceId
-        ) {
-          envelopes.push(
-            await this.encryptSelfEnvelope(senderDeviceId, payloadJson)
-          );
-          continue;
-        }
-
         const address = new SignalProtocolAddress(
           devInfo.userId,
           devInfo.deviceId
@@ -460,9 +472,7 @@ export class MobileE2eeManager {
           body: binaryStringToBase64(encrypted.body),
         });
 
-        if (targetUserId !== this.userId) {
-          recipientDeviceCount += 1;
-        }
+        recipientDeviceCount += 1;
       }
     }
 
@@ -568,12 +578,21 @@ export class MobileE2eeManager {
       ciphertextBase64: arrayBufferToBase64(cipherBytes.buffer as ArrayBuffer),
     });
 
-    const uniqueUsers = Array.from(new Set([...memberUserIds, this.userId]));
-    const envelopes: EncryptedEnvelope[] = [];
+    const uniqueMembers = Array.from(
+      new Set(memberUserIds.filter((uid) => uid !== this.userId))
+    );
+    const envelopes: EncryptedEnvelope[] = [
+      {
+        recipientUserId: this.userId,
+        recipientDeviceId: senderDeviceId,
+        type: GROUP_ENVELOPE_TYPE,
+        body: groupEnvelopeBody,
+      },
+    ];
     // Independent per-member bundle reads run concurrently (see
     // encryptPairwisePayload) instead of one REST round trip per member.
     const bundlesByMember = await Promise.all(
-      uniqueUsers.map(async (uid) => ({
+      uniqueMembers.map(async (uid) => ({
         bundles: await this.fetchBundleList(uid),
       }))
     );
@@ -692,11 +711,10 @@ export class MobileE2eeManager {
       this.deviceId ??
       (await this.store.getDeviceId()) ??
       (await this.ensureInitialized());
-    const myEnv =
-      envelopes.find(
-        (e) =>
-          e.recipientUserId === this.userId && e.recipientDeviceId === myDeviceId
-      ) ?? envelopes.find((e) => e.recipientUserId === this.userId);
+    const myEnv = envelopes.find(
+      (e) =>
+        e.recipientUserId === this.userId && e.recipientDeviceId === myDeviceId
+    );
 
     if (!myEnv) {
       throw new Error('No encrypted envelope addressed to this device.');

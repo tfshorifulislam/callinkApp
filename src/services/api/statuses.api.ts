@@ -6,6 +6,7 @@ import type {
   StatusType,
 } from '@/types/chat';
 import { ApiError, apiRequest, getApiAccessToken } from './client';
+import { File } from 'expo-file-system';
 import * as ImageManipulator from 'expo-image-manipulator';
 import {
   buildImageResizeActions,
@@ -13,6 +14,12 @@ import {
 } from '@/services/media/image-resize';
 import { recordPostCreated } from '@/services/cache/profile-post-count';
 import { applyCreatedPostToProfileCache } from '@/services/cache/profile-posts-cache';
+import { persistCachedMediaFile } from '@/services/cache/offline-cache';
+import { statusVideoThumbKey } from '@/services/media/status-media-urls';
+import {
+  deleteTempThumbnailFile,
+  setCachedVideoThumbnailMeta,
+} from '@/services/media/video-meta';
 
 type DataResponse<T> = {
   success: boolean;
@@ -296,6 +303,17 @@ export const MAX_STATUS_AUDIO_BYTES = 3 * 1024 * 1024;
 export const MAX_STATUS_AUDIO_DURATION_SECONDS = 180;
 /** Status images are compressed to WebP and must not exceed 4 MB. */
 export const MAX_STATUS_IMAGE_BYTES = 4 * 1024 * 1024;
+const MAX_STATUS_VIDEO_PREVIEW_BYTES = 250 * 1024;
+const PREVIEW_UPLOAD_TIMEOUT_MS = 8_000;
+
+type SignedStatusVideoPreviewUploadAuth = {
+  uploadUrl: string;
+  publicId: string;
+  objectKey: string;
+  uploadToken: string;
+  contentType: 'image/webp';
+  maxBytes: number;
+};
 
 type SignedStatusMediaUploadAuth = {
   uploadUrl: string;
@@ -307,7 +325,48 @@ type SignedStatusMediaUploadAuth = {
   publicId: string;
   deliveryType: 'upload';
   uploadToken: string;
+  preview?: SignedStatusVideoPreviewUploadAuth;
 };
+
+function uploadVideoPreviewToB2(
+  uploadUrl: string,
+  fileUri: string,
+  contentType: string
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', uploadUrl, true);
+    xhr.timeout = PREVIEW_UPLOAD_TIMEOUT_MS;
+    xhr.setRequestHeader('Content-Type', contentType);
+
+    xhr.onload = () => {
+      const ok = xhr.status >= 200 && xhr.status < 300;
+      if (!ok) {
+        console.warn(`[createVideoStatus] preview PUT failed with status ${xhr.status}`);
+      }
+      resolve(ok);
+    };
+    xhr.onerror = () => {
+      console.warn('[createVideoStatus] preview PUT failed due to network error');
+      resolve(false);
+    };
+    xhr.ontimeout = () => {
+      console.warn('[createVideoStatus] preview PUT timed out');
+      resolve(false);
+    };
+
+    try {
+      xhr.send({
+        uri: fileUri,
+        name: 'preview.webp',
+        type: contentType,
+      } as unknown as Blob);
+    } catch (err) {
+      console.warn('[createVideoStatus] preview PUT send threw:', err);
+      resolve(false);
+    }
+  });
+}
 
 function normalizeVideoMimeType(raw?: string | null, fileName?: string): string {
   const lower = (raw ?? '').trim().toLowerCase();
@@ -554,6 +613,9 @@ export async function createVideoStatus(
     width?: number;
     height?: number;
     caption?: string;
+    /** Optional locally generated WebP thumbnail URI (never uploaded). */
+    thumbnailUri?: string | null;
+    thumbnailAspectRatio?: number | null;
   },
   onProgress?: (percent: number) => void
 ): Promise<StatusItem> {
@@ -576,6 +638,24 @@ export async function createVideoStatus(
   const safeName = input.fileName || `status-${Date.now()}.mp4`;
   const mimeType = normalizeVideoMimeType(input.mimeType, safeName);
 
+  let previewByteSize: number | undefined;
+  if (input.thumbnailUri) {
+    try {
+      const thumbFile = new File(input.thumbnailUri);
+      const size = thumbFile.exists ? thumbFile.size || 0 : 0;
+      if (size > 0 && size <= MAX_STATUS_VIDEO_PREVIEW_BYTES) {
+        previewByteSize = Math.round(size);
+      } else {
+        console.warn(
+          `[createVideoStatus] skipping invalid local preview file (exists=${thumbFile.exists}, size=${size})`
+        );
+      }
+    } catch (err) {
+      console.warn('[createVideoStatus] failed to inspect local preview file:', err);
+      previewByteSize = undefined;
+    }
+  }
+
   const authRes = await apiRequest<DataResponse<SignedStatusMediaUploadAuth>>(
     '/statuses/video/authorize',
     {
@@ -585,14 +665,14 @@ export async function createVideoStatus(
         mimeType,
         byteSize: Math.round(input.byteSize),
         durationSeconds: Number(input.durationSeconds.toFixed(2)),
+        ...(previewByteSize ? { previewByteSize } : {}),
       },
     }
   );
   const auth = authRes.data;
   onProgress?.(5);
 
-  // Deliberately no quality/eager transforms in uploadSignedMediaToCloudinary
-  // so video statuses upload and play at original quality.
+  // Upload the original video directly to B2 once at original quality.
   const uploaded = await uploadSignedMediaToCloudinary(
     auth,
     {
@@ -610,6 +690,36 @@ export async function createVideoStatus(
     onProgress
   );
 
+  // Best-effort direct B2 PUT for the small WebP preview (never through backend).
+  // A failed preview upload must never block creating the video status.
+  let attachedPreview: {
+    previewPublicId: string;
+    previewUploadToken: string;
+  } | null = null;
+  if (
+    input.thumbnailUri &&
+    previewByteSize &&
+    auth.preview?.uploadUrl &&
+    auth.preview.objectKey &&
+    auth.preview.uploadToken
+  ) {
+    try {
+      const ok = await uploadVideoPreviewToB2(
+        auth.preview.uploadUrl,
+        input.thumbnailUri,
+        auth.preview.contentType || 'image/webp'
+      );
+      if (ok) {
+        attachedPreview = {
+          previewPublicId: auth.preview.objectKey,
+          previewUploadToken: auth.preview.uploadToken,
+        };
+      }
+    } catch {
+      attachedPreview = null;
+    }
+  }
+
   onProgress?.(95);
   const createdRes = await apiRequest<DataResponse<StatusItem>>(
     '/statuses/video',
@@ -625,9 +735,44 @@ export async function createVideoStatus(
         height: Math.max(1, Math.round(uploaded.height)),
         mimeType,
         caption: input.caption?.trim() || undefined,
+        ...(attachedPreview ?? {}),
       },
     }
   );
+  if (input.thumbnailUri) {
+    try {
+      const expiresAtMs = Date.parse(createdRes.data.expiresAt);
+      const persistedThumbUri = await persistCachedMediaFile({
+        key: statusVideoThumbKey(createdRes.data.id),
+        sourceUri: input.thumbnailUri,
+        kind: 'image',
+        scope: 'status',
+        fileName: `thumb-${createdRes.data.id}.webp`,
+        expiresAt: Number.isFinite(expiresAtMs) ? expiresAtMs : null,
+      });
+      if (persistedThumbUri) {
+        const aspectRatio =
+          input.thumbnailAspectRatio ??
+          (uploaded.width > 0 && uploaded.height > 0
+            ? uploaded.width / uploaded.height
+            : null);
+        if (createdRes.data.videoUrl) {
+          setCachedVideoThumbnailMeta(createdRes.data.videoUrl, {
+            thumbnailUri: persistedThumbUri,
+            aspectRatio,
+          });
+        }
+        setCachedVideoThumbnailMeta(input.uri, {
+          thumbnailUri: persistedThumbUri,
+          aspectRatio,
+        });
+      }
+    } catch {
+      // Never block video posting if local thumbnail persistence fails.
+    } finally {
+      deleteTempThumbnailFile(input.thumbnailUri);
+    }
+  }
   recordPostCreated(createdRes.data.userId, createdRes.data.id);
   applyCreatedPostToProfileCache(createdRes.data);
   onProgress?.(100);

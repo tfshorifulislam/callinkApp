@@ -5,6 +5,7 @@ import {
   statusAudioKey,
   statusImageKey,
   statusVideoKey,
+  statusVideoThumbKey,
 } from "@/components/home/StatusMedia";
 import { usePostFriendships } from "@/hooks/use-post-friendships";
 import { recordAdClick, recordAdImpression } from "@/services/api/ads.api";
@@ -75,6 +76,7 @@ export interface UseStatusFeedOptions {
   currentUserId: string;
   authorFilterUserIds?: string[];
   refreshKey?: number;
+  reselectKey?: number;
   isOfflineProp?: boolean;
   isPaneActive?: boolean;
   focusStatus?: { id: string; nonce: string; commentId?: string } | null;
@@ -95,6 +97,7 @@ export function useStatusFeed({
   currentUserId,
   authorFilterUserIds,
   refreshKey,
+  reselectKey,
   isOfflineProp,
   isPaneActive = true,
   focusStatus,
@@ -153,6 +156,10 @@ export function useStatusFeed({
   const [loading, setLoading] = useState(() =>
     hasInitialAuthorCache ? false : true,
   );
+  const loadingRef = useRef(loading);
+  useEffect(() => {
+    loadingRef.current = loading;
+  }, [loading]);
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -402,10 +409,13 @@ export function useStatusFeed({
         if (post.id !== refreshed.id) return post;
         const nextImage = refreshed.imageUrl ?? post.imageUrl;
         const nextVideo = refreshed.videoUrl ?? post.videoUrl;
+        const nextVideoPreview =
+          refreshed.videoPreviewUrl ?? post.videoPreviewUrl;
         const nextAudio = refreshed.audioUrl ?? post.audioUrl;
         if (
           nextImage === post.imageUrl &&
           nextVideo === post.videoUrl &&
+          nextVideoPreview === post.videoPreviewUrl &&
           nextAudio === post.audioUrl
         ) {
           return post;
@@ -414,6 +424,7 @@ export function useStatusFeed({
           ...post,
           imageUrl: nextImage,
           videoUrl: nextVideo,
+          videoPreviewUrl: nextVideoPreview,
           audioUrl: nextAudio,
         };
       };
@@ -710,6 +721,9 @@ export function useStatusFeed({
 
   const fetchStatuses = useCallback(
     async (isRefresh = false) => {
+      if (isRefresh && feedSessionRef.current.isRefreshing) {
+        return;
+      }
       const seq = feedSessionRef.current.beginFirstPageLoad(isRefresh);
       setLoadingMore(false);
       const editEpochAtStart = getStatusEditEpoch();
@@ -831,6 +845,21 @@ export function useStatusFeed({
   );
 
   const authorEffectRefreshKey = singleAuthorId ? 0 : (refreshKey ?? 0);
+
+  const prevReselectKeyRef = useRef(reselectKey ?? 0);
+  useEffect(() => {
+    const nextKey = reselectKey ?? 0;
+    if (nextKey <= 0 || nextKey === prevReselectKeyRef.current) return;
+    prevReselectKeyRef.current = nextKey;
+    feedListRef.current?.scrollToOffset({ offset: 0, animated: true });
+    if (
+      feedSessionRef.current.isRefreshing ||
+      (loadingRef.current && itemsRef.current.length === 0)
+    ) {
+      return;
+    }
+    void fetchStatuses(true);
+  }, [reselectKey, fetchStatuses]);
 
   useEffect(() => {
     if (!isAuthorFilterMode) return;
@@ -1094,6 +1123,9 @@ export function useStatusFeed({
       const keysForItem: string[] = [];
       if (item.type === "video" && item.videoUrl) {
         keysForItem.push(statusVideoKey(item.id));
+        if (!item.imageUrl) {
+          keysForItem.push(statusVideoThumbKey(item.id));
+        }
       } else if (item.type === "audio" && item.audioUrl) {
         keysForItem.push(statusAudioKey(item.id));
       } else if (item.type === "image" && item.imageUrl) {

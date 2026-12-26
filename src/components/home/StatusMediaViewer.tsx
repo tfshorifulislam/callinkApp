@@ -11,9 +11,11 @@ import {
 import {
   statusImageKey,
   statusVideoKey,
+  statusVideoThumbKey,
 } from "@/components/home/StatusMedia";
 import { computeContainMediaBox } from "@/components/home/status-media-viewer-layout";
 import { StatusVideoPlayer } from "@/components/shared/video/StatusVideoPlayer";
+import { resolveVideoPosterUri } from "@/components/shared/video/video-transition-state";
 import { Colors } from "@/constants/theme";
 import {
   getStatusById,
@@ -33,6 +35,7 @@ import {
   resolveSessionStableMediaUri,
   stripMediaUrlToken,
 } from "@/services/media/status-media-urls";
+import { getCachedVideoMeta } from "@/services/media/video-meta";
 import type { StatusItem } from "@/types/chat";
 
 type StatusMediaViewerProps = {
@@ -80,8 +83,16 @@ export function StatusMediaViewer({
     id: string;
     uri: string;
   } | null>(null);
+  const [localThumbEntry, setLocalThumbEntry] = useState<{
+    id: string;
+    uri: string;
+  } | null>(null);
   const [refreshedItem, setRefreshedItem] = useState<StatusItem | null>(null);
   const [failedImageUri, setFailedImageUri] = useState<string | null>(null);
+  const [failedPosterState, setFailedPosterState] = useState<{
+    id: string;
+    uris: string[];
+  } | null>(null);
 
   const isPinchingRef = useRef(false);
   const singleTouchRef = useRef<{
@@ -271,12 +282,22 @@ export function StatusMediaViewer({
       : effectiveItem?.id && isImage
         ? statusImageKey(effectiveItem.id)
         : null;
+  const thumbCacheKey =
+    effectiveItem?.id && isVideo && !effectiveItem.imageUrl
+      ? statusVideoThumbKey(effectiveItem.id)
+      : null;
   const syncLocalUri =
     visible && mediaCacheKey ? getCachedMediaUriSync(mediaCacheKey) : null;
+  const syncLocalThumbUri =
+    visible && thumbCacheKey ? getCachedMediaUriSync(thumbCacheKey) : null;
   const localUri =
     (effectiveItem?.id && localMediaEntry?.id === effectiveItem.id
       ? localMediaEntry.uri
       : null) ?? syncLocalUri;
+  const localThumbUri =
+    (effectiveItem?.id && localThumbEntry?.id === effectiveItem.id
+      ? localThumbEntry.uri
+      : null) ?? syncLocalThumbUri;
   const resolvedUrl = localUri ?? resolvedRemoteUrl;
 
   useEffect(() => {
@@ -295,10 +316,17 @@ export function StatusMediaViewer({
         }
       });
     }
+    if (item.type === "video" && !item.imageUrl) {
+      void getCachedMediaUri(statusVideoThumbKey(item.id)).then((uri) => {
+        if (active && uri) {
+          setLocalThumbEntry({ id: item.id, uri });
+        }
+      });
+    }
     return () => {
       active = false;
     };
-  }, [visible, item?.id, item?.type]);
+  }, [visible, item?.id, item?.type, item?.imageUrl]);
 
   const targetStatusId = item?.id ?? null;
   const handleAuthOrExpired = useCallback(() => {
@@ -324,12 +352,20 @@ export function StatusMediaViewer({
     }
   }, [isVideo, localUri, resolvedUrl, targetStatusId, visible]);
 
+  const rawVideoPreviewUrl =
+    isVideo && effectiveItem?.videoPreviewUrl
+      ? resolveStatusMediaUrl(effectiveItem.videoPreviewUrl)
+      : null;
+
   useEffect(() => {
-    if (!visible || localUri || !resolvedRemoteUrl) return;
-    if (isWorkerMediaUrlExpired(resolvedRemoteUrl)) {
+    if (!visible) return;
+    if (
+      (!localUri && resolvedRemoteUrl && isWorkerMediaUrlExpired(resolvedRemoteUrl)) ||
+      (rawVideoPreviewUrl && isWorkerMediaUrlExpired(rawVideoPreviewUrl))
+    ) {
       handleAuthOrExpired();
     }
-  }, [handleAuthOrExpired, localUri, resolvedRemoteUrl, visible]);
+  }, [handleAuthOrExpired, localUri, rawVideoPreviewUrl, resolvedRemoteUrl, visible]);
 
   const imageSource = useMemo(() => {
     if (!resolvedUrl) return undefined;
@@ -357,13 +393,79 @@ export function StatusMediaViewer({
     [handleAuthOrExpired, localUri, resolvedUrl],
   );
 
+  const handlePosterError = useCallback(
+    (uri: string) => {
+      if (!itemId || !uri) return;
+      setFailedPosterState((prev) => {
+        if (prev?.id === itemId) {
+          if (prev.uris.includes(uri)) return prev;
+          return { id: itemId, uris: [...prev.uris, uri] };
+        }
+        return { id: itemId, uris: [uri] };
+      });
+    },
+    [itemId],
+  );
+
+  const failedPosterUriSet = useMemo(
+    () =>
+      failedPosterState?.id === itemId
+        ? new Set(failedPosterState.uris)
+        : new Set<string>(),
+    [failedPosterState, itemId],
+  );
+
   if (!visible || !item) return null;
 
+  const metadataVideoRatio =
+    typeof effectiveItem?.videoWidth === "number" &&
+    Number.isFinite(effectiveItem.videoWidth) &&
+    effectiveItem.videoWidth > 0 &&
+    typeof effectiveItem?.videoHeight === "number" &&
+    Number.isFinite(effectiveItem.videoHeight) &&
+    effectiveItem.videoHeight > 0
+      ? effectiveItem.videoWidth / effectiveItem.videoHeight
+      : null;
   const activeVideoRatio =
-    videoAspectRatioEntry?.id === item.id ? videoAspectRatioEntry.ratio : null;
+    (videoAspectRatioEntry?.id === item.id ? videoAspectRatioEntry.ratio : null) ??
+    metadataVideoRatio;
   const videoStyle =
     computeContainMediaBox(screenWidth, screenHeight, activeVideoRatio) ??
     styles.mediaFill;
+
+  const cachedVideoMeta = isVideo
+    ? ((resolvedUrl ? getCachedVideoMeta(resolvedUrl) : undefined) ??
+      (resolvedRemoteUrl && resolvedRemoteUrl !== resolvedUrl
+        ? getCachedVideoMeta(resolvedRemoteUrl)
+        : undefined))
+    : undefined;
+  const stableVideoPreviewUrl = rawVideoPreviewUrl
+    ? (resolveSessionStableMediaUri(rawVideoPreviewUrl) ?? rawVideoPreviewUrl)
+    : null;
+  const remoteVideoThumbUrl =
+    isVideo && effectiveItem?.imageUrl
+      ? resolveStatusMediaUrl(effectiveItem.imageUrl)
+      : null;
+  const viewerPosterUri = isVideo
+    ? resolveVideoPosterUri({
+        candidates: [
+          localThumbUri,
+          cachedVideoMeta?.thumbnailUri,
+          stableVideoPreviewUrl,
+          remoteVideoThumbUrl,
+        ],
+        failedUris: failedPosterUriSet,
+        canAttempt: canAttemptMediaLoad,
+      })
+    : null;
+  const viewerPosterSource = viewerPosterUri
+    ? {
+        uri: viewerPosterUri,
+        cacheKey: /^https?:\/\//i.test(viewerPosterUri)
+          ? stripMediaUrlToken(viewerPosterUri)
+          : undefined,
+      }
+    : (cachedVideoMeta?.thumbnail ?? null);
 
   return (
     <Modal
@@ -415,6 +517,9 @@ export function StatusMediaViewer({
               autoplay
               isActive
               contentFit="contain"
+              posterSource={viewerPosterSource}
+              posterRecyclingKey={`${item.id}:viewer`}
+              onPosterError={handlePosterError}
               onAspectRatioResolved={handleVideoAspectRatioResolved}
               onAuthOrExpired={handleAuthOrExpired}
               onPress={handleClose}

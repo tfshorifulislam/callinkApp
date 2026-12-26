@@ -14,14 +14,24 @@ import { SettingsScreenShell } from "@/components/settings/SettingsLayout";
 import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
 import { useMySettings } from "@/hooks/use-my-settings";
 import { useTheme } from "@/hooks/use-theme";
+import {
+  buildProfileUpdatePayload,
+  formatCooldownDate,
+  isProfileFieldLocked,
+  parseProfileUpdateError,
+} from "@/services/api/profile-cooldown";
 import { uploadProfileAvatar } from "@/services/api/users.api";
 
 const BIO_MAX_LENGTH = 200;
 
 export default function EditProfileScreen() {
   const theme = useTheme();
-  const { profile, handleProfileUpdated, updateMyProfileMutation } =
-    useMySettings();
+  const {
+    profile,
+    handleProfileUpdated,
+    refetchProfile,
+    updateMyProfileMutation,
+  } = useMySettings();
   const [bioDirty, setBioDirty] = useState(false);
 
   const [name, setName] = useState(profile?.name ?? "");
@@ -46,6 +56,13 @@ export default function EditProfileScreen() {
       setBio(profile.bio || "");
     }
   }
+
+  const isNameLocked = isProfileFieldLocked(profile?.nextNameUpdateAt);
+  const isUsernameLocked = isProfileFieldLocked(profile?.nextUsernameUpdateAt);
+  const nameCooldownDate = formatCooldownDate(profile?.nextNameUpdateAt);
+  const usernameCooldownDate = formatCooldownDate(
+    profile?.nextUsernameUpdateAt,
+  );
 
   const handlePickAvatar = async () => {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -80,6 +97,7 @@ export default function EditProfileScreen() {
         setAvatarProgress(pct),
       );
       handleProfileUpdated(updated);
+      void refetchProfile();
       setPickedAvatar(null);
       setAvatarProgress(0);
     } catch (err) {
@@ -109,6 +127,7 @@ export default function EditProfileScreen() {
               .unwrap()
               .then((updated) => {
                 handleProfileUpdated(updated);
+                void refetchProfile();
               })
               .catch((err) => {
                 Alert.alert(
@@ -138,7 +157,13 @@ export default function EditProfileScreen() {
     const trimmedName = name.trim();
     const trimmedUsername = username.trim().replace(/^@+/, "");
     const trimmedBio = bio.trim();
-    if (!trimmedName || !trimmedUsername || saving) return;
+    if (
+      (!isNameLocked && !trimmedName) ||
+      (!isUsernameLocked && !trimmedUsername) ||
+      saving
+    ) {
+      return;
+    }
     if (trimmedBio.length > BIO_MAX_LENGTH) {
       Alert.alert(
         "Invalid bio",
@@ -146,21 +171,78 @@ export default function EditProfileScreen() {
       );
       return;
     }
+    const payload = buildProfileUpdatePayload({
+      profile,
+      name,
+      username,
+      bio,
+      isNameLocked,
+      isUsernameLocked,
+    });
+    if (Object.keys(payload).length === 0) {
+      Alert.alert("Saved", "Your profile is up to date.");
+      return;
+    }
     setSaving(true);
     try {
-      const updated = await updateMyProfileMutation({
-        name: trimmedName,
-        username: trimmedUsername,
-        bio: trimmedBio,
-      }).unwrap();
+      const updated = await updateMyProfileMutation(payload).unwrap();
       setBioDirty(false);
+      setName(updated.name);
+      setUsername(updated.username);
       setBio(updated.bio || "");
       handleProfileUpdated(updated);
+      void refetchProfile();
       Alert.alert("Saved", "Your profile has been updated.");
     } catch (err) {
+      const parsed = parseProfileUpdateError(err);
+      if (
+        parsed.status === 429 &&
+        (parsed.code === "NAME_UPDATE_COOLDOWN" ||
+          parsed.code === "USERNAME_UPDATE_COOLDOWN")
+      ) {
+        const formatted = formatCooldownDate(parsed.nextEligibleAt);
+        if (parsed.code === "NAME_UPDATE_COOLDOWN") {
+          if (profile) {
+            setName(profile.name);
+            if (parsed.nextEligibleAt) {
+              handleProfileUpdated({
+                ...profile,
+                nextNameUpdateAt: parsed.nextEligibleAt,
+              });
+            }
+          }
+          void refetchProfile();
+          Alert.alert(
+            "Name update locked",
+            formatted
+              ? `You can change your name again on ${formatted}.`
+              : parsed.message ||
+                  "Please wait before changing your name again.",
+          );
+        } else {
+          if (profile) {
+            setUsername(profile.username);
+            if (parsed.nextEligibleAt) {
+              handleProfileUpdated({
+                ...profile,
+                nextUsernameUpdateAt: parsed.nextEligibleAt,
+              });
+            }
+          }
+          void refetchProfile();
+          Alert.alert(
+            "Username update locked",
+            formatted
+              ? `You can change your username again on ${formatted}.`
+              : parsed.message ||
+                  "Please wait before changing your username again.",
+          );
+        }
+        return;
+      }
       Alert.alert(
         "Update failed",
-        err instanceof Error ? err.message : "Could not update profile.",
+        parsed.message || "Could not update profile.",
       );
     } finally {
       setSaving(false);
@@ -295,6 +377,7 @@ export default function EditProfileScreen() {
           Profile Name
         </Text>
         <TextInput
+          editable={!isNameLocked}
           value={name}
           onChangeText={setName}
           placeholder="Display name"
@@ -304,10 +387,16 @@ export default function EditProfileScreen() {
             {
               backgroundColor: theme.backgroundElement,
               borderColor: theme.border,
-              color: theme.text,
+              color: isNameLocked ? theme.textSecondary : theme.text,
             },
+            isNameLocked && styles.inputDisabled,
           ]}
         />
+        {isNameLocked && nameCooldownDate ? (
+          <Text style={[styles.cooldownHint, { color: theme.textSecondary }]}>
+            You can change your name again on {nameCooldownDate}.
+          </Text>
+        ) : null}
       </View>
 
       <View style={styles.fieldGroup}>
@@ -315,6 +404,7 @@ export default function EditProfileScreen() {
           Username
         </Text>
         <TextInput
+          editable={!isUsernameLocked}
           value={username}
           onChangeText={setUsername}
           placeholder="Username"
@@ -325,10 +415,16 @@ export default function EditProfileScreen() {
             {
               backgroundColor: theme.backgroundElement,
               borderColor: theme.border,
-              color: theme.text,
+              color: isUsernameLocked ? theme.textSecondary : theme.text,
             },
+            isUsernameLocked && styles.inputDisabled,
           ]}
         />
+        {isUsernameLocked && usernameCooldownDate ? (
+          <Text style={[styles.cooldownHint, { color: theme.textSecondary }]}>
+            You can change your username again on {usernameCooldownDate}.
+          </Text>
+        ) : null}
       </View>
 
       <View style={styles.fieldGroup}>
@@ -443,6 +539,13 @@ const styles = StyleSheet.create({
     fontSize: 15,
     height: 44,
     paddingHorizontal: 14,
+  },
+  inputDisabled: {
+    opacity: 0.6,
+  },
+  cooldownHint: {
+    fontSize: 12,
+    lineHeight: 16,
   },
   bioInput: {
     height: undefined,

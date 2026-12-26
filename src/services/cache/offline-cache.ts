@@ -1139,6 +1139,90 @@ export async function registerCachedMediaFile(params: {
   return params.localUri;
 }
 
+/**
+ * Copies a local temp file (e.g. a compressed video thumbnail WebP) into the
+ * shared offline media cache directory and registers it under `params.key`
+ * so it persists across restarts under the global LRU budget.
+ */
+export async function persistCachedMediaFile(params: {
+  key: string;
+  sourceUri: string;
+  kind: CacheMediaKind;
+  scope: CacheMediaScope;
+  fileName?: string | null;
+  expiresAt?: number | null;
+}): Promise<string | null> {
+  if (
+    Platform.OS === 'web' ||
+    !params.key ||
+    !params.sourceUri ||
+    !isHomeCacheScope(params.scope) ||
+    /^https?:\/\//i.test(params.sourceUri)
+  ) {
+    return null;
+  }
+
+  try {
+    const sourceFile = new File(params.sourceUri);
+    if (!sourceFile.exists) return null;
+
+    const dir = ensureMediaDir();
+    const safeName =
+      sanitizeKey(params.fileName || sourceFile.name || `thumb.${extensionForKind(params.kind)}`).slice(0, 80) ||
+      `thumb.${extensionForKind(params.kind)}`;
+    const keySlug = sanitizeKey(params.key).slice(0, 100) || 'media';
+    const destination = new File(dir, `${keySlug}__${safeName}`);
+    if (destination.exists && destination.uri !== sourceFile.uri) {
+      deleteMediaFile(destination.uri);
+    }
+    if (destination.uri !== sourceFile.uri) {
+      sourceFile.copy(destination);
+    }
+    if (!destination.exists) return null;
+
+    const sizeBytes = destination.size;
+    if (sizeBytes <= 0 || sizeBytes > MAX_MEDIA_CACHE_BYTES) {
+      deleteMediaFile(destination.uri);
+      return null;
+    }
+
+    await enqueueMediaMutation(async () => {
+      const index = await loadMediaIndex();
+      const previous = index.entries[params.key];
+      let replacingBytes = 0;
+      if (previous && previous.localUri !== destination.uri) {
+        deleteMediaFile(previous.localUri);
+        delete index.entries[params.key];
+      } else if (previous) {
+        replacingBytes = previous.sizeBytes || 0;
+      }
+      evictMediaForCapacity(
+        index,
+        Math.max(0, sizeBytes - replacingBytes),
+        params.key
+      );
+      const now = Date.now();
+      index.entries[params.key] = {
+        key: params.key,
+        scope: params.scope,
+        kind: params.kind,
+        localUri: destination.uri,
+        url: null,
+        fileName: destination.name,
+        sizeBytes,
+        createdAt: previous?.createdAt ?? now,
+        lastAccessedAt: now,
+        expiresAt: params.expiresAt ?? null,
+      };
+      persistMediaIndex(index);
+    });
+
+    return destination.uri;
+  } catch {
+    return null;
+  }
+}
+
 export async function removeCachedMedia(key: string): Promise<void> {
   await enqueueMediaMutation(async () => {
     const index = await loadMediaIndex();

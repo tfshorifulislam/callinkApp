@@ -7,6 +7,7 @@ import { StatusMedia } from "@/components/home/StatusMedia";
 import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
 import { ExpandableText } from "@/components/shared/ExpandableText";
 import { VerifiedSeal } from "@/components/shared/VerifiedSeal";
+import { withAlpha } from "@/constants/theme";
 import type { useTheme } from "@/hooks/use-theme";
 import type { StatusAuthor, StatusItem } from "@/types/chat";
 
@@ -91,7 +92,7 @@ export const StatusCard = memo(function StatusCard({
   );
 
   return (
-    <View style={styles.postItem}>
+    <View style={styles.postItem} collapsable={false}>
       <View style={styles.postRow}>
         <Pressable
           accessibilityLabel={`View ${item.author?.name ?? "author"}'s profile`}
@@ -233,8 +234,12 @@ export const StatusCard = memo(function StatusCard({
           />
         </View>
       </View>
-
-      <View style={[styles.postSeparator, { backgroundColor: theme.border }]} />
+      <View
+        style={[
+          styles.postDivider,
+          { backgroundColor: withAlpha(theme.border, 0.6) },
+        ]}
+      />
     </View>
   );
 });
@@ -242,6 +247,10 @@ export const StatusCard = memo(function StatusCard({
 const styles = StyleSheet.create({
   postItem: {
     gap: 0,
+    width: "100%",
+  },
+  postDivider: {
+    height: StyleSheet.hairlineWidth,
     width: "100%",
   },
   postRow: {
@@ -323,10 +332,6 @@ const styles = StyleSheet.create({
     lineHeight: 22,
     paddingTop: 4,
     paddingBottom: 2,
-  },
-  postSeparator: {
-    height: StyleSheet.hairlineWidth,
-    opacity: 0.6,
   },
   pressed: {
     opacity: 0.6,

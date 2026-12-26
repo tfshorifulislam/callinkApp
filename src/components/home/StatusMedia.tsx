@@ -1,20 +1,41 @@
 import { Image, type ImageLoadEventData } from "expo-image";
+import type { VideoThumbnail } from "expo-video";
 import { SymbolView } from "expo-symbols";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
+import {
+  ActivityIndicator,
+  Animated,
+  Platform,
+  Pressable,
+  StyleSheet,
+  View,
+} from "react-native";
 
 import { StatusAudioPlayer } from "@/components/home/StatusAudioPlayer";
 import { ManagedRemoteImage } from "@/components/shared/ManagedRemoteImage";
 import { StatusVideoPlayer } from "@/components/shared/video/StatusVideoPlayer";
 import { Colors, withAlpha } from "@/constants/theme";
-import { resolveStableAspectRatio } from "@/components/shared/video/video-transition-state";
+import {
+  POSTER_FADE_DURATION_MS,
+  resolveStableAspectRatio,
+  resolveVideoPosterUri,
+  shouldShowPosterOverlay,
+} from "@/components/shared/video/video-transition-state";
 import { useTheme } from "@/hooks/use-theme";
 import { getStatusById } from "@/services/api/statuses.api";
 import {
+  canAttemptMediaLoad,
   isWorkerMediaUrlExpired,
   requestStatusMediaRefresh,
   resolveSessionStableMediaUri,
+  statusVideoThumbKey,
+  stripMediaUrlToken,
 } from "@/services/media/status-media-urls";
+import { getCachedMediaUriSync } from "@/services/cache/offline-cache";
+import {
+  extractVideoThumbnailSerialized,
+  getCachedVideoMeta,
+} from "@/services/media/video-meta";
 import type { StatusItem } from "@/types/chat";
 
 const imageAspectRatioCache = new Map<string, number>();
@@ -31,6 +52,8 @@ export function statusVideoKey(statusId: string): string {
 export function statusAudioKey(statusId: string): string {
   return `status-audio:${statusId}`;
 }
+
+export { statusVideoThumbKey };
 
 export interface StatusMediaProps {
   item: StatusItem;
@@ -85,6 +108,7 @@ export const StatusMedia = memo(function StatusMedia({
   const [refreshedVideoEntry, setRefreshedVideoEntry] = useState<{
     id: string;
     url: string;
+    previewUrl?: string | null;
   } | null>(null);
   const rawFallbackVideoUrl =
     item.type === "video" && item.videoUrl
@@ -100,16 +124,38 @@ export const StatusMedia = memo(function StatusMedia({
     item.type === "video" && item.videoUrl
       ? (localVideoUri ?? fallbackVideoUrl)
       : null;
+  const cachedVideoMeta =
+    (videoUri ? getCachedVideoMeta(videoUri) : undefined) ??
+    (fallbackVideoUrl && fallbackVideoUrl !== videoUri
+      ? getCachedVideoMeta(fallbackVideoUrl)
+      : undefined);
+  const [videoThumbState, setVideoThumbState] = useState<{
+    uri: string;
+    thumbnail: VideoThumbnail | null;
+    aspectRatio: number | null;
+    resolved: boolean;
+  } | null>(null);
   const [firstFrameReadyUri, setFirstFrameReadyUri] = useState<string | null>(
     null,
   );
+  const [posterFadeDoneUri, setPosterFadeDoneUri] = useState<string | null>(
+    null,
+  );
+  const [failedPosterState, setFailedPosterState] = useState<{
+    id: string;
+    uris: string[];
+  } | null>(null);
   const [errorVideoUri, setErrorVideoUri] = useState<string | null>(null);
+  const [overlayOpacity] = useState(() => new Animated.Value(1));
   useEffect(() => {
     if (!shouldMountVideo) {
+      overlayOpacity.stopAnimation();
+      overlayOpacity.setValue(1);
       setFirstFrameReadyUri((prev) => (prev === null ? prev : null));
+      setPosterFadeDoneUri((prev) => (prev === null ? prev : null));
       setErrorVideoUri((prev) => (prev === null ? prev : null));
     }
-  }, [shouldMountVideo]);
+  }, [overlayOpacity, shouldMountVideo]);
 
   const activePlayerUri = videoUri;
 
@@ -117,33 +163,121 @@ export const StatusMedia = memo(function StatusMedia({
     if (localVideoUri || mediaUnavailableOffline) return;
     void requestStatusMediaRefresh(item.id, getStatusById).then((fresh) => {
       if (fresh?.videoUrl && !isWorkerMediaUrlExpired(fresh.videoUrl)) {
-        setRefreshedVideoEntry({ id: item.id, url: fresh.videoUrl });
+        setRefreshedVideoEntry({
+          id: item.id,
+          url: fresh.videoUrl,
+          previewUrl: fresh.videoPreviewUrl ?? null,
+        });
       }
     });
   }, [item.id, localVideoUri, mediaUnavailableOffline]);
+
+  const rawVideoPreviewUrl =
+    item.type === "video"
+      ? refreshedVideoEntry?.id === item.id && refreshedVideoEntry.previewUrl
+        ? refreshedVideoEntry.previewUrl
+        : (item.videoPreviewUrl ?? null)
+      : null;
 
   useEffect(() => {
     if (
       item.type !== "video" ||
       !videoUri ||
       mediaUnavailableOffline ||
-      !isWorkerMediaUrlExpired(videoUri)
+      item.imageUrl ||
+      Platform.OS === "web"
     ) {
       return;
     }
-    handleVideoAuthOrExpired();
-  }, [handleVideoAuthOrExpired, item.type, mediaUnavailableOffline, videoUri]);
+    if (
+      isWorkerMediaUrlExpired(videoUri) ||
+      (rawVideoPreviewUrl && isWorkerMediaUrlExpired(rawVideoPreviewUrl))
+    ) {
+      handleVideoAuthOrExpired();
+      return;
+    }
+    const savedThumbUri = getCachedMediaUriSync(statusVideoThumbKey(item.id));
+    if (localImageUri || remoteImageUrl || savedThumbUri) {
+      return;
+    }
+    const existing =
+      getCachedVideoMeta(videoUri) ??
+      (fallbackVideoUrl && fallbackVideoUrl !== videoUri
+        ? getCachedVideoMeta(fallbackVideoUrl)
+        : undefined);
+    if (existing?.thumbnail || existing?.thumbnailUri) {
+      if (existing.aspectRatio && !cachedVideoAspectRatio) {
+        onVideoAspectRatio?.(item.id, existing.aspectRatio);
+      }
+      return;
+    }
+    // Extract thumbnails strictly from local cached files only — never issue
+    // remote MediaMetadataRetriever HTTP requests that bypass ExoPlayer's
+    // SimpleCache or compete with CDN Range requests.
+    if (
+      !localVideoUri ||
+      /^https?:\/\//i.test(localVideoUri) ||
+      !canAttemptMediaLoad(localVideoUri)
+    ) {
+      return;
+    }
+    let active = true;
+    void extractVideoThumbnailSerialized(localVideoUri, () => active).then(
+      (result) => {
+        if (!active) return;
+        if (result.aspectRatio && !cachedVideoAspectRatio) {
+          onVideoAspectRatio?.(item.id, result.aspectRatio);
+        }
+        setVideoThumbState({
+          uri: localVideoUri,
+          thumbnail: result.thumbnail,
+          aspectRatio: result.aspectRatio,
+          resolved: true,
+        });
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [
+    cachedVideoAspectRatio,
+    fallbackVideoUrl,
+    handleVideoAuthOrExpired,
+    item.id,
+    item.imageUrl,
+    item.type,
+    localImageUri,
+    localVideoUri,
+    mediaUnavailableOffline,
+    onVideoAspectRatio,
+    rawVideoPreviewUrl,
+    remoteImageUrl,
+    videoUri,
+  ]);
 
   const handleFirstFrameRender = useCallback(() => {
     if (shouldMountVideo && activePlayerUri) {
       setErrorVideoUri(null);
       setFirstFrameReadyUri(activePlayerUri);
+      overlayOpacity.stopAnimation();
+      Animated.timing(overlayOpacity, {
+        toValue: 0,
+        duration: POSTER_FADE_DURATION_MS,
+        useNativeDriver: true,
+      }).start(({ finished }) => {
+        if (finished) {
+          setPosterFadeDoneUri(activePlayerUri);
+        }
+      });
     }
-  }, [activePlayerUri, shouldMountVideo]);
+  }, [activePlayerUri, overlayOpacity, shouldMountVideo]);
 
   const handleFirstFrameReset = useCallback(() => {
+    overlayOpacity.stopAnimation();
+    overlayOpacity.setValue(1);
     setFirstFrameReadyUri(null);
-  }, []);
+    setPosterFadeDoneUri(null);
+  }, [overlayOpacity]);
 
   const handleVideoError = useCallback(() => {
     if (activePlayerUri) {
@@ -172,6 +306,24 @@ export const StatusMedia = memo(function StatusMedia({
       setImageRatioEntry({ id: item.id, ratio: nextRatio });
     },
     [item.id],
+  );
+
+  const [posterRatioEntry, setPosterRatioEntry] = useState<{
+    id: string;
+    ratio: number;
+  } | null>(null);
+  const handlePosterLoad = useCallback(
+    (event: ImageLoadEventData) => {
+      const { width, height } = event.source ?? {};
+      if (!width || !height) return;
+      const ratio = width / height;
+      if (!Number.isFinite(ratio) || ratio <= 0) return;
+      setPosterRatioEntry({ id: item.id, ratio });
+      if (!cachedVideoAspectRatio) {
+        onVideoAspectRatio?.(item.id, ratio);
+      }
+    },
+    [cachedVideoAspectRatio, item.id, onVideoAspectRatio],
   );
 
   const handleOpenMedia = useMemo(
@@ -225,9 +377,70 @@ export const StatusMedia = memo(function StatusMedia({
   const imageKey =
     item.type === "image" && item.imageUrl ? statusImageKey(item.id) : null;
 
+  const savedThumbUri =
+    item.type === "video" && !item.imageUrl
+      ? getCachedMediaUriSync(statusVideoThumbKey(item.id))
+      : null;
+  const failedPosterUriSet = useMemo(
+    () =>
+      failedPosterState?.id === item.id
+        ? new Set(failedPosterState.uris)
+        : new Set<string>(),
+    [failedPosterState, item.id],
+  );
+  const stableVideoPreviewUrl = rawVideoPreviewUrl
+    ? (resolveSessionStableMediaUri(rawVideoPreviewUrl) ?? rawVideoPreviewUrl)
+    : null;
+  const posterUri = resolveVideoPosterUri({
+    candidates: [
+      localImageUri,
+      savedThumbUri,
+      cachedVideoMeta?.thumbnailUri,
+      stableVideoPreviewUrl,
+      remoteImageUrl,
+    ],
+    failedUris: failedPosterUriSet,
+    canAttempt: canAttemptMediaLoad,
+  });
+  const handlePosterError = useCallback(() => {
+    if (!posterUri) return;
+    if (isWorkerMediaUrlExpired(posterUri)) {
+      handleVideoAuthOrExpired();
+    }
+    setFailedPosterState((prev) => {
+      if (prev?.id === item.id) {
+        if (prev.uris.includes(posterUri)) return prev;
+        return { id: item.id, uris: [...prev.uris, posterUri] };
+      }
+      return { id: item.id, uris: [posterUri] };
+    });
+  }, [handleVideoAuthOrExpired, item.id, posterUri]);
+  const thumbMatches =
+    videoThumbState !== null &&
+    (videoThumbState.uri === videoUri ||
+      (fallbackVideoUrl !== null && videoThumbState.uri === fallbackVideoUrl));
+  const resolvedThumb =
+    cachedVideoMeta?.thumbnail ??
+    (thumbMatches ? videoThumbState.thumbnail : null);
+  const metadataAspectRatio =
+    typeof item.videoWidth === "number" &&
+    Number.isFinite(item.videoWidth) &&
+    item.videoWidth > 0 &&
+    typeof item.videoHeight === "number" &&
+    Number.isFinite(item.videoHeight) &&
+    item.videoHeight > 0
+      ? item.videoWidth / item.videoHeight
+      : null;
+  const posterAspectRatio =
+    posterRatioEntry?.id === item.id ? posterRatioEntry.ratio : null;
+  const initialVideoAspectRatio =
+    metadataAspectRatio ??
+    posterAspectRatio ??
+    cachedVideoMeta?.aspectRatio ??
+    (thumbMatches ? videoThumbState.aspectRatio : null);
   const videoBoxAspectRatio = resolveStableAspectRatio(
     cachedVideoAspectRatio,
-    null,
+    initialVideoAspectRatio,
   );
   const hasFirstFrame =
     shouldMountVideo &&
@@ -237,7 +450,22 @@ export const StatusMedia = memo(function StatusMedia({
     shouldMountVideo &&
     Boolean(activePlayerUri) &&
     errorVideoUri === activePlayerUri;
-  const showLoadingOverlay = !hasFirstFrame && !hasPlayerError;
+  const showOverlayBase = shouldShowPosterOverlay({
+    hasRenderedFirstFrame: hasFirstFrame,
+    hasPosterSource: true,
+    playerStatus: hasPlayerError ? "error" : undefined,
+  });
+  const keepOverlayMounted =
+    !hasPlayerError &&
+    (showOverlayBase || (Boolean(activePlayerUri) && posterFadeDoneUri !== activePlayerUri));
+  const isExtractingLocalThumb =
+    Boolean(localVideoUri) &&
+    !cachedVideoMeta &&
+    !(thumbMatches && videoThumbState.resolved);
+  const thumbLoading =
+    !posterUri &&
+    !resolvedThumb &&
+    (shouldMountVideo || isExtractingLocalThumb);
 
   let mediaContent: React.ReactNode = null;
 
@@ -272,41 +500,72 @@ export const StatusMedia = memo(function StatusMedia({
             onPress={handleOpenMedia}
           />
         ) : null}
-        <Pressable
-          accessibilityLabel="Open video viewer"
-          accessibilityRole="button"
-          disabled={shouldMountVideo}
+        <Animated.View
           pointerEvents={hasFirstFrame || shouldMountVideo ? "none" : "auto"}
-          onPress={handleOpenMedia}
           style={[
             StyleSheet.absoluteFill,
-            !showLoadingOverlay && styles.hiddenPosterOverlay,
+            !keepOverlayMounted && styles.hiddenPosterOverlay,
+            { opacity: keepOverlayMounted ? overlayOpacity : 0 },
           ]}
         >
-          <View
-            style={[
-              styles.videoPlaceholder,
-              { backgroundColor: theme.backgroundElement },
-            ]}
+          <Pressable
+            accessibilityLabel="Open video viewer"
+            accessibilityRole="button"
+            disabled={shouldMountVideo}
+            onPress={handleOpenMedia}
+            style={StyleSheet.absoluteFill}
           >
-            {shouldMountVideo && showLoadingOverlay ? (
-              <ActivityIndicator color={theme.textSecondary} />
-            ) : null}
-          </View>
-          {!shouldMountVideo ? (
-            <View pointerEvents="none" style={styles.inactivePlayBadge}>
-              <SymbolView
-                name={{
-                  ios: "play.fill",
-                  android: "play_arrow",
-                  web: "play_arrow",
+            {posterUri ? (
+              <Image
+                source={{
+                  uri: posterUri,
+                  cacheKey: /^https?:\/\//i.test(posterUri)
+                    ? stripMediaUrlToken(posterUri)
+                    : undefined,
                 }}
-                size={24}
-                tintColor={Colors.light.onMedia}
+                style={styles.mediaFill}
+                contentFit="contain"
+                cachePolicy="memory-disk"
+                transition={0}
+                recyclingKey={`${item.id}:poster`}
+                onLoad={handlePosterLoad}
+                onError={handlePosterError}
               />
-            </View>
-          ) : null}
-        </Pressable>
+            ) : resolvedThumb ? (
+              <Image
+                source={resolvedThumb}
+                style={styles.mediaFill}
+                contentFit="contain"
+                transition={0}
+                recyclingKey={`${item.id}:thumb`}
+              />
+            ) : (
+              <View
+                style={[
+                  styles.videoPlaceholder,
+                  { backgroundColor: theme.backgroundElement },
+                ]}
+              >
+                {thumbLoading ? (
+                  <ActivityIndicator color={theme.textSecondary} />
+                ) : null}
+              </View>
+            )}
+            {!shouldMountVideo ? (
+              <View pointerEvents="none" style={styles.inactivePlayBadge}>
+                <SymbolView
+                  name={{
+                    ios: "play.fill",
+                    android: "play_arrow",
+                    web: "play_arrow",
+                  }}
+                  size={24}
+                  tintColor={Colors.light.onMedia}
+                />
+              </View>
+            ) : null}
+          </Pressable>
+        </Animated.View>
         {shouldMountVideo ? (
           <Pressable
             accessibilityLabel={videoMuted ? "Unmute video" : "Mute video"}

@@ -294,6 +294,20 @@ export class CallinkMobileSignalStore implements StorageType {
 
   async removeSignedPreKey(keyId: string | number): Promise<void> {
     await this.kv.remove(`signedPreKey.${keyId}`);
+    await this.kv.remove(`meta.signedPreKeySignature.${keyId}`);
+  }
+
+  async getSignedPreKeySignature(
+    keyId: string | number
+  ): Promise<string | undefined> {
+    return this.kv.get<string>(`meta.signedPreKeySignature.${keyId}`);
+  }
+
+  async setSignedPreKeySignature(
+    keyId: string | number,
+    signatureBase64: string
+  ): Promise<void> {
+    await this.kv.set(`meta.signedPreKeySignature.${keyId}`, signatureBase64);
   }
 
   async loadSession(

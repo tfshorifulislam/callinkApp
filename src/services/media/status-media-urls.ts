@@ -4,6 +4,7 @@ export type RefreshedStatusMedia = {
   id: string;
   imageUrl: string | null;
   videoUrl?: string | null;
+  videoPreviewUrl?: string | null;
   audioUrl?: string | null;
 };
 
@@ -503,6 +504,11 @@ export function resolveStableRemoteMediaUri(
   }
 
   return incomingUri;
+}
+
+/** Local cache key for a video status post's compressed WebP thumbnail. */
+export function statusVideoThumbKey(statusId: string): string {
+  return `status-video-thumb:${statusId}`;
 }
 
 export function resetStatusMediaUrlStateForTests(): void {
