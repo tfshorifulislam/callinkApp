@@ -210,6 +210,7 @@ function ProfilePanelInner({
       isLoading={showProfileSkeleton}
       name={shownName}
       username={shownUsername}
+      userId={viewedUserId}
       avatarUrl={shownAvatarUrl}
       bio={shownBio}
       isVerified={shownIsVerified}

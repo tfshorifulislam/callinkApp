@@ -180,7 +180,7 @@ export default function DashboardScreen() {
                 },
               ]}
             >
-              <Eye size={20} color={theme.primary} strokeWidth={2} />
+              <Eye size={20} color={theme.text} strokeWidth={2} />
 
               <Text style={[styles.insightValue, { color: theme.text }]}>
                 {insights ? insights.views.toLocaleString("en-US") : "—"}
@@ -202,7 +202,7 @@ export default function DashboardScreen() {
                 },
               ]}
             >
-              <Users size={20} color={theme.primary} strokeWidth={2} />
+              <Users size={20} color={theme.text} strokeWidth={2} />
 
               <Text style={[styles.insightValue, { color: theme.text }]}>
                 {insights ? insights.newMutuals.toLocaleString("en-US") : "—"}
@@ -230,7 +230,7 @@ export default function DashboardScreen() {
               pressed && styles.pressed,
             ]}
           >
-            <BadgeCheck size={34} color={theme.primary} strokeWidth={2} />
+            <BadgeCheck size={34} color={theme.text} strokeWidth={2} />
 
             <View style={styles.verifiedTextWrap}>
               <Text style={[styles.verifiedTitle, { color: theme.text }]}>
@@ -263,7 +263,7 @@ export default function DashboardScreen() {
               pressed && styles.pressed,
             ]}
           >
-            <Megaphone size={22} color={theme.primary} strokeWidth={2} />
+            <Megaphone size={22} color={theme.text} strokeWidth={2} />
 
             <Text style={[styles.optionLabel, { color: theme.text }]}>
               Run Ad
@@ -286,7 +286,7 @@ export default function DashboardScreen() {
               pressed && styles.pressed,
             ]}
           >
-            <WalletCards size={22} color={theme.primary} strokeWidth={2} />
+            <WalletCards size={22} color={theme.text} strokeWidth={2} />
 
             <Text style={[styles.optionLabel, { color: theme.text }]}>
               Monetization
@@ -309,7 +309,7 @@ export default function DashboardScreen() {
               pressed && styles.pressed,
             ]}
           >
-            <Wallet size={22} color={theme.primary} strokeWidth={2} />
+            <Wallet size={22} color={theme.text} strokeWidth={2} />
 
             <Text style={[styles.optionLabel, { color: theme.text }]}>
               Wallet
@@ -332,7 +332,7 @@ export default function DashboardScreen() {
               pressed && styles.pressed,
             ]}
           >
-            <Ban size={22} color={theme.primary} strokeWidth={2} />
+            <Ban size={22} color={theme.text} strokeWidth={2} />
 
             <Text style={[styles.optionLabel, { color: theme.text }]}>
               Block Users

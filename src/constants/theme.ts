@@ -15,8 +15,8 @@ export function withAlpha(hex: string, alpha: number): string {
 }
 
 const SHARED_COLORS = {
-  primary: '#00B8FF',
-  primaryRing: '#0095D5',
+  primary: '#1D9BF0',
+  primaryRing: '#0E8DD9',
   onPrimaryStrong: '#101820',
   splashBackground: '#101820',
   googleBlue: '#4285F4',
@@ -72,11 +72,11 @@ export const Colors = {
   dark: {
     ...SHARED_COLORS,
     primary: '#1D9BF0',
-    primaryRing: '#1681CC',
+    primaryRing: '#0E8DD9',
     onPrimaryStrong: '#000000',
     splashBackground: '#000000',
     text: '#FFFFFF',
-    background: '#000000',
+    background: '#101010',
     card: '#121214',
     backgroundElement: '#1A1A1E',
     backgroundSelected: '#242429',

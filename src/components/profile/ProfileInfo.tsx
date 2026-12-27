@@ -1,6 +1,7 @@
 import { useRouter } from "expo-router";
 import { SymbolView } from "expo-symbols";
-import { memo, type ComponentProps } from "react";
+import { Share } from "lucide-react-native";
+import { memo, useState, type ComponentProps } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -16,6 +17,7 @@ import {
   SkeletonText,
 } from "@/components/shared/Skeleton";
 import { VerifiedSeal } from "@/components/shared/VerifiedSeal";
+import { ShareProfileModal } from "@/components/profile/ShareProfileModal";
 import { Colors } from "@/constants/theme";
 import type { ProfileRelationshipKind } from "@/hooks/use-profile-relationship";
 import { useTheme } from "@/hooks/use-theme";
@@ -29,6 +31,7 @@ export interface ProfileInfoProps {
   isLoading?: boolean;
   name: string;
   username?: string;
+  userId?: string;
   avatarUrl: string | null;
   bio: string;
   isVerified: boolean;
@@ -59,6 +62,7 @@ export const ProfileInfo = memo(function ProfileInfo({
   isLoading = false,
   name,
   username,
+  userId,
   avatarUrl,
   bio,
   isVerified,
@@ -69,6 +73,7 @@ export const ProfileInfo = memo(function ProfileInfo({
 }: ProfileInfoProps) {
   const theme = useTheme();
   const router = useRouter();
+  const [shareProfileVisible, setShareProfileVisible] = useState(false);
   const cleanUsername = username?.trim().replace(/^@/, "") ?? "";
   const trimmedBio = bio.trim();
 
@@ -104,6 +109,11 @@ export const ProfileInfo = memo(function ProfileInfo({
           <View style={styles.buttonsRow}>
             <SkeletonBox height={36} borderRadius={10} style={styles.skeletonButton} />
             <SkeletonBox height={36} borderRadius={10} style={styles.skeletonButton} />
+            <SkeletonBox
+              height={36}
+              borderRadius={10}
+              style={styles.skeletonShareButton}
+            />
           </View>
         </View>
 
@@ -226,11 +236,6 @@ export const ProfileInfo = memo(function ProfileInfo({
                 pressed && styles.buttonPressed,
               ]}
             >
-              <SymbolView
-                name={{ ios: "pencil", android: "edit", web: "edit" }}
-                size={15}
-                tintColor={theme.primaryForeground}
-              />
               <Text
                 style={[
                   styles.actionButtonText,
@@ -268,11 +273,6 @@ export const ProfileInfo = memo(function ProfileInfo({
                 />
               ) : (
                 <>
-                  <SymbolView
-                    name={relationship.iconName}
-                    size={15}
-                    tintColor={relationship.foreground}
-                  />
                   <Text
                     numberOfLines={1}
                     style={[
@@ -299,15 +299,6 @@ export const ProfileInfo = memo(function ProfileInfo({
                 pressed && styles.buttonPressed,
               ]}
             >
-              <SymbolView
-                name={{
-                  ios: "chart.bar.fill",
-                  android: "bar_chart",
-                  web: "bar_chart",
-                }}
-                size={15}
-                tintColor={theme.text}
-              />
               <Text style={[styles.actionButtonText, { color: theme.text }]}>
                 Dashboard
               </Text>
@@ -329,20 +320,27 @@ export const ProfileInfo = memo(function ProfileInfo({
                 !relationship.openingChat && pressed && styles.buttonPressed,
               ]}
             >
-              <SymbolView
-                name={{
-                  ios: "bubble.left.and.bubble.right.fill",
-                  android: "chat",
-                  web: "chat",
-                }}
-                size={15}
-                tintColor={theme.text}
-              />
               <Text style={[styles.actionButtonText, { color: theme.text }]}>
                 Message
               </Text>
             </Pressable>
           )}
+
+          {cleanUsername ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Share Profile"
+              onPress={() => setShareProfileVisible(true)}
+              style={({ pressed }) => [
+                styles.shareButton,
+                styles.secondaryButtonBorder,
+                { backgroundColor: theme.backgroundElement },
+                pressed && styles.buttonPressed,
+              ]}
+            >
+              <Share size={16} color={theme.text} />
+            </Pressable>
+          ) : null}
         </View>
       </View>
 
@@ -364,6 +362,17 @@ export const ProfileInfo = memo(function ProfileInfo({
           style={[styles.tabBarDivider, { backgroundColor: theme.border }]}
         />
       </View>
+
+      {shareProfileVisible ? (
+        <ShareProfileModal
+          visible
+          userId={userId}
+          username={cleanUsername}
+          name={name}
+          avatarUrl={avatarUrl}
+          onClose={() => setShareProfileVisible(false)}
+        />
+      ) : null}
     </>
   );
 });
@@ -461,6 +470,17 @@ const styles = StyleSheet.create({
   secondaryButtonBorder: {
     borderColor: Colors.light.subtleBorder,
   },
+  shareButton: {
+    alignItems: "center",
+    borderRadius: 10,
+    borderWidth: 1,
+    height: 36,
+    justifyContent: "center",
+    minWidth: 36,
+    paddingHorizontal: 0,
+    paddingVertical: 8,
+    width: 36,
+  },
   actionButtonText: {
     fontSize: 14,
     fontWeight: "600",
@@ -515,5 +535,9 @@ const styles = StyleSheet.create({
   },
   skeletonButton: {
     flex: 1,
+  },
+  skeletonShareButton: {
+    flex: 0,
+    width: 36,
   },
 });

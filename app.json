@@ -84,7 +84,8 @@
       "./plugins/with-workmanager-r8-rules.js",
       "./plugins/with-app-size-optimizations.js",
       "expo-status-bar",
-      "@react-native-google-signin/google-signin"
+      "@react-native-google-signin/google-signin",
+      "expo-font"
     ],
     "experiments": {
       "typedRoutes": true
