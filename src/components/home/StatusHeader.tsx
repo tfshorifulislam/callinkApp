@@ -1,5 +1,5 @@
 import { useRouter } from "expo-router";
-import { Bell, User } from "lucide-react-native";
+import { Bell, Search, User } from "lucide-react-native";
 import { memo } from "react";
 import { Image, Pressable, StyleSheet, Text, View } from "react-native";
 
@@ -35,6 +35,21 @@ export const StatusHeader = memo(function StatusHeader() {
         <Text style={styles.headerWordmark}>meet</Text>
       </View>
       <View style={styles.feedHeaderSideRight}>
+        <Pressable
+          accessibilityLabel="Search"
+          accessibilityRole="button"
+          hitSlop={10}
+          onPress={() => router.push("/status-search" as never)}
+          style={({ pressed }) => [
+            styles.headerIconButton,
+            pressed && styles.pressed,
+          ]}
+        >
+          <View style={styles.notificationBadgeWrap}>
+            <Search size={20} color={theme.text} strokeWidth={1.85} />
+          </View>
+        </Pressable>
+
         <Pressable
           accessibilityLabel={
             mutualUnreadCount > 0

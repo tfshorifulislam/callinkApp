@@ -790,7 +790,7 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
     onFirstFrameRender?.();
   }, [activeUri, onFirstFrameRender, player, posterOpacity, videoId]);
 
-  if (hasTerminalError || statusEvent.status === "error" || (isBlocked && !isExpiredToken)) {
+  if (hasTerminalError || statusEvent.status === "error" || isBlocked) {
     return (
       <View
         style={[

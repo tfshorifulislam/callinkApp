@@ -289,6 +289,10 @@ export default function HomeScreen() {
         router.push("/status-search" as never);
         return;
       }
+      if (tab === "reels") {
+        router.push("/reels" as never);
+        return;
+      }
       if (tab !== "status") disarmExitToast();
       if (isAlreadyOnStatus) {
         setStatusReselectKey((k) => k + 1);

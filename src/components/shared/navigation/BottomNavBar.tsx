@@ -1,5 +1,5 @@
 import { usePathname } from "expo-router";
-import { House, Plus, Search, Send, type LucideIcon } from "lucide-react-native";
+import { House, Play, Plus, Send, type LucideIcon } from "lucide-react-native";
 import { memo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
@@ -16,6 +16,7 @@ import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
 export type HomeBottomTab =
   | "status"
   | "search"
+  | "reels"
   | "chat"
   | "contacts"
   | "profile"
@@ -49,6 +50,8 @@ export const BottomNavBar = memo(function BottomNavBar({
       ? "mutual"
       : pathname === "/status-search"
         ? "search"
+        : pathname === "/reels"
+        ? "reels"
         : pathname === "/"
           ? activeTab
           : null;
@@ -65,9 +68,9 @@ export const BottomNavBar = memo(function BottomNavBar({
       filledWhenActive: true,
     },
     {
-      id: "search",
-      label: "Search",
-      Icon: Search,
+      id: "reels",
+      label: "Reels",
+      Icon: Play,
       filledWhenActive: false,
     },
   ];
