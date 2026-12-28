@@ -9,6 +9,7 @@ const MAX_RETRY_DELAY_MS = 30_000;
 
 export type StatusViewCountMap = Record<string, number>;
 type ViewCountListener = (counts: StatusViewCountMap) => void;
+type ViewIncrementListener = (postIds: ReadonlySet<string>) => void;
 
 export interface PersistedStatusViewQueue {
   postIds: string[];
@@ -43,6 +44,7 @@ interface UserViewQueueState {
 }
 
 const viewCountListeners = new Set<ViewCountListener>();
+const viewIncrementListeners = new Set<ViewIncrementListener>();
 const sessionSubmittedByUser = new Map<string, Set<string>>();
 const userQueuesByUser = new Map<string, UserViewQueueState>();
 
@@ -505,6 +507,48 @@ export function normalizeBatchViewResponse(
   assignList(root.results);
 
   return result;
+}
+
+export function extractCountedPostIds(payload: unknown): string[] {
+  if (!payload || typeof payload !== 'object') return [];
+  const root =
+    'data' in payload &&
+    (payload as { data?: unknown }).data &&
+    typeof (payload as { data?: unknown }).data === 'object'
+      ? ((payload as { data: unknown }).data as Record<string, unknown>)
+      : (payload as Record<string, unknown>);
+  const raw = root.countedPostIds;
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const ids: string[] = [];
+  for (const item of raw) {
+    if (typeof item === 'string' && item.length > 0 && !seen.has(item)) {
+      seen.add(item);
+      ids.push(item);
+    }
+  }
+  return ids;
+}
+
+export function subscribeStatusViewIncrements(
+  listener: ViewIncrementListener
+): () => void {
+  viewIncrementListeners.add(listener);
+  return () => {
+    viewIncrementListeners.delete(listener);
+  };
+}
+
+export function emitStatusViewIncrements(postIds: readonly string[]): void {
+  if (postIds.length === 0) return;
+  const idSet = new Set(postIds);
+  for (const listener of Array.from(viewIncrementListeners)) {
+    try {
+      listener(idSet);
+    } catch {
+      // Listener errors must never disrupt view batching.
+    }
+  }
 }
 
 export interface StatusViewBatchCoordinatorOptions {

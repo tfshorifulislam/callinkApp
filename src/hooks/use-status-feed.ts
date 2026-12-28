@@ -21,7 +21,9 @@ import {
 } from "@/services/api/feed.api";
 import {
   StatusViewBatchCoordinator,
+  emitStatusViewIncrements,
   subscribeStatusViewCounts,
+  subscribeStatusViewIncrements,
 } from "@/services/api/status-views";
 import {
   getPublicStatuses,
@@ -320,6 +322,14 @@ export function useStatusFeed({
         const res = await recordStatusViewsBatchMutation({
           postIds,
         }).unwrap();
+        if (res.countedPostIds?.length) {
+          const missingExplicit = res.countedPostIds.filter(
+            (id) => typeof res.viewCounts[id] !== "number",
+          );
+          if (missingExplicit.length > 0) {
+            emitStatusViewIncrements(missingExplicit);
+          }
+        }
         return res.viewCounts;
       },
     });
@@ -452,7 +462,7 @@ export function useStatusFeed({
   }, [singleAuthorId]);
 
   useEffect(() => {
-    return subscribeStatusViewCounts((counts) => {
+    const unsubCounts = subscribeStatusViewCounts((counts) => {
       setItems((prev) => {
         let changed = false;
         const next = prev.map((post) => {
@@ -470,6 +480,21 @@ export function useStatusFeed({
         return changed ? next : prev;
       });
     });
+    const unsubIncrements = subscribeStatusViewIncrements((countedIds) => {
+      setItems((prev) => {
+        let changed = false;
+        const next = prev.map((post) => {
+          if (!countedIds.has(post.id)) return post;
+          changed = true;
+          return { ...post, viewCount: (post.viewCount ?? 0) + 1 };
+        });
+        return changed ? next : prev;
+      });
+    });
+    return () => {
+      unsubCounts();
+      unsubIncrements();
+    };
   }, []);
 
   const paneTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);

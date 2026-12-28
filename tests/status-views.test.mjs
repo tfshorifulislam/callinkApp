@@ -5,9 +5,12 @@ import {
   STATUS_VIEW_BATCH_SIZE,
   StatusViewBatchCoordinator,
   clearSessionSubmittedViewsForTests,
+  emitStatusViewIncrements,
+  extractCountedPostIds,
   formatCompactCount,
   normalizeBatchViewResponse,
   subscribeStatusViewCounts,
+  subscribeStatusViewIncrements,
 } from '../src/services/api/status-views.ts';
 
 function makePost(id, userId = 'author-2') {
@@ -353,5 +356,26 @@ describe('Unique Post Views Formatter, 100-Batch Queue, Persistence & Retries', 
     assert.equal(batches[0].length, 100);
     assert.equal(batches[1].length, 5);
     assert.deepEqual(disk.read(), { postIds: [], retryPending: false });
+  });
+
+  it('extracts countedPostIds from backend batch response and notifies increment subscribers once', () => {
+    assert.deepEqual(
+      extractCountedPostIds({
+        success: true,
+        countedPostIds: ['reel-1', 'reel-2', 'reel-1'],
+      }),
+      ['reel-1', 'reel-2']
+    );
+    assert.deepEqual(extractCountedPostIds({ success: true }), []);
+
+    const received = [];
+    const unsub = subscribeStatusViewIncrements((ids) => {
+      received.push(Array.from(ids));
+    });
+    emitStatusViewIncrements(['reel-1', 'reel-2']);
+    unsub();
+    emitStatusViewIncrements(['reel-3']);
+
+    assert.deepEqual(received, [['reel-1', 'reel-2']]);
   });
 });

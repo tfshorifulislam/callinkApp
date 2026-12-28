@@ -29,7 +29,13 @@ import { usePostFriendships } from '@/hooks/use-post-friendships';
 import { hideFeedPost } from '@/services/api/feed.api';
 import { getReels } from '@/services/api/reels.api';
 import { getStatusById, resolveStatusMediaUrl } from '@/services/api/statuses.api';
-import { StatusViewBatchCoordinator } from '@/services/api/status-views';
+import { useConnectivity } from '@/services/network/connectivity';
+import {
+  StatusViewBatchCoordinator,
+  emitStatusViewIncrements,
+  subscribeStatusViewCounts,
+  subscribeStatusViewIncrements,
+} from '@/services/api/status-views';
 import { requestStatusMediaRefresh, subscribeStatusMediaRefreshed } from '@/services/media/status-media-urls';
 import { useGetMyProfileQuery, useToggleStatusReactionMutation, useRecordStatusViewsBatchMutation } from '@/store/api/baseApi';
 import { loadPendingStatusViews, savePendingStatusViews, runDeduped } from '@/services/cache/offline-cache';
@@ -499,7 +505,6 @@ const ReelItem = memo(function ReelItem({
           onShare={onShare}
           vertical
           onMedia
-          hideViews
           iconSize={28}
           shareIcon={<Share2 size={26} color={theme.onMedia} strokeWidth={2} />}
         />
@@ -574,6 +579,10 @@ export default function Reels() {
   const itemHeight = viewportHeight > 0 ? viewportHeight : windowHeight;
   const loadingMoreRef = useRef(false);
   const coordinatorRef = useRef<StatusViewBatchCoordinator | null>(null);
+  const latestVisibleItemsRef = useRef<StatusItem[]>([]);
+  const isFocusedRef = useRef(isFocused);
+  const isAppActiveRef = useRef(isAppActive);
+  const { isOffline } = useConnectivity();
 
   const dedupe = useCallback((list: StatusItem[]) => {
     const seen = new Set<string>();
@@ -623,23 +632,99 @@ export default function Reels() {
     if (!currentUserId) return;
     const coordinator = new StatusViewBatchCoordinator({
       currentUserId,
-      paneActive: true,
-      appActive: true,
+      paneActive: isFocusedRef.current,
+      appActive: isAppActiveRef.current,
       persistence: {
         load: () => loadPendingStatusViews(currentUserId),
         save: (snapshot) => savePendingStatusViews(currentUserId, snapshot),
       },
       submitBatch: async (postIds) => {
         const r = await recordViews({ postIds }).unwrap();
+        if (r.countedPostIds?.length) {
+          const missingExplicit = r.countedPostIds.filter(
+            (id) => typeof r.viewCounts[id] !== 'number'
+          );
+          if (missingExplicit.length > 0) {
+            emitStatusViewIncrements(missingExplicit);
+          }
+        }
         return r.viewCounts;
       },
     });
     coordinatorRef.current = coordinator;
+    coordinator.setPaneActive(
+      isFocusedRef.current,
+      latestVisibleItemsRef.current
+    );
+    coordinator.setAppActive(
+      isAppActiveRef.current,
+      latestVisibleItemsRef.current
+    );
     return () => {
       coordinator.dispose();
-      coordinatorRef.current = null;
+      if (coordinatorRef.current === coordinator) {
+        coordinatorRef.current = null;
+      }
     };
   }, [currentUserId, recordViews]);
+
+  useEffect(() => {
+    isFocusedRef.current = isFocused;
+    coordinatorRef.current?.setPaneActive(
+      isFocused,
+      latestVisibleItemsRef.current
+    );
+  }, [isFocused]);
+
+  useEffect(() => {
+    isAppActiveRef.current = isAppActive;
+    coordinatorRef.current?.setAppActive(
+      isAppActive,
+      latestVisibleItemsRef.current
+    );
+  }, [isAppActive]);
+
+  useEffect(() => {
+    if (!isOffline) {
+      void coordinatorRef.current?.retryIfPending();
+    }
+  }, [isOffline]);
+
+  useEffect(() => {
+    const unsubCounts = subscribeStatusViewCounts((counts) => {
+      setItems((prev) => {
+        let changed = false;
+        const next = prev.map((post) => {
+          const updated = counts[post.id];
+          if (
+            typeof updated === 'number' &&
+            Number.isFinite(updated) &&
+            updated !== post.viewCount
+          ) {
+            changed = true;
+            return { ...post, viewCount: updated };
+          }
+          return post;
+        });
+        return changed ? next : prev;
+      });
+    });
+    const unsubIncrements = subscribeStatusViewIncrements((countedIds) => {
+      setItems((prev) => {
+        let changed = false;
+        const next = prev.map((post) => {
+          if (!countedIds.has(post.id)) return post;
+          changed = true;
+          return { ...post, viewCount: (post.viewCount ?? 0) + 1 };
+        });
+        return changed ? next : prev;
+      });
+    });
+    return () => {
+      unsubCounts();
+      unsubIncrements();
+    };
+  }, []);
 
   useEffect(() => {
     return subscribeStatusMediaRefreshed((refreshed) => {
@@ -689,6 +774,7 @@ export default function Reels() {
       const first = viewableItems[0];
       if (typeof first?.index === 'number') setActiveIndex(first.index);
       const visible = viewableItems.map((v) => v.item).filter(Boolean) as StatusItem[];
+      latestVisibleItemsRef.current = visible;
       coordinatorRef.current?.updateVisibleItems(visible);
     },
     []

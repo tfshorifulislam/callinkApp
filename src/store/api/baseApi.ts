@@ -7,6 +7,7 @@ import {
 import { API_BASE_URL } from '@/constants/api';
 import { getApiAccessToken } from '@/services/api/client';
 import {
+  extractCountedPostIds,
   normalizeBatchViewResponse,
   type StatusViewCountMap,
 } from '@/services/api/status-views';
@@ -709,7 +710,7 @@ export const baseApi = createApi({
     }),
 
     recordStatusViewsBatch: builder.mutation<
-      { viewCounts: StatusViewCountMap },
+      { viewCounts: StatusViewCountMap; countedPostIds: string[] },
       { postIds: string[] }
     >({
       query: ({ postIds }) => ({
@@ -719,6 +720,7 @@ export const baseApi = createApi({
       }),
       transformResponse: (response: unknown) => ({
         viewCounts: normalizeBatchViewResponse(response),
+        countedPostIds: extractCountedPostIds(response),
       }),
     }),
 
