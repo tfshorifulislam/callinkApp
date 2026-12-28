@@ -9,11 +9,16 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { ExternalLink } from 'lucide-react-native';
 import type { VideoPlayer } from 'expo-video';
+import { useRouter } from 'expo-router';
 import { useTheme } from '@/hooks/use-theme';
 import { withAlpha } from '@/constants/theme';
 import { StatusVideoPlayer, VideoSeekBar } from '@/components/shared/video/StatusVideoPlayer';
 import { StatusActions } from '@/components/home/StatusActions';
+import { ShareStatusModal } from '@/components/home/ShareStatusModal';
+import { PostCommentsModal } from '@/components/home/PostCommentsModal';
+import { useHomeConversations } from '@/hooks/use-home-conversations';
 import { getReels } from '@/services/api/reels.api';
 import { getStatusById, resolveStatusMediaUrl } from '@/services/api/statuses.api';
 import { StatusViewBatchCoordinator } from '@/services/api/status-views';
@@ -51,6 +56,8 @@ type ReelItemProps = {
   isActive: boolean;
   theme: ReturnType<typeof useTheme>;
   onToggleLike: (item: StatusItem) => void;
+  onOpenComments: (item: StatusItem) => void;
+  onShare: (item: StatusItem) => void;
 };
 
 const ReelItem = memo(function ReelItem({
@@ -59,7 +66,10 @@ const ReelItem = memo(function ReelItem({
   isActive,
   theme,
   onToggleLike,
+  onOpenComments,
+  onShare,
 }: ReelItemProps) {
+  const router = useRouter();
   const [player, setPlayer] = useState<VideoPlayer | null>(null);
   const [positionRevision, setPositionRevision] = useState(0);
   const videoUri = resolveStatusMediaUrl(item.videoUrl);
@@ -72,6 +82,23 @@ const ReelItem = memo(function ReelItem({
   const authorName = item.author?.name ?? item.author?.username ?? item.userId;
   const authorUsername = item.author?.username;
   const showUsername = Boolean(authorUsername && authorUsername !== authorName);
+
+  const handleAuthorPress = useCallback(() => {
+    const author = item.author;
+    const id = author?.id ?? item.userId;
+    if (!id) return;
+    router.navigate({
+      pathname: '/',
+      params: {
+        homeTab: 'profile',
+        viewUserId: id,
+        viewUsername: author?.username ?? '',
+        viewName: author?.name ?? '',
+        viewAvatarUrl: author?.avatarUrl ?? '',
+        viewUserAt: String(Date.now()),
+      },
+    } as never);
+  }, [item, router]);
 
   const onAuthOrExpired = useCallback(() => {
     void requestStatusMediaRefresh(item.id, getStatusById);
@@ -118,26 +145,6 @@ const ReelItem = memo(function ReelItem({
             </Text>
           </View>
         )}
-        <View style={styles.actionBarContainer}>
-          {avatarUri ? (
-              <Pressable
-                accessibilityLabel="Creator profile"
-                accessibilityRole="button"
-                hitSlop={12}
-                style={[styles.actionAvatar, { borderColor: theme.onMedia }]}
-              >
-              <Image source={{ uri: avatarUri }} style={styles.actionAvatarImage} />
-            </Pressable>
-          ) : null}
-          <StatusActions
-            item={item}
-            theme={theme}
-            onToggleLike={onToggleLike}
-            onOpenComments={() => {}}
-            onShare={() => {}}
-            vertical
-          />
-        </View>
       </View>
       <View style={styles.bottomOverlay}>
         <View style={styles.gradientTop} />
@@ -145,13 +152,16 @@ const ReelItem = memo(function ReelItem({
         <View style={styles.gradientBottom} />
         <View style={styles.overlayContent}>
           <View style={styles.creatorRow}>
-            {avatarUri ? <Image source={{ uri: avatarUri }} style={styles.avatar} /> : null}
             <View style={styles.creatorMeta}>
-              <Text style={[styles.authorName, { color: theme.text }]}>{authorName}</Text>
+              <Pressable onPress={handleAuthorPress} hitSlop={8} style={styles.namePressable}>
+                <Text style={[styles.authorName, { color: theme.text }]} numberOfLines={1}>{authorName}</Text>
+              </Pressable>
               {showUsername ? (
-                <Text style={[styles.authorUsername, { color: theme.textSecondary }]}>
-                  {authorUsername}
-                </Text>
+                <Pressable onPress={handleAuthorPress} hitSlop={8}>
+                  <Text style={[styles.authorUsername, { color: theme.textSecondary }]} numberOfLines={1}>
+                    @{authorUsername}
+                  </Text>
+                </Pressable>
               ) : null}
               <Text style={[styles.postTime, { color: theme.textSecondary }]}>{postTime}</Text>
             </View>
@@ -170,6 +180,28 @@ const ReelItem = memo(function ReelItem({
           ) : null}
         </View>
       </View>
+      <View style={styles.actionBarContainer}>
+        {avatarUri ? (
+            <Pressable
+              accessibilityLabel="Creator profile"
+              accessibilityRole="button"
+              hitSlop={12}
+              onPress={handleAuthorPress}
+              style={[styles.actionAvatar, { borderColor: theme.onMedia }]}
+            >
+            <Image source={{ uri: avatarUri }} style={styles.actionAvatarImage} />
+          </Pressable>
+        ) : null}
+        <StatusActions
+          item={item}
+          theme={theme}
+          onToggleLike={onToggleLike}
+          onOpenComments={onOpenComments}
+          onShare={onShare}
+          vertical
+          shareIcon={<ExternalLink size={19} color={theme.text} strokeWidth={1.85} />}
+        />
+      </View>
     </View>
   );
 });
@@ -178,6 +210,7 @@ export default function Reels() {
   const theme = useTheme();
   const { data: myProfile } = useGetMyProfileQuery(undefined);
   const currentUserId = myProfile?.id ?? '';
+  const { chats } = useHomeConversations(currentUserId);
   const [toggleReaction] = useToggleStatusReactionMutation();
   const [recordViews] = useRecordStatusViewsBatchMutation();
 
@@ -188,6 +221,11 @@ export default function Reels() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [shareTarget, setShareTarget] = useState<StatusItem | null>(null);
+  const [commentsTarget, setCommentsTarget] = useState<{
+    postId: string;
+    postAuthorId?: string;
+  } | null>(null);
   const { height: windowHeight } = useWindowDimensions();
   const [viewportHeight, setViewportHeight] = useState(0);
   const itemHeight = viewportHeight > 0 ? viewportHeight : windowHeight;
@@ -418,10 +456,33 @@ export default function Reels() {
               isActive={isActive}
               theme={theme}
               onToggleLike={handleToggleLike}
+              onOpenComments={(reelItem) => {
+                setCommentsTarget({
+                  postId: reelItem.id,
+                  postAuthorId: reelItem.userId,
+                });
+              }}
+              onShare={(reelItem) => {
+                setShareTarget(reelItem);
+              }}
             />
           );
         }}
         ListFooterComponent={loadingMore ? <ActivityIndicator color={theme.primary} /> : undefined}
+      />
+
+      <ShareStatusModal
+        visible={Boolean(shareTarget)}
+        status={shareTarget}
+        chats={chats}
+        onClose={() => setShareTarget(null)}
+      />
+
+      <PostCommentsModal
+        visible={Boolean(commentsTarget)}
+        postId={commentsTarget?.postId ?? null}
+        postAuthorId={commentsTarget?.postAuthorId ?? null}
+        onClose={() => setCommentsTarget(null)}
       />
     </View>
   );
@@ -489,15 +550,16 @@ const styles = StyleSheet.create({
   overlayContent: {
     position: 'absolute',
     bottom: 0,
-    left: 0,
-    right: 0,
+    left: 16,
+    right: 80,
     gap: 8,
+    paddingBottom: 24,
   },
   creatorRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  creatorMeta: { gap: 2 },
-  avatar: { width: 32, height: 32, borderRadius: 16 },
-  authorName: { fontWeight: '700', fontSize: 14 },
-  authorUsername: { fontSize: 12 },
-  postTime: { fontSize: 11 },
-  caption: { fontSize: 13, lineHeight: 18 },
+  creatorMeta: { gap: 2, flexShrink: 1, minWidth: 0 },
+  namePressable: { flexShrink: 1, minWidth: 0 },
+  authorName: { fontWeight: '700', fontSize: 16, flexShrink: 1 },
+  authorUsername: { fontSize: 13 },
+  postTime: { fontSize: 12 },
+  caption: { fontSize: 14, lineHeight: 20, flexShrink: 1 },
 });

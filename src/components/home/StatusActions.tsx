@@ -4,10 +4,11 @@ import {
   MessageCircle,
   SendHorizontal,
 } from "lucide-react-native";
-import { memo } from "react";
+import { memo, type ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import type { useTheme } from "@/hooks/use-theme";
+import { withAlpha } from "@/constants/theme";
 import { formatCompactCount } from "@/services/api/status-views";
 import type { StatusItem } from "@/types/chat";
 
@@ -24,6 +25,8 @@ export interface StatusActionsProps {
   onShare: (item: StatusItem) => void;
   /** Stack actions vertically (used for the Reels right-side action bar). */
   vertical?: boolean;
+  /** Override the share button icon (Reels uses ExternalLink; Home Feed keeps SendHorizontal). */
+  shareIcon?: ReactNode;
 }
 
 /**
@@ -37,6 +40,7 @@ export const StatusActions = memo(function StatusActions({
   onOpenComments,
   onShare,
   vertical = false,
+  shareIcon,
 }: StatusActionsProps) {
   const reacted = Boolean(item.reactedByMe);
   const reactionCount = item.reactionCount ?? 0;
@@ -50,13 +54,14 @@ export const StatusActions = memo(function StatusActions({
 
   return (
     <View style={[styles.actionBar, vertical && styles.actionBarVertical]}>
-      <Pressable
+       <Pressable
         accessibilityLabel={reacted ? "Remove love" : "Love post"}
         accessibilityRole="button"
         onPress={() => void onToggleLike(item)}
         style={({ pressed }) => [
           styles.actionBtn,
           vertical && styles.actionBtnVertical,
+          vertical && styles.actionBtnSurface,
           { transform: [{ scale: pressed ? 0.88 : 1 }] },
         ]}
         hitSlop={8}
@@ -86,7 +91,7 @@ export const StatusActions = memo(function StatusActions({
         accessible
         accessibilityRole="text"
         accessibilityLabel={`${viewCount} ${viewCount === 1 ? "view" : "views"}`}
-        style={[styles.actionBtn, vertical && styles.actionBtnVertical]}
+        style={[styles.actionBtn, vertical && styles.actionBtnVertical, vertical && styles.actionBtnSurface]}
       >
         <ChartBellCurve
           size={ACTION_ICON_SIZE}
@@ -108,6 +113,7 @@ export const StatusActions = memo(function StatusActions({
         style={({ pressed }) => [
           styles.actionBtn,
           vertical && styles.actionBtnVertical,
+          vertical && styles.actionBtnSurface,
           pressed && styles.actionPressed,
         ]}
       >
@@ -131,14 +137,17 @@ export const StatusActions = memo(function StatusActions({
         style={({ pressed }) => [
           styles.actionBtn,
           vertical && styles.actionBtnVertical,
+          vertical && styles.actionBtnSurface,
           pressed && styles.actionPressed,
         ]}
       >
-        <SendHorizontal
-          size={ACTION_ICON_SIZE}
-          color={theme.text}
-          strokeWidth={ACTION_ICON_STROKE_WIDTH}
-        />
+        {shareIcon ?? (
+          <SendHorizontal
+            size={ACTION_ICON_SIZE}
+            color={theme.text}
+            strokeWidth={ACTION_ICON_STROKE_WIDTH}
+          />
+        )}
       </Pressable>
     </View>
   );
@@ -153,13 +162,14 @@ const styles = StyleSheet.create({
     minHeight: 34,
     paddingTop: 10,
   },
-  actionBarVertical: {
-    alignItems: "center",
-    flexDirection: "column",
-    justifyContent: "center",
-    gap: 16,
-    paddingVertical: 10,
-  },
+   actionBarVertical: {
+     alignItems: "center",
+     flexDirection: "column",
+     justifyContent: "center",
+     gap: 14,
+     paddingVertical: 10,
+     paddingHorizontal: 8,
+   },
   actionBtn: {
     alignItems: "center",
     flexDirection: "row",
@@ -168,14 +178,20 @@ const styles = StyleSheet.create({
     minHeight: 30,
     minWidth: 22,
   },
-  actionBtnVertical: {
-    alignItems: "center",
-    flexDirection: "column",
-    gap: 6,
-    justifyContent: "center",
-    minHeight: 52,
-    minWidth: 46,
-  },
+   actionBtnVertical: {
+     alignItems: "center",
+     flexDirection: "column",
+     gap: 6,
+     justifyContent: "center",
+     minHeight: 52,
+     minWidth: 46,
+   },
+   actionBtnSurface: {
+     backgroundColor: withAlpha('#000000', 0.45),
+     borderRadius: 14,
+     paddingVertical: 8,
+     paddingHorizontal: 8,
+   },
   actionCount: {
     fontSize: 13,
     fontVariant: ["tabular-nums"],
