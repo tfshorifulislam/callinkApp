@@ -92,7 +92,7 @@ export const StatusCard = memo(function StatusCard({
   );
 
   return (
-    <View style={styles.postItem} collapsable={false}>
+    <View style={styles.postItem}>
       <View style={styles.postRow}>
         <Pressable
           accessibilityLabel={`View ${item.author?.name ?? "author"}'s profile`}
@@ -337,3 +337,4 @@ const styles = StyleSheet.create({
     opacity: 0.6,
   },
 });
+

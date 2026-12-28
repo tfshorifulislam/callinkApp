@@ -5,7 +5,6 @@ import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Animated,
-  type LayoutChangeEvent,
   PixelRatio,
   Platform,
   Pressable,
@@ -111,18 +110,7 @@ export const StatusMedia = memo(function StatusMedia({
   } | null>(null);
   const { width: windowWidth } = useWindowDimensions();
   // StatusCard postRow horizontal padding (32) + avatarRail (40) + gap (12) = 84.
-  const estimatedMediaWidth = Math.max(0, windowWidth - 84);
-  const [measuredWidth, setMeasuredWidth] = useState<number | null>(null);
-  const effectiveMediaWidth = measuredWidth ?? estimatedMediaWidth;
-
-  const handleMediaBoxLayout = useCallback((event: LayoutChangeEvent) => {
-    const nextWidth = event.nativeEvent.layout.width;
-    if (nextWidth > 0) {
-      setMeasuredWidth((prev) =>
-        prev !== null && Math.abs(prev - nextWidth) < 0.5 ? prev : nextWidth,
-      );
-    }
-  }, []);
+  const effectiveMediaWidth = Math.max(0, windowWidth - 84);
   const [refreshedVideoEntry, setRefreshedVideoEntry] = useState<{
     id: string;
     url: string;
@@ -498,7 +486,6 @@ export const StatusMedia = memo(function StatusMedia({
       unavailableMediaPlaceholder
     ) : (
       <View
-        onLayout={handleMediaBoxLayout}
         style={[
           styles.mediaBox,
           mediaSurfaceStyle,
@@ -648,7 +635,7 @@ export const StatusMedia = memo(function StatusMedia({
           onPress={handleOpenMedia}
           style={({ pressed }) => (pressed ? styles.mediaPressed : undefined)}
         >
-          <View onLayout={handleMediaBoxLayout} style={imageBoxStyle}>
+          <View style={imageBoxStyle}>
             <ManagedRemoteImage
               cacheKey={imageKey}
               statusId={item.id}
@@ -677,7 +664,7 @@ export const StatusMedia = memo(function StatusMedia({
           onPress={handleOpenMedia}
           style={({ pressed }) => (pressed ? styles.mediaPressed : undefined)}
         >
-          <View onLayout={handleMediaBoxLayout} style={imageBoxStyle}>
+          <View style={imageBoxStyle}>
             <Image
               source={{ uri: localImageUri }}
               style={[
@@ -769,3 +756,9 @@ const styles = StyleSheet.create({
     width: 48,
   },
 });
+
+
+
+
+
+
