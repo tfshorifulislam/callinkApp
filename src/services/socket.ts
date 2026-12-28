@@ -1,10 +1,7 @@
 import { io, type Socket } from 'socket.io-client';
 
 import { SOCKET_URL } from '@/constants/api';
-import {
-  connectivityStore,
-  registerSocketReconnectHandler,
-} from '@/services/network/connectivity';
+import { connectivityStore } from './network/connectivity-store';
 import type {
   ActiveGroupCallSummary,
   CallParticipantProfile,
@@ -82,6 +79,7 @@ let connectPromise: Promise<Socket | null> | null = null;
 let connectionEpoch = 0;
 
 const INITIAL_CONNECT_ATTEMPTS = 3;
+const FORCE_RECONNECT_TIMEOUT_MS = 8_000;
 
 export function getSocket(): Socket | null {
   return socketInstance;
@@ -233,14 +231,47 @@ export async function ensureMobileSocketConnected(
   return connected && socket.connected ? socket : null;
 }
 
-registerSocketReconnectHandler(() => {
-  if (getApiAccessToken() && !socketInstance?.connected) {
-    // Drop any cached 2-minute socket JWT before reconnecting after
-    // backgrounding or network loss so handshake uses a fresh token.
-    socketAuthProvider.invalidate();
-    void connectMobileSocket();
+let forceReconnectPromise: Promise<Socket | null> | null = null;
+let callActive = false;
+
+export function setSocketCallActive(active: boolean): void {
+  callActive = active;
+}
+
+export function forceReconnectMobileSocket(): Promise<Socket | null> {
+  if (forceReconnectPromise) {
+    return forceReconnectPromise;
   }
-});
+
+  forceReconnectPromise = (async () => {
+    if (!getApiAccessToken() || callActive) {
+      return null;
+    }
+
+    socketAuthProvider.invalidate();
+
+    const socket = socketInstance;
+    if (!socket || !socket.connected) {
+      return connectMobileSocket();
+    }
+
+    socket.disconnect();
+    socket.connect();
+
+    const connected = await waitForSocketConnected(
+      socket,
+      FORCE_RECONNECT_TIMEOUT_MS
+    );
+    if (!connected) {
+      void connectMobileSocket();
+    }
+    return connected && socket.connected ? socket : null;
+  })();
+
+  return forceReconnectPromise.finally(() => {
+    forceReconnectPromise = null;
+  });
+}
 
 export function joinConversationRoom(conversationId: string): void {
   if (socketInstance?.connected) {

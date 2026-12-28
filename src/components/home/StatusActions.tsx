@@ -2,7 +2,7 @@ import {
   ChartBellCurve,
   Heart,
   MessageCircle,
-  Repeat2,
+  SendHorizontal,
 } from "lucide-react-native";
 import { memo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
@@ -128,7 +128,7 @@ export const StatusActions = memo(function StatusActions({
           pressed && styles.actionPressed,
         ]}
       >
-        <Repeat2
+        <SendHorizontal
           size={ACTION_ICON_SIZE}
           color={theme.text}
           strokeWidth={ACTION_ICON_STROKE_WIDTH}

@@ -29,6 +29,7 @@ export function useHomeConversations(currentUserId: string) {
   const prevOfflineRef = useRef(isOffline);
   const lastFetchedAtRef = useRef(0);
   const loadInFlightRef = useRef<Promise<void> | null>(null);
+  const hadDisconnectRef = useRef(false);
 
   const seenMessageIdsRef = useRef<Set<string>>(new Set());
 
@@ -116,8 +117,11 @@ export function useHomeConversations(currentUserId: string) {
     const handleConnect = () => {
       if (!mounted) return;
       setSocketOnline(true);
-      // Avoid duplicate conversation fetch when socket connects right after mount.
-      if (Date.now() - lastFetchedAtRef.current >= CONVERSATION_FRESH_MS) {
+      const needsRefresh =
+        hadDisconnectRef.current ||
+        Date.now() - lastFetchedAtRef.current >= CONVERSATION_FRESH_MS;
+      if (needsRefresh) {
+        hadDisconnectRef.current = false;
         void loadHomeData(true);
       }
     };
@@ -127,6 +131,7 @@ export function useHomeConversations(currentUserId: string) {
       // Socket.IO disconnects can happen temporarily in the background or
       // during transport upgrades; never mark the user offline here.
       setSocketOnline(false);
+      hadDisconnectRef.current = true;
     };
 
     const handleMessageNew = (msg: Message) => {

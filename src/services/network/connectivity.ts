@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { AppState } from 'react-native';
 
 import { API_BASE_URL } from '@/constants/api';
+import { forceReconnectMobileSocket } from '@/services/socket';
 import {
   connectivityStore,
   type ConnectivitySnapshot,
@@ -12,6 +13,7 @@ export type { ConnectivitySnapshot };
 export { connectivityStore };
 
 const PROBE_TIMEOUT_MS = 8_000;
+const RECONCILE_COOLDOWN_MS = 5_000;
 
 function isDeviceStateOnline(state: Network.NetworkState): boolean {
   if (state.isConnected === false) return false;
@@ -38,11 +40,6 @@ async function runBackendReachabilityProbe(): Promise<boolean> {
 }
 
 let initialized = false;
-let onReconnectCallback: (() => void) | null = null;
-
-export function registerSocketReconnectHandler(handler: (() => void) | null): void {
-  onReconnectCallback = handler;
-}
 
 export async function refreshDeviceConnectivity(): Promise<boolean> {
   try {
@@ -55,6 +52,35 @@ export async function refreshDeviceConnectivity(): Promise<boolean> {
   }
 }
 
+let recoveryInFlight: Promise<void> | null = null;
+let lastRecoveryAt = 0;
+
+export async function reconcilePresence(): Promise<void> {
+  if (recoveryInFlight) {
+    return recoveryInFlight;
+  }
+
+  recoveryInFlight = (async () => {
+    const online = await refreshDeviceConnectivity();
+    if (!online) return;
+
+    const reachable = await connectivityStore.probeBackendReachability();
+    if (!reachable) return;
+
+    const now = Date.now();
+    if (now - lastRecoveryAt < RECONCILE_COOLDOWN_MS) return;
+    lastRecoveryAt = now;
+
+    await forceReconnectMobileSocket();
+  })();
+
+  try {
+    await recoveryInFlight;
+  } finally {
+    recoveryInFlight = null;
+  }
+}
+
 export function initializeConnectivityMonitoring(): void {
   if (initialized) return;
   initialized = true;
@@ -63,24 +89,22 @@ export function initializeConnectivityMonitoring(): void {
 
   void refreshDeviceConnectivity();
 
+  let appState = AppState.currentState;
+
   Network.addNetworkStateListener((state) => {
     const prevOnline = connectivityStore.getSnapshot().deviceOnline;
     const online = isDeviceStateOnline(state);
     connectivityStore.setDeviceOnline(online);
     if (online && prevOnline === false) {
-      onReconnectCallback?.();
+      void reconcilePresence();
     }
   });
 
   AppState.addEventListener('change', (nextState) => {
-    if (nextState !== 'active') return;
-    void refreshDeviceConnectivity().then((online) => {
-      if (!online) return;
-      onReconnectCallback?.();
-      if (!connectivityStore.getSnapshot().backendReachable) {
-        void connectivityStore.probeBackendReachability();
-      }
-    });
+    if (nextState === 'active' && appState !== 'active') {
+      void reconcilePresence();
+    }
+    appState = nextState;
   });
 }
 

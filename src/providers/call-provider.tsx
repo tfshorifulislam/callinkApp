@@ -79,6 +79,7 @@ import {
   emitGroupCallStart,
   getSocket,
   SOCKET_EVENTS,
+  setSocketCallActive,
   type CallAcceptedEventPayload,
   type CallIncomingPayload,
   type CallParticipantDisconnectedPayload,
@@ -275,6 +276,12 @@ export function CallProvider({ children }: PropsWithChildren) {
     groupCallUiStateRef.current = groupCallUiState;
     groupCallSummaryRef.current = groupCallSummary;
   }, [activeCall, callState, groupCallSummary, groupCallUiState, peer]);
+
+  useEffect(() => {
+    setSocketCallActive(
+      callState !== 'idle' || groupCallUiState !== 'idle'
+    );
+  }, [callState, groupCallUiState]);
 
   useEffect(() => {
     const shouldRing =

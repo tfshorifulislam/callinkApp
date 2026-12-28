@@ -17,6 +17,7 @@ import { useAuth } from '@/providers/auth-provider';
 import { useAppDispatch } from '@/store/hooks';
 import { baseApi } from '@/store/api/baseApi';
 import { isNetworkError } from '@/services/cache/offline-cache';
+import { connectMobileSocket } from '@/services/socket';
 import type { PublicUser } from '@/types/chat';
 import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
 import { VerifiedSeal } from '@/components/shared/VerifiedSeal';
@@ -87,6 +88,8 @@ export function ContactsPanel({ onSelectUser }: ContactsPanelProps) {
   const isMountedRef = useRef(true);
   const inFlightQueryRef = useRef<string | null>(null);
   const searchSeqRef = useRef(0);
+  const lastLoadedAtRef = useRef(0);
+  const hadDisconnectRef = useRef(false);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -100,6 +103,7 @@ export function ContactsPanel({ onSelectUser }: ContactsPanelProps) {
 
   const loadContacts = useCallback(
     async (isRefresh = false) => {
+      lastLoadedAtRef.current = Date.now();
       if (isRefresh) setRefreshing(true);
       else setLoading(true);
       setError(null);
@@ -143,6 +147,42 @@ export function ContactsPanel({ onSelectUser }: ContactsPanelProps) {
       active = false;
     };
   }, [userId]);
+
+  useEffect(() => {
+    if (!userId) return;
+    let active = true;
+    let activeSocket: Awaited<ReturnType<typeof connectMobileSocket>> = null;
+
+    const handleConnect = () => {
+      if (!active) return;
+      const needsRefresh =
+        hadDisconnectRef.current ||
+        Date.now() - lastLoadedAtRef.current >= 10_000;
+      if (!needsRefresh) return;
+      hadDisconnectRef.current = false;
+      void loadContacts(true);
+    };
+
+    const handleDisconnect = () => {
+      if (!active) return;
+      hadDisconnectRef.current = true;
+    };
+
+    void connectMobileSocket().then((sock) => {
+      if (!sock || !active) return;
+      activeSocket = sock;
+      sock.on("connect", handleConnect);
+      sock.on("disconnect", handleDisconnect);
+    });
+
+    return () => {
+      active = false;
+      if (activeSocket) {
+        activeSocket.off("connect", handleConnect);
+        activeSocket.off("disconnect", handleDisconnect);
+      }
+    };
+  }, [userId, loadContacts]);
 
   // Auto-retry when the app returns to foreground while offline.
   useEffect(() => {
