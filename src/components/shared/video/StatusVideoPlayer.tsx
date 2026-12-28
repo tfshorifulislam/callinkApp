@@ -101,6 +101,8 @@ type StatusVideoPlayerProps = {
   onAuthOrExpired?: (uri: string) => void;
   /** Optional callback fired when the player enters a terminal error state. */
   onError?: (uri: string, message?: string) => void;
+  /** Optional callback fired once the expo-video `VideoPlayer` instance is created. */
+  onPlayerReady?: (player: VideoPlayer) => void;
 };
 
 const CONTROLLER_HIDE_DELAY_MS = 3000;
@@ -121,7 +123,7 @@ function formatTime(totalSeconds: number): string {
  * the whole player (VideoView + overlay) several times per second. It is
  * only mounted while the controller overlay is visible.
  */
-function VideoSeekBar({
+export function VideoSeekBar({
   player,
   positionRevision,
   onSeek,
@@ -264,6 +266,7 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
   onPress,
   onAuthOrExpired,
   onError,
+  onPlayerReady,
 }: StatusVideoPlayerProps) {
   const theme = useTheme();
   const effectiveMuted = resolveEffectiveMute(muted, isActive);
@@ -335,6 +338,7 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
       logVideoTiming(videoId, "playback_started_initial");
       instance.play();
     }
+    onPlayerReady?.(instance);
   });
 
   const statusEvent = useEvent(player, "statusChange", {

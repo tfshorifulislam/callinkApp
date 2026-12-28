@@ -22,6 +22,8 @@ export interface StatusActionsProps {
   onToggleLike: (item: StatusItem) => void;
   onOpenComments: (item: StatusItem) => void;
   onShare: (item: StatusItem) => void;
+  /** Stack actions vertically (used for the Reels right-side action bar). */
+  vertical?: boolean;
 }
 
 /**
@@ -34,6 +36,7 @@ export const StatusActions = memo(function StatusActions({
   onToggleLike,
   onOpenComments,
   onShare,
+  vertical = false,
 }: StatusActionsProps) {
   const reacted = Boolean(item.reactedByMe);
   const reactionCount = item.reactionCount ?? 0;
@@ -46,13 +49,14 @@ export const StatusActions = memo(function StatusActions({
   const commentCount = item.commentCount ?? 0;
 
   return (
-    <View style={styles.actionBar}>
+    <View style={[styles.actionBar, vertical && styles.actionBarVertical]}>
       <Pressable
         accessibilityLabel={reacted ? "Remove love" : "Love post"}
         accessibilityRole="button"
         onPress={() => void onToggleLike(item)}
         style={({ pressed }) => [
           styles.actionBtn,
+          vertical && styles.actionBtnVertical,
           { transform: [{ scale: pressed ? 0.88 : 1 }] },
         ]}
         hitSlop={8}
@@ -82,7 +86,7 @@ export const StatusActions = memo(function StatusActions({
         accessible
         accessibilityRole="text"
         accessibilityLabel={`${viewCount} ${viewCount === 1 ? "view" : "views"}`}
-        style={styles.actionBtn}
+        style={[styles.actionBtn, vertical && styles.actionBtnVertical]}
       >
         <ChartBellCurve
           size={ACTION_ICON_SIZE}
@@ -103,6 +107,7 @@ export const StatusActions = memo(function StatusActions({
         hitSlop={8}
         style={({ pressed }) => [
           styles.actionBtn,
+          vertical && styles.actionBtnVertical,
           pressed && styles.actionPressed,
         ]}
       >
@@ -125,6 +130,7 @@ export const StatusActions = memo(function StatusActions({
         hitSlop={8}
         style={({ pressed }) => [
           styles.actionBtn,
+          vertical && styles.actionBtnVertical,
           pressed && styles.actionPressed,
         ]}
       >
@@ -147,6 +153,13 @@ const styles = StyleSheet.create({
     minHeight: 34,
     paddingTop: 10,
   },
+  actionBarVertical: {
+    alignItems: "center",
+    flexDirection: "column",
+    justifyContent: "center",
+    gap: 16,
+    paddingVertical: 10,
+  },
   actionBtn: {
     alignItems: "center",
     flexDirection: "row",
@@ -154,6 +167,14 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     minHeight: 30,
     minWidth: 22,
+  },
+  actionBtnVertical: {
+    alignItems: "center",
+    flexDirection: "column",
+    gap: 6,
+    justifyContent: "center",
+    minHeight: 52,
+    minWidth: 46,
   },
   actionCount: {
     fontSize: 13,

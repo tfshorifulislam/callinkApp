@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -9,8 +9,10 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import type { VideoPlayer } from 'expo-video';
 import { useTheme } from '@/hooks/use-theme';
-import { StatusVideoPlayer } from '@/components/shared/video/StatusVideoPlayer';
+import { withAlpha } from '@/constants/theme';
+import { StatusVideoPlayer, VideoSeekBar } from '@/components/shared/video/StatusVideoPlayer';
 import { StatusActions } from '@/components/home/StatusActions';
 import { getReels } from '@/services/api/reels.api';
 import { getStatusById, resolveStatusMediaUrl } from '@/services/api/statuses.api';
@@ -27,6 +29,150 @@ type ReelsViewToken = {
   index?: number | null;
   item?: StatusItem | null;
 };
+
+function formatPostTime(createdAt: string): string {
+  const d = new Date(createdAt);
+  if (!Number.isFinite(d.getTime())) return '';
+  const diffMs = Date.now() - d.getTime();
+  const diffSec = Math.floor(diffMs / 1000);
+  if (diffSec < 60) return 'just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffH = Math.floor(diffMin / 60);
+  if (diffH < 24) return `${diffH}h ago`;
+  const diffD = Math.floor(diffH / 24);
+  if (diffD < 7) return `${diffD}d ago`;
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+type ReelItemProps = {
+  item: StatusItem;
+  height: number;
+  isActive: boolean;
+  theme: ReturnType<typeof useTheme>;
+  onToggleLike: (item: StatusItem) => void;
+};
+
+const ReelItem = memo(function ReelItem({
+  item,
+  height,
+  isActive,
+  theme,
+  onToggleLike,
+}: ReelItemProps) {
+  const [player, setPlayer] = useState<VideoPlayer | null>(null);
+  const [positionRevision, setPositionRevision] = useState(0);
+  const videoUri = resolveStatusMediaUrl(item.videoUrl);
+  const previewUri = resolveStatusMediaUrl(item.videoPreviewUrl);
+  const imageUri = resolveStatusMediaUrl(item.imageUrl);
+  const avatarUri = resolveStatusMediaUrl(item.author?.avatarUrl);
+
+  const postTime = useMemo(() => formatPostTime(item.createdAt), [item.createdAt]);
+
+  const authorName = item.author?.name ?? item.author?.username ?? item.userId;
+  const authorUsername = item.author?.username;
+  const showUsername = Boolean(authorUsername && authorUsername !== authorName);
+
+  const onAuthOrExpired = useCallback(() => {
+    void requestStatusMediaRefresh(item.id, getStatusById);
+  }, [item.id]);
+
+  const handleSeek = useCallback(
+    (targetSeconds: number) => {
+      if (!player) return;
+      const total = player.duration;
+      const clamped = Math.min(
+        Math.max(targetSeconds, 0),
+        Number.isFinite(total) && total > 0 ? total : targetSeconds
+      );
+      // eslint-disable-next-line react-hooks/immutability
+      player.currentTime = clamped;
+      setPositionRevision((r) => r + 1);
+    },
+    [player]
+  );
+
+  return (
+    <View style={[styles.page, { height, backgroundColor: theme.mediaBackground }]}>
+      <View style={styles.videoArea}>
+        {videoUri ? (
+          <StatusVideoPlayer
+            uri={videoUri}
+            style={styles.video}
+            autoplay
+            isActive={isActive}
+            posterSource={
+              previewUri ? { uri: previewUri } : imageUri ? { uri: imageUri } : null
+            }
+            contentFit="contain"
+            videoId={item.id}
+            onAuthOrExpired={onAuthOrExpired}
+            onPlayerReady={setPlayer}
+          />
+        ) : imageUri ? (
+          <Image source={{ uri: imageUri }} style={styles.video} resizeMode="cover" />
+        ) : (
+          <View style={styles.mediaFallback}>
+            <Text style={[styles.mediaFallbackText, { color: theme.text }]}>
+              Video unavailable
+            </Text>
+          </View>
+        )}
+        <View style={styles.actionBarContainer}>
+          {avatarUri ? (
+              <Pressable
+                accessibilityLabel="Creator profile"
+                accessibilityRole="button"
+                hitSlop={12}
+                style={[styles.actionAvatar, { borderColor: theme.onMedia }]}
+              >
+              <Image source={{ uri: avatarUri }} style={styles.actionAvatarImage} />
+            </Pressable>
+          ) : null}
+          <StatusActions
+            item={item}
+            theme={theme}
+            onToggleLike={onToggleLike}
+            onOpenComments={() => {}}
+            onShare={() => {}}
+            vertical
+          />
+        </View>
+      </View>
+      <View style={styles.bottomOverlay}>
+        <View style={styles.gradientTop} />
+        <View style={styles.gradientMid} />
+        <View style={styles.gradientBottom} />
+        <View style={styles.overlayContent}>
+          <View style={styles.creatorRow}>
+            {avatarUri ? <Image source={{ uri: avatarUri }} style={styles.avatar} /> : null}
+            <View style={styles.creatorMeta}>
+              <Text style={[styles.authorName, { color: theme.text }]}>{authorName}</Text>
+              {showUsername ? (
+                <Text style={[styles.authorUsername, { color: theme.textSecondary }]}>
+                  {authorUsername}
+                </Text>
+              ) : null}
+              <Text style={[styles.postTime, { color: theme.textSecondary }]}>{postTime}</Text>
+            </View>
+          </View>
+          {item.textContent ? (
+            <Text style={[styles.caption, { color: theme.text }]}>{item.textContent}</Text>
+          ) : null}
+          {player ? (
+            <VideoSeekBar
+              player={player}
+              positionRevision={positionRevision}
+              onSeek={handleSeek}
+              onScrubStart={() => {}}
+              onScrubEnd={() => {}}
+            />
+          ) : null}
+        </View>
+      </View>
+    </View>
+  );
+});
 
 export default function Reels() {
   const theme = useTheme();
@@ -237,7 +383,7 @@ export default function Reels() {
 
   return (
     <View
-      style={styles.root}
+      style={[styles.root, { backgroundColor: theme.background }]}
       onLayout={(event) => {
         const nextHeight = event.nativeEvent.layout.height;
         if (
@@ -265,49 +411,14 @@ export default function Reels() {
         viewabilityConfig={REELS_VIEWABILITY_CONFIG}
         renderItem={({ item, index }) => {
           const isActive = index === activeIndex;
-          const videoUri = resolveStatusMediaUrl(item.videoUrl);
-          const previewUri = resolveStatusMediaUrl(item.videoPreviewUrl);
-          const imageUri = resolveStatusMediaUrl(item.imageUrl);
-          const avatarUri = resolveStatusMediaUrl(item.author?.avatarUrl);
           return (
-            <View style={[styles.page, { height: itemHeight }]}>
-              {videoUri ? (
-                <StatusVideoPlayer
-                  uri={videoUri}
-                  style={styles.video}
-                  autoplay
-                  isActive={isActive}
-                  posterSource={previewUri ? { uri: previewUri } : imageUri ? { uri: imageUri } : null}
-                  contentFit="cover"
-                  videoId={item.id}
-                  onAuthOrExpired={() => {
-                    void requestStatusMediaRefresh(item.id, getStatusById);
-                  }}
-                />
-              ) : imageUri ? (
-                <Image source={{ uri: imageUri }} style={styles.video} resizeMode="cover" />
-              ) : (
-                <View style={styles.mediaFallback}>
-                  <Text style={styles.mediaFallbackText}>Video unavailable</Text>
-                </View>
-              )}
-              <View style={styles.overlay}>
-                <View style={styles.creatorRow}>
-                  {avatarUri ? (
-                    <Image source={{ uri: avatarUri }} style={styles.avatar} />
-                  ) : null}
-                  <Text style={styles.username}>{item.author?.username ?? item.author?.name ?? item.userId}</Text>
-                </View>
-                {item.textContent ? <Text style={styles.caption}>{item.textContent}</Text> : null}
-                <StatusActions
-                  item={item}
-                  theme={theme}
-                  onToggleLike={handleToggleLike}
-                  onOpenComments={() => {}}
-                  onShare={() => {}}
-                />
-              </View>
-            </View>
+            <ReelItem
+              item={item}
+              height={itemHeight}
+              isActive={isActive}
+              theme={theme}
+              onToggleLike={handleToggleLike}
+            />
           );
         }}
         ListFooterComponent={loadingMore ? <ActivityIndicator color={theme.primary} /> : undefined}
@@ -317,23 +428,76 @@ export default function Reels() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#000' },
+  root: { flex: 1 },
   list: { flex: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
   retry: { padding: 8 },
-  page: { width: '100%', backgroundColor: '#000', overflow: 'hidden' },
-  video: { width: '100%', height: '100%' },
+  page: { width: '100%', overflow: 'hidden' },
+  video: { flex: 1 },
+  videoArea: { flex: 1 },
   mediaFallback: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
-  mediaFallbackText: { color: '#fff', fontSize: 15, fontWeight: '600' },
-  overlay: {
+  mediaFallbackText: { fontSize: 15, fontWeight: '600' },
+  actionBarContainer: {
     position: 'absolute',
-    left: 12,
-    right: 12,
-    bottom: 24,
+    right: 14,
+    bottom: 130,
+    alignItems: 'center',
     gap: 8,
   },
-  creatorRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  avatar: { width: 36, height: 36, borderRadius: 18 },
-  username: { color: '#fff', fontWeight: '700' },
-  caption: { color: '#fff' },
+  actionAvatar: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    borderWidth: 2,
+    overflow: 'hidden',
+  },
+  actionAvatarImage: {
+    width: '100%',
+    height: '100%',
+  },
+  bottomOverlay: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    height: 200,
+    overflow: 'hidden',
+  },
+  gradientTop: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 90,
+  },
+  gradientMid: {
+    position: 'absolute',
+    top: 90,
+    left: 0,
+    right: 0,
+    height: 50,
+    backgroundColor: withAlpha('#000000', 0.35),
+  },
+  gradientBottom: {
+    position: 'absolute',
+    top: 140,
+    left: 0,
+    right: 0,
+    height: 60,
+    backgroundColor: withAlpha('#000000', 0.8),
+  },
+  overlayContent: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    gap: 8,
+  },
+  creatorRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  creatorMeta: { gap: 2 },
+  avatar: { width: 32, height: 32, borderRadius: 16 },
+  authorName: { fontWeight: '700', fontSize: 14 },
+  authorUsername: { fontSize: 12 },
+  postTime: { fontSize: 11 },
+  caption: { fontSize: 13, lineHeight: 18 },
 });
