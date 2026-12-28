@@ -11,7 +11,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { Plus, RotateCcw, RotateCw, Share2 } from 'lucide-react-native';
+import { Ellipsis, RotateCcw, RotateCw, Share2 } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { VideoPlayer } from 'expo-video';
 import { useIsFocused, useRouter } from 'expo-router';
@@ -19,10 +19,14 @@ import { useTheme } from '@/hooks/use-theme';
 import { withAlpha } from '@/constants/theme';
 import { StatusVideoPlayer, VideoSeekBar } from '@/components/shared/video/StatusVideoPlayer';
 import { shouldMountReelVideo } from '@/components/shared/video/video-transition-state';
+import { EditPostModal } from '@/components/home/EditPostModal';
 import { StatusActions } from '@/components/home/StatusActions';
+import { StatusActionSheet } from '@/components/home/StatusActionSheet';
 import { ShareStatusModal } from '@/components/home/ShareStatusModal';
 import { PostCommentsModal } from '@/components/home/PostCommentsModal';
 import { useHomeConversations } from '@/hooks/use-home-conversations';
+import { usePostFriendships } from '@/hooks/use-post-friendships';
+import { hideFeedPost } from '@/services/api/feed.api';
 import { getReels } from '@/services/api/reels.api';
 import { getStatusById, resolveStatusMediaUrl } from '@/services/api/statuses.api';
 import { StatusViewBatchCoordinator } from '@/services/api/status-views';
@@ -83,6 +87,7 @@ type ReelItemProps = {
   onToggleLike: (item: StatusItem) => void;
   onOpenComments: (item: StatusItem) => void;
   onShare: (item: StatusItem) => void;
+  onOpenMenu: (item: StatusItem) => void;
   onSeekingChange: (seeking: boolean) => void;
 };
 
@@ -95,6 +100,7 @@ const ReelItem = memo(function ReelItem({
   onToggleLike,
   onOpenComments,
   onShare,
+  onOpenMenu,
   onSeekingChange,
 }: ReelItemProps) {
   const router = useRouter();
@@ -306,15 +312,15 @@ const ReelItem = memo(function ReelItem({
       </View>
 
       <View
-        style={[styles.bottomOverlay, { height: 220 + bottomInset }]}
+        style={[
+          styles.bottomOverlay,
+          {
+            height: 200 + bottomInset,
+            experimental_backgroundImage: `linear-gradient(to bottom, ${withAlpha(theme.mediaBackground, 0)} 0%, ${withAlpha(theme.mediaBackground, 0.24)} 48%, ${withAlpha(theme.mediaBackground, 0.65)} 100%)`,
+          },
+        ]}
         pointerEvents="none"
-      >
-        <View style={[styles.scrimBand, { flex: 1, backgroundColor: withAlpha(theme.mediaBackground, 0.04) }]} />
-        <View style={[styles.scrimBand, { flex: 1, backgroundColor: withAlpha(theme.mediaBackground, 0.14) }]} />
-        <View style={[styles.scrimBand, { flex: 1, backgroundColor: withAlpha(theme.mediaBackground, 0.3) }]} />
-        <View style={[styles.scrimBand, { flex: 1.2, backgroundColor: withAlpha(theme.mediaBackground, 0.5) }]} />
-        <View style={[styles.scrimBand, { flex: 1.4, backgroundColor: withAlpha(theme.mediaBackground, 0.72) }]} />
-      </View>
+      />
 
       <View
         style={[
@@ -484,21 +490,6 @@ const ReelItem = memo(function ReelItem({
               </Text>
             )}
           </Pressable>
-          <Pressable
-            accessibilityLabel="Follow creator"
-            accessibilityRole="button"
-            hitSlop={8}
-            onPress={handleAuthorPress}
-            style={[
-              styles.followBadge,
-              {
-                backgroundColor: theme.primary,
-                borderColor: theme.mediaBackground,
-              },
-            ]}
-          >
-            <Plus size={12} color={theme.onMedia} strokeWidth={3} />
-          </Pressable>
         </View>
         <StatusActions
           item={item}
@@ -512,6 +503,18 @@ const ReelItem = memo(function ReelItem({
           iconSize={28}
           shareIcon={<Share2 size={26} color={theme.onMedia} strokeWidth={2} />}
         />
+        <Pressable
+          accessibilityLabel="More options"
+          accessibilityRole="button"
+          hitSlop={8}
+          onPress={() => onOpenMenu(item)}
+          style={({ pressed }) => [
+            styles.moreActionBtn,
+            pressed && styles.moreActionBtnPressed,
+          ]}
+        >
+          <Ellipsis size={26} color={theme.onMedia} strokeWidth={2} />
+        </Pressable>
       </View>
     </View>
   );
@@ -544,11 +547,28 @@ export default function Reels() {
   const [error, setError] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const [isSeeking, setIsSeeking] = useState(false);
+  const [menuTarget, setMenuTarget] = useState<StatusItem | null>(null);
+  const [editTarget, setEditTarget] = useState<StatusItem | null>(null);
   const [shareTarget, setShareTarget] = useState<StatusItem | null>(null);
   const [commentsTarget, setCommentsTarget] = useState<{
     postId: string;
     postAuthorId?: string;
   } | null>(null);
+  const authorIds = useMemo(
+    () => items.map((s) => s.userId).filter(Boolean),
+    [items]
+  );
+  const {
+    friendshipByUser,
+    friendshipActingIds,
+    handleFriendshipPress,
+    requestUnmutual,
+  } = usePostFriendships({
+    currentUserId,
+    authorIds,
+    activeAuthorId: menuTarget?.userId ?? null,
+    isActive: isScreenActive,
+  });
   const { height: windowHeight } = useWindowDimensions();
   const [viewportHeight, setViewportHeight] = useState(0);
   const itemHeight = viewportHeight > 0 ? viewportHeight : windowHeight;
@@ -702,6 +722,50 @@ export default function Reels() {
     [toggleReaction]
   );
 
+  const closeMenu = useCallback(() => {
+    setMenuTarget(null);
+  }, []);
+
+  const removeReelLocal = useCallback((statusId: string) => {
+    setItems((prev) => {
+      const next = prev.filter((s) => s.id !== statusId);
+      setActiveIndex((cur) => Math.max(0, Math.min(cur, Math.max(0, next.length - 1))));
+      return next;
+    });
+  }, []);
+
+  const removeReelAuthorLocal = useCallback((userId: string) => {
+    setItems((prev) => {
+      const next = prev.filter((s) => s.userId !== userId);
+      setActiveIndex((cur) => Math.max(0, Math.min(cur, Math.max(0, next.length - 1))));
+      return next;
+    });
+  }, []);
+
+  const handleHideReelPost = useCallback((post: StatusItem) => {
+    setItems((prev) => {
+      const index = prev.findIndex((s) => s.id === post.id);
+      if (index < 0) return prev;
+      const next = prev.filter((s) => s.id !== post.id);
+      setActiveIndex((cur) => Math.max(0, Math.min(cur, Math.max(0, next.length - 1))));
+      void hideFeedPost(post.id).catch(() => {
+        setItems((current) =>
+          current.some((s) => s.id === post.id)
+            ? current
+            : [...current.slice(0, index), post, ...current.slice(index)]
+        );
+      });
+      return next;
+    });
+  }, []);
+
+  const handleUnmutual = useCallback(
+    (authorId: string, authorName: string | null | undefined) => {
+      requestUnmutual(authorId, authorName);
+    },
+    [requestUnmutual]
+  );
+
   if (loading) {
     if (__DEV__) console.log('[Reels Screen] Rendering: loading state');
     return (
@@ -797,11 +861,30 @@ export default function Reels() {
               onShare={(reelItem) => {
                 setShareTarget(reelItem);
               }}
+              onOpenMenu={setMenuTarget}
               onSeekingChange={setIsSeeking}
             />
           );
         }}
         ListFooterComponent={loadingMore ? <ActivityIndicator color={theme.primary} /> : undefined}
+      />
+
+      <StatusActionSheet
+        target={menuTarget}
+        currentUserId={currentUserId}
+        friendshipStatus={
+          menuTarget ? friendshipByUser[menuTarget.userId]?.status : undefined
+        }
+        friendshipActing={
+          menuTarget ? friendshipActingIds.has(menuTarget.userId) : false
+        }
+        onClose={closeMenu}
+        onEditPost={setEditTarget}
+        onHidePost={handleHideReelPost}
+        onPostDeleted={removeReelLocal}
+        onUserBlocked={removeReelAuthorLocal}
+        onUnmutual={handleUnmutual}
+        onMutualAction={handleFriendshipPress}
       />
 
       <ShareStatusModal
@@ -816,6 +899,18 @@ export default function Reels() {
         postId={commentsTarget?.postId ?? null}
         postAuthorId={commentsTarget?.postAuthorId ?? null}
         onClose={() => setCommentsTarget(null)}
+      />
+
+      <EditPostModal
+        visible={Boolean(editTarget)}
+        post={editTarget}
+        currentUserId={currentUserId}
+        onClose={() => setEditTarget(null)}
+        onSaved={(updated) => {
+          setItems((prev) =>
+            prev.map((s) => (s.id === updated.id ? { ...s, ...updated } : s))
+          );
+        }}
       />
     </View>
   );
@@ -836,10 +931,6 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
-    flexDirection: 'column',
-  },
-  scrimBand: {
-    width: '100%',
   },
   overlayContent: {
     position: 'absolute',
@@ -940,6 +1031,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     zIndex: 25,
   },
+  moreActionBtn: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 48,
+    minWidth: 48,
+    marginTop: 14,
+  },
+  moreActionBtnPressed: {
+    opacity: 0.55,
+    transform: [{ scale: 0.92 }],
+  },
   actionAvatarWrapper: {
     position: 'relative',
     alignItems: 'center',
@@ -961,15 +1063,5 @@ const styles = StyleSheet.create({
   actionAvatarInitial: {
     fontSize: 17,
     fontWeight: '700',
-  },
-  followBadge: {
-    position: 'absolute',
-    bottom: -7,
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    borderWidth: 1.5,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
 });
