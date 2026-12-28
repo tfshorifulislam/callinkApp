@@ -14,8 +14,8 @@ import type { StatusItem } from "@/types/chat";
 
 type ThemeColors = ReturnType<typeof useTheme>;
 
-const ACTION_ICON_SIZE = 24;
-const ACTION_ICON_STROKE_WIDTH = 2;
+const ACTION_ICON_SIZE = 20;
+const ACTION_ICON_STROKE_WIDTH = 1.85;
 
 export interface StatusActionsProps {
   item: StatusItem;
@@ -65,6 +65,7 @@ export const StatusActions = memo(function StatusActions({
     ? withAlpha(theme.onMedia, 0.92)
     : theme.textSecondary;
   const countShadowStyle = onMedia ? styles.onMediaCountShadow : undefined;
+  const strokeWidth = ACTION_ICON_STROKE_WIDTH;
 
   return (
     <View style={[styles.actionBar, vertical && styles.actionBarVertical]}>
@@ -84,13 +85,13 @@ export const StatusActions = memo(function StatusActions({
             size={iconSize}
             color={theme.primary}
             fill={theme.primary}
-            strokeWidth={ACTION_ICON_STROKE_WIDTH}
+            strokeWidth={strokeWidth}
           />
         ) : (
           <Heart
             size={iconSize}
             color={iconColor}
-            strokeWidth={ACTION_ICON_STROKE_WIDTH}
+            strokeWidth={strokeWidth}
           />
         )}
         {reactionCount > 0 ? (
@@ -117,7 +118,7 @@ export const StatusActions = memo(function StatusActions({
           <ChartBellCurve
             size={iconSize}
             color={iconColor}
-            strokeWidth={ACTION_ICON_STROKE_WIDTH}
+            strokeWidth={strokeWidth}
           />
           {viewCount > 0 ? (
             <Text
@@ -148,7 +149,7 @@ export const StatusActions = memo(function StatusActions({
         <MessageCircle
           size={iconSize}
           color={iconColor}
-          strokeWidth={ACTION_ICON_STROKE_WIDTH}
+          strokeWidth={strokeWidth}
         />
         {commentCount > 0 ? (
           <Text
@@ -179,7 +180,7 @@ export const StatusActions = memo(function StatusActions({
           <SendHorizontal
             size={iconSize}
             color={iconColor}
-            strokeWidth={ACTION_ICON_STROKE_WIDTH}
+            strokeWidth={strokeWidth}
           />
         )}
       </Pressable>

@@ -26,6 +26,7 @@ import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
+import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.IconCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -585,9 +586,7 @@ object IncomingCallManager {
         )
       )
 
-    val largeIconBitmap = avatarBitmap ?: runCatching {
-      BitmapFactory.decodeResource(appContext.resources, appContext.applicationInfo.icon)
-    }.getOrNull()
+    val largeIconBitmap = avatarBitmap ?: resolveAppIconBitmap(appContext)
     if (largeIconBitmap != null) {
       builder.setLargeIcon(largeIconBitmap)
     }
@@ -649,6 +648,24 @@ object IncomingCallManager {
       manager.createNotificationChannel(channel)
     } catch (_: Throwable) {
     }
+  }
+
+  private fun resolveAppIconBitmap(appContext: Context): Bitmap? {
+    val iconRes = appContext.applicationInfo.icon
+    if (iconRes == 0) return null
+    return runCatching {
+      val drawable = ContextCompat.getDrawable(appContext, iconRes) ?: return@runCatching null
+      val size = 192
+      val width = if (drawable.intrinsicWidth > 0) drawable.intrinsicWidth.coerceAtMost(size) else size
+      val height = if (drawable.intrinsicHeight > 0) drawable.intrinsicHeight.coerceAtMost(size) else size
+      val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+      val canvas = Canvas(bitmap)
+      drawable.setBounds(0, 0, canvas.width, canvas.height)
+      drawable.draw(canvas)
+      bitmap
+    }.getOrNull() ?: runCatching {
+      BitmapFactory.decodeResource(appContext.resources, iconRes)
+    }.getOrNull()
   }
 
   private fun resolveSmallIconRes(appContext: Context): Int {

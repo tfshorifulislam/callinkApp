@@ -159,7 +159,7 @@ export const StatusCard = memo(function StatusCard({
                 pressed && styles.pressed,
               ]}
             >
-              <Ellipsis size={18} color={theme.textSecondary} />
+              <Ellipsis size={16} strokeWidth={1.85} color={theme.textSecondary} />
             </Pressable>
           </View>
 

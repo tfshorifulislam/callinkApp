@@ -505,8 +505,7 @@ const ReelItem = memo(function ReelItem({
           onShare={onShare}
           vertical
           onMedia
-          iconSize={28}
-          shareIcon={<Share2 size={26} color={theme.onMedia} strokeWidth={2} />}
+          shareIcon={<Share2 size={20} color={theme.onMedia} strokeWidth={1.85} />}
         />
         <Pressable
           accessibilityLabel="More options"
@@ -518,7 +517,7 @@ const ReelItem = memo(function ReelItem({
             pressed && styles.moreActionBtnPressed,
           ]}
         >
-          <Ellipsis size={26} color={theme.onMedia} strokeWidth={2} />
+          <Ellipsis size={16} color={theme.onMedia} strokeWidth={1.85} />
         </Pressable>
       </View>
     </View>
