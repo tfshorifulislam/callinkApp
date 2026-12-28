@@ -1,6 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
+  AppState,
   FlatList,
   Image,
   Pressable,
@@ -9,12 +11,14 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { ExternalLink } from 'lucide-react-native';
+import { Plus, RotateCcw, RotateCw, Share2 } from 'lucide-react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { VideoPlayer } from 'expo-video';
-import { useRouter } from 'expo-router';
+import { useIsFocused, useRouter } from 'expo-router';
 import { useTheme } from '@/hooks/use-theme';
 import { withAlpha } from '@/constants/theme';
 import { StatusVideoPlayer, VideoSeekBar } from '@/components/shared/video/StatusVideoPlayer';
+import { shouldMountReelVideo } from '@/components/shared/video/video-transition-state';
 import { StatusActions } from '@/components/home/StatusActions';
 import { ShareStatusModal } from '@/components/home/ShareStatusModal';
 import { PostCommentsModal } from '@/components/home/PostCommentsModal';
@@ -29,6 +33,10 @@ import type { StatusItem } from '@/types/chat';
 
 const PAGE_SIZE = 10;
 const REELS_VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 60 };
+const REELS_ACTIVE_BUFFER_SECONDS = 15;
+const REELS_PRELOAD_BUFFER_SECONDS = 4;
+const REELS_CONTROLS_HIDE_MS = 2000;
+const REELS_SKIP_SECONDS = 5;
 
 type ReelsViewToken = {
   index?: number | null;
@@ -50,28 +58,57 @@ function formatPostTime(createdAt: string): string {
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
+function commitPlayerSeek(
+  targetPlayer: VideoPlayer,
+  targetSeconds: number,
+  resumePlayback: boolean
+) {
+  const total = targetPlayer.duration;
+  const clamped = Math.min(
+    Math.max(targetSeconds, 0),
+    Number.isFinite(total) && total > 0 ? total : targetSeconds
+  );
+  targetPlayer.currentTime = clamped;
+  if (resumePlayback) {
+    targetPlayer.play();
+  }
+}
+
 type ReelItemProps = {
   item: StatusItem;
   height: number;
   isActive: boolean;
+  shouldMountVideo: boolean;
   theme: ReturnType<typeof useTheme>;
   onToggleLike: (item: StatusItem) => void;
   onOpenComments: (item: StatusItem) => void;
   onShare: (item: StatusItem) => void;
+  onSeekingChange: (seeking: boolean) => void;
 };
 
 const ReelItem = memo(function ReelItem({
   item,
   height,
   isActive,
+  shouldMountVideo,
   theme,
   onToggleLike,
   onOpenComments,
   onShare,
+  onSeekingChange,
 }: ReelItemProps) {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const [player, setPlayer] = useState<VideoPlayer | null>(null);
   const [positionRevision, setPositionRevision] = useState(0);
+  const [controlsVisible, setControlsVisible] = useState(false);
+  const [skipFeedback, setSkipFeedback] = useState<'back' | 'forward' | null>(null);
+  const [skipFeedbackOpacity] = useState(() => new Animated.Value(0));
+  const wasPlayingBeforeScrubRef = useRef(false);
+  const isPausedRef = useRef(false);
+  const isScrubbingRef = useRef(false);
+  const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const skipFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const videoUri = resolveStatusMediaUrl(item.videoUrl);
   const previewUri = resolveStatusMediaUrl(item.videoPreviewUrl);
   const imageUri = resolveStatusMediaUrl(item.imageUrl);
@@ -104,94 +141,365 @@ const ReelItem = memo(function ReelItem({
     void requestStatusMediaRefresh(item.id, getStatusById);
   }, [item.id]);
 
+  const clearHideTimer = useCallback(() => {
+    if (hideTimerRef.current) {
+      clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleControlsHide = useCallback(() => {
+    clearHideTimer();
+    if (isPausedRef.current || isScrubbingRef.current) return;
+    hideTimerRef.current = setTimeout(() => {
+      hideTimerRef.current = null;
+      if (!isPausedRef.current && !isScrubbingRef.current) {
+        setControlsVisible(false);
+      }
+    }, REELS_CONTROLS_HIDE_MS);
+  }, [clearHideTimer]);
+
+  useEffect(() => {
+    return () => {
+      clearHideTimer();
+      if (skipFeedbackTimerRef.current) {
+        clearTimeout(skipFeedbackTimerRef.current);
+        skipFeedbackTimerRef.current = null;
+      }
+    };
+  }, [clearHideTimer]);
+
+  const [prevIsActive, setPrevIsActive] = useState(isActive);
+  if (isActive !== prevIsActive) {
+    setPrevIsActive(isActive);
+    if (!isActive && controlsVisible) {
+      setControlsVisible(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!isActive) {
+      clearHideTimer();
+      isPausedRef.current = false;
+      isScrubbingRef.current = false;
+    }
+  }, [isActive, clearHideTimer]);
+
+  const handlePlaybackStateChange = useCallback(
+    (isPlaying: boolean) => {
+      isPausedRef.current = !isPlaying;
+      setControlsVisible(true);
+      if (isPlaying) {
+        scheduleControlsHide();
+      } else {
+        clearHideTimer();
+      }
+    },
+    [clearHideTimer, scheduleControlsHide]
+  );
+
+  const handleSkipBy = useCallback(
+    (deltaSeconds: number) => {
+      if (!player) return;
+      try {
+        const current = Number.isFinite(player.currentTime) ? player.currentTime : 0;
+        commitPlayerSeek(player, current + deltaSeconds, false);
+        setPositionRevision((r) => r + 1);
+      } catch {
+        setPlayer(null);
+        return;
+      }
+
+      setControlsVisible(true);
+      scheduleControlsHide();
+
+      setSkipFeedback(deltaSeconds < 0 ? 'back' : 'forward');
+      skipFeedbackOpacity.stopAnimation();
+      skipFeedbackOpacity.setValue(1);
+      if (skipFeedbackTimerRef.current) clearTimeout(skipFeedbackTimerRef.current);
+      skipFeedbackTimerRef.current = setTimeout(() => {
+        skipFeedbackTimerRef.current = null;
+        Animated.timing(skipFeedbackOpacity, {
+          toValue: 0,
+          duration: 180,
+          useNativeDriver: true,
+        }).start(() => setSkipFeedback(null));
+      }, 320);
+    },
+    [player, scheduleControlsHide, skipFeedbackOpacity]
+  );
+
   const handleSeek = useCallback(
     (targetSeconds: number) => {
       if (!player) return;
-      const total = player.duration;
-      const clamped = Math.min(
-        Math.max(targetSeconds, 0),
-        Number.isFinite(total) && total > 0 ? total : targetSeconds
-      );
-      // eslint-disable-next-line react-hooks/immutability
-      player.currentTime = clamped;
-      setPositionRevision((r) => r + 1);
+      try {
+        commitPlayerSeek(player, targetSeconds, wasPlayingBeforeScrubRef.current);
+        isPausedRef.current = !wasPlayingBeforeScrubRef.current;
+        setPositionRevision((r) => r + 1);
+      } catch {
+        setPlayer(null);
+      }
     },
     [player]
   );
 
+  const handlePlayerError = useCallback(() => {
+    setPlayer(null);
+  }, []);
+
+  const handleScrubStart = useCallback(() => {
+    isScrubbingRef.current = true;
+    clearHideTimer();
+    setControlsVisible(true);
+    if (player) {
+      try {
+        wasPlayingBeforeScrubRef.current = Boolean(player.playing);
+      } catch {
+        wasPlayingBeforeScrubRef.current = false;
+      }
+    } else {
+      wasPlayingBeforeScrubRef.current = false;
+    }
+    onSeekingChange(true);
+  }, [player, onSeekingChange, clearHideTimer]);
+
+  const handleScrubEnd = useCallback(() => {
+    isScrubbingRef.current = false;
+    onSeekingChange(false);
+    scheduleControlsHide();
+  }, [onSeekingChange, scheduleControlsHide]);
+
+  const bottomInset = Math.max(insets.bottom, 12);
+  const authorInitial = (authorName.trim()[0] ?? '?').toUpperCase();
+  const posterUri = previewUri ?? imageUri;
+
   return (
     <View style={[styles.page, { height, backgroundColor: theme.mediaBackground }]}>
       <View style={styles.videoArea}>
-        {videoUri ? (
+        {videoUri && shouldMountVideo ? (
           <StatusVideoPlayer
             uri={videoUri}
             style={styles.video}
             autoplay
             isActive={isActive}
-            posterSource={
-              previewUri ? { uri: previewUri } : imageUri ? { uri: imageUri } : null
+            forwardBufferSeconds={
+              isActive ? REELS_ACTIVE_BUFFER_SECONDS : REELS_PRELOAD_BUFFER_SECONDS
             }
+            minimalPlayPause
+            posterSource={posterUri ? { uri: posterUri } : null}
             contentFit="contain"
             videoId={item.id}
             onAuthOrExpired={onAuthOrExpired}
+            onError={handlePlayerError}
+            onPlaybackStateChange={handlePlaybackStateChange}
             onPlayerReady={setPlayer}
           />
-        ) : imageUri ? (
-          <Image source={{ uri: imageUri }} style={styles.video} resizeMode="cover" />
+        ) : posterUri ? (
+          <Image source={{ uri: posterUri }} style={styles.video} resizeMode="contain" />
         ) : (
           <View style={styles.mediaFallback}>
-            <Text style={[styles.mediaFallbackText, { color: theme.text }]}>
-              Video unavailable
+            <Text style={[styles.mediaFallbackText, { color: theme.onMedia }]}>
+              {videoUri ? '' : 'Video unavailable'}
             </Text>
           </View>
         )}
       </View>
-      <View style={styles.bottomOverlay}>
-        <View style={styles.gradientTop} />
-        <View style={styles.gradientMid} />
-        <View style={styles.gradientBottom} />
-        <View style={styles.overlayContent}>
-          <View style={styles.creatorRow}>
-            <View style={styles.creatorMeta}>
-              <Pressable onPress={handleAuthorPress} hitSlop={8} style={styles.namePressable}>
-                <Text style={[styles.authorName, { color: theme.text }]} numberOfLines={1}>{authorName}</Text>
-              </Pressable>
+
+      <View
+        style={[styles.bottomOverlay, { height: 220 + bottomInset }]}
+        pointerEvents="none"
+      >
+        <View style={[styles.scrimBand, { flex: 1, backgroundColor: withAlpha(theme.mediaBackground, 0.04) }]} />
+        <View style={[styles.scrimBand, { flex: 1, backgroundColor: withAlpha(theme.mediaBackground, 0.14) }]} />
+        <View style={[styles.scrimBand, { flex: 1, backgroundColor: withAlpha(theme.mediaBackground, 0.3) }]} />
+        <View style={[styles.scrimBand, { flex: 1.2, backgroundColor: withAlpha(theme.mediaBackground, 0.5) }]} />
+        <View style={[styles.scrimBand, { flex: 1.4, backgroundColor: withAlpha(theme.mediaBackground, 0.72) }]} />
+      </View>
+
+      <View
+        style={[
+          styles.overlayContent,
+          {
+            bottom: bottomInset + 36,
+            left: 16 + insets.left,
+            right: 88 + insets.right,
+          },
+        ]}
+      >
+        <View style={styles.creatorRow}>
+          <View style={styles.creatorMeta}>
+            <Pressable onPress={handleAuthorPress} hitSlop={10} style={styles.namePressable}>
+              <Text
+                style={[styles.authorName, { color: theme.onMedia }]}
+                numberOfLines={1}
+              >
+                {authorName}
+              </Text>
+            </Pressable>
+            <View style={styles.usernameTimeRow}>
               {showUsername ? (
-                <Pressable onPress={handleAuthorPress} hitSlop={8}>
-                  <Text style={[styles.authorUsername, { color: theme.textSecondary }]} numberOfLines={1}>
+                <Pressable onPress={handleAuthorPress} hitSlop={10}>
+                  <Text
+                    style={[
+                      styles.authorUsername,
+                      { color: withAlpha(theme.onMedia, 0.78) },
+                    ]}
+                    numberOfLines={1}
+                  >
                     @{authorUsername}
                   </Text>
                 </Pressable>
               ) : null}
-              <Text style={[styles.postTime, { color: theme.textSecondary }]}>{postTime}</Text>
+              {postTime ? (
+                <Text
+                  style={[
+                    styles.postTime,
+                    { color: withAlpha(theme.onMedia, 0.68) },
+                  ]}
+                >
+                  {showUsername ? `· ${postTime}` : postTime}
+                </Text>
+              ) : null}
             </View>
           </View>
-          {item.textContent ? (
-            <Text style={[styles.caption, { color: theme.text }]}>{item.textContent}</Text>
-          ) : null}
-          {player ? (
-            <VideoSeekBar
-              player={player}
-              positionRevision={positionRevision}
-              onSeek={handleSeek}
-              onScrubStart={() => {}}
-              onScrubEnd={() => {}}
-            />
-          ) : null}
         </View>
-      </View>
-      <View style={styles.actionBarContainer}>
-        {avatarUri ? (
-            <Pressable
-              accessibilityLabel="Creator profile"
-              accessibilityRole="button"
-              hitSlop={12}
-              onPress={handleAuthorPress}
-              style={[styles.actionAvatar, { borderColor: theme.onMedia }]}
-            >
-            <Image source={{ uri: avatarUri }} style={styles.actionAvatarImage} />
-          </Pressable>
+        {item.textContent ? (
+          <Text
+            style={[
+              styles.caption,
+              { color: withAlpha(theme.onMedia, 0.94) },
+            ]}
+            numberOfLines={3}
+          >
+            {item.textContent}
+          </Text>
         ) : null}
+      </View>
+
+      {player && isActive && controlsVisible ? (
+        <View style={styles.skipControlsOverlay} pointerEvents="box-none">
+          <Pressable
+            accessibilityLabel="Rewind 5 seconds"
+            accessibilityRole="button"
+            hitSlop={12}
+            onPress={() => handleSkipBy(-REELS_SKIP_SECONDS)}
+            style={({ pressed }) => [
+              styles.skipBtn,
+              { left: 32 + insets.left },
+              pressed && styles.skipBtnPressed,
+            ]}
+          >
+            <RotateCcw size={22} color={theme.onMedia} strokeWidth={2.2} />
+            <Text style={[styles.skipBtnLabel, { color: theme.onMedia }]}>
+              -5s
+            </Text>
+          </Pressable>
+
+          <Pressable
+            accessibilityLabel="Forward 5 seconds"
+            accessibilityRole="button"
+            hitSlop={12}
+            onPress={() => handleSkipBy(REELS_SKIP_SECONDS)}
+            style={({ pressed }) => [
+              styles.skipBtn,
+              { right: 32 + insets.right },
+              pressed && styles.skipBtnPressed,
+            ]}
+          >
+            <RotateCw size={22} color={theme.onMedia} strokeWidth={2.2} />
+            <Text style={[styles.skipBtnLabel, { color: theme.onMedia }]}>
+              +5s
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      {skipFeedback ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.skipFeedbackPill,
+            skipFeedback === 'back'
+              ? { left: 32 + insets.left }
+              : { right: 32 + insets.right },
+            { opacity: skipFeedbackOpacity },
+          ]}
+        >
+          <Text style={[styles.skipFeedbackText, { color: theme.onMedia }]}>
+            {skipFeedback === 'back' ? '-5s' : '+5s'}
+          </Text>
+        </Animated.View>
+      ) : null}
+
+      {player && isActive && controlsVisible ? (
+        <View
+          style={[
+            styles.progressBarContainer,
+            {
+              bottom: bottomInset,
+              left: 16 + insets.left,
+              right: 16 + insets.right,
+            },
+          ]}
+        >
+          <VideoSeekBar
+            player={player}
+            positionRevision={positionRevision}
+            onSeek={handleSeek}
+            onScrubStart={handleScrubStart}
+            onScrubEnd={handleScrubEnd}
+            variant="reels"
+          />
+        </View>
+      ) : null}
+
+      <View
+        style={[
+          styles.actionBarContainer,
+          {
+            bottom: bottomInset + 38,
+            right: 12 + insets.right,
+          },
+        ]}
+      >
+        <View style={styles.actionAvatarWrapper}>
+          <Pressable
+            accessibilityLabel="Creator profile"
+            accessibilityRole="button"
+            hitSlop={10}
+            onPress={handleAuthorPress}
+            style={[
+              styles.actionAvatar,
+              {
+                borderColor: theme.onMedia,
+                backgroundColor: withAlpha(theme.primary, 0.28),
+              },
+            ]}
+          >
+            {avatarUri ? (
+              <Image source={{ uri: avatarUri }} style={styles.actionAvatarImage} />
+            ) : (
+              <Text style={[styles.actionAvatarInitial, { color: theme.onMedia }]}>
+                {authorInitial}
+              </Text>
+            )}
+          </Pressable>
+          <Pressable
+            accessibilityLabel="Follow creator"
+            accessibilityRole="button"
+            hitSlop={8}
+            onPress={handleAuthorPress}
+            style={[
+              styles.followBadge,
+              {
+                backgroundColor: theme.primary,
+                borderColor: theme.mediaBackground,
+              },
+            ]}
+          >
+            <Plus size={12} color={theme.onMedia} strokeWidth={3} />
+          </Pressable>
+        </View>
         <StatusActions
           item={item}
           theme={theme}
@@ -199,7 +507,10 @@ const ReelItem = memo(function ReelItem({
           onOpenComments={onOpenComments}
           onShare={onShare}
           vertical
-          shareIcon={<ExternalLink size={19} color={theme.text} strokeWidth={1.85} />}
+          onMedia
+          hideViews
+          iconSize={28}
+          shareIcon={<Share2 size={26} color={theme.onMedia} strokeWidth={2} />}
         />
       </View>
     </View>
@@ -208,6 +519,17 @@ const ReelItem = memo(function ReelItem({
 
 export default function Reels() {
   const theme = useTheme();
+  const isFocused = useIsFocused();
+  const [isAppActive, setIsAppActive] = useState(
+    () => AppState.currentState === 'active'
+  );
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      setIsAppActive(state === 'active');
+    });
+    return () => sub.remove();
+  }, []);
+  const isScreenActive = isFocused && isAppActive;
   const { data: myProfile } = useGetMyProfileQuery(undefined);
   const currentUserId = myProfile?.id ?? '';
   const { chats } = useHomeConversations(currentUserId);
@@ -221,6 +543,7 @@ export default function Reels() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [isSeeking, setIsSeeking] = useState(false);
   const [shareTarget, setShareTarget] = useState<StatusItem | null>(null);
   const [commentsTarget, setCommentsTarget] = useState<{
     postId: string;
@@ -435,9 +758,13 @@ export default function Reels() {
       <FlatList
         style={styles.list}
         data={items}
-        extraData={activeIndex}
+        extraData={`${activeIndex}:${isScreenActive ? 1 : 0}`}
         keyExtractor={(item) => item.id}
         getItemLayout={getItemLayout}
+        initialNumToRender={2}
+        maxToRenderPerBatch={2}
+        windowSize={3}
+        scrollEnabled={!isSeeking}
         pagingEnabled
         snapToInterval={itemHeight}
         snapToAlignment="start"
@@ -453,7 +780,12 @@ export default function Reels() {
             <ReelItem
               item={item}
               height={itemHeight}
-              isActive={isActive}
+              isActive={isActive && isScreenActive}
+              shouldMountVideo={shouldMountReelVideo({
+                index,
+                activeIndex,
+                isScreenActive,
+              })}
               theme={theme}
               onToggleLike={handleToggleLike}
               onOpenComments={(reelItem) => {
@@ -465,6 +797,7 @@ export default function Reels() {
               onShare={(reelItem) => {
                 setShareTarget(reelItem);
               }}
+              onSeekingChange={setIsSeeking}
             />
           );
         }}
@@ -493,73 +826,150 @@ const styles = StyleSheet.create({
   list: { flex: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
   retry: { padding: 8 },
-  page: { width: '100%', overflow: 'hidden' },
-  video: { flex: 1 },
-  videoArea: { flex: 1 },
+  page: { width: '100%', height: '100%', overflow: 'hidden' },
+  videoArea: { width: '100%', height: '100%' },
+  video: { width: '100%', height: '100%' },
   mediaFallback: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
   mediaFallbackText: { fontSize: 15, fontWeight: '600' },
-  actionBarContainer: {
-    position: 'absolute',
-    right: 14,
-    bottom: 130,
-    alignItems: 'center',
-    gap: 8,
-  },
-  actionAvatar: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    borderWidth: 2,
-    overflow: 'hidden',
-  },
-  actionAvatarImage: {
-    width: '100%',
-    height: '100%',
-  },
   bottomOverlay: {
     position: 'absolute',
     bottom: 0,
     left: 0,
     right: 0,
-    height: 200,
-    overflow: 'hidden',
+    flexDirection: 'column',
   },
-  gradientTop: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: 90,
-  },
-  gradientMid: {
-    position: 'absolute',
-    top: 90,
-    left: 0,
-    right: 0,
-    height: 50,
-    backgroundColor: withAlpha('#000000', 0.35),
-  },
-  gradientBottom: {
-    position: 'absolute',
-    top: 140,
-    left: 0,
-    right: 0,
-    height: 60,
-    backgroundColor: withAlpha('#000000', 0.8),
+  scrimBand: {
+    width: '100%',
   },
   overlayContent: {
     position: 'absolute',
-    bottom: 0,
-    left: 16,
-    right: 80,
     gap: 8,
-    paddingBottom: 24,
+    zIndex: 20,
   },
-  creatorRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  creatorMeta: { gap: 2, flexShrink: 1, minWidth: 0 },
+  creatorRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  creatorMeta: { flexShrink: 1, minWidth: 0, gap: 2 },
   namePressable: { flexShrink: 1, minWidth: 0 },
-  authorName: { fontWeight: '700', fontSize: 16, flexShrink: 1 },
-  authorUsername: { fontSize: 13 },
-  postTime: { fontSize: 12 },
-  caption: { fontSize: 14, lineHeight: 20, flexShrink: 1 },
+  usernameTimeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexWrap: 'wrap',
+  },
+  authorName: {
+    fontWeight: '700',
+    fontSize: 16,
+    letterSpacing: -0.2,
+    flexShrink: 1,
+    textShadowColor: 'rgba(0, 0, 0, 0.55)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
+  },
+  authorUsername: {
+    fontSize: 13,
+    fontWeight: '500',
+    textShadowColor: 'rgba(0, 0, 0, 0.5)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 2,
+  },
+  postTime: {
+    fontSize: 12,
+    fontWeight: '500',
+    textShadowColor: 'rgba(0, 0, 0, 0.5)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 2,
+  },
+  caption: {
+    fontSize: 14,
+    lineHeight: 20,
+    flexShrink: 1,
+    textShadowColor: 'rgba(0, 0, 0, 0.5)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
+  },
+  progressBarContainer: {
+    position: 'absolute',
+    zIndex: 30,
+  },
+  skipControlsOverlay: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: 0,
+    right: 0,
+    justifyContent: 'center',
+    zIndex: 22,
+  },
+  skipBtn: {
+    position: 'absolute',
+    top: '50%',
+    transform: [{ translateY: -28 }],
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: withAlpha('#000000', 0.36),
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+  },
+  skipBtnPressed: {
+    backgroundColor: withAlpha('#000000', 0.56),
+    transform: [{ translateY: -28 }, { scale: 0.9 }],
+  },
+  skipBtnLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    includeFontPadding: false,
+  },
+  skipFeedbackPill: {
+    position: 'absolute',
+    top: '50%',
+    transform: [{ translateY: -76 }],
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: withAlpha('#000000', 0.62),
+    zIndex: 26,
+  },
+  skipFeedbackText: {
+    fontSize: 12,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  actionBarContainer: {
+    position: 'absolute',
+    alignItems: 'center',
+    zIndex: 25,
+  },
+  actionAvatarWrapper: {
+    position: 'relative',
+    alignItems: 'center',
+    marginBottom: 18,
+  },
+  actionAvatar: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    borderWidth: 1.5,
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  actionAvatarImage: {
+    width: '100%',
+    height: '100%',
+  },
+  actionAvatarInitial: {
+    fontSize: 17,
+    fontWeight: '700',
+  },
+  followBadge: {
+    position: 'absolute',
+    bottom: -7,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 });

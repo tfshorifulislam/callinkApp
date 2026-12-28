@@ -12,12 +12,14 @@ import {
 
 import {
   areStringSetsEqual,
+  isPlayableVideoUri,
   POSTER_FADE_DURATION_MS,
   reconcileMountedVideoIds,
   resolveEffectiveMute,
   resolveStableAspectRatio,
   resolveVideoPosterUri,
   shouldDeferVideoMountForScrollRestore,
+  shouldMountReelVideo,
   shouldPlayVideo,
   shouldShowPosterOverlay,
   shouldShowVideoLoadingOverlay,
@@ -471,5 +473,23 @@ describe("Video transition state helpers", () => {
     assert.match(statusMediaSrc, /item\.videoWidth/);
     assert.match(statusMediaSrc, /item\.videoHeight/);
     assert.match(statusMediaSrc, /onLoad=\{handlePosterLoad\}/);
+  });
+
+  it("validates playable video URIs and bounds mounted Reels players to active + next", () => {
+    assert.equal(isPlayableVideoUri("https://cdn.example.com/reel.mp4"), true);
+    assert.equal(isPlayableVideoUri("file:///data/user/0/reel.mp4"), true);
+    assert.equal(isPlayableVideoUri("content://media/external/video/1"), true);
+    assert.equal(isPlayableVideoUri("/var/mobile/reel.mp4"), true);
+    assert.equal(isPlayableVideoUri(""), false);
+    assert.equal(isPlayableVideoUri("   "), false);
+    assert.equal(isPlayableVideoUri("not a valid url"), false);
+    assert.equal(isPlayableVideoUri("javascript:alert(1)"), false);
+    assert.equal(isPlayableVideoUri(null), false);
+
+    assert.equal(shouldMountReelVideo({ index: 2, activeIndex: 2, isScreenActive: true }), true);
+    assert.equal(shouldMountReelVideo({ index: 3, activeIndex: 2, isScreenActive: true }), true);
+    assert.equal(shouldMountReelVideo({ index: 1, activeIndex: 2, isScreenActive: true }), false);
+    assert.equal(shouldMountReelVideo({ index: 4, activeIndex: 2, isScreenActive: true }), false);
+    assert.equal(shouldMountReelVideo({ index: 2, activeIndex: 2, isScreenActive: false }), false);
   });
 });

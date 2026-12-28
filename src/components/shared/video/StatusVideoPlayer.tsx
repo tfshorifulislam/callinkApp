@@ -3,22 +3,24 @@ import { SymbolView } from "expo-symbols";
 import { useVideoPlayer, VideoView } from "expo-video";
 import type { VideoPlayer, VideoThumbnail } from "expo-video";
 import { useEvent, useEventListener } from "expo";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import {
   ActivityIndicator,
   Animated,
-  PanResponder,
   Platform,
   Pressable,
   StyleSheet,
   Text,
   View,
+  type GestureResponderEvent,
+  type StyleProp,
+  type ViewStyle,
 } from "react-native";
-import type { StyleProp, ViewStyle } from "react-native";
 
 import { useTheme } from "@/hooks/use-theme";
-import { Colors } from "@/constants/theme";
+import { Colors, withAlpha } from "@/constants/theme";
 import {
+  isPlayableVideoUri,
   POSTER_FADE_DURATION_MS,
   resolveEffectiveMute,
   resolveStableAspectRatio,
@@ -101,21 +103,55 @@ type StatusVideoPlayerProps = {
   onAuthOrExpired?: (uri: string) => void;
   /** Optional callback fired when the player enters a terminal error state. */
   onError?: (uri: string, message?: string) => void;
-  /** Optional callback fired once the expo-video `VideoPlayer` instance is created. */
-  onPlayerReady?: (player: VideoPlayer) => void;
+  /** Optional callback fired once the expo-video `VideoPlayer` instance is ready (or null on unmount/error). */
+  onPlayerReady?: (player: VideoPlayer | null) => void;
+  /**
+   * Minimal TikTok/Reels-style interaction: tap directly toggles play/pause
+   * with a subtle centered indicator, and hides the built-in skip/seekbar
+   * overlay so a single external seekbar can live at the screen bottom.
+   */
+  minimalPlayPause?: boolean;
+  /** Optional callback fired when user tap toggles playback in minimalPlayPause mode. */
+  onPlaybackStateChange?: (isPlaying: boolean) => void;
 };
 
 const CONTROLLER_HIDE_DELAY_MS = 3000;
 const SKIP_SECONDS = 10;
 let nextPlayerInstanceSeq = 0;
 
-function formatTime(totalSeconds: number): string {
-  const safe = Number.isFinite(totalSeconds) && totalSeconds > 0 ? totalSeconds : 0;
-  const floored = Math.floor(safe);
-  const minutes = Math.floor(floored / 60);
-  const seconds = floored % 60;
-  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+function readSafePlayerNumber(getter: () => number): number {
+  try {
+    const val = getter();
+    return Number.isFinite(val) && val > 0 ? val : 0;
+  } catch {
+    return 0;
+  }
 }
+
+function readSafePlayerPlaying(player: VideoPlayer): boolean {
+  try {
+    return Boolean(player.playing);
+  } catch {
+    return false;
+  }
+}
+
+function readSafePlayerStatus(player: VideoPlayer): VideoPlayer["status"] {
+  try {
+    return player.status;
+  } catch {
+    return "error";
+  }
+}
+
+function formatSeekTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return "00:00";
+  const whole = Math.floor(seconds);
+  const mins = Math.floor(whole / 60);
+  const secs = whole % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
 
 /**
  * Timeline seekbar with its own timeUpdate subscription, so periodic
@@ -129,6 +165,7 @@ export function VideoSeekBar({
   onSeek,
   onScrubStart,
   onScrubEnd,
+  variant = "default",
 }: {
   player: VideoPlayer;
   /** Bump to force a position read after seeks made while paused. */
@@ -136,90 +173,164 @@ export function VideoSeekBar({
   onSeek: (targetSeconds: number) => void;
   onScrubStart: () => void;
   onScrubEnd: () => void;
+  variant?: "default" | "reels";
 }) {
-  useEvent(player, "timeUpdate", {
-    currentTime: player.currentTime,
-    currentLiveTimestamp: null,
-    currentOffsetFromLive: null,
-    bufferedPosition: player.bufferedPosition,
-  });
-
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [scrubValue, setScrubValue] = useState(0);
-  const [trackWidth, setTrackWidth] = useState(0);
+  const [pendingSeekTime, setPendingSeekTime] = useState<number | null>(null);
+  const seekTrackRef = useRef<ComponentRef<typeof View> | null>(null);
+  const trackWidthRef = useRef(0);
+  const trackPageXRef = useRef(0);
+  const scrubValueRef = useRef(0);
 
-  const duration =
-    Number.isFinite(player.duration) && player.duration > 0
-      ? player.duration
-      : 0;
-  const displayTime = isScrubbing ? scrubValue : player.currentTime;
+  const timeUpdateEvent = useEvent(player, "timeUpdate", {
+    currentTime: readSafePlayerNumber(() => player.currentTime),
+    currentLiveTimestamp: null,
+    currentOffsetFromLive: null,
+    bufferedPosition: readSafePlayerNumber(() => player.bufferedPosition),
+  });
+
+  // Read positionRevision so parent seek bumps trigger a fresh read without remounting.
+  void positionRevision;
+
+  const duration = readSafePlayerNumber(() => player.duration);
+  const eventTime = timeUpdateEvent?.currentTime;
+  const currentTime =
+    typeof eventTime === "number" && Number.isFinite(eventTime) && eventTime >= 0
+      ? eventTime
+      : readSafePlayerNumber(() => player.currentTime);
+
+  const effectivePending =
+    pendingSeekTime !== null && Math.abs(currentTime - pendingSeekTime) < 0.6
+      ? null
+      : pendingSeekTime;
+  const displayTime = isScrubbing
+    ? scrubValue
+    : (effectivePending ?? currentTime);
   const progressPercent =
     duration > 0
       ? Math.min(100, Math.max(0, (displayTime / duration) * 100))
       : 0;
 
-  const positionFromX = (locationX: number) => {
-    if (trackWidth <= 0 || duration <= 0) return 0;
-    const ratio = Math.min(1, Math.max(0, locationX / trackWidth));
-    return ratio * duration;
-  };
+  const measureTrack = useCallback(() => {
+    seekTrackRef.current?.measureInWindow((x: number, _y: number, width: number) => {
+      if (Number.isFinite(x)) trackPageXRef.current = x;
+      if (Number.isFinite(width) && width > 0) trackWidthRef.current = width;
+    });
+  }, []);
 
-  // Draggable seekbar. Claiming the responder here also keeps these
-  // touches from reaching the video tap-to-toggle layer underneath.
-  const seekResponder = useMemo(
-    () =>
-      // PanResponder config needs the latest closures; the responder
-      // instance itself is memoized below.
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => true,
-        onMoveShouldSetPanResponder: () => true,
-        onPanResponderGrant: (evt) => {
-          onScrubStart();
-          setIsScrubbing(true);
-          setScrubValue(positionFromX(evt.nativeEvent.locationX));
-        },
-        onPanResponderMove: (evt) => {
-          setScrubValue(positionFromX(evt.nativeEvent.locationX));
-        },
-        onPanResponderRelease: () => {
-          setIsScrubbing(false);
-          onSeek(scrubValue);
-          onScrubEnd();
-        },
-        onPanResponderTerminate: () => {
-          setIsScrubbing(false);
-          onSeek(scrubValue);
-          onScrubEnd();
-        },
-      }),
-    // positionFromX is redefined per render from duration/trackWidth.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [duration, trackWidth, scrubValue, onSeek, onScrubStart, onScrubEnd]
+  const computeTimeFromEvent = useCallback(
+    (evt: GestureResponderEvent) => {
+      const width = trackWidthRef.current;
+      if (width <= 0 || duration <= 0) return 0;
+      const { pageX, locationX } = evt.nativeEvent;
+      const relativeX =
+        Number.isFinite(pageX) && trackPageXRef.current > 0
+          ? pageX - trackPageXRef.current
+          : locationX;
+      const ratio = Math.min(1, Math.max(0, relativeX / width));
+      return ratio * duration;
+    },
+    [duration]
   );
 
-  const theme = useTheme();
+  const handleResponderGrant = useCallback(
+    (evt: GestureResponderEvent) => {
+      measureTrack();
+      onScrubStart();
+      setPendingSeekTime(null);
+      const next = computeTimeFromEvent(evt);
+      scrubValueRef.current = next;
+      setIsScrubbing(true);
+      setScrubValue(next);
+    },
+    [computeTimeFromEvent, measureTrack, onScrubStart]
+  );
+
+  const handleResponderMove = useCallback(
+    (evt: GestureResponderEvent) => {
+      const next = computeTimeFromEvent(evt);
+      scrubValueRef.current = next;
+      setScrubValue(next);
+    },
+    [computeTimeFromEvent]
+  );
+
+  const handleResponderRelease = useCallback(
+    (evt: GestureResponderEvent) => {
+      const target = computeTimeFromEvent(evt);
+      scrubValueRef.current = target;
+      setIsScrubbing(false);
+      setPendingSeekTime(target);
+      onSeek(target);
+      onScrubEnd();
+    },
+    [computeTimeFromEvent, onSeek, onScrubEnd]
+  );
+
+  const handleResponderTerminate = useCallback(() => {
+    const target = scrubValueRef.current;
+    setIsScrubbing(false);
+    setPendingSeekTime(target);
+    onSeek(target);
+    onScrubEnd();
+  }, [onSeek, onScrubEnd]);
+
+  const isReels = variant === "reels";
+  const showThumb = !isReels || isScrubbing;
+
   return (
-    <View key={positionRevision} style={styles.bottomBar}>
-      <Text style={styles.timeText}>{formatTime(displayTime)}</Text>
+    <View style={[styles.bottomBar, isReels && styles.bottomBarReels]}>
+      {isReels && isScrubbing && duration > 0 ? (
+        <View style={styles.scrubTimePill} pointerEvents="none">
+          <Text style={styles.scrubTimeText}>
+            {formatSeekTime(displayTime)} / {formatSeekTime(duration)}
+          </Text>
+        </View>
+      ) : null}
       <View
-        style={styles.seekTrack}
-        onLayout={(e) => setTrackWidth(e.nativeEvent.layout.width)}
-        {...seekResponder.panHandlers}>
-        <View style={styles.seekTrackBackground} />
+        ref={seekTrackRef}
+        collapsable={false}
+        style={[styles.seekTrack, isReels && styles.seekTrackReels]}
+        onLayout={(e) => {
+          trackWidthRef.current = e.nativeEvent.layout.width;
+          measureTrack();
+        }}
+        onStartShouldSetResponder={() => true}
+        onStartShouldSetResponderCapture={() => true}
+        onMoveShouldSetResponder={() => true}
+        onMoveShouldSetResponderCapture={() => true}
+        onResponderTerminationRequest={() => false}
+        onResponderGrant={handleResponderGrant}
+        onResponderMove={handleResponderMove}
+        onResponderRelease={handleResponderRelease}
+        onResponderTerminate={handleResponderTerminate}>
         <View
+          pointerEvents="none"
+          style={[
+            styles.seekTrackBackground,
+            isScrubbing && styles.seekTrackScrubbed,
+          ]}
+        />
+        <View
+          pointerEvents="none"
           style={[
             styles.seekFill,
-            { backgroundColor: theme.primary, width: `${progressPercent}%` as never },
+            isScrubbing && styles.seekFillScrubbed,
+            { width: `${progressPercent}%` as never },
           ]}
         />
-        <View
-          style={[
-            styles.seekThumb,
-            { left: `${progressPercent}%` as never },
-          ]}
-        />
+        {showThumb ? (
+          <View
+            pointerEvents="none"
+            style={[
+              styles.seekThumb,
+              isScrubbing && styles.seekThumbScrubbed,
+              { left: `${progressPercent}%` as never },
+            ]}
+          />
+        ) : null}
       </View>
-      <Text style={styles.timeText}>{formatTime(duration)}</Text>
     </View>
   );
 }
@@ -267,6 +378,8 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
   onAuthOrExpired,
   onError,
   onPlayerReady,
+  minimalPlayPause = false,
+  onPlaybackStateChange,
 }: StatusVideoPlayerProps) {
   const theme = useTheme();
   const effectiveMuted = resolveEffectiveMute(muted, isActive);
@@ -283,7 +396,15 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
     setPinnedUri(activeUri);
   }
   const isExpiredToken = isWorkerMediaUrlExpired(activeUri);
-  const isBlocked = !activeUri || !canAttemptMediaLoad(activeUri);
+  const isBlocked =
+    !activeUri || !isPlayableVideoUri(activeUri) || !canAttemptMediaLoad(activeUri);
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
   const [hasTerminalError, setHasTerminalError] = useState(false);
   const [initialCreatedAtMs] = useState(() => nowTimestampMs());
   const loadStartAtMsRef = useRef<number>(initialCreatedAtMs);
@@ -324,31 +445,36 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
             : "inactive",
       });
     }
-    instance.loop = loop;
-    instance.muted = effectiveMuted;
-    instance.timeUpdateEventInterval = 0.25;
-    // Start playback as soon as 1s is buffered for fast first-frame
-    // startup while continuing to buffer up to forwardBufferSeconds ahead.
-    instance.bufferOptions = {
-      preferredForwardBufferDuration: forwardBufferSeconds,
-      minBufferForPlayback: 1,
-      waitsToMinimizeStalling: true,
-    };
-    if (playerSource && shouldPlayVideo(isActive, autoplay)) {
-      logVideoTiming(videoId, "playback_started_initial");
-      instance.play();
+    try {
+      instance.loop = loop;
+      instance.muted = effectiveMuted;
+      instance.timeUpdateEventInterval = 0.1;
+      // Start playback as soon as 1s is buffered for fast first-frame
+      // startup while continuing to buffer up to forwardBufferSeconds ahead.
+      instance.bufferOptions = {
+        preferredForwardBufferDuration: forwardBufferSeconds,
+        minBufferForPlayback: 1,
+        waitsToMinimizeStalling: true,
+      };
+      if (playerSource && shouldPlayVideo(isActive, autoplay)) {
+        logVideoTiming(videoId, "playback_started_initial");
+        instance.play();
+      }
+    } catch (err) {
+      if (__DEV__) {
+        console.warn("[StatusVideoPlayer] initial setup failed:", err);
+      }
     }
-    onPlayerReady?.(instance);
   });
 
   const statusEvent = useEvent(player, "statusChange", {
-    status: player.status,
+    status: readSafePlayerStatus(player),
   });
   const playingEvent = useEvent(player, "playingChange", {
-    isPlaying: player.playing,
+    isPlaying: readSafePlayerPlaying(player),
   });
-  const isPlaying = playingEvent?.isPlaying ?? player.playing;
-  const playerStatusValue = statusEvent?.status ?? player.status;
+  const isPlaying = playingEvent?.isPlaying ?? readSafePlayerPlaying(player);
+  const playerStatusValue = statusEvent?.status ?? readSafePlayerStatus(player);
   const latestPlaybackStateRef = useRef<string>("init");
   useEffect(() => {
     latestPlaybackStateRef.current = `status=${playerStatusValue},playing=${isPlaying},active=${isActive}`;
@@ -432,7 +558,7 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
     }
   }
   useEffect(() => {
-    if (player.status === "readyToPlay" && readyAtMsRef.current === null) {
+    if (readSafePlayerStatus(player) === "readyToPlay" && readyAtMsRef.current === null) {
       const readyAt = nowTimestampMs();
       readyAtMsRef.current = readyAt;
       const createToReadyMs = Math.round(readyAt - loadStartAtMsRef.current);
@@ -546,8 +672,8 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
         if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
         retryTimerRef.current = setTimeout(() => {
           retryTimerRef.current = null;
-          if (!canAttemptMediaLoad(activeUri)) {
-            setHasTerminalError(true);
+          if (!isMountedRef.current || !canAttemptMediaLoad(activeUri)) {
+            if (isMountedRef.current) setHasTerminalError(true);
             return;
           }
           logMediaRequestDiag({
@@ -558,9 +684,13 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
             statusId: videoId,
             instanceId,
           });
-          void player.replaceAsync(playerSource).catch(() => {
-            setHasTerminalError(true);
-          });
+          try {
+            void player.replaceAsync(playerSource).catch(() => {
+              if (isMountedRef.current) setHasTerminalError(true);
+            });
+          } catch {
+            if (isMountedRef.current) setHasTerminalError(true);
+          }
         }, decision.retryDelayMs);
         return;
       }
@@ -575,7 +705,16 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
       nextPlaying ? "playback_started" : "buffering_or_playback_stopped"
     );
   });
-  const playerStatus = statusEvent?.status ?? player.status;
+  const playerStatus = statusEvent?.status ?? readSafePlayerStatus(player);
+  const isPlayerInError = hasTerminalError || playerStatus === "error" || isBlocked;
+
+  useEffect(() => {
+    if (!onPlayerReady) return;
+    onPlayerReady(isPlayerInError ? null : player);
+    return () => {
+      onPlayerReady(null);
+    };
+  }, [player, isPlayerInError, onPlayerReady]);
   const hasFinished = !loop && hasEnded;
   // expo-video reports buffering through the typed statusChange event:
   // Android maps STATE_BUFFERING to "loading" and iOS maps buffer-empty /
@@ -625,6 +764,11 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
   const [controlsVisible, setControlsVisible] = useState(false);
   const [positionRevision, setPositionRevision] = useState(0);
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [minimalIndicatorOpacity] = useState(() => new Animated.Value(0));
+  const [minimalIndicatorScale] = useState(() => new Animated.Value(0.85));
+  const [minimalIndicatorKind, setMinimalIndicatorKind] = useState<
+    "play" | "pause"
+  >("pause");
 
   const clearHideTimer = useCallback(() => {
     if (hideTimerRef.current) {
@@ -643,7 +787,120 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
 
   useEffect(() => () => clearHideTimer(), [clearHideTimer]);
 
+  const showMinimalIndicator = useCallback(
+    (kind: "play" | "pause") => {
+      setMinimalIndicatorKind(kind);
+      minimalIndicatorOpacity.stopAnimation();
+      minimalIndicatorScale.stopAnimation();
+      minimalIndicatorOpacity.setValue(0);
+      minimalIndicatorScale.setValue(0.82);
+
+      if (kind === "pause") {
+        Animated.parallel([
+          Animated.timing(minimalIndicatorOpacity, {
+            toValue: 1,
+            duration: 140,
+            useNativeDriver: true,
+          }),
+          Animated.spring(minimalIndicatorScale, {
+            toValue: 1,
+            friction: 7,
+            tension: 120,
+            useNativeDriver: true,
+          }),
+        ]).start();
+      } else {
+        Animated.sequence([
+          Animated.parallel([
+            Animated.timing(minimalIndicatorOpacity, {
+              toValue: 0.92,
+              duration: 100,
+              useNativeDriver: true,
+            }),
+            Animated.spring(minimalIndicatorScale, {
+              toValue: 1,
+              friction: 7,
+              tension: 140,
+              useNativeDriver: true,
+            }),
+          ]),
+          Animated.timing(minimalIndicatorOpacity, {
+            toValue: 0,
+            duration: 240,
+            delay: 120,
+            useNativeDriver: true,
+          }),
+        ]).start();
+      }
+    },
+    [minimalIndicatorOpacity, minimalIndicatorScale]
+  );
+
+  useEffect(() => {
+    if (!isActive && minimalPlayPause) {
+      minimalIndicatorOpacity.stopAnimation();
+      minimalIndicatorOpacity.setValue(0);
+    }
+  }, [isActive, minimalPlayPause, minimalIndicatorOpacity]);
+
+  const handleTogglePlayPause = useCallback(() => {
+    if (isPlayerInError) return;
+    if (readSafePlayerPlaying(player)) {
+      setIsUserPaused(true);
+      try {
+        player.pause();
+      } catch {
+        return;
+      }
+      if (minimalPlayPause) {
+        showMinimalIndicator("pause");
+        onPlaybackStateChange?.(false);
+        return;
+      }
+    } else {
+      if (!isActive) {
+        // The feed allows multiple videos to be partially visible, but only
+        // the active one may play. A non-active video must not start from
+        // its own controls and play alongside (over) the active video.
+        if (!minimalPlayPause) {
+          setControlsVisible(true);
+          scheduleHide();
+        }
+        return;
+      }
+      setIsUserPaused(false);
+      setHasEnded(false);
+      // If ended (loop off): play() alone is a no-op at the end, so
+      // rewind to 0 first to replay from the start.
+      try {
+        const totalDuration = readSafePlayerNumber(() => player.duration);
+        const current = readSafePlayerNumber(() => player.currentTime);
+        if (totalDuration > 0 && current >= totalDuration - 0.1) {
+          // eslint-disable-next-line react-hooks/immutability
+          player.currentTime = 0;
+          setPositionRevision((r) => r + 1);
+        }
+        player.play();
+      } catch {
+        return;
+      }
+      if (minimalPlayPause) {
+        showMinimalIndicator("play");
+        onPlaybackStateChange?.(true);
+        return;
+      }
+    }
+    // Keep the controller up and restart the inactivity timer.
+    setControlsVisible(true);
+    scheduleHide();
+  }, [player, scheduleHide, isActive, isPlayerInError, minimalPlayPause, showMinimalIndicator, onPlaybackStateChange]);
+
   const handleVideoTap = useCallback(() => {
+    if (minimalPlayPause) {
+      handleTogglePlayPause();
+      onPress?.();
+      return;
+    }
     if (onPress) {
       onPress();
       return;
@@ -655,77 +912,65 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
       setControlsVisible(true);
       scheduleHide();
     }
-  }, [controlsVisible, clearHideTimer, scheduleHide, onPress]);
-
-  const handleTogglePlayPause = useCallback(() => {
-    if (player.playing) {
-      setIsUserPaused(true);
-      player.pause();
-    } else {
-      if (!isActive) {
-        // The feed allows multiple videos to be partially visible, but only
-        // the active one may play. A non-active video must not start from
-        // its own controls and play alongside (over) the active video.
-        setControlsVisible(true);
-        scheduleHide();
-        return;
-      }
-      setIsUserPaused(false);
-      setHasEnded(false);
-      // If ended (loop off): play() alone is a no-op at the end, so
-      // rewind to 0 first to replay from the start.
-      const totalDuration = player.duration;
-      if (
-        Number.isFinite(totalDuration) &&
-        totalDuration > 0 &&
-        player.currentTime >= totalDuration - 0.1
-      ) {
-        // eslint-disable-next-line react-hooks/immutability
-        player.currentTime = 0;
-        setPositionRevision((r) => r + 1);
-      }
-      player.play();
-    }
-    // Keep the controller up and restart the inactivity timer.
-    setControlsVisible(true);
-    scheduleHide();
-  }, [player, scheduleHide, isActive]);
+  }, [
+    minimalPlayPause,
+    handleTogglePlayPause,
+    onPress,
+    controlsVisible,
+    clearHideTimer,
+    scheduleHide,
+  ]);
 
   const seekTo = useCallback(
     (targetSeconds: number) => {
-      const total = player.duration;
-      const clamped = Math.min(
-        Math.max(targetSeconds, 0),
-        Number.isFinite(total) && total > 0 ? total : targetSeconds
-      );
-      // Setting currentTime seeks (expo-video API). Players are mutable
-      // shared objects, so this must be assigned imperatively.
-      // eslint-disable-next-line react-hooks/immutability
-      player.currentTime = clamped;
-      setHasEnded(false);
-      setPositionRevision((r) => r + 1);
+      if (isPlayerInError) return;
+      try {
+        const total = readSafePlayerNumber(() => player.duration);
+        const clamped = Math.min(
+          Math.max(targetSeconds, 0),
+          total > 0 ? total : targetSeconds
+        );
+        // Setting currentTime seeks (expo-video API). Players are mutable
+        // shared objects, so this must be assigned imperatively.
+        // eslint-disable-next-line react-hooks/immutability
+        player.currentTime = clamped;
+        setHasEnded(false);
+        setPositionRevision((r) => r + 1);
+      } catch {
+        // Ignore if player was released during seek
+      }
     },
-    [player]
+    [player, isPlayerInError]
   );
 
   const handleSkip = useCallback(
     (deltaSeconds: number) => {
-      player.seekBy(deltaSeconds);
-      setHasEnded(false);
-      setPositionRevision((r) => r + 1);
-      setControlsVisible(true);
-      scheduleHide();
+      if (isPlayerInError) return;
+      try {
+        player.seekBy(deltaSeconds);
+        setHasEnded(false);
+        setPositionRevision((r) => r + 1);
+        setControlsVisible(true);
+        scheduleHide();
+      } catch {
+        // Ignore if player was released
+      }
     },
-    [player, scheduleHide]
+    [player, scheduleHide, isPlayerInError]
   );
 
-  // Apply mute/unmute immediately without recreating the player.
-  // expo-video players are mutable shared objects, so `muted` must be set
-  // imperatively on the instance.
+  // Apply mute/unmute and loop immediately without recreating the player.
+  // expo-video players are mutable shared objects, so `muted`/`loop` must be
+  // set imperatively on the instance.
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/immutability
-    player.muted = effectiveMuted;
-  }, [player, effectiveMuted]);
+    try {
+      // eslint-disable-next-line react-hooks/immutability
+      player.muted = effectiveMuted;
+      player.loop = loop;
+    } catch {
+      // Ignore if player was released
+    }
+  }, [player, effectiveMuted, loop]);
 
   // Report mid-playback stalls only (buffering entered after playback
   // started at least once); initial-load buffering is normal startup,
@@ -746,7 +991,7 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
   // Play only while active; pause when scrolled away or app backgrounds
   // (the feed drives `isActive` from viewability + AppState).
   useEffect(() => {
-    if (!playerSource) {
+    if (!playerSource || hasTerminalError) {
       try {
         player.pause();
       } catch {
@@ -754,12 +999,16 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
       }
       return;
     }
-    if (shouldPlayVideo(isActive, autoplay)) {
-      player.play();
-    } else {
-      player.pause();
+    try {
+      if (shouldPlayVideo(isActive, autoplay)) {
+        player.play();
+      } else {
+        player.pause();
+      }
+    } catch {
+      // Ignore if player was released
     }
-  }, [player, playerSource, isActive, autoplay]);
+  }, [player, playerSource, isActive, autoplay, hasTerminalError]);
 
   const handleFirstFrameRender = useCallback(() => {
     if (firstFrameAtMsRef.current === null) {
@@ -794,7 +1043,7 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
     onFirstFrameRender?.();
   }, [activeUri, onFirstFrameRender, player, posterOpacity, videoId]);
 
-  if (hasTerminalError || statusEvent.status === "error" || isBlocked) {
+  if (isPlayerInError) {
     return (
       <View
         style={[
@@ -830,7 +1079,6 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
         onFirstFrameRender={handleFirstFrameRender}
       />
       {posterSource &&
-      playerStatus !== "error" &&
       (shouldShowPosterOverlay({
         hasRenderedFirstFrame,
         hasPosterSource: Boolean(posterSource),
@@ -880,7 +1128,30 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
           </View>
         </View>
       ) : null}
-      {controlsVisible ? (
+      {minimalPlayPause ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.minimalPlayPauseOverlay,
+            {
+              opacity: minimalIndicatorOpacity,
+              transform: [{ scale: minimalIndicatorScale }],
+            },
+          ]}>
+          <View style={styles.minimalPlayPauseBadge}>
+            <SymbolView
+              name={
+                minimalIndicatorKind === "pause"
+                  ? { ios: "play.fill", android: "play_arrow", web: "play_arrow" }
+                  : { ios: "pause.fill", android: "pause", web: "pause" }
+              }
+              size={34}
+              tintColor={withAlpha(Colors.light.onMedia, 0.92)}
+            />
+          </View>
+        </Animated.View>
+      ) : null}
+      {!minimalPlayPause && controlsVisible ? (
         <View style={styles.controlsOverlay} pointerEvents="box-none">
           <View style={styles.centerControls}>
             <Pressable
@@ -1005,46 +1276,110 @@ const styles = StyleSheet.create({
     width: 48,
   },
   bottomBar: {
-    alignItems: "center",
     flexDirection: "row",
-    gap: 8,
-    paddingBottom: 10,
-    paddingHorizontal: 12,
+    paddingBottom: 8,
+    paddingHorizontal: 16,
+    alignItems: "center",
   },
-  timeText: {
+  bottomBarReels: {
+    flexDirection: "column",
+    alignItems: "stretch",
+    paddingBottom: 0,
+    paddingHorizontal: 0,
+  },
+  scrubTimePill: {
+    alignSelf: "center",
+    backgroundColor: withAlpha("#000000", 0.65),
+    borderRadius: 999,
+    marginBottom: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  scrubTimeText: {
     color: Colors.light.onMedia,
-    fontSize: 11,
+    fontSize: 12,
     fontVariant: ["tabular-nums"],
     fontWeight: "600",
-    minWidth: 36,
-    textAlign: "center",
   },
   seekTrack: {
+    backgroundColor: "transparent",
     flex: 1,
-    height: 24,
+    height: 40,
     justifyContent: "center",
   },
+  seekTrackReels: {
+    flex: 0,
+    height: 40,
+    width: "100%",
+  },
   seekTrackBackground: {
-    backgroundColor: Colors.light.mediaTrackBg,
+    backgroundColor: withAlpha('#FFFFFF', 0.28),
     borderRadius: 999,
-    height: 4,
+    height: 2,
     left: 0,
     position: "absolute",
     right: 0,
+    top: '50%',
+    transform: [{ translateY: -1 }],
+  },
+  seekTrackScrubbed: {
+    height: 4,
+    top: '50%',
+    transform: [{ translateY: -2 }],
   },
   seekFill: {
+    backgroundColor: '#FFFFFF',
     borderRadius: 999,
-    height: 4,
+    height: 2,
     left: 0,
     position: "absolute",
+    top: '50%',
+    transform: [{ translateY: -1 }],
+  },
+  seekFillScrubbed: {
+    height: 4,
+    top: '50%',
+    transform: [{ translateY: -2 }],
   },
   seekThumb: {
-    backgroundColor: Colors.light.onMedia,
-    borderRadius: 999,
-    height: 12,
-    marginLeft: -6,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 5,
+    height: 8,
+    width: 8,
+    marginLeft: -4,
     position: "absolute",
-    width: 12,
+    top: '50%',
+    transform: [{ translateY: -4 }],
+  },
+  seekThumbScrubbed: {
+    borderRadius: 7,
+    elevation: 3,
+    height: 14,
+    marginLeft: -7,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.45,
+    shadowRadius: 3,
+    transform: [{ translateY: -7 }],
+    width: 14,
+  },
+  minimalPlayPauseOverlay: {
+    alignItems: "center",
+    bottom: 0,
+    justifyContent: "center",
+    left: 0,
+    position: "absolute",
+    right: 0,
+    top: 0,
+  },
+  minimalPlayPauseBadge: {
+    alignItems: "center",
+    backgroundColor: withAlpha("#000000", 0.34),
+    borderRadius: 999,
+    height: 60,
+    justifyContent: "center",
+    paddingLeft: 2,
+    width: 60,
   },
   errorBox: {
     alignItems: "center",
@@ -1056,3 +1391,4 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
 });
+

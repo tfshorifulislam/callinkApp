@@ -191,3 +191,31 @@ export function shouldDeferVideoMountForScrollRestore(params: {
       params.restoredAuthorId !== params.singleAuthorId,
   );
 }
+
+const PLAYABLE_VIDEO_URI_RE =
+  /^(?:https?:\/\/|file:\/\/|content:\/\/|asset:\/\/|ph:\/\/|\/)[^\s]+$/i;
+
+/**
+ * Rejects empty, whitespace-containing, or unknown-scheme URIs before they
+ * reach ExoPlayer / VideoCache on Android.
+ */
+export function isPlayableVideoUri(uri: string | null | undefined): boolean {
+  if (typeof uri !== "string") return false;
+  const trimmed = uri.trim();
+  if (!trimmed) return false;
+  return PLAYABLE_VIDEO_URI_RE.test(trimmed);
+}
+
+/**
+ * Bounds concurrent ExoPlayer / MediaCodec instances in Reels to at most two
+ * (the active reel and the immediately following reel) while the screen and
+ * app are active.
+ */
+export function shouldMountReelVideo(params: {
+  index: number;
+  activeIndex: number;
+  isScreenActive: boolean;
+}): boolean {
+  if (!params.isScreenActive) return false;
+  return params.index === params.activeIndex || params.index === params.activeIndex + 1;
+}
