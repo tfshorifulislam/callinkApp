@@ -1,7 +1,8 @@
 import { usePathname } from "expo-router";
 import { House, Play, Plus, Send, type LucideIcon } from "lucide-react-native";
-import { memo } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { memo, useEffect, useRef } from "react";
+import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Colors } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
@@ -28,9 +29,12 @@ type BottomNavBarProps = {
   avatarUrl?: string | null;
   name: string;
   online: boolean;
+  visible?: boolean;
   onSelectTab: (tab: HomeBottomTab) => void;
   onPost: () => void;
 };
+
+const BAR_CONTENT_HEIGHT = 58;
 
 export const BottomNavBar = memo(function BottomNavBar({
   activeTab,
@@ -38,11 +42,29 @@ export const BottomNavBar = memo(function BottomNavBar({
   avatarUrl,
   name,
   online,
+  visible = true,
   onSelectTab,
   onPost,
 }: BottomNavBarProps) {
   const theme = useTheme();
   const pathname = usePathname();
+  const insets = useSafeAreaInsets();
+  const hideOffset = BAR_CONTENT_HEIGHT + insets.bottom;
+  const anim = useRef(new Animated.Value(visible ? 1 : 0)).current;
+
+  useEffect(() => {
+    Animated.timing(anim, {
+      toValue: visible ? 1 : 0,
+      duration: 200,
+      useNativeDriver: true,
+    }).start();
+  }, [anim, visible]);
+
+  const translateY = anim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [hideOffset, 0],
+  });
+
   // Derive active tab from the actual Expo Router pathname so dedicated
   // routes (e.g. /mutual, /status-search) never inherit a stale tab.
   const effectiveActiveTab: HomeBottomTab | null =
@@ -51,10 +73,10 @@ export const BottomNavBar = memo(function BottomNavBar({
       : pathname === "/status-search"
         ? "search"
         : pathname === "/reels"
-        ? "reels"
-        : pathname === "/"
-          ? activeTab
-          : null;
+          ? "reels"
+          : pathname === "/"
+            ? activeTab
+            : null;
   const tabs: {
     id: HomeBottomTab;
     label: string;
@@ -76,7 +98,18 @@ export const BottomNavBar = memo(function BottomNavBar({
   ];
 
   return (
-    <View style={[styles.bar, { backgroundColor: theme.background }]}>
+    <Animated.View
+      pointerEvents={visible ? "auto" : "none"}
+      style={[
+        styles.bar,
+        {
+          backgroundColor: theme.background,
+          paddingBottom: 10 + insets.bottom,
+          opacity: anim,
+          transform: [{ translateY }],
+        },
+      ]}
+    >
       {tabs.map((item) => {
         const active = effectiveActiveTab === item.id;
         const TabIcon = item.Icon;
@@ -170,18 +203,21 @@ export const BottomNavBar = memo(function BottomNavBar({
           <AvatarBadge uri={avatarUrl} name={name} size={24} online={online} />
         </View>
       </Pressable>
-    </View>
+    </Animated.View>
   );
 });
 
 const styles = StyleSheet.create({
   bar: {
     alignItems: "center",
+    bottom: 0,
     flexDirection: "row",
-    paddingBottom: 10,
+    left: 0,
+    minHeight: 54,
     paddingHorizontal: 8,
     paddingTop: 8,
-    minHeight: 54,
+    position: "absolute",
+    right: 0,
   },
   item: {
     alignItems: "center",

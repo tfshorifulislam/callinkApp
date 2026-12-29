@@ -76,6 +76,7 @@ export function StatusUserSearchModal({
           const deduped = (Array.isArray(users) ? users : []).filter(
             (user) => {
               if (!user?.id || typeof user.id !== 'string') return false;
+              if (user.isBlocked) return false;
               if (seen.has(user.id)) return false;
               seen.add(user.id);
               return true;

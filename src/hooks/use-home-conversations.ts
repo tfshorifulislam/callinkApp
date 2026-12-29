@@ -246,6 +246,43 @@ export function useHomeConversations(currentUserId: string) {
       );
     };
 
+    const handleRelationshipUpdated = (payload: {
+      userOneId: string;
+      userTwoId: string;
+      relationshipStatus: "pending" | "accepted" | "blocked";
+      requestStatus: "pending" | "accepted" | "rejected";
+      blockedBy: string | null;
+      conversationIds?: string[];
+    }) => {
+      const convSet = new Set(payload.conversationIds ?? []);
+      const isBlocked = payload.relationshipStatus === "blocked";
+      setChats((prev) =>
+        prev.map((c) => {
+          const matchesConv = convSet.has(c.id);
+          const peerId = c.participant?.id;
+          const matchesPeer =
+            c.type === "private" &&
+            Boolean(peerId) &&
+            (peerId === payload.userOneId || peerId === payload.userTwoId);
+          if (!matchesConv && !matchesPeer) return c;
+          return {
+            ...c,
+            relationshipStatus: payload.relationshipStatus,
+            requestStatus: payload.requestStatus,
+            blockedBy: payload.blockedBy,
+            online: isBlocked ? false : c.online,
+            participant: c.participant
+              ? {
+                  ...c.participant,
+                  online: isBlocked ? false : c.participant.online,
+                  lastSeen: isBlocked ? null : c.participant.lastSeen,
+                }
+              : c.participant,
+          };
+        }),
+      );
+    };
+
     void connectMobileSocket().then((sock) => {
       if (!sock || !mounted) return;
       activeSocket = sock;
@@ -259,6 +296,7 @@ export function useHomeConversations(currentUserId: string) {
       sock.on(SOCKET_EVENTS.CONVERSATION_ARCHIVE_UPDATED, handleArchiveUpdated);
       sock.on(SOCKET_EVENTS.USER_ONLINE, handleUserOnline);
       sock.on(SOCKET_EVENTS.USER_OFFLINE, handleUserOffline);
+      sock.on(SOCKET_EVENTS.RELATIONSHIP_UPDATED, handleRelationshipUpdated);
     });
 
     const appStateSub = AppState.addEventListener("change", (nextState) => {
@@ -293,6 +331,10 @@ export function useHomeConversations(currentUserId: string) {
         );
         activeSocket.off(SOCKET_EVENTS.USER_ONLINE, handleUserOnline);
         activeSocket.off(SOCKET_EVENTS.USER_OFFLINE, handleUserOffline);
+        activeSocket.off(
+          SOCKET_EVENTS.RELATIONSHIP_UPDATED,
+          handleRelationshipUpdated,
+        );
       }
     };
   }, [currentUserId, loadHomeData]);

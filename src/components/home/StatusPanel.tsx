@@ -73,6 +73,7 @@ export type StatusPanelProps = {
   onOpenMedia?: (item: StatusItem) => void;
   onOpenComposer?: () => void;
   onAuthorTotalCount?: (total: number) => void;
+  onScroll?: (e: NativeSyntheticEvent<NativeScrollEvent>) => void;
 };
 
 function StatusPanelInner({
@@ -90,6 +91,7 @@ function StatusPanelInner({
   onOpenMedia,
   onOpenComposer,
   onAuthorTotalCount,
+  onScroll,
 }: StatusPanelProps) {
   const theme = useTheme();
   const router = useRouter();
@@ -527,8 +529,11 @@ function StatusPanelInner({
           viewabilityConfigCallbackPairs={viewabilityConfigCallbackPairs}
           onEndReached={handleEndReached}
           onEndReachedThreshold={1.5}
-          onScroll={singleAuthorId ? handleFeedScroll : undefined}
-          scrollEventThrottle={100}
+          onScroll={(e) => {
+            if (singleAuthorId) handleFeedScroll(e);
+            onScroll?.(e);
+          }}
+          scrollEventThrottle={16}
           showsVerticalScrollIndicator={false}
           refreshControl={feedRefreshControl}
           ListHeaderComponent={listHeader}
@@ -593,11 +598,11 @@ const styles = StyleSheet.create({
   },
   feedContent: {
     paddingTop: 8,
-    paddingBottom: 24,
+    paddingBottom: 72,
   },
   feedContentNoTopPadding: {
     paddingTop: 0,
-    paddingBottom: 24,
+    paddingBottom: 72,
   },
   loadingFooter: {
     padding: 16,

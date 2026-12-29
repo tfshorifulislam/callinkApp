@@ -6,6 +6,8 @@ import {
   RefreshControl,
   StyleSheet,
   View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from "react-native";
 
 import {
@@ -38,6 +40,7 @@ export interface MutualsListProps {
   onReject: (item: MutualRequest) => void;
   onCancel: (item: MutualRequest) => void;
   onUnmutual: (item: MutualFriend) => void;
+  onScroll?: (e: NativeSyntheticEvent<NativeScrollEvent>) => void;
 }
 
 /**
@@ -56,6 +59,7 @@ export const MutualsList = memo(function MutualsList({
   onReject,
   onCancel,
   onUnmutual,
+  onScroll,
 }: MutualsListProps) {
   const theme = useTheme();
 
@@ -210,6 +214,8 @@ export const MutualsList = memo(function MutualsList({
       refreshControl={mutualRefreshControl}
       onEndReached={onLoadMore}
       onEndReachedThreshold={0.4}
+      onScroll={onScroll}
+      scrollEventThrottle={16}
       ListEmptyComponent={mutualListEmpty}
       ListFooterComponent={mutualListFooter}
     />
@@ -220,6 +226,7 @@ const styles = StyleSheet.create({
   listContent: {
     gap: 12,
     padding: 16,
+    paddingBottom: 72,
   },
   listContentEmpty: {
     flexGrow: 1,

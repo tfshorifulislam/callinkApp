@@ -1,5 +1,11 @@
 import { memo, useCallback, useEffect, useState, useSyncExternalStore } from "react";
-import { StyleSheet, View } from "react-native";
+import {
+  StyleSheet,
+  Text,
+  View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from "react-native";
 
 import { StatusMediaViewer } from "@/components/home/StatusMediaViewer";
 import { ProfileHeader } from "@/components/profile/ProfileHeader";
@@ -48,10 +54,12 @@ type ProfilePanelProps = {
   isOffline: boolean;
   isPaneActive?: boolean;
   isProfileLoading?: boolean;
+  isProfileUnavailable?: boolean;
   refreshKey?: number;
   /** Own profile only: opens the dedicated Settings page. */
   onEditProfile?: () => void;
   onOpenAuthorProfile?: (author: StatusAuthor | undefined) => void;
+  onScroll?: (e: NativeSyntheticEvent<NativeScrollEvent>) => void;
 };
 
 function ProfilePanelInner({
@@ -68,9 +76,11 @@ function ProfilePanelInner({
   isOffline,
   isPaneActive = true,
   isProfileLoading = false,
+  isProfileUnavailable = false,
   refreshKey,
   onEditProfile,
   onOpenAuthorProfile,
+  onScroll,
 }: ProfilePanelProps) {
   const theme = useTheme();
   const dispatch = useAppDispatch();
@@ -232,6 +242,25 @@ function ProfilePanelInner({
     />
   );
 
+  if (isProfileUnavailable && !isOwnProfile) {
+    return (
+      <View style={[styles.screen, { backgroundColor: theme.background }]}>
+        <ProfileHeader username="" />
+        <View style={styles.unavailableContainer}>
+          <Text style={[styles.unavailableTitle, { color: theme.text }]}>
+            Profile unavailable
+          </Text>
+          <Text
+            style={[styles.unavailableBody, { color: theme.textSecondary }]}
+          >
+            You can&apos;t view this profile because one of you has blocked the
+            other.
+          </Text>
+        </View>
+      </View>
+    );
+  }
+
   return (
     <View style={[styles.screen, { backgroundColor: theme.background }]}>
       <ProfileHeader username={shownUsername} />
@@ -246,6 +275,7 @@ function ProfilePanelInner({
         headerElement={profileInfoHeader}
         onOpenAuthorProfile={onOpenAuthorProfile}
         onOpenMedia={handleOpenMedia}
+        onScroll={onScroll}
       />
 
       <StatusMediaViewer
@@ -263,4 +293,21 @@ export const ProfilePanel = memo(ProfilePanelInner);
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
+  unavailableContainer: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 32,
+    gap: 8,
+  },
+  unavailableTitle: {
+    fontSize: 17,
+    fontWeight: "700",
+    textAlign: "center",
+  },
+  unavailableBody: {
+    fontSize: 14,
+    lineHeight: 20,
+    textAlign: "center",
+  },
 });

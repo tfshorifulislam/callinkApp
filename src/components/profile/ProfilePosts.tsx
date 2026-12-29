@@ -1,5 +1,9 @@
 import { memo, type ReactElement } from "react";
-import { StyleSheet } from "react-native";
+import {
+  StyleSheet,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from "react-native";
 
 import { StatusPanel } from "@/components/home/StatusPanel";
 import { EmptyState } from "@/components/shared/EmptyState";
@@ -16,6 +20,7 @@ export interface ProfilePostsProps {
   onOpenAuthorProfile?: (author: StatusAuthor | undefined) => void;
   onOpenMedia: (item: StatusItem) => void;
   onPostCountResolved?: (total: number) => void;
+  onScroll?: (e: NativeSyntheticEvent<NativeScrollEvent>) => void;
 }
 
 /**
@@ -33,6 +38,7 @@ export const ProfilePosts = memo(function ProfilePosts({
   onOpenAuthorProfile,
   onOpenMedia,
   onPostCountResolved,
+  onScroll,
 }: ProfilePostsProps) {
   if (!viewedUserId) {
     return (
@@ -56,6 +62,7 @@ export const ProfilePosts = memo(function ProfilePosts({
       onOpenMedia={onOpenMedia}
       listHeaderComponent={headerElement}
       onAuthorTotalCount={onPostCountResolved}
+      onScroll={onScroll}
     />
   );
 });

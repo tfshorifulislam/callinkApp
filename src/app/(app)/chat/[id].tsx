@@ -995,6 +995,66 @@ export default function ChatRoomScreen() {
       setTypingName(null);
     };
 
+    const handleRelationshipUpdated = (payload: {
+      userOneId: string;
+      userTwoId: string;
+      relationshipStatus: 'pending' | 'accepted' | 'blocked';
+      requestStatus: 'pending' | 'accepted' | 'rejected';
+      blockedBy: string | null;
+      conversationIds?: string[];
+    }) => {
+      const blocked = payload.relationshipStatus === 'blocked';
+      let matched = false;
+      setChat((prev) => {
+        if (!prev) return prev;
+        const peerId = prev.participant?.id;
+        const matchesConv = payload.conversationIds?.includes(conversationId);
+        const matchesPeer =
+          prev.type === 'private' &&
+          Boolean(peerId) &&
+          (peerId === payload.userOneId || peerId === payload.userTwoId);
+        if (!matchesConv && !matchesPeer) return prev;
+        matched = true;
+        return {
+          ...prev,
+          relationshipStatus: payload.relationshipStatus,
+          requestStatus: payload.requestStatus,
+          blockedBy: payload.blockedBy,
+          online: blocked ? false : prev.online,
+          participant: prev.participant
+            ? {
+                ...prev.participant,
+                online: blocked ? false : prev.participant.online,
+                lastSeen: blocked ? null : prev.participant.lastSeen,
+              }
+            : prev.participant,
+        };
+      });
+      setPeerProfile((prev) => {
+        if (!prev) return prev;
+        if (
+          !matched &&
+          prev.id !== payload.userOneId &&
+          prev.id !== payload.userTwoId
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          isBlocked: blocked,
+          blockedByMe: blocked && payload.blockedBy === currentUserId,
+        };
+      });
+      if (blocked && (matched || payload.conversationIds?.includes(conversationId))) {
+        setPendingAttachment(null);
+        setEditingMessage(null);
+        setReplyingTo(null);
+        setDraft('');
+        setTypingName(null);
+        void stopAndCleanupRecorder();
+      }
+    };
+
     void connectMobileSocket().then((sock) => {
       if (!sock || !active) return;
       activeSocket = sock;
@@ -1013,6 +1073,7 @@ export default function ChatRoomScreen() {
       );
       sock.on(SOCKET_EVENTS.TYPING_START, handleTypingStart);
       sock.on(SOCKET_EVENTS.TYPING_STOP, handleTypingStop);
+      sock.on(SOCKET_EVENTS.RELATIONSHIP_UPDATED, handleRelationshipUpdated);
       joinConversationRoom(conversationId);
     });
 
@@ -1047,12 +1108,17 @@ export default function ChatRoomScreen() {
         );
         activeSocket.off(SOCKET_EVENTS.TYPING_START, handleTypingStart);
         activeSocket.off(SOCKET_EVENTS.TYPING_STOP, handleTypingStop);
+        activeSocket.off(
+          SOCKET_EVENTS.RELATIONSHIP_UPDATED,
+          handleRelationshipUpdated
+        );
       }
       if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
     };
   }, [conversationId, currentUserId, decryptMessage, loadChatAndMessages, mergeIncomingMessage, applyExpirationsToState, markReadAndApplyExpirations, scrollToLatestMessage]);
 
   const handleDraftChange = (val: string) => {
+    if (isConversationBlocked) return;
     setDraft(val);
     if (!conversationId) return;
     emitTyping(conversationId, val.trim().length > 0);
@@ -1129,7 +1195,7 @@ export default function ChatRoomScreen() {
   };
 
   const handleAttachPress = () => {
-    if (sending) return;
+    if (sending || isConversationBlocked) return;
     Alert.alert('Add Attachment', 'Choose what you want to attach', [
       { text: 'Photo from Gallery', onPress: () => void handlePickImage() },
       { text: 'Document / File', onPress: () => void handlePickFile() },
@@ -1201,6 +1267,7 @@ export default function ChatRoomScreen() {
 
   const handleStartRecording = async () => {
     if (
+      isConversationBlocked ||
       startingRecordingRef.current ||
       isRecordingActiveRef.current ||
       sending ||
@@ -1628,6 +1695,7 @@ export default function ChatRoomScreen() {
   };
 
   const handleSend = async () => {
+    if (isConversationBlocked) return;
     const trimmed = draft.trim();
     const attachmentToSend = pendingAttachment;
     if ((!trimmed && !attachmentToSend) || !conversationId || sending) return;
@@ -1904,7 +1972,15 @@ export default function ChatRoomScreen() {
     setImagePreview(null);
   }, []);
 
+  const isConversationBlocked =
+    chat?.type === 'private' &&
+    (chat.relationshipStatus === 'blocked' ||
+      chat.requestStatus === 'rejected' ||
+      Boolean(chat.blockedBy) ||
+      Boolean(peerProfile?.isBlocked));
+
   const isPendingIncoming =
+    !isConversationBlocked &&
     chat?.type === 'private' &&
     chat.requestStatus === 'pending' &&
     chat.requestInitiatorId !== currentUserId;
@@ -1962,6 +2038,7 @@ export default function ChatRoomScreen() {
   const handleOpenProfile = async () => {
     if (!chat) return;
     if (chat.type === 'private') {
+      if (isConversationBlocked) return;
       const directPeerId = peerProfile?.id ?? chat.participant?.id;
       if (directPeerId) {
         navigateToUserProfile({
@@ -2722,7 +2799,7 @@ export default function ChatRoomScreen() {
           );
         })() : null}
 
-        {recorderState.isRecording || voiceUploading ? (
+        {(recorderState.isRecording || voiceUploading) && !isConversationBlocked ? (
           <View
             style={[
               styles.composer,
@@ -2788,14 +2865,15 @@ export default function ChatRoomScreen() {
               accessibilityRole="button"
               accessibilityLabel="Add attachment"
               hitSlop={6}
-              disabled={sending}
+              disabled={sending || isConversationBlocked}
               onPress={handleAttachPress}
               style={({ pressed }) => [
                 styles.attachBtn,
                 {
                   backgroundColor: theme.backgroundElement,
                   borderColor: theme.border,
-                  opacity: sending ? 0.5 : pressed ? 0.8 : 1,
+                  opacity:
+                    sending || isConversationBlocked ? 0.45 : pressed ? 0.8 : 1,
                 },
               ]}>
               <SymbolView
@@ -2805,9 +2883,16 @@ export default function ChatRoomScreen() {
               />
             </Pressable>
             <TextInput
-              value={draft}
+              value={isConversationBlocked ? '' : draft}
               onChangeText={handleDraftChange}
-              placeholder={pendingAttachment ? 'Add a caption (optional)...' : 'Message...'}
+              editable={!isConversationBlocked}
+              placeholder={
+                isConversationBlocked
+                  ? "You can't message this user because one of you has blocked the other."
+                  : pendingAttachment
+                    ? 'Add a caption (optional)...'
+                    : 'Message...'
+              }
               placeholderTextColor={theme.textSecondary}
               multiline
               style={[
@@ -2816,6 +2901,7 @@ export default function ChatRoomScreen() {
                   backgroundColor: theme.backgroundElement,
                   borderColor: theme.border,
                   color: theme.text,
+                  opacity: isConversationBlocked ? 0.75 : 1,
                 },
               ]}
             />
@@ -2824,15 +2910,21 @@ export default function ChatRoomScreen() {
                 accessibilityRole="button"
                 accessibilityLabel="Send message"
                 hitSlop={6}
-                disabled={(!draft.trim() && !pendingAttachment) || sending}
+                disabled={
+                  isConversationBlocked ||
+                  (!draft.trim() && !pendingAttachment) ||
+                  sending
+                }
                 onPress={() => void handleSend()}
                 style={({ pressed }) => [
                   styles.sendBtn,
                   {
                     backgroundColor: theme.primary,
                     opacity:
-                      (!draft.trim() && !pendingAttachment) || sending
-                        ? 0.5
+                      isConversationBlocked ||
+                      (!draft.trim() && !pendingAttachment) ||
+                      sending
+                        ? 0.45
                         : pressed
                           ? 0.85
                           : 1,
@@ -2849,13 +2941,14 @@ export default function ChatRoomScreen() {
                 accessibilityRole="button"
                 accessibilityLabel="Record voice message"
                 hitSlop={6}
-                disabled={sending}
+                disabled={sending || isConversationBlocked}
                 onPress={() => void handleStartRecording()}
                 style={({ pressed }) => [
                   styles.sendBtn,
                   {
                     backgroundColor: theme.primary,
-                    opacity: sending ? 0.5 : pressed ? 0.85 : 1,
+                    opacity:
+                      sending || isConversationBlocked ? 0.45 : pressed ? 0.85 : 1,
                   },
                 ]}>
                 <SymbolView

@@ -17,6 +17,7 @@ import {
   BottomNavBar,
   type HomeBottomTab,
 } from "@/components/shared/navigation/BottomNavBar";
+import { useBottomNavScroll } from "@/hooks/use-bottom-nav-scroll";
 import {
   useHorizontalSwipe,
   type HorizontalSwipeInfo,
@@ -54,6 +55,7 @@ export default function MutualScreen() {
   const fromProfile = fromParam === "profile";
 
   const [activeTab, setActiveTab] = useState<MutualTabKey>(initialTab);
+  const { navVisible, handleScroll } = useBottomNavScroll();
 
   const {
     incomingTotal,
@@ -267,6 +269,7 @@ export default function MutualScreen() {
           onReject={handleReject}
           onCancel={handleCancel}
           onUnmutual={handleUnmutual}
+          onScroll={handleScroll}
         />
       </View>
 
@@ -276,6 +279,7 @@ export default function MutualScreen() {
         avatarUrl={session?.user.avatarUrl ?? null}
         name={session?.user.name ?? "QMeet User"}
         online={navOnline}
+        visible={navVisible}
         onSelectTab={handleSelectTab}
         onPost={handleNavPost}
       />

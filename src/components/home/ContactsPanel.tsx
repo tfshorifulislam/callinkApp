@@ -10,6 +10,8 @@ import {
   Text,
   TextInput,
   View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from 'react-native';
 
 import { useTheme } from '@/hooks/use-theme';
@@ -26,6 +28,7 @@ import { ListSkeleton } from '@/components/shared/SkeletonLayouts';
 
 type ContactsPanelProps = {
   onSelectUser: (user: PublicUser) => void;
+  onScroll?: (e: NativeSyntheticEvent<NativeScrollEvent>) => void;
 };
 
 type ThemeColors = ReturnType<typeof useTheme>;
@@ -70,7 +73,7 @@ const ContactRow = memo(function ContactRow({
   );
 });
 
-export function ContactsPanel({ onSelectUser }: ContactsPanelProps) {
+export function ContactsPanel({ onSelectUser, onScroll }: ContactsPanelProps) {
   const theme = useTheme();
   const { session } = useAuth();
   const userId = session?.user.id ?? '';
@@ -378,6 +381,8 @@ export function ContactsPanel({ onSelectUser }: ContactsPanelProps) {
           maxToRenderPerBatch={6}
           removeClippedSubviews={Platform.OS === 'android'}
           refreshControl={refreshControl}
+          onScroll={onScroll}
+          scrollEventThrottle={16}
           ListEmptyComponent={listEmpty}
           renderItem={renderContactItem}
         />
@@ -412,7 +417,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     padding: 24,
   },
-  listContent: { gap: 4, padding: 10 },
+  listContent: { gap: 4, padding: 10, paddingBottom: 72 },
   emptyTitle: { fontSize: 15, fontWeight: '700', textAlign: 'center' },
   emptySub: { fontSize: 13, textAlign: 'center' },
   retryBtn: {

@@ -9,6 +9,8 @@ import {
   Text,
   TextInput,
   View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from "react-native";
 
 import { ConversationRow } from "@/components/home/ConversationRow";
@@ -39,6 +41,7 @@ export interface HomeConversationsPaneProps {
   onConversationPress: (chat: Chat) => void;
   onOpenChatById: (conversationId: string) => void;
   onConversationMenu: (chat: Chat) => void;
+  onScroll?: (e: NativeSyntheticEvent<NativeScrollEvent>) => void;
 }
 
 /**
@@ -61,6 +64,7 @@ export const HomeConversationsPane = memo(function HomeConversationsPane({
   onConversationPress,
   onOpenChatById,
   onConversationMenu,
+  onScroll,
 }: HomeConversationsPaneProps) {
   const theme = useTheme();
   const [dmFilter, setDmFilter] = useState<DmFilter>("all");
@@ -298,6 +302,8 @@ export const HomeConversationsPane = memo(function HomeConversationsPane({
           maxToRenderPerBatch={6}
           removeClippedSubviews={Platform.OS === "android"}
           refreshControl={chatRefreshControl}
+          onScroll={onScroll}
+          scrollEventThrottle={16}
           ListEmptyComponent={chatListEmpty}
           renderItem={renderChatItem}
         />
@@ -365,7 +371,7 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
   },
   filterText: { fontSize: 12, fontWeight: "700" },
-  listContent: { gap: 4, padding: 10 },
+  listContent: { gap: 4, padding: 10, paddingBottom: 72 },
   emptyTitle: { fontSize: 16 },
   errorText: { fontSize: 13, fontWeight: "400" },
 });

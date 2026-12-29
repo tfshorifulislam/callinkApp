@@ -18,6 +18,7 @@ import {
   type HomeBottomTab,
 } from "@/components/shared/navigation/BottomNavBar";
 import { OfflineScreen } from "@/components/shared/OfflineScreen";
+import { useBottomNavScroll } from "@/hooks/use-bottom-nav-scroll";
 import { useHomeConversations } from "@/hooks/use-home-conversations";
 import {
   useHorizontalSwipe,
@@ -86,6 +87,11 @@ export default function HomeScreen() {
   const [statusRefreshKey, setStatusRefreshKey] = useState(0);
   const [statusReselectKey, setStatusReselectKey] = useState(0);
   const [showExitToast, setShowExitToast] = useState(false);
+  const { navVisible, handleScroll, resetNavScroll } = useBottomNavScroll();
+
+  useEffect(() => {
+    resetNavScroll();
+  }, [activeTab, viewingUser, resetNavScroll]);
 
   const {
     chats,
@@ -114,9 +120,24 @@ export default function HomeScreen() {
     data: publicUserData,
     isLoading: publicUserLoading,
     isFetching: publicUserFetching,
+    isError: publicUserIsError,
+    refetch: refetchPublicUser,
   } = useGetPublicUserRTKQuery(viewingUser?.username ?? "", {
     skip: !viewingUser?.username,
   });
+
+  const isViewedUserBlocked = useMemo(() => {
+    if (!viewingUser) return false;
+    if (publicUserIsError) return true;
+    return chats.some(
+      (c) =>
+        c.type === "private" &&
+        c.participant?.id === viewingUser.id &&
+        (c.relationshipStatus === "blocked" ||
+          c.requestStatus === "rejected" ||
+          Boolean(c.blockedBy)),
+    );
+  }, [chats, publicUserIsError, viewingUser]);
 
   // Route param consumption (notifications/mutual/create-post/search redirects)
   const {
@@ -496,6 +517,18 @@ export default function HomeScreen() {
     initProfilePostCountFromProfile(publicUserData.id, publicUserData);
   }, [publicUserData]);
 
+  useEffect(() => {
+    if (!viewingUser?.username) return;
+    if (!isViewedUserBlocked && publicUserIsError) {
+      void refetchPublicUser();
+    }
+  }, [
+    isViewedUserBlocked,
+    publicUserIsError,
+    refetchPublicUser,
+    viewingUser?.username,
+  ]);
+
   // Keep-mounted tab panes so switches preserve scroll/state cleanly
   const [visitedState, setVisitedState] = useState<{
     tab: string;
@@ -531,22 +564,43 @@ export default function HomeScreen() {
             currentUserId={currentUserId}
             viewedUserId={viewingUser.id}
             isOwnProfile={false}
-            name={viewedProfile?.name ?? viewingUser.name}
-            username={viewedProfile?.username ?? viewingUser.username}
-            avatarUrl={viewedProfile?.avatarUrl ?? viewingUser.avatarUrl}
-            bio={viewedProfile?.bio}
-            mutualCount={viewedProfile?.mutualCount}
-            isVerified={viewedProfile?.isVerified ?? viewingUser.isVerified}
+            name={
+              isViewedUserBlocked
+                ? ""
+                : (viewedProfile?.name ?? viewingUser.name)
+            }
+            username={
+              isViewedUserBlocked
+                ? ""
+                : (viewedProfile?.username ?? viewingUser.username)
+            }
+            avatarUrl={
+              isViewedUserBlocked
+                ? null
+                : (viewedProfile?.avatarUrl ?? viewingUser.avatarUrl)
+            }
+            bio={isViewedUserBlocked ? "" : viewedProfile?.bio}
+            mutualCount={
+              isViewedUserBlocked ? undefined : viewedProfile?.mutualCount
+            }
+            isVerified={
+              isViewedUserBlocked
+                ? false
+                : (viewedProfile?.isVerified ?? viewingUser.isVerified)
+            }
             chats={chats}
             isOffline={isOffline}
             isPaneActive={isScreenFocused}
             isProfileLoading={Boolean(
-              !viewedProfile &&
+              !isViewedUserBlocked &&
+                !viewedProfile &&
                 viewingUser.username &&
                 (publicUserLoading || publicUserFetching),
             )}
+            isProfileUnavailable={isViewedUserBlocked}
             refreshKey={statusRefreshKey}
             onOpenAuthorProfile={openViewedProfile}
+            onScroll={handleScroll}
           />
         ) : null}
 
@@ -575,6 +629,7 @@ export default function HomeScreen() {
               onOpenAuthorProfile={openViewedProfile}
               onOpenMedia={handleOpenMedia}
               onOpenComposer={handleNavPost}
+              onScroll={handleScroll}
             />
           </View>
         ) : null}
@@ -604,13 +659,17 @@ export default function HomeScreen() {
               onConversationPress={handleConversationPress}
               onOpenChatById={openChatById}
               onConversationMenu={handleConversationMenu}
+              onScroll={handleScroll}
             />
           </View>
         ) : null}
 
         {!viewingUser && activeTab === "contacts" ? (
           <View style={[styles.flex, styles.paneVisible]}>
-            <ContactsPanel onSelectUser={handleOpenUserChat} />
+            <ContactsPanel
+              onSelectUser={handleOpenUserChat}
+              onScroll={handleScroll}
+            />
           </View>
         ) : null}
 
@@ -635,6 +694,7 @@ export default function HomeScreen() {
               refreshKey={statusRefreshKey}
               onEditProfile={openSettings}
               onOpenAuthorProfile={openViewedProfile}
+              onScroll={handleScroll}
             />
           </View>
         ) : null}
@@ -652,6 +712,7 @@ export default function HomeScreen() {
         avatarUrl={displayAvatar}
         name={displayName}
         online={socketOnline}
+        visible={navVisible}
         onSelectTab={handleSelectTab}
         onPost={handleNavPost}
       />

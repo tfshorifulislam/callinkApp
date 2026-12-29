@@ -18,7 +18,6 @@ import {
 } from 'expo-audio';
 import { Pause, Play, RotateCcw, Volume1, Volume2, VolumeX } from 'lucide-react-native';
 
-import { Colors } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { getStatusById } from '@/services/api/statuses.api';
 import {
@@ -767,23 +766,16 @@ const styles = StyleSheet.create({
     width: '100%',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 14,
     paddingVertical: 10,
   },
   card: {
     width: '100%',
-    maxWidth: 420,
     borderRadius: 20,
     borderWidth: 1,
     paddingHorizontal: 16,
     paddingTop: 16,
     paddingBottom: 12,
     gap: 12,
-    shadowColor: Colors.light.shadow,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.08,
-    shadowRadius: 12,
-    elevation: 3,
   },
   mainRow: {
     flexDirection: 'row',
