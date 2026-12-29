@@ -81,6 +81,10 @@ const DOCUMENT_EXTS = new Set(['DOC', 'DOCX', 'ODT', 'RTF', 'TXT', 'MD', 'PAGES'
 const ARCHIVE_EXTS = new Set(['ZIP', 'RAR', '7Z', 'TAR', 'GZ', 'TGZ', 'BZ2']);
 const CODE_EXTS = new Set(['JSON', 'XML', 'HTML', 'HTM', 'CSS', 'JS', 'TS', 'TSX', 'JSX', 'PY', 'YAML', 'YML', 'SQL', 'SH']);
 
+export function getAttachmentCardWidth(windowWidth: number): number {
+  return Math.min(258, Math.max(194, Math.round(windowWidth * 0.64)));
+}
+
 export function formatAttachmentBytes(bytes?: number | null): string {
   if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return '0 B';
   if (bytes < 1024) return `${Math.round(bytes)} B`;

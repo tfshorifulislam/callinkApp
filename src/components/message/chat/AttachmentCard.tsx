@@ -54,6 +54,7 @@ import {
   classifyAttachment,
   formatAttachmentBytes,
   formatMediaDuration,
+  getAttachmentCardWidth,
   isLocalAttachmentUri,
   resolveImagePreviewSourceMode,
   type AttachmentCategory,
@@ -241,7 +242,7 @@ export function AttachmentCard({
 }: AttachmentCardProps) {
   const isDark = useColorScheme() === 'dark';
   const { width: windowWidth } = useWindowDimensions();
-  const cardWidth = Math.min(258, Math.max(194, Math.round(windowWidth * 0.64)));
+  const cardWidth = getAttachmentCardWidth(windowWidth);
 
   const displayFileName = e2eeMedia?.fileName || attachment.fileName || 'Attachment';
   const displayMime = e2eeMedia?.mimeType || attachment.mimeType;

@@ -5,11 +5,12 @@ import {
 } from 'expo-audio';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useTheme } from '@/hooks/use-theme';
 import { AudioWaveformBar } from './AudioWaveformBar';
+import { getAttachmentCardWidth } from './attachment-helpers';
 import { getApiAccessToken } from '@/services/api/client';
 import { resolveAttachmentUrl } from '@/services/api/messages.api';
 import {
@@ -43,6 +44,8 @@ export function VoiceMessageBubble({
 }: VoiceMessageBubbleProps) {
   const theme = useTheme();
   const isDark = useColorScheme() === 'dark';
+  const { width: windowWidth } = useWindowDimensions();
+  const cardWidth = getAttachmentCardWidth(windowWidth);
   const isE2ee = Boolean(e2eeMedia && attachment);
   const url = isE2ee ? null : voice ? resolveAttachmentUrl(voice.url) : null;
   const token = getApiAccessToken();
@@ -247,7 +250,7 @@ export function VoiceMessageBubble({
   };
 
   return (
-    <View style={styles.row}>
+    <View style={[styles.row, { width: cardWidth }]}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={status.playing ? 'Pause voice message' : 'Play voice message'}
@@ -293,7 +296,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexDirection: 'row',
     gap: 10,
-    minWidth: 190,
     paddingVertical: 2,
   },
   playBtn: {
