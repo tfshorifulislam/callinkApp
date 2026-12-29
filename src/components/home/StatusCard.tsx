@@ -104,7 +104,7 @@ export const StatusCard = memo(function StatusCard({
           <AvatarBadge
             uri={item.author?.avatarUrl}
             name={item.author?.name}
-            size={40}
+            size={38}
           />
         </Pressable>
 
@@ -127,40 +127,33 @@ export const StatusCard = memo(function StatusCard({
                 >
                   {item.author?.name}
                 </Text>
-                {item.author?.isVerified ? <VerifiedSeal size={15} /> : null}
-                <Text
-                  numberOfLines={1}
-                  style={[
-                    styles.authorUsername,
-                    { color: theme.textSecondary },
-                  ]}
-                >
-                  @{item.author?.username}
-                </Text>
-                <Text
-                  numberOfLines={1}
-                  style={[
-                    styles.authorTimestamp,
-                    { color: theme.textSecondary },
-                  ]}
-                >
-                  · {relativeTime}
-                </Text>
+                {item.author?.isVerified ? <VerifiedSeal size={14} /> : null}
               </View>
             </Pressable>
 
-            <Pressable
-              accessibilityLabel="Post options"
-              accessibilityRole="button"
-              hitSlop={10}
-              onPress={() => onOpenMenu(item)}
-              style={({ pressed }) => [
-                styles.postMenuButton,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Ellipsis size={16} strokeWidth={1.85} color={theme.textSecondary} />
-            </Pressable>
+            <View style={styles.headerRightMeta}>
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.authorTimestamp,
+                  { color: theme.textSecondary },
+                ]}
+              >
+                {relativeTime}
+              </Text>
+              <Pressable
+                accessibilityLabel="Post options"
+                accessibilityRole="button"
+                hitSlop={10}
+                onPress={() => onOpenMenu(item)}
+                style={({ pressed }) => [
+                  styles.postMenuButton,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Ellipsis size={16} strokeWidth={1.75} color={theme.textSecondary} />
+              </Pressable>
+            </View>
           </View>
 
           {item.feedSource === "sponsored" ? (
@@ -246,7 +239,7 @@ export const StatusCard = memo(function StatusCard({
       <View
         style={[
           styles.postDivider,
-          { backgroundColor: withAlpha(theme.border, 0.45) },
+          { backgroundColor: withAlpha(theme.border, 0.7) },
         ]}
       />
     </View>
@@ -259,7 +252,7 @@ const styles = StyleSheet.create({
     width: "100%",
   },
   postDivider: {
-    height: 1,
+    height: StyleSheet.hairlineWidth,
     width: "100%",
   },
   postRow: {
@@ -268,11 +261,17 @@ const styles = StyleSheet.create({
     gap: 12,
     paddingHorizontal: 16,
     paddingTop: 14,
-    paddingBottom: 12,
+    paddingBottom: 14,
   },
   avatarRail: {
     flexShrink: 0,
-    paddingTop: 2,
+    paddingTop: 1,
+  },
+  headerRightMeta: {
+    alignItems: "center",
+    flexDirection: "row",
+    flexShrink: 0,
+    gap: 6,
   },
   postContent: {
     flex: 1,
@@ -283,7 +282,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     flexDirection: "row",
     gap: 8,
-    minHeight: 24,
+    minHeight: 22,
     width: "100%",
   },
   postMenuButton: {
@@ -292,6 +291,7 @@ const styles = StyleSheet.create({
     flexShrink: 0,
     height: 28,
     justifyContent: "center",
+    marginRight: -6,
     width: 28,
   },
   authorMeta: {
@@ -302,24 +302,21 @@ const styles = StyleSheet.create({
     alignItems: "center",
     flexDirection: "row",
     flexWrap: "nowrap",
-    gap: 5,
+    gap: 4,
     minWidth: 0,
   },
   authorName: {
     flexShrink: 1,
     fontSize: 15,
     fontWeight: "600",
-    letterSpacing: -0.2,
-  },
-  authorUsername: {
-    flexShrink: 1,
-    fontSize: 13,
-    fontWeight: "400",
+    letterSpacing: -0.25,
+    lineHeight: 20,
   },
   authorTimestamp: {
     flexShrink: 0,
-    fontSize: 13,
+    fontSize: 13.5,
     fontWeight: "400",
+    lineHeight: 20,
   },
   suggestedRow: {
     alignItems: "center",
@@ -338,6 +335,7 @@ const styles = StyleSheet.create({
   },
   captionText: {
     fontSize: 15,
+    letterSpacing: -0.1,
     lineHeight: 22,
     paddingTop: 4,
     paddingBottom: 2,

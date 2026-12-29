@@ -4,8 +4,8 @@ import {
   MessageCircle,
   SendHorizontal,
 } from "lucide-react-native";
-import { memo, type ReactNode } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { memo, useEffect, useRef, type ReactNode } from "react";
+import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
 
 import { withAlpha } from "@/constants/theme";
 import type { useTheme } from "@/hooks/use-theme";
@@ -14,8 +14,8 @@ import type { StatusItem } from "@/types/chat";
 
 type ThemeColors = ReturnType<typeof useTheme>;
 
-const ACTION_ICON_SIZE = 20;
-const ACTION_ICON_STROKE_WIDTH = 1.85;
+const ACTION_ICON_SIZE = 19;
+const ACTION_ICON_STROKE_WIDTH = 1.75;
 
 export interface StatusActionsProps {
   item: StatusItem;
@@ -66,6 +66,27 @@ export const StatusActions = memo(function StatusActions({
     : theme.textSecondary;
   const countShadowStyle = onMedia ? styles.onMediaCountShadow : undefined;
   const strokeWidth = ACTION_ICON_STROKE_WIDTH;
+  const heartScale = useRef(new Animated.Value(1)).current;
+  const prevReactedRef = useRef(reacted);
+
+  useEffect(() => {
+    if (reacted && !prevReactedRef.current) {
+      Animated.sequence([
+        Animated.timing(heartScale, {
+          toValue: 1.2,
+          duration: 110,
+          useNativeDriver: true,
+        }),
+        Animated.spring(heartScale, {
+          toValue: 1,
+          friction: 5,
+          tension: 180,
+          useNativeDriver: true,
+        }),
+      ]).start();
+    }
+    prevReactedRef.current = reacted;
+  }, [heartScale, reacted]);
 
   return (
     <View style={[styles.actionBar, vertical && styles.actionBarVertical]}>
@@ -80,16 +101,18 @@ export const StatusActions = memo(function StatusActions({
         ]}
         hitSlop={8}
       >
-        {reacted ? (
-          <Heart
-            size={iconSize}
-            color={theme.primary}
-            fill={theme.primary}
-            strokeWidth={strokeWidth}
-          />
-        ) : (
-          <Heart size={iconSize} color={iconColor} strokeWidth={strokeWidth} />
-        )}
+        <Animated.View style={{ transform: [{ scale: heartScale }] }}>
+          {reacted ? (
+            <Heart
+              size={iconSize}
+              color={theme.primary}
+              fill={theme.primary}
+              strokeWidth={strokeWidth}
+            />
+          ) : (
+            <Heart size={iconSize} color={iconColor} strokeWidth={strokeWidth} />
+          )}
+        </Animated.View>
         {reactionCount > 0 ? (
           <Text
             style={[
@@ -190,7 +213,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "flex-start",
     gap: 20,
-    minHeight: 34,
+    minHeight: 32,
     paddingTop: 10,
   },
   actionBarVertical: {
@@ -218,10 +241,11 @@ const styles = StyleSheet.create({
     minWidth: 44,
   },
   actionCount: {
-    fontSize: 11,
+    fontSize: 13,
     fontVariant: ["tabular-nums"],
-    fontWeight: "600",
+    fontWeight: "500",
     includeFontPadding: false,
+    letterSpacing: -0.1,
   },
   actionCountVertical: {
     fontSize: 12,

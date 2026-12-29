@@ -500,11 +500,13 @@ function StatusPanelInner({
       <OfflineBanner visible={effectiveOffline} />
       {loading && items.length === 0 ? (
         <>
+          {!hideFeedHeader ? <StatusHeader /> : null}
           {listHeaderComponent}
           <FeedSkeleton />
         </>
       ) : error && items.length === 0 ? (
         <>
+          {!hideFeedHeader ? <StatusHeader /> : null}
           {listHeaderComponent}
           <EmptyState
             title={error}

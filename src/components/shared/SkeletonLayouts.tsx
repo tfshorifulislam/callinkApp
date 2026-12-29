@@ -28,7 +28,7 @@ export function FeedSkeleton({ count = 4 }: { count?: number }) {
             style={[styles.feedItem, { borderBottomColor: theme.border }]}
           >
             <View style={styles.feedRow}>
-              <SkeletonCircle size={40} />
+              <SkeletonCircle size={38} />
               <View style={styles.feedBody}>
                 <View style={styles.feedMetaRow}>
                   <SkeletonText width={116} height={13} />

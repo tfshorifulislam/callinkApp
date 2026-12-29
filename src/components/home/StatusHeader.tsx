@@ -4,6 +4,7 @@ import { memo } from "react";
 import { Image, Pressable, StyleSheet, Text, View } from "react-native";
 
 import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
+import { withAlpha } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
 import { useMutualUnread } from "@/providers/mutual-unread-provider";
 import { useNotifications } from "@/providers/notifications-provider";
@@ -32,7 +33,7 @@ export const StatusHeader = memo(function StatusHeader() {
           style={styles.headerLogo}
           resizeMode="contain"
         />
-        <Text style={styles.headerWordmark}>meet</Text>
+        <Text style={[styles.headerWordmark, { color: theme.primary }]}>meet</Text>
       </View>
       <View style={styles.feedHeaderSideRight}>
         <Pressable
@@ -159,7 +160,7 @@ export const StatusComposerPrompt = memo(function StatusComposerPrompt({
         styles.composerContainer,
         {
           borderBottomWidth: StyleSheet.hairlineWidth,
-          borderBottomColor: theme.border,
+          borderBottomColor: withAlpha(theme.border, 0.7),
         },
         pressed && styles.composerPressed,
       ]}
@@ -167,7 +168,7 @@ export const StatusComposerPrompt = memo(function StatusComposerPrompt({
       <AvatarBadge
         uri={profile?.avatarUrl}
         name={profile?.name ?? ""}
-        size={40}
+        size={38}
         online
       />
       <View style={styles.composerInfo}>
@@ -177,7 +178,20 @@ export const StatusComposerPrompt = memo(function StatusComposerPrompt({
         <Text
           style={[styles.composerPlaceholder, { color: theme.textSecondary }]}
         >
-          What&apos;s happening?
+          What&apos;s new?
+        </Text>
+      </View>
+      <View
+        style={[
+          styles.composerPostPill,
+          {
+            backgroundColor: theme.backgroundElement,
+            borderColor: withAlpha(theme.border, 0.8),
+          },
+        ]}
+      >
+        <Text style={[styles.composerPostText, { color: theme.textSecondary }]}>
+          Post
         </Text>
       </View>
     </Pressable>
@@ -189,29 +203,28 @@ const styles = StyleSheet.create({
     alignItems: "center",
     flexDirection: "row",
     justifyContent: "space-between",
-    minHeight: 44,
-    paddingBottom: 8,
+    minHeight: 48,
+    paddingBottom: 10,
     paddingHorizontal: 16,
-    paddingTop: 4,
+    paddingTop: 6,
   },
   feedTitleWrap: {
     alignItems: "center",
     flexDirection: "row",
-    gap: 2,
+    gap: 3,
     height: 34,
   },
   feedHeaderSideRight: {
     alignItems: "center",
     flexDirection: "row",
-    gap: 6,
+    gap: 12,
     justifyContent: "flex-end",
-    marginRight: -4,
   },
   headerIconButton: {
     alignItems: "center",
-    height: 34,
+    height: 32,
     justifyContent: "center",
-    width: 28,
+    width: 32,
   },
   headerLogo: {
     borderRadius: 7,
@@ -219,7 +232,6 @@ const styles = StyleSheet.create({
     width: 28,
   },
   headerWordmark: {
-    color: "#1D9BF0",
     fontSize: 21,
     fontWeight: "600",
     includeFontPadding: false,
@@ -249,7 +261,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingVertical: 14,
   },
   composerInfo: {
     flex: 1,
@@ -259,13 +271,23 @@ const styles = StyleSheet.create({
   composerName: {
     fontSize: 15,
     fontWeight: "600",
-    letterSpacing: -0.2,
+    letterSpacing: -0.25,
     lineHeight: 20,
   },
   composerPlaceholder: {
-    fontSize: 14,
-    lineHeight: 19,
-    marginTop: 2,
+    fontSize: 14.5,
+    lineHeight: 20,
+    marginTop: 1,
+  },
+  composerPostPill: {
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+  },
+  composerPostText: {
+    fontSize: 13,
+    fontWeight: "600",
   },
   composerPressed: {
     opacity: 0.72,

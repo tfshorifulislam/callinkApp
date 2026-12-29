@@ -692,19 +692,19 @@ export const StatusMedia = memo(function StatusMedia({
 
 const styles = StyleSheet.create({
   mediaBox: {
-    borderRadius: 14,
-    borderWidth: 1,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
     marginTop: 10,
     overflow: "hidden",
     width: "100%",
   },
   audioMediaBox: {
-    marginTop: 6,
+    marginTop: 10,
     width: "100%",
   },
   videoMediaBox: {
-    borderRadius: 14,
-    borderWidth: 1,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
     marginTop: 10,
     overflow: "hidden",
     width: "100%",
