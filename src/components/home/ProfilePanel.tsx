@@ -1,5 +1,7 @@
+import { Bookmark } from "lucide-react-native";
 import { memo, useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import {
+  Pressable,
   StyleSheet,
   Text,
   View,
@@ -8,6 +10,7 @@ import {
 } from "react-native";
 
 import { StatusMediaViewer } from "@/components/home/StatusMediaViewer";
+import { StatusPanel } from "@/components/home/StatusPanel";
 import { ProfileHeader } from "@/components/profile/ProfileHeader";
 import { ProfileInfo } from "@/components/profile/ProfileInfo";
 import { ProfilePosts } from "@/components/profile/ProfilePosts";
@@ -87,6 +90,7 @@ function ProfilePanelInner({
   const [mediaViewerItem, setMediaViewerItem] = useState<StatusItem | null>(
     null,
   );
+  const [profileTab, setProfileTab] = useState<"posts" | "saved">("posts");
 
   const [ownCachedProfile, setOwnCachedProfile] = useState<UserProfile | null>(
     () =>
@@ -261,22 +265,109 @@ function ProfilePanelInner({
     );
   }
 
+  const profileHeaderWithTabs = (
+    <>
+      {profileInfoHeader}
+      {isOwnProfile ? (
+        <View
+          style={[
+            styles.profileTabsRow,
+            { borderBottomColor: theme.border },
+          ]}
+        >
+          <Pressable
+            accessibilityRole="tab"
+            accessibilityLabel="Posts"
+            accessibilityState={{ selected: profileTab === "posts" }}
+            onPress={() => setProfileTab("posts")}
+            style={[
+              styles.profileTabBtn,
+              profileTab === "posts" && {
+                borderBottomColor: theme.primary,
+              },
+            ]}
+          >
+            <Text
+              style={[
+                styles.profileTabText,
+                {
+                  color:
+                    profileTab === "posts" ? theme.text : theme.textSecondary,
+                },
+              ]}
+            >
+              Posts
+            </Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="tab"
+            accessibilityLabel="Saved"
+            accessibilityState={{ selected: profileTab === "saved" }}
+            onPress={() => setProfileTab("saved")}
+            style={[
+              styles.profileTabBtn,
+              profileTab === "saved" && {
+                borderBottomColor: theme.primary,
+              },
+            ]}
+          >
+            <Bookmark
+              size={15}
+              color={
+                profileTab === "saved" ? theme.primary : theme.textSecondary
+              }
+              fill={profileTab === "saved" ? theme.primary : "none"}
+              strokeWidth={2}
+            />
+            <Text
+              style={[
+                styles.profileTabText,
+                {
+                  color:
+                    profileTab === "saved" ? theme.text : theme.textSecondary,
+                },
+              ]}
+            >
+              Saved
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
+    </>
+  );
+
   return (
     <View style={[styles.screen, { backgroundColor: theme.background }]}>
       <ProfileHeader username={shownUsername} />
 
-      <ProfilePosts
-        currentUserId={currentUserId}
-        viewedUserId={viewedUserId}
-        chats={chats}
-        isOffline={isOffline}
-        isPaneActive={isPaneActive && mediaViewerItem === null}
-        refreshKey={refreshKey}
-        headerElement={profileInfoHeader}
-        onOpenAuthorProfile={onOpenAuthorProfile}
-        onOpenMedia={handleOpenMedia}
-        onScroll={onScroll}
-      />
+      {isOwnProfile && profileTab === "saved" ? (
+        <StatusPanel
+          currentUserId={currentUserId}
+          chats={chats}
+          isOffline={isOffline}
+          isPaneActive={isPaneActive && mediaViewerItem === null}
+          refreshKey={refreshKey}
+          savedMode
+          hideFeedHeader
+          listHeaderComponent={profileHeaderWithTabs}
+          onOpenAuthorProfile={onOpenAuthorProfile}
+          onOpenMedia={handleOpenMedia}
+          onScroll={onScroll}
+        />
+      ) : (
+        <ProfilePosts
+          currentUserId={currentUserId}
+          viewedUserId={viewedUserId}
+          chats={chats}
+          isOffline={isOffline}
+          isPaneActive={isPaneActive && mediaViewerItem === null}
+          refreshKey={refreshKey}
+          headerElement={profileHeaderWithTabs}
+          onOpenAuthorProfile={onOpenAuthorProfile}
+          onOpenMedia={handleOpenMedia}
+          onScroll={onScroll}
+        />
+      )}
 
       <StatusMediaViewer
         visible={mediaViewerItem !== null}
@@ -293,6 +384,24 @@ export const ProfilePanel = memo(ProfilePanelInner);
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
+  profileTabsRow: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    flexDirection: "row",
+  },
+  profileTabBtn: {
+    alignItems: "center",
+    borderBottomColor: "transparent",
+    borderBottomWidth: 2,
+    flex: 1,
+    flexDirection: "row",
+    gap: 6,
+    justifyContent: "center",
+    paddingVertical: 12,
+  },
+  profileTabText: {
+    fontSize: 14,
+    fontWeight: "600",
+  },
   unavailableContainer: {
     flex: 1,
     alignItems: "center",

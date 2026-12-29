@@ -263,6 +263,7 @@ export type StatusItem = {
   /** Active comment count (top-level + replies) from the durable post counter. */
   commentCount?: number;
   reactedByMe?: boolean;
+  savedByMe?: boolean;
   author: StatusAuthor;
   mentionedUsers?: { id: string; username: string }[];
   /** Personalized-feed provenance; absent on non-feed status responses. */

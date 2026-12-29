@@ -2,6 +2,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Animated,
   AppState,
   FlatList,
@@ -32,7 +33,16 @@ import { getReels } from '@/services/api/reels.api';
 import { getStatusById, resolveStatusMediaUrl } from '@/services/api/statuses.api';
 import { useConnectivity } from '@/services/network/connectivity';
 import { requestStatusMediaRefresh, subscribeStatusMediaRefreshed } from '@/services/media/status-media-urls';
-import { useGetMyProfileQuery, useToggleStatusReactionMutation } from '@/store/api/baseApi';
+import {
+  emitStatusSaveState,
+  subscribeStatusSaveState,
+} from '@/services/api/status-save-events';
+import {
+  useGetMyProfileQuery,
+  useSaveStatusMutation,
+  useToggleStatusReactionMutation,
+  useUnsaveStatusMutation,
+} from '@/store/api/baseApi';
 import { runDeduped } from '@/services/cache/offline-cache';
 import type { StatusItem } from '@/types/chat';
 
@@ -86,6 +96,7 @@ type ReelItemProps = {
   shouldMountVideo: boolean;
   theme: ReturnType<typeof useTheme>;
   onToggleLike: (item: StatusItem) => void;
+  onToggleSave?: (item: StatusItem) => void;
   onOpenComments: (item: StatusItem) => void;
   onShare: (item: StatusItem) => void;
   onOpenMenu: (item: StatusItem) => void;
@@ -99,6 +110,7 @@ const ReelItem = memo(function ReelItem({
   shouldMountVideo,
   theme,
   onToggleLike,
+  onToggleSave,
   onOpenComments,
   onShare,
   onOpenMenu,
@@ -499,6 +511,7 @@ const ReelItem = memo(function ReelItem({
           onToggleLike={onToggleLike}
           onOpenComments={onOpenComments}
           onShare={onShare}
+          onToggleSave={onToggleSave}
           vertical
           onMedia
           iconSize={24}
@@ -547,6 +560,9 @@ export default function Reels() {
   const currentUserId = myProfile?.id ?? '';
   const { chats } = useHomeConversations(currentUserId);
   const [toggleReaction] = useToggleStatusReactionMutation();
+  const [saveStatus] = useSaveStatusMutation();
+  const [unsaveStatus] = useUnsaveStatusMutation();
+  const saveInFlightRef = useRef(new Set<string>());
 
   const [items, setItems] = useState<StatusItem[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -642,6 +658,20 @@ export default function Reels() {
   }, [isAppActive]);
 
   useEffect(() => {
+    return subscribeStatusSaveState(({ statusId, savedByMe }) => {
+      setItems((prev) => {
+        let changed = false;
+        const next = prev.map((item) => {
+          if (item.id !== statusId || item.savedByMe === savedByMe) return item;
+          changed = true;
+          return { ...item, savedByMe };
+        });
+        return changed ? next : prev;
+      });
+    });
+  }, []);
+
+  useEffect(() => {
     return subscribeStatusMediaRefreshed((refreshed) => {
       setItems((prev) => {
         let changed = false;
@@ -702,6 +732,43 @@ export default function Reels() {
       index,
     }),
     [itemHeight]
+  );
+
+  const handleToggleSave = useCallback(
+    async (item: StatusItem) => {
+      const id = item.id;
+      if (!id || saveInFlightRef.current.has(id)) return;
+      saveInFlightRef.current.add(id);
+      const wasSaved = Boolean(item.savedByMe);
+      const nextSaved = !wasSaved;
+      emitStatusSaveState(id, nextSaved);
+      try {
+        if (nextSaved) {
+          await saveStatus({ statusId: id }).unwrap();
+        } else {
+          await unsaveStatus({ statusId: id }).unwrap();
+        }
+      } catch (err) {
+        emitStatusSaveState(id, wasSaved);
+        const message =
+          err &&
+          typeof err === 'object' &&
+          'data' in err &&
+          err.data &&
+          typeof (err.data as { message?: unknown }).message === 'string'
+            ? (err.data as { message: string }).message
+            : err instanceof Error
+              ? err.message
+              : 'Could not update saved status.';
+        Alert.alert(
+          nextSaved ? "Couldn't save post" : "Couldn't unsave post",
+          message
+        );
+      } finally {
+        saveInFlightRef.current.delete(id);
+      }
+    },
+    [saveStatus, unsaveStatus]
   );
 
   const handleToggleLike = useCallback(
@@ -869,6 +936,7 @@ export default function Reels() {
               })}
               theme={theme}
               onToggleLike={handleToggleLike}
+              onToggleSave={handleToggleSave}
               onOpenComments={(reelItem) => {
                 setCommentsTarget({
                   postId: reelItem.id,

@@ -704,6 +704,52 @@ export const baseApi = createApi({
       ],
     }),
 
+    saveStatus: builder.mutation<
+      {
+        statusId: string;
+        savedByMe: boolean;
+        alreadySaved: boolean;
+        saveQuota: { limit: number; used: number; remaining: number };
+      },
+      { statusId: string }
+    >({
+      query: ({ statusId }) => ({
+        url: `/statuses/${encodeURIComponent(statusId)}/save`,
+        method: 'POST',
+      }),
+      transformResponse: (
+        response: DataResponse<{
+          statusId: string;
+          savedByMe: boolean;
+          alreadySaved: boolean;
+          saveQuota: { limit: number; used: number; remaining: number };
+        }>
+      ) => extractData(response),
+    }),
+
+    unsaveStatus: builder.mutation<
+      { statusId: string; savedByMe: boolean },
+      { statusId: string }
+    >({
+      query: ({ statusId }) => ({
+        url: `/statuses/${encodeURIComponent(statusId)}/save`,
+        method: 'DELETE',
+      }),
+      transformResponse: (
+        response: DataResponse<{ statusId: string; savedByMe: boolean }>
+      ) => extractData(response),
+    }),
+
+    getSavedStatuses: builder.query<
+      PaginatedStatuses,
+      { page?: number; limit?: number }
+    >({
+      query: ({ page = 1, limit = 20 } = {}) =>
+        `/statuses/saved?page=${page}&limit=${limit}`,
+      transformResponse: (response: DataResponse<PaginatedStatuses>) =>
+        extractData(response),
+    }),
+
     // ── Personalized Feed ────────────────────────────────────────
 
     getPersonalizedFeed: builder.query<
@@ -807,6 +853,9 @@ export const {
   useEditStatusCaptionMutation,
   useShareStatusMutation,
   useToggleStatusReactionMutation,
+  useSaveStatusMutation,
+  useUnsaveStatusMutation,
+  useGetSavedStatusesQuery,
   useGetPersonalizedFeedQuery,
   useHideFeedPostMutation,
   useGetFeedPreferencesQuery,

@@ -47,6 +47,7 @@ export interface StatusCardProps {
   onOpenMenu: (item: StatusItem) => void;
   onToggleLike: (item: StatusItem) => void;
   onShare: (item: StatusItem) => void;
+  onToggleSave?: (item: StatusItem) => void;
   onOpenComments: (item: StatusItem) => void;
   onToggleMute: () => void;
   onAudioPlaybackStart: (item: StatusItem) => void;
@@ -80,6 +81,7 @@ export const StatusCard = memo(function StatusCard({
   onOpenMenu,
   onToggleLike,
   onShare,
+  onToggleSave,
   onOpenComments,
   onToggleMute,
   onAudioPlaybackStart,
@@ -233,6 +235,7 @@ export const StatusCard = memo(function StatusCard({
             onToggleLike={onToggleLike}
             onOpenComments={onOpenComments}
             onShare={onShare}
+            onToggleSave={onToggleSave}
           />
         </View>
       </View>

@@ -63,6 +63,8 @@ export type StatusPanelProps = {
   isOffline?: boolean;
   /** Search-results mode: show posts authored by these users only. */
   authorFilterUserIds?: string[];
+  /** Saved-posts mode: show posts bookmarked by the authenticated user. */
+  savedMode?: boolean;
   /** Hide the built-in feed header (used by profile & search results pages). */
   hideFeedHeader?: boolean;
   /** External header rendered as the list header (e.g. ProfileInfo). */
@@ -83,6 +85,7 @@ function StatusPanelInner({
   reselectKey,
   isOffline: isOfflineProp,
   authorFilterUserIds,
+  savedMode = false,
   hideFeedHeader,
   listHeaderComponent,
   onOpenAuthorProfile,
@@ -133,6 +136,7 @@ function StatusPanelInner({
     handleLoadMore,
     handleViewableItemsChanged,
     handleToggleLike,
+    handleToggleSave,
     handleHideFeedPost,
     removeStatusLocal,
     removeAuthorStatusesLocal,
@@ -145,6 +149,7 @@ function StatusPanelInner({
   } = useStatusFeed({
     currentUserId,
     authorFilterUserIds,
+    savedMode,
     refreshKey,
     reselectKey,
     isOfflineProp,
@@ -364,6 +369,7 @@ function StatusPanelInner({
           onOpenMenu={openMenu}
           onToggleLike={handleToggleLike}
           onShare={setShareTarget}
+          onToggleSave={handleToggleSave}
           onOpenComments={handleOpenComments}
           onToggleMute={toggleVideoMute}
           onAudioPlaybackStart={handleAudioPlaybackStart}
@@ -456,17 +462,25 @@ function StatusPanelInner({
   const feedEmpty = useMemo(
     () => (
       <EmptyState
-        title={isAuthorFilterMode ? "No posts found" : "No posts yet"}
+        title={
+          savedMode
+            ? "No saved posts yet"
+            : isAuthorFilterMode
+              ? "No posts found"
+              : "No posts yet"
+        }
         subtitle={
-          isAuthorFilterMode
-            ? authorFilterKey.includes(",")
-              ? "None of these users have posted yet."
-              : "This user hasn't posted anything yet."
-            : "Posts from QMeet users will appear here. Tap Post below to create your first post."
+          savedMode
+            ? "Tap the bookmark icon on any post to save it here."
+            : isAuthorFilterMode
+              ? authorFilterKey.includes(",")
+                ? "None of these users have posted yet."
+                : "This user hasn't posted anything yet."
+              : "Posts from QMeet users will appear here. Tap Post below to create your first post."
         }
       />
     ),
-    [isAuthorFilterMode, authorFilterKey],
+    [savedMode, isAuthorFilterMode, authorFilterKey],
   );
 
   const feedFooter = useMemo(

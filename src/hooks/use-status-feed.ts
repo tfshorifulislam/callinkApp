@@ -20,6 +20,10 @@ import {
   hideFeedPost,
 } from "@/services/api/feed.api";
 import {
+  emitStatusSaveState,
+  subscribeStatusSaveState,
+} from "@/services/api/status-save-events";
+import {
   getPublicStatuses,
   getStatusById,
 } from "@/services/api/statuses.api";
@@ -58,9 +62,13 @@ import {
 import { useConnectivity } from "@/services/network/connectivity";
 import { getSocket, SOCKET_EVENTS } from "@/services/socket";
 import {
+  baseApi,
   useGetMyProfileQuery,
+  useSaveStatusMutation,
   useToggleStatusReactionMutation,
+  useUnsaveStatusMutation,
 } from "@/store/api/baseApi";
+import { useAppDispatch } from "@/store/hooks";
 import type { StatusItem, UserProfile } from "@/types/chat";
 
 const FEED_PAGE_SIZE = 20;
@@ -68,6 +76,7 @@ const FEED_PAGE_SIZE = 20;
 export interface UseStatusFeedOptions {
   currentUserId: string;
   authorFilterUserIds?: string[];
+  savedMode?: boolean;
   refreshKey?: number;
   reselectKey?: number;
   isOfflineProp?: boolean;
@@ -89,6 +98,7 @@ export interface UseStatusFeedOptions {
 export function useStatusFeed({
   currentUserId,
   authorFilterUserIds,
+  savedMode = false,
   refreshKey,
   reselectKey,
   isOfflineProp,
@@ -183,7 +193,12 @@ export function useStatusFeed({
   const { data: myProfileData } = useGetMyProfileQuery(undefined, {
     skip: !currentUserId,
   });
+  const dispatch = useAppDispatch();
   const [toggleStatusReactionMutation] = useToggleStatusReactionMutation();
+  const [saveStatusMutation] = useSaveStatusMutation();
+  const [unsaveStatusMutation] = useUnsaveStatusMutation();
+  const savedPagesRef = useRef({ page: 1, totalPages: 1 });
+  const saveInFlightRef = useRef(new Set<string>());
 
   const [activeVideoId, setActiveVideoId] = useState<string | null>(null);
   const [activeAudioId, setActiveAudioId] = useState<string | null>(null);
@@ -626,6 +641,28 @@ export function useStatusFeed({
       }
       setError(null);
       try {
+        if (savedMode) {
+          const res = await dispatch(
+            baseApi.endpoints.getSavedStatuses.initiate(
+              { page: 1, limit: FEED_PAGE_SIZE },
+              { forceRefetch: true },
+            ),
+          ).unwrap();
+          if (!feedSessionRef.current.canCommitFirstPage(seq)) return;
+          savedPagesRef.current = {
+            page: res.pagination.page,
+            totalPages: res.pagination.totalPages,
+          };
+          setOwnOffline(false);
+          setItems(
+            reconcileStatusEdits(res.items).map((item) => ({
+              ...item,
+              savedByMe: true,
+            })),
+          );
+          setHasMore(res.pagination.page < res.pagination.totalPages);
+          return;
+        }
         if (isAuthorFilterMode) {
           const userIds = authorFilterKey.split(",").filter(Boolean);
           const results = await fetchAuthorPosts(userIds, () => 1);
@@ -676,7 +713,7 @@ export function useStatusFeed({
         }
         setItems(
           replaceFeedItems(
-            reconcileStatusEdits(res.items, editEpochAtStart),
+            reconcileStatusEdits(res.items),
             hiddenFeedIdsRef.current,
           ),
         );
@@ -723,8 +760,10 @@ export function useStatusFeed({
     [
       authorFilterKey,
       currentUserId,
+      dispatch,
       fetchAuthorPosts,
       isAuthorFilterMode,
+      savedMode,
       singleAuthorId,
       sortByCreatedDesc,
     ],
@@ -840,7 +879,53 @@ export function useStatusFeed({
   ]);
 
   useEffect(() => {
-    if (isAuthorFilterMode) return;
+    if (!savedMode || !currentUserId) return;
+    let active = true;
+    const seq = feedSessionRef.current.beginFirstPageLoad(false);
+    void Promise.resolve()
+      .then(() => {
+        if (!active || !feedSessionRef.current.canCommitFirstPage(seq)) return null;
+        setLoading(true);
+        setError(null);
+        return dispatch(
+          baseApi.endpoints.getSavedStatuses.initiate(
+            { page: 1, limit: FEED_PAGE_SIZE },
+            { forceRefetch: true },
+          ),
+        ).unwrap();
+      })
+      .then((res) => {
+        if (!res || !active || !feedSessionRef.current.canCommitFirstPage(seq)) return;
+        savedPagesRef.current = {
+          page: res.pagination.page,
+          totalPages: res.pagination.totalPages,
+        };
+        setOwnOffline(false);
+        setItems(
+          reconcileStatusEdits(res.items).map((item) => ({
+            ...item,
+            savedByMe: true,
+          })),
+        );
+        setHasMore(res.pagination.page < res.pagination.totalPages);
+      })
+      .catch((err) => {
+        if (!active || !feedSessionRef.current.canCommitFirstPage(seq)) return;
+        if (isNetworkError(err)) setOwnOffline(true);
+        setError("Couldn't load saved posts");
+      })
+      .finally(() => {
+        if (active && feedSessionRef.current.finishFirstPageLoad(seq)) {
+          setLoading(false);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [currentUserId, dispatch, refreshKey, savedMode]);
+
+  useEffect(() => {
+    if (savedMode || isAuthorFilterMode) return;
     let active = true;
     let fetched = false;
     const seq = feedSessionRef.current.beginFirstPageLoad(false);
@@ -898,7 +983,7 @@ export function useStatusFeed({
         }
         setItems(
           replaceFeedItems(
-            reconcileStatusEdits(res.items, editEpochAtStart),
+            reconcileStatusEdits(res.items),
             hiddenFeedIdsRef.current,
           ),
         );
@@ -943,7 +1028,25 @@ export function useStatusFeed({
     return () => {
       active = false;
     };
-  }, [currentUserId, isAuthorFilterMode, refreshKey]);
+  }, [currentUserId, isAuthorFilterMode, refreshKey, savedMode]);
+
+  useEffect(() => {
+    return subscribeStatusSaveState(({ statusId, savedByMe }) => {
+      setItems((prev) => {
+        if (savedMode && !savedByMe) {
+          const next = prev.filter((item) => item.id !== statusId);
+          return next.length === prev.length ? prev : next;
+        }
+        let changed = false;
+        const next = prev.map((item) => {
+          if (item.id !== statusId || item.savedByMe === savedByMe) return item;
+          changed = true;
+          return { ...item, savedByMe };
+        });
+        return changed ? next : prev;
+      });
+    });
+  }, [savedMode]);
 
   useEffect(() => {
     const focus = focusStatus;
@@ -1101,6 +1204,42 @@ export function useStatusFeed({
     ) {
       return;
     }
+    if (savedMode) {
+      const { page, totalPages } = savedPagesRef.current;
+      if (page >= totalPages) return;
+      const { feedSeq: seq, moreSeq } = feedSessionRef.current.beginLoadMore();
+      const editEpochAtStart = getStatusEditEpoch();
+      setLoadingMore(true);
+      try {
+        const res = await dispatch(
+          baseApi.endpoints.getSavedStatuses.initiate(
+            { page: page + 1, limit: FEED_PAGE_SIZE },
+            { forceRefetch: true },
+          ),
+        ).unwrap();
+        if (!feedSessionRef.current.canCommitLoadMore(seq, moreSeq)) return;
+        savedPagesRef.current = {
+          page: res.pagination.page,
+          totalPages: res.pagination.totalPages,
+        };
+        const incoming = reconcileStatusEdits(res.items).map(
+          (item) => ({ ...item, savedByMe: true }),
+        );
+        setItems((prev) => {
+          const seen = new Set(prev.map((p) => p.id));
+          const unique = incoming.filter((p) => !seen.has(p.id));
+          return unique.length > 0 ? [...prev, ...unique] : prev;
+        });
+        setHasMore(res.pagination.page < res.pagination.totalPages);
+      } catch {
+        // Ignore transient pagination error; user can scroll again.
+      } finally {
+        if (feedSessionRef.current.finishLoadMore(moreSeq)) {
+          setLoadingMore(false);
+        }
+      }
+      return;
+    }
     if (isAuthorFilterMode) {
       const userIds = authorFilterKey.split(",").filter(Boolean);
       const moreUserIds = userIds.filter((userId) => {
@@ -1168,7 +1307,7 @@ export function useStatusFeed({
       if (!feedSessionRef.current.canCommitLoadMore(seq, moreSeq)) {
         return;
       }
-      const nextItems = reconcileStatusEdits(res.items, editEpochAtStart);
+      const nextItems = reconcileStatusEdits(res.items);
       setItems((prev) =>
         appendFeedItems(prev, nextItems, hiddenFeedIdsRef.current),
       );
@@ -1462,6 +1601,58 @@ export function useStatusFeed({
     handleLoadMore,
     handleViewableItemsChanged,
     handleToggleLike,
+    handleToggleSave: useCallback(
+      async (item: StatusItem) => {
+        const id = item.id;
+        if (!id || saveInFlightRef.current.has(id)) return;
+        saveInFlightRef.current.add(id);
+
+        const wasSaved = Boolean(item.savedByMe);
+        const nextSaved = !wasSaved;
+        const prevItems = itemsRef.current;
+        const prevIndex = prevItems.findIndex((s) => s.id === id);
+
+        emitStatusSaveState(id, nextSaved);
+
+        try {
+          if (nextSaved) {
+            await saveStatusMutation({ statusId: id }).unwrap();
+          } else {
+            await unsaveStatusMutation({ statusId: id }).unwrap();
+          }
+        } catch (err) {
+          emitStatusSaveState(id, wasSaved);
+          if (savedMode && !nextSaved && prevIndex >= 0) {
+            setItems((curr) =>
+              curr.some((s) => s.id === id)
+                ? curr
+                : [
+                    ...curr.slice(0, prevIndex),
+                    item,
+                    ...curr.slice(prevIndex),
+                  ],
+            );
+          }
+          const message =
+            err &&
+            typeof err === "object" &&
+            "data" in err &&
+            err.data &&
+            typeof (err.data as { message?: unknown }).message === "string"
+              ? (err.data as { message: string }).message
+              : err instanceof Error
+                ? err.message
+                : "Could not update saved status.";
+          Alert.alert(
+            nextSaved ? "Couldn't save post" : "Couldn't unsave post",
+            message,
+          );
+        } finally {
+          saveInFlightRef.current.delete(id);
+        }
+      },
+      [saveStatusMutation, savedMode, unsaveStatusMutation],
+    ),
     handleHideFeedPost,
     removeStatusLocal,
     removeAuthorStatusesLocal,

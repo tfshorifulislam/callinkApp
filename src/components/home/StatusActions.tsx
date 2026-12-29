@@ -1,4 +1,5 @@
 import {
+  Bookmark,
   Heart,
   MessageCircle,
   SendHorizontal,
@@ -22,6 +23,7 @@ export interface StatusActionsProps {
   onToggleLike: (item: StatusItem) => void;
   onOpenComments: (item: StatusItem) => void;
   onShare: (item: StatusItem) => void;
+  onToggleSave?: (item: StatusItem) => void;
   /** Stack actions vertically (used for the Reels right-side action bar). */
   vertical?: boolean;
   /** Override the share button icon (Reels uses a custom share icon; Home Feed keeps SendHorizontal). */
@@ -41,12 +43,14 @@ export const StatusActions = memo(function StatusActions({
   onToggleLike,
   onOpenComments,
   onShare,
+  onToggleSave,
   vertical = false,
   shareIcon,
   onMedia = false,
   iconSize = ACTION_ICON_SIZE,
 }: StatusActionsProps) {
   const reacted = Boolean(item.reactedByMe);
+  const saved = Boolean(item.savedByMe);
   const reactionCount = item.reactionCount ?? 0;
   const commentCount = item.commentCount ?? 0;
   const iconColor = onMedia ? theme.onMedia : theme.text;
@@ -165,6 +169,29 @@ export const StatusActions = memo(function StatusActions({
           />
         )}
       </Pressable>
+
+      {onToggleSave ? (
+        <Pressable
+          accessibilityLabel={saved ? "Unsave post" : "Save post"}
+          accessibilityRole="button"
+          accessibilityState={{ selected: saved }}
+          onPress={() => onToggleSave(item)}
+          hitSlop={8}
+          style={({ pressed }) => [
+            styles.actionBtn,
+            vertical && styles.actionBtnVertical,
+            !vertical && styles.saveBtnRight,
+            pressed && styles.actionPressed,
+          ]}
+        >
+          <Bookmark
+            size={iconSize}
+            color={saved ? theme.primary : iconColor}
+            fill={saved ? theme.primary : "none"}
+            strokeWidth={strokeWidth}
+          />
+        </Pressable>
+      ) : null}
     </View>
   );
 });
@@ -221,5 +248,8 @@ const styles = StyleSheet.create({
   actionPressed: {
     opacity: 0.55,
     transform: [{ scale: 0.92 }],
+  },
+  saveBtnRight: {
+    marginLeft: "auto",
   },
 });
