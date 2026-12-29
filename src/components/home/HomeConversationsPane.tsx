@@ -16,6 +16,7 @@ import { FavoritesPanel } from "@/components/home/FavoritesPanel";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { ChatListSkeleton } from "@/components/shared/SkeletonLayouts";
 import { OfflineBanner } from "@/components/shared/OfflineBanner";
+import { useColorScheme } from "@/hooks/use-color-scheme";
 import { useTheme } from "@/hooks/use-theme";
 import type { Chat } from "@/types/chat";
 
@@ -63,6 +64,8 @@ export const HomeConversationsPane = memo(function HomeConversationsPane({
   onConversationMenu,
 }: HomeConversationsPaneProps) {
   const theme = useTheme();
+  const colorScheme = useColorScheme();
+  const activeFilterTextColor = colorScheme === "dark" ? "#000000" : "#FFFFFF";
   const [dmFilter, setDmFilter] = useState<DmFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -167,7 +170,7 @@ export const HomeConversationsPane = memo(function HomeConversationsPane({
                   web: "edit",
                 }}
                 size={16}
-                tintColor={theme.primaryForeground}
+                tintColor={colorScheme === "dark" ? "#000000" : "#FFFFFF"}
               />
             </Pressable>
           </View>
@@ -258,7 +261,7 @@ export const HomeConversationsPane = memo(function HomeConversationsPane({
                     styles.filterText,
                     {
                       color: active
-                        ? theme.primaryForeground
+                        ? activeFilterTextColor
                         : theme.textSecondary,
                     },
                   ]}

@@ -1,3 +1,4 @@
+
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -11,7 +12,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { Ellipsis, RotateCcw, RotateCw, Share2 } from 'lucide-react-native';
+import { Ellipsis, RotateCcw, RotateCw, SendHorizontal } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { VideoPlayer } from 'expo-video';
 import { useIsFocused, useRouter } from 'expo-router';
@@ -497,6 +498,7 @@ const ReelItem = memo(function ReelItem({
             )}
           </Pressable>
         </View>
+
         <StatusActions
           item={item}
           theme={theme}
@@ -505,8 +507,16 @@ const ReelItem = memo(function ReelItem({
           onShare={onShare}
           vertical
           onMedia
-          shareIcon={<Share2 size={20} color={theme.onMedia} strokeWidth={1.85} />}
+          iconSize={24}
+          shareIcon={
+            <SendHorizontal
+              size={24}
+              color={theme.onMedia}
+              strokeWidth={1.9}
+            />
+          }
         />
+
         <Pressable
           accessibilityLabel="More options"
           accessibilityRole="button"
@@ -517,7 +527,7 @@ const ReelItem = memo(function ReelItem({
             pressed && styles.moreActionBtnPressed,
           ]}
         >
-          <Ellipsis size={16} color={theme.onMedia} strokeWidth={1.85} />
+          <Ellipsis size={20} color={theme.onMedia} strokeWidth={1.9} />
         </Pressable>
       </View>
     </View>
@@ -530,12 +540,14 @@ export default function Reels() {
   const [isAppActive, setIsAppActive] = useState(
     () => AppState.currentState === 'active'
   );
+
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
       setIsAppActive(state === 'active');
     });
     return () => sub.remove();
   }, []);
+
   const isScreenActive = isFocused && isAppActive;
   const { data: myProfile } = useGetMyProfileQuery(undefined);
   const currentUserId = myProfile?.id ?? '';
@@ -558,10 +570,12 @@ export default function Reels() {
     postId: string;
     postAuthorId?: string;
   } | null>(null);
+
   const authorIds = useMemo(
     () => items.map((s) => s.userId).filter(Boolean),
     [items]
   );
+
   const {
     friendshipByUser,
     friendshipActingIds,
@@ -573,6 +587,7 @@ export default function Reels() {
     activeAuthorId: menuTarget?.userId ?? null,
     isActive: isScreenActive,
   });
+
   const { height: windowHeight } = useWindowDimensions();
   const [viewportHeight, setViewportHeight] = useState(0);
   const itemHeight = viewportHeight > 0 ? viewportHeight : windowHeight;
@@ -629,6 +644,7 @@ export default function Reels() {
 
   useEffect(() => {
     if (!currentUserId) return;
+
     const coordinator = new StatusViewBatchCoordinator({
       currentUserId,
       paneActive: isFocusedRef.current,
@@ -650,6 +666,7 @@ export default function Reels() {
         return r.viewCounts;
       },
     });
+
     coordinatorRef.current = coordinator;
     coordinator.setPaneActive(
       isFocusedRef.current,
@@ -659,6 +676,7 @@ export default function Reels() {
       isAppActiveRef.current,
       latestVisibleItemsRef.current
     );
+
     return () => {
       coordinator.dispose();
       if (coordinatorRef.current === coordinator) {
@@ -708,6 +726,7 @@ export default function Reels() {
         return changed ? next : prev;
       });
     });
+
     const unsubIncrements = subscribeStatusViewIncrements((countedIds) => {
       setItems((prev) => {
         let changed = false;
@@ -719,6 +738,7 @@ export default function Reels() {
         return changed ? next : prev;
       });
     });
+
     return () => {
       unsubCounts();
       unsubIncrements();
@@ -734,6 +754,7 @@ export default function Reels() {
           const nextImage = refreshed.imageUrl ?? item.imageUrl;
           const nextVideo = refreshed.videoUrl ?? item.videoUrl;
           const nextPreview = refreshed.videoPreviewUrl ?? item.videoPreviewUrl;
+
           if (
             nextImage === item.imageUrl &&
             nextVideo === item.videoUrl &&
@@ -741,6 +762,7 @@ export default function Reels() {
           ) {
             return item;
           }
+
           changed = true;
           return {
             ...item,
@@ -758,6 +780,7 @@ export default function Reels() {
     if (loadingMoreRef.current || !hasMore || loading) return;
     loadingMoreRef.current = true;
     setLoadingMore(true);
+
     try {
       await fetchPage(cursor, false);
     } catch (e) {
@@ -772,7 +795,11 @@ export default function Reels() {
     ({ viewableItems }: { viewableItems: ReelsViewToken[] }) => {
       const first = viewableItems[0];
       if (typeof first?.index === 'number') setActiveIndex(first.index);
-      const visible = viewableItems.map((v) => v.item).filter(Boolean) as StatusItem[];
+
+      const visible = viewableItems
+        .map((v) => v.item)
+        .filter(Boolean) as StatusItem[];
+
       latestVisibleItemsRef.current = visible;
       coordinatorRef.current?.updateVisibleItems(visible);
     },
@@ -791,6 +818,7 @@ export default function Reels() {
   const handleToggleLike = useCallback(
     (item: StatusItem) => {
       const desired = !item.reactedByMe;
+
       setItems((prev) =>
         prev.map((s) =>
           s.id === item.id
@@ -802,6 +830,7 @@ export default function Reels() {
             : s
         )
       );
+
       void toggleReaction({ statusId: item.id, reacted: desired }).catch(() => undefined);
     },
     [toggleReaction]
@@ -814,7 +843,9 @@ export default function Reels() {
   const removeReelLocal = useCallback((statusId: string) => {
     setItems((prev) => {
       const next = prev.filter((s) => s.id !== statusId);
-      setActiveIndex((cur) => Math.max(0, Math.min(cur, Math.max(0, next.length - 1))));
+      setActiveIndex((cur) =>
+        Math.max(0, Math.min(cur, Math.max(0, next.length - 1)))
+      );
       return next;
     });
   }, []);
@@ -822,7 +853,9 @@ export default function Reels() {
   const removeReelAuthorLocal = useCallback((userId: string) => {
     setItems((prev) => {
       const next = prev.filter((s) => s.userId !== userId);
-      setActiveIndex((cur) => Math.max(0, Math.min(cur, Math.max(0, next.length - 1))));
+      setActiveIndex((cur) =>
+        Math.max(0, Math.min(cur, Math.max(0, next.length - 1)))
+      );
       return next;
     });
   }, []);
@@ -831,8 +864,12 @@ export default function Reels() {
     setItems((prev) => {
       const index = prev.findIndex((s) => s.id === post.id);
       if (index < 0) return prev;
+
       const next = prev.filter((s) => s.id !== post.id);
-      setActiveIndex((cur) => Math.max(0, Math.min(cur, Math.max(0, next.length - 1))));
+      setActiveIndex((cur) =>
+        Math.max(0, Math.min(cur, Math.max(0, next.length - 1)))
+      );
+
       void hideFeedPost(post.id).catch(() => {
         setItems((current) =>
           current.some((s) => s.id === post.id)
@@ -840,6 +877,7 @@ export default function Reels() {
             : [...current.slice(0, index), post, ...current.slice(index)]
         );
       });
+
       return next;
     });
   }, []);
@@ -859,6 +897,7 @@ export default function Reels() {
       </View>
     );
   }
+
   if (error && items.length === 0) {
     if (__DEV__) console.log('[Reels Screen] Rendering: error state', { error, items: items.length });
     return (
@@ -870,6 +909,7 @@ export default function Reels() {
       </View>
     );
   }
+
   if (items.length === 0) {
     if (__DEV__) console.log('[Reels Screen] Rendering: empty state');
     return (
@@ -878,6 +918,7 @@ export default function Reels() {
       </View>
     );
   }
+
   if (__DEV__) {
     console.log('[Reels Screen] Rendering: video list', {
       items: items.length,
@@ -886,6 +927,7 @@ export default function Reels() {
       cursor,
       hasMore,
     });
+
     items.forEach((item, i) => {
       console.log(`[Reels Screen] item[${i}] id=${item.id} videoUrl=${item.videoUrl ?? 'none'} imageUrl=${item.imageUrl ?? 'none'} author=${item.author?.username ?? item.author?.name ?? item.userId ?? 'none'}`);
     });
@@ -925,6 +967,7 @@ export default function Reels() {
         viewabilityConfig={REELS_VIEWABILITY_CONFIG}
         renderItem={({ item, index }) => {
           const isActive = index === activeIndex;
+
           return (
             <ReelItem
               item={item}
@@ -951,7 +994,9 @@ export default function Reels() {
             />
           );
         }}
-        ListFooterComponent={loadingMore ? <ActivityIndicator color={theme.primary} /> : undefined}
+        ListFooterComponent={
+          loadingMore ? <ActivityIndicator color={theme.primary} /> : undefined
+        }
       />
 
       <StatusActionSheet
@@ -1119,9 +1164,9 @@ const styles = StyleSheet.create({
   moreActionBtn: {
     alignItems: 'center',
     justifyContent: 'center',
-    minHeight: 48,
-    minWidth: 48,
-    marginTop: 14,
+    minHeight: 36,
+    minWidth: 44,
+    marginTop: 10,
   },
   moreActionBtnPressed: {
     opacity: 0.55,
@@ -1130,7 +1175,7 @@ const styles = StyleSheet.create({
   actionAvatarWrapper: {
     position: 'relative',
     alignItems: 'center',
-    marginBottom: 18,
+    marginBottom: 10,
   },
   actionAvatar: {
     width: 46,

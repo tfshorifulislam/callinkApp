@@ -88,11 +88,7 @@ export const StatusActions = memo(function StatusActions({
             strokeWidth={strokeWidth}
           />
         ) : (
-          <Heart
-            size={iconSize}
-            color={iconColor}
-            strokeWidth={strokeWidth}
-          />
+          <Heart size={iconSize} color={iconColor} strokeWidth={strokeWidth} />
         )}
         {reactionCount > 0 ? (
           <Text
@@ -201,8 +197,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     flexDirection: "column",
     justifyContent: "center",
-    gap: 18,
-    paddingVertical: 4,
+    gap: 10,
+    paddingVertical: 0,
     paddingHorizontal: 4,
   },
   actionBtn: {
@@ -216,10 +212,10 @@ const styles = StyleSheet.create({
   actionBtnVertical: {
     alignItems: "center",
     flexDirection: "column",
-    gap: 4,
+    gap: 2,
     justifyContent: "center",
-    minHeight: 48,
-    minWidth: 48,
+    minHeight: 36,
+    minWidth: 44,
   },
   actionCount: {
     fontSize: 11,

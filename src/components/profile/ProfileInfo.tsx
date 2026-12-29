@@ -19,6 +19,7 @@ import {
 import { VerifiedSeal } from "@/components/shared/VerifiedSeal";
 import { ShareProfileModal } from "@/components/profile/ShareProfileModal";
 import { Colors } from "@/constants/theme";
+import { useColorScheme } from "@/hooks/use-color-scheme";
 import type { ProfileRelationshipKind } from "@/hooks/use-profile-relationship";
 import { useTheme } from "@/hooks/use-theme";
 
@@ -72,6 +73,8 @@ export const ProfileInfo = memo(function ProfileInfo({
   relationship,
 }: ProfileInfoProps) {
   const theme = useTheme();
+  const colorScheme = useColorScheme();
+  const primaryButtonTextColor = colorScheme === "dark" ? "#000000" : "#FFFFFF";
   const router = useRouter();
   const [shareProfileVisible, setShareProfileVisible] = useState(false);
   const cleanUsername = username?.trim().replace(/^@/, "") ?? "";
@@ -239,7 +242,7 @@ export const ProfileInfo = memo(function ProfileInfo({
               <Text
                 style={[
                   styles.actionButtonText,
-                  { color: theme.primaryForeground },
+                  { color: primaryButtonTextColor },
                 ]}
               >
                 Edit Profile

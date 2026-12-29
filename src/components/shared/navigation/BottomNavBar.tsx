@@ -108,7 +108,15 @@ export const BottomNavBar = memo(function BottomNavBar({
         style={({ pressed }) => [styles.item, pressed && styles.pressed]}
       >
         <View style={[styles.postIconCircle, { backgroundColor: theme.primary }]}>
-          <Plus size={20} color={theme.onPrimaryStrong} strokeWidth={2.5} />
+          <Plus
+            size={20}
+            color={
+              theme === Colors.dark
+                ? Colors.dark.onPrimaryStrong
+                : Colors.light.onMedia
+            }
+            strokeWidth={2.5}
+          />
         </View>
       </Pressable>
 
