@@ -101,10 +101,10 @@ function getSurfacePalette(
         }
       : {
           cardBg: withAlpha(theme.onMedia, 0.78),
-          cardBorder: withAlpha(theme.primaryForeground, 0.11),
-          actionBg: withAlpha(theme.primaryForeground, 0.08),
-          pillBg: withAlpha(theme.primaryForeground, 0.07),
-          trackBg: withAlpha(theme.primaryForeground, 0.14),
+          cardBorder: withAlpha(theme.onPrimaryStrong, 0.11),
+          actionBg: withAlpha(theme.onPrimaryStrong, 0.08),
+          pillBg: withAlpha(theme.onPrimaryStrong, 0.07),
+          trackBg: withAlpha(theme.onPrimaryStrong, 0.14),
         };
   }
   return isDark
@@ -118,8 +118,8 @@ function getSurfacePalette(
     : {
         cardBg: theme.backgroundElement,
         cardBorder: theme.border,
-        actionBg: withAlpha(theme.primaryForeground, 0.06),
-        pillBg: withAlpha(theme.primaryForeground, 0.06),
+        actionBg: withAlpha(theme.onPrimaryStrong, 0.06),
+        pillBg: withAlpha(theme.onPrimaryStrong, 0.06),
         trackBg: theme.border,
       };
 }

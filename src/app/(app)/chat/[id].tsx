@@ -2492,7 +2492,7 @@ export default function ChatRoomScreen() {
             <Pressable
               onPress={() => void joinGroupCall({ callId: activeGroupCall.id })}
               style={[styles.reqBtn, { backgroundColor: theme.primary }]}>
-              <Text style={styles.reqBtnText}>Join</Text>
+              <Text style={[styles.reqBtnText, { color: theme.primaryForeground }]}>Join</Text>
             </Pressable>
           </View>
         </View>
@@ -2518,7 +2518,7 @@ export default function ChatRoomScreen() {
                 })
               }
               style={[styles.reqBtn, { backgroundColor: theme.primary }]}>
-              <Text style={styles.reqBtnText}>Accept</Text>
+              <Text style={[styles.reqBtnText, { color: theme.primaryForeground }]}>Accept</Text>
             </Pressable>
             <Pressable
               onPress={() =>
@@ -3084,7 +3084,7 @@ export default function ChatRoomScreen() {
                   opacity: forwardSelectedIds.length === 0 || forwardSending ? 0.5 : 1,
                 },
               ]}>
-              <Text style={styles.profileActionPrimaryText}>
+              <Text style={[styles.profileActionPrimaryText, { color: theme.primaryForeground }]}>
                 {forwardSending
                   ? 'Forwarding…'
                   : `Forward (${forwardSelectedIds.length})`}

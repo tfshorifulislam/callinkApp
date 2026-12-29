@@ -324,7 +324,7 @@ export function GroupCallOverlay() {
                           : { ios: 'phone.fill', android: 'call', web: 'call' }
                       }
                       size={26}
-                      tintColor={Colors.dark.primaryForeground}
+                      tintColor={theme.primaryForeground}
                     />
                   </Pressable>
                   <Text style={styles.controlLabel}>Join</Text>

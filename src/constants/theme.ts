@@ -52,7 +52,7 @@ export const Colors = {
     backgroundSelected: '#E5E7EB',
     textSecondary: '#64748B',
     border: '#E5E7EB',
-    primaryForeground: '#0F172A',
+    primaryForeground: '#FFFFFF',
     brandSoft: '#E0F6FF',
     brandSoftAlt: '#E0F6FF',
     error: '#DC2626',

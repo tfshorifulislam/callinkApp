@@ -2,7 +2,6 @@ import { useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert } from "react-native";
 
-import { useColorScheme } from "@/hooks/use-color-scheme";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/services/api/client";
 import { createConversation } from "@/services/api/conversations.api";
@@ -377,10 +376,8 @@ export function useProfileRelationship({
               android: "person_add",
               web: "person_add",
             } as const);
-  const colorScheme = useColorScheme();
-  const primaryForegroundColor = colorScheme === "dark" ? "#000000" : "#FFFFFF";
   const relForeground = relIsPrimary
-    ? primaryForegroundColor
+    ? theme.primaryForeground
     : relKind === "unmutual"
       ? theme.textSecondary
       : theme.text;
