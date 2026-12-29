@@ -1,5 +1,4 @@
 import {
-  ChartBellCurve,
   Heart,
   MessageCircle,
   SendHorizontal,
@@ -9,7 +8,7 @@ import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
 
 import { withAlpha } from "@/constants/theme";
 import type { useTheme } from "@/hooks/use-theme";
-import { formatCompactCount } from "@/services/api/status-views";
+import { formatCompactCount } from "@/utils/format-count";
 import type { StatusItem } from "@/types/chat";
 
 type ThemeColors = ReturnType<typeof useTheme>;
@@ -29,15 +28,12 @@ export interface StatusActionsProps {
   shareIcon?: ReactNode;
   /** Use white on-media colors with subtle text shadow for dark video overlays (Reels). */
   onMedia?: boolean;
-  /** Hide the view count item (Reels uses Avatar+Follow, Like, Comment, Share). */
-  hideViews?: boolean;
   /** Override action icon size. */
   iconSize?: number;
 }
 
 /**
- * Compact post action bar: Love toggle + count, Unique Views counter,
- * Comments count, and Share.
+ * Compact post action bar: Love toggle + count, Comments count, and Share.
  */
 export const StatusActions = memo(function StatusActions({
   item,
@@ -48,17 +44,10 @@ export const StatusActions = memo(function StatusActions({
   vertical = false,
   shareIcon,
   onMedia = false,
-  hideViews = false,
   iconSize = ACTION_ICON_SIZE,
 }: StatusActionsProps) {
   const reacted = Boolean(item.reactedByMe);
   const reactionCount = item.reactionCount ?? 0;
-  const viewCount =
-    typeof item.viewCount === "number" &&
-    Number.isFinite(item.viewCount) &&
-    item.viewCount > 0
-      ? Math.floor(item.viewCount)
-      : 0;
   const commentCount = item.commentCount ?? 0;
   const iconColor = onMedia ? theme.onMedia : theme.text;
   const countColor = onMedia
@@ -126,33 +115,6 @@ export const StatusActions = memo(function StatusActions({
           </Text>
         ) : null}
       </Pressable>
-
-      {!hideViews ? (
-        <View
-          accessible
-          accessibilityRole="text"
-          accessibilityLabel={`${viewCount} ${viewCount === 1 ? "view" : "views"}`}
-          style={[styles.actionBtn, vertical && styles.actionBtnVertical]}
-        >
-          <ChartBellCurve
-            size={iconSize}
-            color={iconColor}
-            strokeWidth={strokeWidth}
-          />
-          {viewCount > 0 ? (
-            <Text
-              style={[
-                styles.actionCount,
-                vertical && styles.actionCountVertical,
-                countShadowStyle,
-                { color: countColor },
-              ]}
-            >
-              {formatCompactCount(viewCount)}
-            </Text>
-          ) : null}
-        </View>
-      ) : null}
 
       <Pressable
         accessibilityLabel="View comments"

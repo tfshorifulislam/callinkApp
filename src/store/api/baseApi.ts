@@ -6,11 +6,6 @@ import {
 } from '@reduxjs/toolkit/query/react';
 import { API_BASE_URL } from '@/constants/api';
 import { getApiAccessToken } from '@/services/api/client';
-import {
-  extractCountedPostIds,
-  normalizeBatchViewResponse,
-  type StatusViewCountMap,
-} from '@/services/api/status-views';
 import type {
   PublicUser,
   UserProfile,
@@ -709,21 +704,6 @@ export const baseApi = createApi({
       ],
     }),
 
-    recordStatusViewsBatch: builder.mutation<
-      { viewCounts: StatusViewCountMap; countedPostIds: string[] },
-      { postIds: string[] }
-    >({
-      query: ({ postIds }) => ({
-        url: '/statuses/views/batch',
-        method: 'POST',
-        body: { postIds },
-      }),
-      transformResponse: (response: unknown) => ({
-        viewCounts: normalizeBatchViewResponse(response),
-        countedPostIds: extractCountedPostIds(response),
-      }),
-    }),
-
     // ── Personalized Feed ────────────────────────────────────────
 
     getPersonalizedFeed: builder.query<
@@ -827,7 +807,6 @@ export const {
   useEditStatusCaptionMutation,
   useShareStatusMutation,
   useToggleStatusReactionMutation,
-  useRecordStatusViewsBatchMutation,
   useGetPersonalizedFeedQuery,
   useHideFeedPostMutation,
   useGetFeedPreferencesQuery,

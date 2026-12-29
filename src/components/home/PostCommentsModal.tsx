@@ -33,7 +33,7 @@ import {
   type PostCommentAuthor,
   type PostCommentItem,
 } from "@/services/api/comments.api";
-import { formatCompactCount } from "@/services/api/status-views";
+import { formatCompactCount } from "@/utils/format-count";
 import { isNetworkError } from "@/services/cache/offline-cache";
 import { useAppDispatch } from "@/store/hooks";
 import { baseApi } from "@/store/api/baseApi";

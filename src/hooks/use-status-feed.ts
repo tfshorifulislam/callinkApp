@@ -20,12 +20,6 @@ import {
   hideFeedPost,
 } from "@/services/api/feed.api";
 import {
-  StatusViewBatchCoordinator,
-  emitStatusViewIncrements,
-  subscribeStatusViewCounts,
-  subscribeStatusViewIncrements,
-} from "@/services/api/status-views";
-import {
   getPublicStatuses,
   getStatusById,
 } from "@/services/api/statuses.api";
@@ -42,12 +36,10 @@ import {
   isNetworkError,
   loadCachedFeed,
   loadCachedProfile,
-  loadPendingStatusViews,
   reconcileStatusEdits,
   runDeduped,
   saveCachedFeed,
   saveCachedProfile,
-  savePendingStatusViews,
   setCachedMediaInUse,
   subscribeProfileUpdates,
   subscribeStatusEdits,
@@ -67,7 +59,6 @@ import { useConnectivity } from "@/services/network/connectivity";
 import { getSocket, SOCKET_EVENTS } from "@/services/socket";
 import {
   useGetMyProfileQuery,
-  useRecordStatusViewsBatchMutation,
   useToggleStatusReactionMutation,
 } from "@/store/api/baseApi";
 import type { StatusItem, UserProfile } from "@/types/chat";
@@ -193,7 +184,6 @@ export function useStatusFeed({
     skip: !currentUserId,
   });
   const [toggleStatusReactionMutation] = useToggleStatusReactionMutation();
-  const [recordStatusViewsBatchMutation] = useRecordStatusViewsBatchMutation();
 
   const [activeVideoId, setActiveVideoId] = useState<string | null>(null);
   const [activeAudioId, setActiveAudioId] = useState<string | null>(null);
@@ -262,10 +252,8 @@ export function useStatusFeed({
   const mountedVideoIdsRef = useRef<ReadonlySet<string>>(new Set());
   const pendingLocalMediaRef = useRef<Record<string, string>>({});
   const checkedMediaKeysRef = useRef<Set<string>>(new Set());
-  const latestVisibleItemsRef = useRef<StatusItem[]>([]);
   const isPaneActiveRef = useRef(Boolean(isPaneActive));
   const isAppActiveRef = useRef(isAppActive);
-  const viewCoordinatorRef = useRef<StatusViewBatchCoordinator | null>(null);
 
   const likeSeqRef = useRef<Map<string, number>>(new Map());
   const likePendingRef = useRef<Map<string, number>>(new Map());
@@ -309,62 +297,12 @@ export function useStatusFeed({
   }, []);
 
   useEffect(() => {
-    if (!currentUserId) return;
-    const coordinator = new StatusViewBatchCoordinator({
-      currentUserId,
-      paneActive: isPaneActiveRef.current,
-      appActive: isAppActiveRef.current,
-      persistence: {
-        load: () => loadPendingStatusViews(currentUserId),
-        save: (snapshot) => savePendingStatusViews(currentUserId, snapshot),
-      },
-      submitBatch: async (postIds) => {
-        const res = await recordStatusViewsBatchMutation({
-          postIds,
-        }).unwrap();
-        if (res.countedPostIds?.length) {
-          const missingExplicit = res.countedPostIds.filter(
-            (id) => typeof res.viewCounts[id] !== "number",
-          );
-          if (missingExplicit.length > 0) {
-            emitStatusViewIncrements(missingExplicit);
-          }
-        }
-        return res.viewCounts;
-      },
-    });
-    viewCoordinatorRef.current = coordinator;
-    coordinator.setPaneActive(
-      isPaneActiveRef.current,
-      latestVisibleItemsRef.current,
-    );
-    coordinator.setAppActive(
-      isAppActiveRef.current,
-      latestVisibleItemsRef.current,
-    );
-    return () => {
-      coordinator.dispose();
-      if (viewCoordinatorRef.current === coordinator) {
-        viewCoordinatorRef.current = null;
-      }
-    };
-  }, [currentUserId, recordStatusViewsBatchMutation]);
-
-  useEffect(() => {
     const active = Boolean(isPaneActive);
     isPaneActiveRef.current = active;
-    viewCoordinatorRef.current?.setPaneActive(
-      active,
-      latestVisibleItemsRef.current,
-    );
   }, [isPaneActive]);
 
   useEffect(() => {
     isAppActiveRef.current = isAppActive;
-    viewCoordinatorRef.current?.setAppActive(
-      isAppActive,
-      latestVisibleItemsRef.current,
-    );
   }, [isAppActive]);
 
   useEffect(() => {
@@ -372,46 +310,9 @@ export function useStatusFeed({
       const nextActive = state === "active";
       isAppActiveRef.current = nextActive;
       setIsAppActive(nextActive);
-      viewCoordinatorRef.current?.setAppActive(
-        nextActive,
-        latestVisibleItemsRef.current,
-      );
     });
     return () => sub.remove();
   }, []);
-
-  useEffect(() => {
-    const win = (
-      globalThis as {
-        window?: {
-          addEventListener?: (type: string, cb: () => void) => void;
-          removeEventListener?: (type: string, cb: () => void) => void;
-        };
-      }
-    ).window;
-    if (
-      !win ||
-      typeof win.addEventListener !== "function" ||
-      typeof win.removeEventListener !== "function"
-    ) {
-      return;
-    }
-    const handlePageHide = () => {
-      isAppActiveRef.current = false;
-      viewCoordinatorRef.current?.setAppActive(
-        false,
-        latestVisibleItemsRef.current,
-      );
-    };
-    win.addEventListener("pagehide", handlePageHide);
-    return () => win.removeEventListener?.("pagehide", handlePageHide);
-  }, []);
-
-  useEffect(() => {
-    if (!effectiveOffline) {
-      void viewCoordinatorRef.current?.retryIfPending();
-    }
-  }, [effectiveOffline]);
 
   useEffect(() => {
     return subscribeStatusMediaRefreshed((refreshed: RefreshedStatusMedia) => {
@@ -460,42 +361,6 @@ export function useStatusFeed({
       }
     });
   }, [singleAuthorId]);
-
-  useEffect(() => {
-    const unsubCounts = subscribeStatusViewCounts((counts) => {
-      setItems((prev) => {
-        let changed = false;
-        const next = prev.map((post) => {
-          const updated = counts[post.id];
-          if (
-            typeof updated === "number" &&
-            Number.isFinite(updated) &&
-            updated !== post.viewCount
-          ) {
-            changed = true;
-            return { ...post, viewCount: updated };
-          }
-          return post;
-        });
-        return changed ? next : prev;
-      });
-    });
-    const unsubIncrements = subscribeStatusViewIncrements((countedIds) => {
-      setItems((prev) => {
-        let changed = false;
-        const next = prev.map((post) => {
-          if (!countedIds.has(post.id)) return post;
-          changed = true;
-          return { ...post, viewCount: (post.viewCount ?? 0) + 1 };
-        });
-        return changed ? next : prev;
-      });
-    });
-    return () => {
-      unsubCounts();
-      unsubIncrements();
-    };
-  }, []);
 
   const paneTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const flushPendingLocalMedia = useCallback((onlyKey?: string) => {
@@ -648,17 +513,13 @@ export function useStatusFeed({
         });
       }
 
-      const visiblePosts: StatusItem[] = [];
       for (const entry of viewableItems) {
         if (!entry.isViewable) continue;
         const viewedItem = entry.item as StatusItem | undefined;
-        if (viewedItem?.id) visiblePosts.push(viewedItem);
         if (viewedItem?.feedSource === "sponsored") {
           recordAdImpressionOnce(viewedItem);
         }
       }
-      latestVisibleItemsRef.current = visiblePosts;
-      viewCoordinatorRef.current?.updateVisibleItems(visiblePosts);
     },
     [flushPendingLocalMedia, recordAdImpressionOnce],
   );
