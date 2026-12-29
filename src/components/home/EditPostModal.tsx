@@ -14,6 +14,8 @@ import {
 
 import { Colors } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { MentionSuggestionsList } from '@/components/shared/MentionSuggestionsList';
+import { useMentionAutocomplete } from '@/hooks/use-mention-autocomplete';
 import { ApiError } from '@/services/api/client';
 import { editStatusCaption } from '@/services/api/statuses.api';
 import { useAppDispatch } from '@/store/hooks';
@@ -78,6 +80,8 @@ function EditPostModalInner({
     getMemoryPostEditQuota(currentUserId)
   );
   const savingRef = useRef(false);
+  const { suggestions: mentionSuggestions, selectMention } =
+    useMentionAutocomplete(caption, setCaption, { maxLength: maxChars });
 
   // Sync live quota updates and refresh silently from backend (`Asia/Dhaka`
   // calendar-day counter) so midnight resets always appear accurately.
@@ -283,6 +287,11 @@ function EditPostModalInner({
                   style={[styles.input, { color: theme.text }]}
                 />
               </View>
+
+              <MentionSuggestionsList
+                suggestions={mentionSuggestions}
+                onSelect={selectMention}
+              />
 
               <View style={styles.metaRow}>
                 {!isTextPost && caption.length > 0 && !limitReached && !saving ? (

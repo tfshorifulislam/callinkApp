@@ -340,19 +340,28 @@ export default function NotificationsScreen() {
     (item: AppNotification) => {
       if (item.type === "comment_mention") {
         openMentionPostAndComment(item);
+      } else if (item.type === "post_mention") {
+        openNotificationPost(item);
       } else if (item.commentId) {
         openNotificationComments(item);
       } else {
         handleItemPress(item);
       }
     },
-    [handleItemPress, openMentionPostAndComment, openNotificationComments],
+    [
+      handleItemPress,
+      openMentionPostAndComment,
+      openNotificationComments,
+      openNotificationPost,
+    ],
   );
 
   const handleRowOpenPost = useCallback(
     (item: AppNotification) => {
       if (item.type === "comment_mention") {
         openMentionPostAndComment(item);
+      } else if (item.type === "post_mention") {
+        openNotificationPost(item);
       } else if (item.commentId) {
         openNotificationComments(item);
       } else {

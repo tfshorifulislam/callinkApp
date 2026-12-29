@@ -266,6 +266,7 @@ export type StatusItem = {
   viewCount?: number;
   reactedByMe?: boolean;
   author: StatusAuthor;
+  mentionedUsers?: { id: string; username: string }[];
   /** Personalized-feed provenance; absent on non-feed status responses. */
   feedSource?: FeedSource;
   /** Optional backend-provided explanation for recommended posts. */

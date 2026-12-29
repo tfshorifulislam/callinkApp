@@ -32,6 +32,8 @@ import {
   StatusPickedMediaPreview,
 } from '@/components/home/StatusComposerPreview';
 import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
+import { MentionSuggestionsList } from '@/components/shared/MentionSuggestionsList';
+import { useMentionAutocomplete } from '@/hooks/use-mention-autocomplete';
 import { Colors } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/providers/auth-provider';
@@ -216,6 +218,9 @@ export function StatusComposerModal({
 
   const maxChars =
     pickedMedia || recordMode ? MAX_IMAGE_CAPTION_LENGTH : MAX_TEXT_STATUS_LENGTH;
+
+  const { suggestions: mentionSuggestions, selectMention } =
+    useMentionAutocomplete(content, setContent, { maxLength: maxChars });
 
   const composerPlaceholderColor = theme.textSecondary;
   const composerTextColor = theme.text;
@@ -1006,6 +1011,11 @@ export function StatusComposerModal({
                   ]}
                 />
 
+                <MentionSuggestionsList
+                  suggestions={mentionSuggestions}
+                  onSelect={selectMention}
+                />
+
                 {pickedMedia ? (
                   <StatusPickedMediaPreview
                     mediaType={mediaType}
@@ -1375,6 +1385,11 @@ export function StatusComposerModal({
                 ]}
               />
             </View>
+
+            <MentionSuggestionsList
+              suggestions={mentionSuggestions}
+              onSelect={selectMention}
+            />
 
             {error ? (
               <View style={styles.errorBanner}>

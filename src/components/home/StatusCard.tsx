@@ -200,6 +200,15 @@ export const StatusCard = memo(function StatusCard({
             <ExpandableText
               text={item.textContent}
               textStyle={styles.captionText}
+              mentionedUsers={item.mentionedUsers}
+              onPressMention={(mention) =>
+                onAuthorPress({
+                  id: mention.id,
+                  name: mention.username,
+                  username: mention.username,
+                  avatarUrl: null,
+                })
+              }
               theme={theme}
             />
           ) : null}
