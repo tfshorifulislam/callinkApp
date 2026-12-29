@@ -264,6 +264,8 @@ export function CallProvider({ children }: PropsWithChildren) {
   const frontCameraRef = useRef(true);
   const handledCallNotifIdsRef = useRef<Set<string>>(new Set());
   const acceptingCallIdRef = useRef<string | null>(null);
+  const isMountedRef = useRef(true);
+  const sessionEpochRef = useRef(0);
   // Distinguishes the group-call initiator (plays the outgoing tone while
   // waiting for participants) from a joiner (no outgoing tone). Set only
   // by startGroupCall/joinGroupCall.
@@ -312,13 +314,6 @@ export function CallProvider({ children }: PropsWithChildren) {
     }
   }, [callState, groupCallUiState]);
 
-  useEffect(() => {
-    return () => {
-      void stopIncomingCallRingtone();
-      void stopOutgoingCallTone();
-    };
-  }, []);
-
   const clearTimers = useCallback(() => {
     if (durationTimerRef.current) {
       clearInterval(durationTimerRef.current);
@@ -330,15 +325,23 @@ export function CallProvider({ children }: PropsWithChildren) {
     }
   }, []);
 
-  const cleanupMedia = useCallback(async () => {
-    if (durationTimerRef.current) {
-      clearInterval(durationTimerRef.current);
-      durationTimerRef.current = null;
-    }
+  const teardownMediaAndTimers = useCallback(async () => {
+    clearTimers();
 
     const room = roomRef.current;
     roomRef.current = null;
     if (room) {
+      try {
+        room.localParticipant?.trackPublications?.forEach((pub) => {
+          try {
+            pub.track?.stop();
+          } catch {
+            // Ignore track stop errors
+          }
+        });
+      } catch {
+        // Ignore publication iteration errors
+      }
       try {
         room.removeAllListeners();
         await room.disconnect();
@@ -356,9 +359,6 @@ export function CallProvider({ children }: PropsWithChildren) {
       }
     }
 
-    setLocalVideoTrack(null);
-    setRemoteVideoTrack(null);
-    setGroupRemoteVideoTracks({});
     void stopIncomingCallRingtone();
     void stopOutgoingCallTone();
     void stopActiveCallForegroundNotification();
@@ -366,7 +366,27 @@ export function CallProvider({ children }: PropsWithChildren) {
     void dismissPresentedCallNotifications(
       activeCallRef.current?.id ?? groupCallSummaryRef.current?.id ?? null
     );
-  }, []);
+  }, [clearTimers]);
+
+  const cleanupMedia = useCallback(async () => {
+    await teardownMediaAndTimers();
+    if (isMountedRef.current) {
+      setLocalVideoTrack(null);
+      setRemoteVideoTrack(null);
+      setGroupRemoteVideoTracks({});
+    }
+  }, [teardownMediaAndTimers]);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      sessionEpochRef.current += 1;
+      acceptingCallIdRef.current = null;
+      setSocketCallActive(false);
+      void teardownMediaAndTimers();
+    };
+  }, [teardownMediaAndTimers]);
 
   const resetToIdle = useCallback(() => {
     clearTimers();
@@ -427,9 +447,12 @@ export function CallProvider({ children }: PropsWithChildren) {
 
   const connectToLiveKit = useCallback(
     async (livekitUrl: string, token: string, type: CallType, callId: string) => {
+      const epoch = sessionEpochRef.current;
+      const isStale = () => !isMountedRef.current || sessionEpochRef.current !== epoch;
       try {
         ensureLiveKitGlobals();
         await cleanupMedia();
+        if (isStale()) return;
 
         const defaultSpeaker = type === 'video';
         setIsSpeakerOn(defaultSpeaker);
@@ -438,6 +461,7 @@ export function CallProvider({ children }: PropsWithChildren) {
           // Ensure any ringtone/ringback expo-audio mode reset completes before
           // LiveKit configures MODE_IN_COMMUNICATION + earpiece routing.
           await stopAllCallTones();
+          if (isStale()) return;
           await AudioSession.configureAudio({
             android: {
               audioTypeOptions: AndroidAudioTypePresets.communication,
@@ -449,10 +473,19 @@ export function CallProvider({ children }: PropsWithChildren) {
               defaultOutput: defaultSpeaker ? 'speaker' : 'earpiece',
             },
           });
+          if (isStale()) return;
           await AudioSession.startAudioSession();
           audioStartedRef.current = true;
+          if (isStale()) {
+            await teardownMediaAndTimers();
+            return;
+          }
           if (!defaultSpeaker) {
             await selectOutputRoute(false);
+            if (isStale()) {
+              await teardownMediaAndTimers();
+              return;
+            }
           }
         }
 
@@ -466,7 +499,7 @@ export function CallProvider({ children }: PropsWithChildren) {
         roomRef.current = room;
 
         const handleTrackChange = () => {
-          if (roomRef.current === room) {
+          if (!isStale() && roomRef.current === room) {
             syncTracksFromRoom(room);
           }
         };
@@ -483,6 +516,7 @@ export function CallProvider({ children }: PropsWithChildren) {
         });
         room.on(RoomEvent.Disconnected, () => {
           if (
+            !isStale() &&
             roomRef.current === room &&
             (callStateRef.current === 'connecting' ||
               callStateRef.current === 'connected')
@@ -492,12 +526,24 @@ export function CallProvider({ children }: PropsWithChildren) {
         });
 
         await room.connect(livekitUrl, token);
+        if (isStale()) {
+          await teardownMediaAndTimers();
+          return;
+        }
 
         await room.localParticipant.setMicrophoneEnabled(true);
+        if (isStale()) {
+          await teardownMediaAndTimers();
+          return;
+        }
         setIsMuted(false);
 
         if (type === 'video') {
           await room.localParticipant.setCameraEnabled(true);
+          if (isStale()) {
+            await teardownMediaAndTimers();
+            return;
+          }
           setIsVideoEnabled(true);
         } else {
           setIsVideoEnabled(false);
@@ -522,13 +568,17 @@ export function CallProvider({ children }: PropsWithChildren) {
 
         void emitCallConnected(callId);
       } catch (err) {
+        if (isStale()) {
+          await teardownMediaAndTimers();
+          return;
+        }
         const message =
           err instanceof Error ? err.message : 'Failed to connect call media.';
         void emitCallEnd(callId, 'failed');
         await finishCall('Connection failed', message);
       }
     },
-    [cleanupMedia, finishCall, syncTracksFromRoom]
+    [cleanupMedia, finishCall, syncTracksFromRoom, teardownMediaAndTimers]
   );
 
   useEffect(() => {
@@ -754,8 +804,11 @@ export function CallProvider({ children }: PropsWithChildren) {
   const startCall = useCallback(
     async ({ conversationId, callType: nextType, peer: targetPeer }: StartCallParams) => {
       if (callStateRef.current !== 'idle') return;
+      const epoch = sessionEpochRef.current;
+      const isStale = () => !isMountedRef.current || sessionEpochRef.current !== epoch;
 
       const granted = await requestCallPermissions(nextType);
+      if (isStale()) return;
       if (!granted) {
         setPeer(targetPeer);
         setCallType(nextType);
@@ -779,7 +832,14 @@ export function CallProvider({ children }: PropsWithChildren) {
       setEndReason(null);
 
       await connectMobileSocket();
+      if (isStale()) return;
       const ack = await emitCallInitiate(conversationId, nextType);
+      if (isStale()) {
+        if (ack.ok && ack.data?.id) {
+          void emitCallCancel(ack.data.id);
+        }
+        return;
+      }
       if (!ack.ok || !ack.data) {
         await finishCall(
           'Call failed',
@@ -798,10 +858,13 @@ export function CallProvider({ children }: PropsWithChildren) {
     if (!call || callStateRef.current !== 'ringing') return;
     if (acceptingCallIdRef.current === call.id) return;
     acceptingCallIdRef.current = call.id;
+    const epoch = sessionEpochRef.current;
+    const isStale = () => !isMountedRef.current || sessionEpochRef.current !== epoch;
     void stopIncomingCallRingtone();
     void dismissIncomingCallNotification(call.id);
 
     const granted = await requestCallPermissions(call.callType);
+    if (isStale()) return;
     if (!granted) {
       void emitCallReject(call.id);
       await finishCall(
@@ -815,7 +878,14 @@ export function CallProvider({ children }: PropsWithChildren) {
 
     setCallState('connecting');
     await connectMobileSocket();
+    if (isStale()) return;
     const ack = await emitCallAccept(call.id);
+    if (isStale()) {
+      if (ack.ok && ack.data) {
+        void emitCallEnd(ack.data.call.id, 'completed');
+      }
+      return;
+    }
     if (!ack.ok || !ack.data) {
       const isEndedError = /not found|ended|no longer ringing|cancelled/i.test(
         ack.error ?? ''
@@ -1122,9 +1192,12 @@ export function CallProvider({ children }: PropsWithChildren) {
       type: CallType,
       summary: ActiveGroupCallSummary
     ) => {
+      const epoch = sessionEpochRef.current;
+      const isStale = () => !isMountedRef.current || sessionEpochRef.current !== epoch;
       try {
         ensureLiveKitGlobals();
         await cleanupMedia();
+        if (isStale()) return;
 
         const defaultSpeaker = type === 'video';
         setIsSpeakerOn(defaultSpeaker);
@@ -1134,6 +1207,7 @@ export function CallProvider({ children }: PropsWithChildren) {
           // Ensure any ringtone/ringback expo-audio mode reset completes before
           // LiveKit configures MODE_IN_COMMUNICATION + earpiece routing.
           await stopAllCallTones();
+          if (isStale()) return;
           await AudioSession.configureAudio({
             android: {
               audioTypeOptions: AndroidAudioTypePresets.communication,
@@ -1145,10 +1219,19 @@ export function CallProvider({ children }: PropsWithChildren) {
               defaultOutput: defaultSpeaker ? 'speaker' : 'earpiece',
             },
           });
+          if (isStale()) return;
           await AudioSession.startAudioSession();
           audioStartedRef.current = true;
+          if (isStale()) {
+            await teardownMediaAndTimers();
+            return;
+          }
           if (!defaultSpeaker) {
             await selectOutputRoute(false);
+            if (isStale()) {
+              await teardownMediaAndTimers();
+              return;
+            }
           }
         }
 
@@ -1162,7 +1245,7 @@ export function CallProvider({ children }: PropsWithChildren) {
         roomRef.current = room;
 
         const handleTrackChange = () => {
-          if (roomRef.current === room) {
+          if (!isStale() && roomRef.current === room) {
             syncTracksFromRoom(room);
           }
         };
@@ -1177,11 +1260,13 @@ export function CallProvider({ children }: PropsWithChildren) {
         room.on(RoomEvent.ParticipantDisconnected, handleTrackChange);
         room.on(RoomEvent.Disconnected, () => {
           if (
+            !isStale() &&
             roomRef.current === room &&
             (groupCallUiStateRef.current === 'connecting' ||
               groupCallUiStateRef.current === 'connected')
           ) {
             void cleanupMedia().then(() => {
+              if (!isMountedRef.current) return;
               setGroupCallUiState('idle');
               setGroupCallSummary(null);
               setGroupIncomingCaller(null);
@@ -1191,11 +1276,23 @@ export function CallProvider({ children }: PropsWithChildren) {
         });
 
         await room.connect(livekitUrl, token);
+        if (isStale()) {
+          await teardownMediaAndTimers();
+          return;
+        }
         await room.localParticipant.setMicrophoneEnabled(true);
+        if (isStale()) {
+          await teardownMediaAndTimers();
+          return;
+        }
         setIsMuted(false);
 
         if (type === 'video') {
           await room.localParticipant.setCameraEnabled(true);
+          if (isStale()) {
+            await teardownMediaAndTimers();
+            return;
+          }
           setIsVideoEnabled(true);
         } else {
           setIsVideoEnabled(false);
@@ -1219,6 +1316,10 @@ export function CallProvider({ children }: PropsWithChildren) {
           setDurationSeconds((prev) => prev + 1);
         }, 1000);
       } catch (err) {
+        if (isStale()) {
+          await teardownMediaAndTimers();
+          return;
+        }
         setError(
           err instanceof Error ? err.message : 'Failed to connect group call.'
         );
@@ -1227,7 +1328,7 @@ export function CallProvider({ children }: PropsWithChildren) {
         setGroupCallSummary(null);
       }
     },
-    [cleanupMedia, syncTracksFromRoom]
+    [cleanupMedia, syncTracksFromRoom, teardownMediaAndTimers]
   );
 
   const startGroupCall = useCallback(
@@ -1235,7 +1336,10 @@ export function CallProvider({ children }: PropsWithChildren) {
       if (callStateRef.current !== 'idle' || groupCallUiStateRef.current !== 'idle') {
         return;
       }
+      const epoch = sessionEpochRef.current;
+      const isStale = () => !isMountedRef.current || sessionEpochRef.current !== epoch;
       const granted = await requestCallPermissions(nextType);
+      if (isStale()) return;
       if (!granted) {
         setError(
           nextType === 'video'
@@ -1250,7 +1354,14 @@ export function CallProvider({ children }: PropsWithChildren) {
       groupCallInitiatedByMeRef.current = true;
       setGroupCallUiState('connecting');
       await connectMobileSocket();
+      if (isStale()) return;
       const ack = await emitGroupCallStart(conversationId, nextType);
+      if (isStale()) {
+        if (ack.ok && ack.data?.summary?.id) {
+          void emitGroupCallLeave(ack.data.summary.id);
+        }
+        return;
+      }
       if (!ack.ok || !ack.data) {
         setError(ack.error || 'Could not start group call.');
         setGroupCallUiState('idle');
@@ -1274,8 +1385,11 @@ export function CallProvider({ children }: PropsWithChildren) {
   const joinGroupCall = useCallback(
     async (payload: { callId?: string; conversationId?: string }) => {
       if (callStateRef.current !== 'idle') return;
+      const epoch = sessionEpochRef.current;
+      const isStale = () => !isMountedRef.current || sessionEpochRef.current !== epoch;
       const targetType = groupCallSummaryRef.current?.callType ?? 'audio';
       const granted = await requestCallPermissions(targetType);
+      if (isStale()) return;
       if (!granted) {
         setError('Microphone permission is required to join call.');
         return;
@@ -1285,7 +1399,14 @@ export function CallProvider({ children }: PropsWithChildren) {
       groupCallInitiatedByMeRef.current = false;
       setGroupCallUiState('connecting');
       await connectMobileSocket();
+      if (isStale()) return;
       const ack = await emitGroupCallJoin(payload);
+      if (isStale()) {
+        if (ack.ok && ack.data?.summary?.id) {
+          void emitGroupCallLeave(ack.data.summary.id);
+        }
+        return;
+      }
       if (!ack.ok || !ack.data) {
         setError(ack.error || 'Could not join group call.');
         setGroupCallUiState('idle');
@@ -1337,6 +1458,8 @@ export function CallProvider({ children }: PropsWithChildren) {
 
   const acceptFromNative = useCallback(
     async (callId: string, payload?: NativeCallIncomingPayload) => {
+      const epoch = sessionEpochRef.current;
+      const isStale = () => !isMountedRef.current || sessionEpochRef.current !== epoch;
       void stopIncomingCallRingtone();
       void dismissIncomingCallNotification(callId);
 
@@ -1407,6 +1530,7 @@ export function CallProvider({ children }: PropsWithChildren) {
       setEndReason(null);
 
       const granted = await requestCallPermissions(callType);
+      if (isStale()) return;
       if (!granted) {
         void rejectCallViaApi(callId).catch(() => {});
         await finishCall(
@@ -1419,7 +1543,14 @@ export function CallProvider({ children }: PropsWithChildren) {
       }
 
       await connectMobileSocket();
+      if (isStale()) return;
       const ack = await emitCallAccept(callId);
+      if (isStale()) {
+        if (ack.ok && ack.data) {
+          void emitCallEnd(ack.data.call.id, 'completed');
+        }
+        return;
+      }
       if (!ack.ok || !ack.data) {
         const isEndedError =
           /not found|ended|no longer ringing|cancelled/i.test(ack.error ?? '');

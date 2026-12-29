@@ -19,6 +19,7 @@ import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import androidx.core.app.NotificationCompat
 
 class IncomingCallRingtoneService : Service() {
   private val handler = Handler(Looper.getMainLooper())
@@ -35,12 +36,14 @@ class IncomingCallRingtoneService : Service() {
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     if (intent?.action == ACTION_STOP) {
+      startForegroundCompat(buildMinimalStopNotification())
       stopSelfSafely()
       return START_NOT_STICKY
     }
 
     val payload = IncomingCallPayload.fromIntent(intent)
     if (payload == null) {
+      startForegroundCompat(buildMinimalStopNotification())
       stopSelfSafely()
       return START_NOT_STICKY
     }
@@ -53,18 +56,12 @@ class IncomingCallRingtoneService : Service() {
       avatarBitmap = IncomingCallManager.getCachedAvatar(payload.callId),
     )
 
-    try {
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        startForeground(
-          IncomingCallManager.INCOMING_NOTIFICATION_INT_ID,
-          notification,
-          ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
-        )
-      } else {
-        startForeground(IncomingCallManager.INCOMING_NOTIFICATION_INT_ID, notification)
-      }
-    } catch (_: Throwable) {
+    if (!startForegroundCompat(notification)) {
       IncomingCallManager.notifyFallbackNotification(applicationContext, payload)
+      handler.removeCallbacks(timeoutRunnable)
+      stopRingingAudioAndVibration()
+      stopSelf()
+      return START_NOT_STICKY
     }
 
     startRingingAudioAndVibration()
@@ -75,6 +72,39 @@ class IncomingCallRingtoneService : Service() {
     handler.postDelayed(timeoutRunnable, IncomingCallManager.CALL_TIMEOUT_MS)
 
     return START_NOT_STICKY
+  }
+
+  private fun startForegroundCompat(notification: Notification): Boolean {
+    return try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        startForeground(
+          IncomingCallManager.INCOMING_NOTIFICATION_INT_ID,
+          notification,
+          ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+        )
+      } else {
+        startForeground(IncomingCallManager.INCOMING_NOTIFICATION_INT_ID, notification)
+      }
+      true
+    } catch (_: Throwable) {
+      false
+    }
+  }
+
+  private fun buildMinimalStopNotification(): Notification {
+    IncomingCallManager.ensureIncomingCallChannel(applicationContext)
+    val smallIconRes = applicationContext.resources.getIdentifier(
+      "notification_icon",
+      "drawable",
+      applicationContext.packageName,
+    ).takeIf { it != 0 } ?: applicationContext.applicationInfo.icon
+    return NotificationCompat.Builder(applicationContext, IncomingCallManager.INCOMING_CHANNEL_ID)
+      .setSmallIcon(smallIconRes)
+      .setContentTitle("Incoming call")
+      .setCategory(NotificationCompat.CATEGORY_CALL)
+      .setPriority(NotificationCompat.PRIORITY_LOW)
+      .setSilent(true)
+      .build()
   }
 
   override fun onDestroy() {
