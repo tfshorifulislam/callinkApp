@@ -1,4 +1,5 @@
-import { memo, useCallback, useState } from "react";
+import { memo, useCallback, useRef, useState } from "react";
+import { Alert } from "react-native";
 import { useRouter } from "expo-router";
 
 import { PostCommentsModal } from "@/components/home/PostCommentsModal";
@@ -6,10 +7,15 @@ import { ShareStatusModal } from "@/components/home/ShareStatusModal";
 import { StatusCard } from "@/components/home/StatusCard";
 import { StatusMediaViewer } from "@/components/home/StatusMediaViewer";
 import { useTheme } from "@/hooks/use-theme";
+import { emitStatusSaveState } from "@/services/api/status-save-events";
 import {
   resolveStatusMediaUrl,
   toggleStatusReaction,
 } from "@/services/api/statuses.api";
+import {
+  useSaveStatusMutation,
+  useUnsaveStatusMutation,
+} from "@/store/api/baseApi";
 import type { Chat, StatusAuthor, StatusItem } from "@/types/chat";
 
 type SearchPostListModalsProps = {
@@ -149,6 +155,48 @@ export const SearchPostItem = memo(function SearchPostItem({
     [onUpdateItem],
   );
 
+  const [saveStatus] = useSaveStatusMutation();
+  const [unsaveStatus] = useUnsaveStatusMutation();
+  const saveInFlightRef = useRef(false);
+
+  const handleToggleSave = useCallback(
+    async (post: StatusItem) => {
+      if (saveInFlightRef.current) return;
+      saveInFlightRef.current = true;
+      const wasSaved = Boolean(post.savedByMe);
+      const nextSaved = !wasSaved;
+      onUpdateItem({ ...post, savedByMe: nextSaved });
+      emitStatusSaveState(post.id, nextSaved);
+      try {
+        if (nextSaved) {
+          await saveStatus({ statusId: post.id }).unwrap();
+        } else {
+          await unsaveStatus({ statusId: post.id }).unwrap();
+        }
+      } catch (err) {
+        onUpdateItem(post);
+        emitStatusSaveState(post.id, wasSaved);
+        const message =
+          err &&
+          typeof err === "object" &&
+          "data" in err &&
+          err.data &&
+          typeof (err.data as { message?: unknown }).message === "string"
+            ? (err.data as { message: string }).message
+            : err instanceof Error
+              ? err.message
+              : "Could not update saved status.";
+        Alert.alert(
+          nextSaved ? "Couldn't save post" : "Couldn't unsave post",
+          message,
+        );
+      } finally {
+        saveInFlightRef.current = false;
+      }
+    },
+    [onUpdateItem, saveStatus, unsaveStatus],
+  );
+
   return (
     <StatusCard
       item={item}
@@ -167,6 +215,7 @@ export const SearchPostItem = memo(function SearchPostItem({
       onOpenMenu={noop}
       onToggleLike={handleToggleLike}
       onShare={onShare}
+      onToggleSave={handleToggleSave}
       onOpenComments={onOpenComments}
       onToggleMute={() => setMuted((m) => !m)}
       onAudioPlaybackStart={() => setPlayingAudio(true)}

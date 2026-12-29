@@ -170,28 +170,27 @@ export const StatusActions = memo(function StatusActions({
         )}
       </Pressable>
 
-      {onToggleSave ? (
-        <Pressable
-          accessibilityLabel={saved ? "Unsave post" : "Save post"}
-          accessibilityRole="button"
-          accessibilityState={{ selected: saved }}
-          onPress={() => onToggleSave(item)}
-          hitSlop={8}
-          style={({ pressed }) => [
-            styles.actionBtn,
-            vertical && styles.actionBtnVertical,
-            !vertical && styles.saveBtnRight,
-            pressed && styles.actionPressed,
-          ]}
-        >
-          <Bookmark
-            size={iconSize}
-            color={saved ? theme.primary : iconColor}
-            fill={saved ? theme.primary : "none"}
-            strokeWidth={strokeWidth}
-          />
-        </Pressable>
-      ) : null}
+      <Pressable
+        accessibilityLabel={saved ? "Unsave post" : "Save post"}
+        accessibilityRole="button"
+        accessibilityState={{ selected: saved }}
+        disabled={!onToggleSave}
+        onPress={() => onToggleSave?.(item)}
+        hitSlop={8}
+        style={({ pressed }) => [
+          styles.actionBtn,
+          vertical && styles.actionBtnVertical,
+          !vertical && styles.saveBtnRight,
+          pressed && styles.actionPressed,
+        ]}
+      >
+        <Bookmark
+          size={iconSize}
+          color={saved ? theme.primary : iconColor}
+          fill={saved ? theme.primary : "none"}
+          strokeWidth={strokeWidth}
+        />
+      </Pressable>
     </View>
   );
 });
@@ -204,6 +203,7 @@ const styles = StyleSheet.create({
     gap: 20,
     minHeight: 32,
     paddingTop: 10,
+    width: "100%",
   },
   actionBarVertical: {
     alignItems: "center",

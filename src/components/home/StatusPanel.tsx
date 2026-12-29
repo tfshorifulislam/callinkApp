@@ -395,6 +395,7 @@ function StatusPanelInner({
       handleHideFeedPost,
       openMenu,
       handleToggleLike,
+      handleToggleSave,
       handleOpenComments,
       toggleVideoMute,
       handleAudioPlaybackStart,
