@@ -1,4 +1,4 @@
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { Hash, Search, X } from "lucide-react-native";
 import { useCallback, useMemo, useRef, useState } from "react";
@@ -50,6 +50,7 @@ type UnifiedRow =
 export default function StatusSearchScreen() {
   const theme = useTheme();
   const router = useRouter();
+  const isFocused = useIsFocused();
   const { session } = useAuth();
   const currentUserId = session?.user.id ?? "";
   const params = useLocalSearchParams<{
@@ -323,6 +324,7 @@ export default function StatusSearchScreen() {
           chats={[]}
           authorFilterUserIds={userIds}
           hideFeedHeader
+          isPaneActive={isFocused}
         />
       </SafeAreaView>
     );

@@ -19,6 +19,7 @@ export interface KeyValueAdapter {
   set<T>(key: string, value: T): Promise<void>;
   remove(key: string): Promise<void>;
   clearAll(): Promise<void>;
+  clearMemoryCache?: () => void;
 }
 
 export class MemoryKeyValueAdapter implements KeyValueAdapter {
@@ -38,6 +39,10 @@ export class MemoryKeyValueAdapter implements KeyValueAdapter {
 
   async clearAll(): Promise<void> {
     this.map.clear();
+  }
+
+  clearMemoryCache(): void {
+    // No separate disk backing; in-memory adapter retains its map.
   }
 }
 
@@ -65,28 +70,88 @@ function deserializeKeyPair(kp: SerializedKeyPair): KeyPairType {
   };
 }
 
-class SecureKvStore implements KeyValueAdapter {
+const DEFAULT_MAX_PLAINTEXT_CACHE_ENTRIES = 200;
+
+export class SecureKvStore implements KeyValueAdapter {
   private readonly prefix: string;
   private readonly indexKey: string;
-  // RAM read-through cache (fullKey -> serialized JSON). SecureStore
-  // reads/writes go through the OS keystore and dominate per-message
-  // encrypt/decrypt latency (identity, sessions and cached plaintexts
-  // are read on every operation). Values are cached only after a
-  // successful persistent write, and reads return a fresh JSON.parse so
-  // callers can never mutate cached state. The key index is likewise
-  // kept in RAM after first load and written through on change; it is
-  // only needed to enumerate keys for clearAll.
-  private readonly cache = new Map<string, string>();
+  private readonly maxPlaintextCacheEntries: number;
+  // RAM read-through cache: critical Signal protocol state (identity,
+  // sessions, prekeys, group sender keys, device meta) is kept in
+  // `protocolCache` without arbitrary eviction, while high-volume
+  // message plaintext entries (`plain.*`) are bounded by an LRU map
+  // (`plaintextCache`).
+  private readonly protocolCache = new Map<string, string>();
+  private readonly plaintextCache = new Map<string, string>();
   private indexCache: Set<string> | null = null;
+  private indexLoadPromise: Promise<Set<string>> | null = null;
+  private indexDirty = false;
+  private indexFlushPromise: Promise<void> | null = null;
+  private clearEpoch = 0;
 
-  constructor(userId: string) {
+  constructor(
+    userId: string,
+    options?: { maxPlaintextCacheEntries?: number }
+  ) {
     const safeUser = sanitizeSegment(userId);
     this.prefix = `callink.e2ee.${safeUser}.`;
     this.indexKey = `${this.prefix}_index`;
+    this.maxPlaintextCacheEntries = Math.max(
+      1,
+      options?.maxPlaintextCacheEntries ?? DEFAULT_MAX_PLAINTEXT_CACHE_ENTRIES
+    );
   }
 
   private fullKey(key: string): string {
     return `${this.prefix}${sanitizeSegment(key)}`;
+  }
+
+  private isPlaintextKey(key: string): boolean {
+    return key.startsWith('plain.');
+  }
+
+  private getFromRam(key: string, fullKey: string): string | undefined {
+    if (this.isPlaintextKey(key)) {
+      const value = this.plaintextCache.get(fullKey);
+      if (value !== undefined) {
+        // Refresh LRU position on read.
+        this.plaintextCache.delete(fullKey);
+        this.plaintextCache.set(fullKey, value);
+      }
+      return value;
+    }
+    return this.protocolCache.get(fullKey);
+  }
+
+  private setInRam(key: string, fullKey: string, raw: string): void {
+    if (this.isPlaintextKey(key)) {
+      if (this.plaintextCache.has(fullKey)) {
+        this.plaintextCache.delete(fullKey);
+      } else if (this.plaintextCache.size >= this.maxPlaintextCacheEntries) {
+        const oldestKey = this.plaintextCache.keys().next().value;
+        if (oldestKey !== undefined) {
+          this.plaintextCache.delete(oldestKey);
+        }
+      }
+      this.plaintextCache.set(fullKey, raw);
+      return;
+    }
+    this.protocolCache.set(fullKey, raw);
+  }
+
+  private deleteFromRam(key: string, fullKey: string): void {
+    if (this.isPlaintextKey(key)) {
+      this.plaintextCache.delete(fullKey);
+    } else {
+      this.protocolCache.delete(fullKey);
+    }
+  }
+
+  clearMemoryCache(): void {
+    this.protocolCache.clear();
+    this.plaintextCache.clear();
+    this.indexCache = null;
+    this.indexLoadPromise = null;
   }
 
   private async readRaw(storageKey: string): Promise<string | null> {
@@ -122,54 +187,104 @@ class SecureKvStore implements KeyValueAdapter {
     await SecureStore.deleteItemAsync(storageKey);
   }
 
-  private async readIndex(): Promise<string[]> {
-    if (this.indexCache) return [...this.indexCache];
-    const raw = await this.readRaw(this.indexKey);
-    if (!raw) {
-      this.indexCache = new Set();
-      return [];
-    }
+  private async ensureIndexLoaded(): Promise<Set<string>> {
+    if (this.indexCache) return this.indexCache;
+    if (this.indexLoadPromise) return this.indexLoadPromise;
+
+    const loadEpoch = this.clearEpoch;
+    const loadTask = (async () => {
+      const raw = await this.readRaw(this.indexKey);
+      let loaded: Set<string>;
+      if (!raw) {
+        loaded = new Set<string>();
+      } else {
+        try {
+          const parsed = JSON.parse(raw) as unknown;
+          const keys = Array.isArray(parsed)
+            ? parsed.filter((item): item is string => typeof item === 'string')
+            : [];
+          loaded = new Set(keys);
+        } catch {
+          loaded = new Set<string>();
+        }
+      }
+      if (this.clearEpoch === loadEpoch && !this.indexCache) {
+        this.indexCache = loaded;
+      }
+      return this.indexCache ?? loaded;
+    })();
+
+    this.indexLoadPromise = loadTask;
     try {
-      const parsed = JSON.parse(raw) as unknown;
-      const keys = Array.isArray(parsed)
-        ? parsed.filter((item): item is string => typeof item === 'string')
-        : [];
-      this.indexCache = new Set(keys);
-      return keys;
-    } catch {
-      this.indexCache = new Set();
-      return [];
+      return await loadTask;
+    } finally {
+      if (this.indexLoadPromise === loadTask) {
+        this.indexLoadPromise = null;
+      }
     }
   }
 
-  private async addToIndex(key: string): Promise<void> {
-    await this.readIndex();
-    if (this.indexCache && !this.indexCache.has(key)) {
-      this.indexCache.add(key);
-      await this.writeRaw(this.indexKey, JSON.stringify([...this.indexCache]));
+  private async readIndex(): Promise<string[]> {
+    const index = await this.ensureIndexLoaded();
+    return [...index];
+  }
+
+  private scheduleIndexFlush(): Promise<void> {
+    this.indexDirty = true;
+    if (this.indexFlushPromise) {
+      return this.indexFlushPromise;
+    }
+    const flushLoop = (async () => {
+      try {
+        while (this.indexDirty && this.indexCache) {
+          this.indexDirty = false;
+          const epoch = this.clearEpoch;
+          const snapshot = JSON.stringify([...this.indexCache]);
+          await this.writeRaw(this.indexKey, snapshot);
+          if (epoch !== this.clearEpoch) break;
+        }
+      } finally {
+        this.indexFlushPromise = null;
+        if (this.indexDirty && this.indexCache) {
+          void this.scheduleIndexFlush();
+        }
+      }
+    })();
+    this.indexFlushPromise = flushLoop;
+    return flushLoop;
+  }
+
+  private async addToIndex(key: string, expectedEpoch: number): Promise<void> {
+    const index = await this.ensureIndexLoaded();
+    if (this.clearEpoch !== expectedEpoch) return;
+    if (!index.has(key)) {
+      index.add(key);
+      await this.scheduleIndexFlush();
     }
   }
 
-  private async removeFromIndex(key: string): Promise<void> {
-    await this.readIndex();
-    if (this.indexCache && this.indexCache.delete(key)) {
-      await this.writeRaw(this.indexKey, JSON.stringify([...this.indexCache]));
+  private async removeFromIndex(key: string, expectedEpoch: number): Promise<void> {
+    const index = await this.ensureIndexLoaded();
+    if (this.clearEpoch !== expectedEpoch) return;
+    if (index.delete(key)) {
+      await this.scheduleIndexFlush();
     }
   }
 
   async get<T>(key: string): Promise<T | undefined> {
     const fullKey = this.fullKey(key);
-    const cached = this.cache.get(fullKey);
+    const cached = this.getFromRam(key, fullKey);
     if (cached !== undefined) {
       try {
         return JSON.parse(cached) as T;
       } catch {
-        this.cache.delete(fullKey);
+        this.deleteFromRam(key, fullKey);
       }
     }
+    const readEpoch = this.clearEpoch;
     const raw = await this.readRaw(fullKey);
-    if (!raw) return undefined;
-    this.cache.set(fullKey, raw);
+    if (!raw || this.clearEpoch !== readEpoch) return undefined;
+    this.setInRam(key, fullKey, raw);
     try {
       return JSON.parse(raw) as T;
     } catch {
@@ -180,23 +295,49 @@ class SecureKvStore implements KeyValueAdapter {
   async set<T>(key: string, value: T): Promise<void> {
     const fullKey = this.fullKey(key);
     const raw = JSON.stringify(value);
+    const startEpoch = this.clearEpoch;
+
+    // Skip redundant SecureStore + index writes when the exact value is
+    // already cached in RAM for this epoch and indexed.
+    const existingRam = this.getFromRam(key, fullKey);
+    if (existingRam === raw && this.indexCache?.has(key)) {
+      return;
+    }
+
     await this.writeRaw(fullKey, raw);
-    this.cache.set(fullKey, raw);
-    await this.addToIndex(key);
+    if (this.clearEpoch !== startEpoch) {
+      // clearAll() ran while writeRaw was in flight; clean up the stale
+      // entry instead of restoring it into RAM or _index.
+      await this.deleteRaw(fullKey).catch(() => {});
+      return;
+    }
+    this.setInRam(key, fullKey, raw);
+    await this.addToIndex(key, startEpoch);
   }
 
   async remove(key: string): Promise<void> {
-    await this.deleteRaw(this.fullKey(key));
-    this.cache.delete(this.fullKey(key));
-    await this.removeFromIndex(key);
+    const fullKey = this.fullKey(key);
+    const startEpoch = this.clearEpoch;
+    await this.deleteRaw(fullKey);
+    if (this.clearEpoch !== startEpoch) return;
+    this.deleteFromRam(key, fullKey);
+    await this.removeFromIndex(key, startEpoch);
   }
 
   async clearAll(): Promise<void> {
+    this.clearEpoch += 1;
+    this.indexDirty = false;
+    const pendingFlush = this.indexFlushPromise;
+    if (pendingFlush) {
+      await pendingFlush.catch(() => {});
+    }
     const keys = await this.readIndex();
     await Promise.all(keys.map((k) => this.deleteRaw(this.fullKey(k))));
     await this.deleteRaw(this.indexKey);
-    this.cache.clear();
+    this.protocolCache.clear();
+    this.plaintextCache.clear();
     this.indexCache = new Set();
+    this.indexLoadPromise = null;
   }
 }
 
@@ -387,5 +528,9 @@ export class CallinkMobileSignalStore implements StorageType {
 
   async clearAll(): Promise<void> {
     await this.kv.clearAll();
+  }
+
+  clearMemoryCache(): void {
+    this.kv.clearMemoryCache?.();
   }
 }

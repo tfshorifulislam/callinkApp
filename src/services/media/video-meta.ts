@@ -36,14 +36,43 @@ const videoMetaCache = new Map<string, VideoMetaEntry>();
 const inFlightMeta = new Map<string, Promise<VideoMetaEntry>>();
 let videoMetaQueue: Promise<void> = Promise.resolve();
 
+function releaseThumbnailSafely(
+  thumbnail: VideoThumbnail | null | undefined,
+  excludeKey?: string
+): void {
+  if (!thumbnail) return;
+  for (const [k, entry] of videoMetaCache.entries()) {
+    if (k !== excludeKey && entry.thumbnail === thumbnail) {
+      return;
+    }
+  }
+  try {
+    thumbnail.release();
+  } catch {
+    // Ignore native cleanup if already released
+  }
+}
+
 function setCachedVideoMeta(uri: string, entry: VideoMetaEntry): void {
   // Only cache when we actually have a thumbnail or duration so transient
   // network failures can retry later instead of sticking blank.
   if (!entry.thumbnail && !entry.thumbnailUri && entry.durationSec === null) return;
   const key = stripMediaUrlToken(uri);
-  if (videoMetaCache.size >= MAX_VIDEO_META_CACHE_ENTRIES) {
+  const existing = videoMetaCache.get(key);
+  if (existing) {
+    if (existing.thumbnail && existing.thumbnail !== entry.thumbnail) {
+      releaseThumbnailSafely(existing.thumbnail, key);
+    }
+    videoMetaCache.delete(key);
+  } else if (videoMetaCache.size >= MAX_VIDEO_META_CACHE_ENTRIES) {
     const oldestKey = videoMetaCache.keys().next().value;
-    if (oldestKey !== undefined) videoMetaCache.delete(oldestKey);
+    if (oldestKey !== undefined) {
+      const evicted = videoMetaCache.get(oldestKey);
+      videoMetaCache.delete(oldestKey);
+      if (evicted?.thumbnail && evicted.thumbnail !== entry.thumbnail) {
+        releaseThumbnailSafely(evicted.thumbnail, oldestKey);
+      }
+    }
   }
   videoMetaCache.set(key, entry);
 }
@@ -68,7 +97,24 @@ export function setCachedVideoThumbnailMeta(
 }
 
 export function getCachedVideoMeta(uri: string): VideoMetaEntry | undefined {
-  return videoMetaCache.get(stripMediaUrlToken(uri));
+  const key = stripMediaUrlToken(uri);
+  const entry = videoMetaCache.get(key);
+  if (entry) {
+    // Refresh LRU order on read so actively viewed items are not evicted first.
+    videoMetaCache.delete(key);
+    videoMetaCache.set(key, entry);
+  }
+  return entry;
+}
+
+/**
+ * Drops all cached video metadata entries on logout/account switch without
+ * force-releasing `VideoThumbnail` SharedRefs that may still be rendered by
+ * unmounting components during the sign-out frame.
+ */
+export function clearVideoMetaCache(): void {
+  videoMetaCache.clear();
+  inFlightMeta.clear();
 }
 
 export function deleteTempThumbnailFile(uri: string | null | undefined): void {

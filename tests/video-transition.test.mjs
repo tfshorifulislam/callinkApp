@@ -199,6 +199,18 @@ describe("Video transition state helpers", () => {
     assert.deepEqual([...backgrounded], []);
   });
 
+  it("caps mounted feed video players to at most 2 even when 3+ videos are visible", () => {
+    const step1 = reconcileMountedVideoIds({
+      currentMountedIds: new Set(["v1", "v2"]),
+      activeVideoId: "v3",
+      visibleIds: new Set(["v1", "v2", "v3"]),
+      isPaneActive: true,
+      isAppActive: true,
+    });
+    assert.deepEqual([...step1], ["v2", "v3"]);
+    assert.equal(step1.size, 2);
+  });
+
   it("defers video mount on profile reopen until saved scroll position is restored", () => {
     assert.equal(
       shouldDeferVideoMountForScrollRestore({

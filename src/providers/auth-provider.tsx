@@ -13,6 +13,7 @@ import { registerApiTokenGetter } from '@/services/api/client';
 import { clearAllMemoryCaches } from '@/services/cache/offline-cache';
 import { clearProfilePostCounts } from '@/services/cache/profile-post-count';
 import { clearProfilePostsCache } from '@/services/cache/profile-posts-cache';
+import { clearVideoMetaCache } from '@/services/media/video-meta';
 import { stopAllCallTones } from '@/services/calls/call-ringtone';
 import {
   fetchSessionUser,
@@ -164,6 +165,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
     // new authenticated user's backend profile.
     clearProfilePostCounts();
     clearProfilePostsCache();
+    clearVideoMetaCache();
     dispatch(clearUser());
     dispatch(baseApi.util.resetApiState());
     applySession(nextSession);
@@ -219,6 +221,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       // be rendered for the next sign-in. Per-user persistent files stay
       // on disk, keyed by user id, for later offline use by that account.
       clearAllMemoryCaches();
+      clearVideoMetaCache();
       dispatch(clearUser());
       dispatch(baseApi.util.resetApiState());
       applySession(null);

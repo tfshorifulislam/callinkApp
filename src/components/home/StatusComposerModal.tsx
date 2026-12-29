@@ -52,6 +52,7 @@ import {
   deleteTempThumbnailFile,
   type SavedVideoThumbnail,
 } from '@/services/media/video-meta';
+import { deleteTempAudioFile } from '@/services/chat/audio-lifecycle';
 import {
   AUDIO_WAVEFORM_BAR_COUNT,
   buildFallbackAudioWaveform,
@@ -210,6 +211,8 @@ export function StatusComposerModal({
   const [finalizingRecording, setFinalizingRecording] = useState(false);
   const liveSamplesRef = useRef<number[]>([]);
   const stoppingRecordRef = useRef(false);
+  const startingRecordingRef = useRef(false);
+  const recordedAudioUriRef = useRef<string | null>(null);
 
   const maxChars =
     pickedMedia || recordMode ? MAX_IMAGE_CAPTION_LENGTH : MAX_TEXT_STATUS_LENGTH;
@@ -397,16 +400,24 @@ export function StatusComposerModal({
       deleteTempThumbnailFile(videoThumbnailUri);
       setVideoThumbnailUri(null);
     }
+    if (recordedAudioUriRef.current) {
+      deleteTempAudioFile(recordedAudioUriRef.current);
+      recordedAudioUriRef.current = null;
+    }
     setPickedMedia(null);
     setMediaType('none');
     setError(null);
   };
 
   const resetRecordingState = useCallback(async () => {
+    startingRecordingRef.current = false;
+    let uriToDelete: string | null = null;
     try {
       const current = audioRecorder.getStatus();
+      uriToDelete = audioRecorder.uri ?? null;
       if (current.isRecording) {
         await audioRecorder.stop();
+        uriToDelete = audioRecorder.uri ?? uriToDelete;
       }
     } catch {
       // Ignore if recorder wasn't active
@@ -416,11 +427,37 @@ export function StatusComposerModal({
     } catch {
       // Non-fatal
     }
+    if (uriToDelete) {
+      deleteTempAudioFile(uriToDelete);
+    }
     liveSamplesRef.current = [];
     setLiveRecordBars([]);
     setRecordElapsedMs(0);
     setRecordPaused(false);
     setRecordMode(false);
+  }, [audioRecorder]);
+
+  useEffect(() => {
+    return () => {
+      startingRecordingRef.current = false;
+      let uriToDelete: string | null = null;
+      try {
+        uriToDelete = audioRecorder.uri ?? null;
+        if (audioRecorder.getStatus().isRecording) {
+          void audioRecorder.stop().catch(() => {});
+        }
+      } catch {
+        // Ignore if already released
+      }
+      void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+      if (uriToDelete) {
+        deleteTempAudioFile(uriToDelete);
+      }
+      if (recordedAudioUriRef.current) {
+        deleteTempAudioFile(recordedAudioUriRef.current);
+        recordedAudioUriRef.current = null;
+      }
+    };
   }, [audioRecorder]);
 
   const handleCloseModal = useCallback(() => {
@@ -546,6 +583,7 @@ export function StatusComposerModal({
       setRecordElapsedMs(0);
       setRecordPaused(false);
       setRecordMode(false);
+      recordedAudioUriRef.current = uri;
       setPickedMedia({
         uri,
         fileName: `recording-${Date.now()}.m4a`,
@@ -664,7 +702,10 @@ export function StatusComposerModal({
   };
 
   const handleStartRecording = async () => {
-    if (preparingAudio || posting || recordMode) return;
+    if (startingRecordingRef.current || preparingAudio || posting || recordMode) {
+      return;
+    }
+    startingRecordingRef.current = true;
     setError(null);
     try {
       const perm = await requestRecordingPermissionsAsync();
@@ -675,6 +716,7 @@ export function StatusComposerModal({
         );
         return;
       }
+      if (!startingRecordingRef.current) return;
       await setAudioModeAsync({
         allowsRecording: true,
         playsInSilentMode: true,
@@ -684,6 +726,10 @@ export function StatusComposerModal({
       setRecordElapsedMs(0);
       setRecordPaused(false);
       await audioRecorder.prepareToRecordAsync();
+      if (!startingRecordingRef.current) {
+        await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+        return;
+      }
       audioRecorder.record({ forDuration: MAX_STATUS_AUDIO_DURATION_SECONDS });
       setRecordMode(true);
     } catch (err) {
@@ -692,6 +738,8 @@ export function StatusComposerModal({
         'Recording failed',
         err instanceof Error ? err.message : 'Could not start audio recording.'
       );
+    } finally {
+      startingRecordingRef.current = false;
     }
   };
 
@@ -800,6 +848,10 @@ export function StatusComposerModal({
       thumbWaiterRef.current = null;
       thumbResultRef.current = null;
       setVideoThumbnailUri(null);
+      if (recordedAudioUriRef.current) {
+        deleteTempAudioFile(recordedAudioUriRef.current);
+        recordedAudioUriRef.current = null;
+      }
       setContent('');
       setPickedMedia(null);
       setMediaType('none');

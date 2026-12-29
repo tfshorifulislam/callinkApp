@@ -135,10 +135,13 @@ export type MountedVideoReconcileInput = {
   isAppActive: boolean;
 };
 
+const MAX_MOUNTED_FEED_VIDEOS = 2;
+
 /**
- * Keeps only the active video and any previously active video that is still
- * partially visible in the viewport mounted (paused) until it scrolls fully
- * offscreen, preventing mid-viewport VideoView/TextureView teardown jitter.
+ * Keeps only the active video and at most one previously active video that is
+ * still partially visible in the viewport mounted (paused) until it scrolls
+ * fully offscreen, bounding concurrent ExoPlayer / MediaCodec instances to
+ * MAX_MOUNTED_FEED_VIDEOS while preventing mid-viewport teardown jitter.
  */
 export function reconcileMountedVideoIds({
   currentMountedIds,
@@ -150,12 +153,19 @@ export function reconcileMountedVideoIds({
   if (!isPaneActive || !isAppActive) {
     return new Set();
   }
-  const next = new Set<string>();
-  for (const id of currentMountedIds) {
-    if (visibleIds.has(id)) {
-      next.add(id);
+  const maxPrevious = activeVideoId
+    ? MAX_MOUNTED_FEED_VIDEOS - 1
+    : MAX_MOUNTED_FEED_VIDEOS;
+  const keptPrevious: string[] = [];
+  const currentList = Array.from(currentMountedIds);
+  for (let i = currentList.length - 1; i >= 0; i -= 1) {
+    const id = currentList[i];
+    if (id !== activeVideoId && visibleIds.has(id)) {
+      keptPrevious.push(id);
+      if (keptPrevious.length >= maxPrevious) break;
     }
   }
+  const next = new Set<string>(keptPrevious.reverse());
   if (activeVideoId) {
     next.add(activeVideoId);
   }

@@ -1,4 +1,9 @@
-import { useAudioPlayer, useAudioPlayerStatus, type AudioSource } from 'expo-audio';
+import {
+  setAudioModeAsync,
+  useAudioPlayer,
+  useAudioPlayerStatus,
+  type AudioSource,
+} from 'expo-audio';
 import { Image } from 'expo-image';
 import type { VideoThumbnail } from 'expo-video';
 import {
@@ -18,7 +23,7 @@ import {
   Presentation,
   type LucideIcon,
 } from 'lucide-react-native';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -39,6 +44,7 @@ import {
   ensureAttachmentLocalFile,
   getCachedAttachmentUriSync,
 } from '@/services/chat/attachment-files';
+import { chatAudioCoordinator } from '@/services/chat/audio-lifecycle';
 import {
   extractVideoMetaSerialized,
   getCachedVideoMeta,
@@ -751,19 +757,53 @@ function AudioAttachmentCard({
   const [preparingAudio, setPreparingAudio] = useState(false);
   const [inlinePct, setInlinePct] = useState<number | null>(null);
   const autoPlayPendingRef = useRef(false);
+  const instanceId = useId();
+  const coordinatorToken = `attachment-audio:${instanceId}`;
 
   const player = useAudioPlayer(audioSource, { updateInterval: 250 });
   const status = useAudioPlayerStatus(player);
 
+  const pauseSelf = useCallback(() => {
+    try {
+      player.pause();
+    } catch {
+      // Ignore pause errors on released player
+    }
+  }, [player]);
+
+  useEffect(() => {
+    return () => {
+      chatAudioCoordinator.release(coordinatorToken);
+      try {
+        if (player.playing) {
+          player.pause();
+        }
+      } catch {
+        // Ignore released player
+      }
+    };
+  }, [coordinatorToken, player]);
+
+  useEffect(() => {
+    if (status.didJustFinish) {
+      chatAudioCoordinator.release(coordinatorToken);
+    }
+  }, [coordinatorToken, status.didJustFinish]);
+
   useEffect(() => {
     if (!audioSource || !autoPlayPendingRef.current || !status.isLoaded) return;
     autoPlayPendingRef.current = false;
+    void setAudioModeAsync({
+      allowsRecording: false,
+      playsInSilentMode: true,
+    }).catch(() => {});
+    chatAudioCoordinator.claim(coordinatorToken, pauseSelf);
     try {
       player.play();
     } catch {
-      // Non-fatal if OS blocks autoplay
+      chatAudioCoordinator.release(coordinatorToken);
     }
-  }, [audioSource, player, status.isLoaded]);
+  }, [audioSource, coordinatorToken, pauseSelf, player, status.isLoaded]);
 
   const durationSec = status.duration > 0 ? status.duration : 0;
   const currentSec = status.currentTime > 0 ? status.currentTime : 0;
@@ -775,10 +815,16 @@ function AudioAttachmentCard({
 
     if (status.playing) {
       player.pause();
+      chatAudioCoordinator.release(coordinatorToken);
       return;
     }
 
     if (audioSource) {
+      void setAudioModeAsync({
+        allowsRecording: false,
+        playsInSilentMode: true,
+      }).catch(() => {});
+      chatAudioCoordinator.claim(coordinatorToken, pauseSelf);
       if (
         status.didJustFinish ||
         (durationSec > 0 && currentSec >= durationSec - 0.1)

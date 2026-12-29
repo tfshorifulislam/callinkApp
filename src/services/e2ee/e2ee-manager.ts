@@ -86,7 +86,11 @@ export function getMobileE2eeManager(userId: string): MobileE2eeManager {
 }
 
 export function clearMobileE2eeManager(userId: string): void {
+  const instance = managerInstances.get(userId);
   managerInstances.delete(userId);
+  if (instance) {
+    instance.dispose();
+  }
 }
 
 function getDefaultMobileDeviceName(): string {
@@ -101,6 +105,7 @@ export class MobileE2eeManager {
   private initialized = false;
   private initPromise: Promise<number> | null = null;
   private selfAesKeyBase64: string | null = null;
+  private disposed = false;
   // Device-bundle lists (consume=false reads) are cached briefly: while
   // a Signal session exists the list is only used to enumerate recipient
   // devices for envelope addressing, and session establishment always
@@ -139,6 +144,25 @@ export class MobileE2eeManager {
 
   getCurrentDeviceId(): number | null {
     return this.deviceId;
+  }
+
+  isDisposed(): boolean {
+    return this.disposed;
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.bundleListCache.clear();
+    this.selfAesKeyBase64 = null;
+    const pending = Array.from(this.decryptQueues.values());
+    if (pending.length === 0) {
+      this.store.clearMemoryCache();
+      return;
+    }
+    void Promise.allSettled(pending).finally(() => {
+      this.store.clearMemoryCache();
+    });
   }
 
   async ensureInitialized(
@@ -667,18 +691,24 @@ export class MobileE2eeManager {
     envelopes: EncryptedEnvelope[],
     messageId?: string
   ): Promise<E2eePlaintextPayload> {
+    if (this.disposed) {
+      throw new Error('E2EE manager disposed.');
+    }
     const queueKey = `${senderUserId}:${senderDeviceId ?? 'unknown'}`;
     const previous = this.decryptQueues.get(queueKey) ?? Promise.resolve();
     const run = previous
       .catch(() => undefined)
-      .then(() =>
-        this.decryptEnvelopesUnlocked(
+      .then(() => {
+        if (this.disposed) {
+          throw new Error('E2EE manager disposed.');
+        }
+        return this.decryptEnvelopesUnlocked(
           senderUserId,
           senderDeviceId,
           envelopes,
           messageId
-        )
-      );
+        );
+      });
     this.decryptQueues.set(queueKey, run);
     try {
       return await run;
@@ -722,7 +752,7 @@ export class MobileE2eeManager {
 
     if (myEnv.type === SELF_ENVELOPE_TYPE) {
       const parsed = await this.decryptSelfEnvelope(myEnv.body);
-      if (messageId) {
+      if (messageId && !this.disposed) {
         await this.store.setCachedPlaintext(messageId, JSON.stringify(parsed));
       }
       return parsed;
@@ -753,7 +783,7 @@ export class MobileE2eeManager {
       const parsed = JSON.parse(
         arrayBufferToUtf8(plainBytes.buffer as ArrayBuffer)
       ) as E2eePlaintextPayload;
-      if (messageId) {
+      if (messageId && !this.disposed) {
         await this.store.setCachedPlaintext(messageId, JSON.stringify(parsed));
       }
       return parsed;
@@ -776,7 +806,7 @@ export class MobileE2eeManager {
       arrayBufferToUtf8(plainBuffer)
     ) as E2eePlaintextPayload;
 
-    if (parsed.kind === 'sender_key_distribution') {
+    if (parsed.kind === 'sender_key_distribution' && !this.disposed) {
       await this.store.setGroupSenderKey(parsed.conversationId, senderUserId, {
         senderKeyId: parsed.senderKeyId,
         keyBase64: parsed.keyBase64,
@@ -784,7 +814,7 @@ export class MobileE2eeManager {
       });
     }
 
-    if (messageId) {
+    if (messageId && !this.disposed) {
       await this.store.setCachedPlaintext(messageId, JSON.stringify(parsed));
     }
     return parsed;
@@ -794,6 +824,7 @@ export class MobileE2eeManager {
     messageId: string,
     payload: E2eePlaintextPayload
   ): Promise<void> {
+    if (this.disposed) return;
     await this.store.setCachedPlaintext(messageId, JSON.stringify(payload));
   }
 

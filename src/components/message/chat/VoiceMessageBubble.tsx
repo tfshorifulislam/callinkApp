@@ -1,6 +1,10 @@
-import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import {
+  setAudioModeAsync,
+  useAudioPlayer,
+  useAudioPlayerStatus,
+} from 'expo-audio';
 import { SymbolView } from 'expo-symbols';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { useColorScheme } from '@/hooks/use-color-scheme';
@@ -16,6 +20,7 @@ import {
   ensureAttachmentLocalFile,
   getCachedAttachmentUriSync,
 } from '@/services/chat/attachment-files';
+import { chatAudioCoordinator } from '@/services/chat/audio-lifecycle';
 import type { Message } from '@/types/chat';
 
 type VoiceMessageBubbleProps = {
@@ -52,6 +57,22 @@ export function VoiceMessageBubble({
   );
   const [activated, setActivated] = useState(false);
   const autoPlayPendingRef = useRef(false);
+  const instanceId = useId();
+  const coordinatorToken = `voice:${instanceId}`;
+
+  const attachmentId = attachment?.id ?? null;
+  const attachmentFileName = attachment?.fileName ?? null;
+  const attachmentMimeType = attachment?.mimeType ?? null;
+  const attachmentByteSize = attachment?.byteSize ?? 0;
+  const attachmentUrl = attachment?.url ?? null;
+  const e2eeFileName = e2eeMedia?.fileName ?? null;
+  const e2eeMimeType = e2eeMedia?.mimeType ?? null;
+  const e2eeByteSize = e2eeMedia?.byteSize ?? 0;
+  const e2eeKeyBase64 = e2eeMedia?.keyBase64 ?? null;
+  const e2eeIvBase64 = e2eeMedia?.ivBase64 ?? null;
+  const e2eeSha256 = e2eeMedia?.sha256Base64 ?? null;
+  const e2eeDurationMs = e2eeMedia?.durationMs;
+  const voiceId = voice?.id ?? null;
 
   const resolvedSourceUri = isE2ee ? localUri : (localUri ?? url);
   const player = useAudioPlayer(
@@ -70,20 +91,70 @@ export function VoiceMessageBubble({
   );
   const status = useAudioPlayerStatus(player);
 
+  const pauseSelf = useCallback(() => {
+    try {
+      player.pause();
+    } catch {
+      // Ignore pause errors on released player
+    }
+  }, [player]);
+
+  useEffect(() => {
+    return () => {
+      chatAudioCoordinator.release(coordinatorToken);
+      try {
+        if (player.playing) {
+          player.pause();
+        }
+      } catch {
+        // Ignore released player
+      }
+    };
+  }, [coordinatorToken, player]);
+
+  useEffect(() => {
+    if (status.didJustFinish) {
+      chatAudioCoordinator.release(coordinatorToken);
+    }
+  }, [coordinatorToken, status.didJustFinish]);
+
   useEffect(() => {
     if (!activated || !autoPlayPendingRef.current || !status.isLoaded) return;
     autoPlayPendingRef.current = false;
+    void setAudioModeAsync({
+      allowsRecording: false,
+      playsInSilentMode: true,
+    }).catch(() => {});
+    chatAudioCoordinator.claim(coordinatorToken, pauseSelf);
     try {
       player.play();
     } catch {
-      // Non-fatal if OS blocks autoplay
+      chatAudioCoordinator.release(coordinatorToken);
     }
-  }, [activated, player, status.isLoaded]);
+  }, [activated, coordinatorToken, pauseSelf, player, status.isLoaded]);
 
   useEffect(() => {
-    if (isE2ee && attachment && e2eeMedia) {
+    if (isE2ee && attachmentId && attachmentUrl && e2eeKeyBase64 && e2eeIvBase64 && e2eeSha256) {
       let active = true;
-      void ensureAttachmentLocalFile({ attachment, e2eeMedia })
+      void ensureAttachmentLocalFile({
+        attachment: {
+          id: attachmentId,
+          fileName: attachmentFileName ?? e2eeFileName ?? 'voice-message.m4a',
+          mimeType: attachmentMimeType ?? e2eeMimeType ?? 'audio/mp4',
+          byteSize: attachmentByteSize || e2eeByteSize,
+          url: attachmentUrl,
+        },
+        e2eeMedia: {
+          keyBase64: e2eeKeyBase64,
+          ivBase64: e2eeIvBase64,
+          sha256Base64: e2eeSha256,
+          fileName: e2eeFileName ?? attachmentFileName ?? 'voice-message.m4a',
+          mimeType: e2eeMimeType ?? attachmentMimeType ?? 'audio/mp4',
+          byteSize: e2eeByteSize || attachmentByteSize,
+          durationMs: e2eeDurationMs,
+          isVoice: true,
+        },
+      })
         .then((res) => {
           if (active && res.fileUri && !player.playing) {
             setLocalUri(res.fileUri);
@@ -97,9 +168,9 @@ export function VoiceMessageBubble({
       };
     }
 
-    if (!url || !voice) return;
+    if (!url || !voiceId) return;
     let active = true;
-    const cacheKey = `voice:${voice.id}`;
+    const cacheKey = `voice:${voiceId}`;
     void getCachedMediaUri(cacheKey).then((uri) => {
       if (!active) return;
       if (uri) {
@@ -123,7 +194,25 @@ export function VoiceMessageBubble({
     return () => {
       active = false;
     };
-  }, [attachment, e2eeMedia, isE2ee, player, token, url, voice]);
+  }, [
+    attachmentByteSize,
+    attachmentFileName,
+    attachmentId,
+    attachmentMimeType,
+    attachmentUrl,
+    e2eeByteSize,
+    e2eeDurationMs,
+    e2eeFileName,
+    e2eeIvBase64,
+    e2eeKeyBase64,
+    e2eeMimeType,
+    e2eeSha256,
+    isE2ee,
+    player,
+    token,
+    url,
+    voiceId,
+  ]);
 
   const rawDurationMs = e2eeMedia?.durationMs ?? voice?.durationMs ?? 0;
   const seedId = attachment?.id ?? voice?.id ?? 'voice';
@@ -142,8 +231,14 @@ export function VoiceMessageBubble({
     }
     if (status.playing) {
       player.pause();
+      chatAudioCoordinator.release(coordinatorToken);
       return;
     }
+    void setAudioModeAsync({
+      allowsRecording: false,
+      playsInSilentMode: true,
+    }).catch(() => {});
+    chatAudioCoordinator.claim(coordinatorToken, pauseSelf);
     if (status.didJustFinish || (durationSec > 0 && currentSec >= durationSec - 0.1)) {
       void player.seekTo(0).then(() => player.play());
       return;

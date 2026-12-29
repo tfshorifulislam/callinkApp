@@ -108,6 +108,10 @@ import {
   seedDecryptedAttachmentCache,
 } from '@/services/chat/attachment-files';
 import {
+  chatAudioCoordinator,
+  deleteTempAudioFile,
+} from '@/services/chat/audio-lifecycle';
+import {
   connectMobileSocket,
   emitTyping,
   joinConversationRoom,
@@ -327,6 +331,79 @@ export default function ChatRoomScreen() {
 
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const recorderState = useAudioRecorderState(audioRecorder, 250);
+  const startingRecordingRef = useRef(false);
+  const isRecordingActiveRef = useRef(false);
+  const isCallActive = callState !== 'idle' || groupCallUiState !== 'idle';
+
+  const stopAndCleanupRecorder = useCallback(async () => {
+    startingRecordingRef.current = false;
+    const wasRecording = isRecordingActiveRef.current;
+    isRecordingActiveRef.current = false;
+    let uriToDelete: string | null = null;
+    try {
+      const status = audioRecorder.getStatus();
+      uriToDelete = audioRecorder.uri ?? null;
+      if (wasRecording || status.isRecording) {
+        await audioRecorder.stop();
+        uriToDelete = audioRecorder.uri ?? uriToDelete;
+      }
+    } catch {
+      // Ignore stop errors if recorder already stopped/released
+    }
+    if (wasRecording) {
+      await setAudioModeAsync({ allowsRecording: false }).catch(() => {});
+    }
+    if (uriToDelete) {
+      deleteTempAudioFile(uriToDelete);
+    }
+  }, [audioRecorder]);
+
+  useEffect(() => {
+    if (!isScreenFocused || isCallActive) {
+      chatAudioCoordinator.pauseAll();
+      if (isRecordingActiveRef.current || startingRecordingRef.current) {
+        void stopAndCleanupRecorder();
+      }
+    }
+  }, [isCallActive, isScreenFocused, stopAndCleanupRecorder]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState !== 'active') {
+        chatAudioCoordinator.pauseAll();
+        if (isRecordingActiveRef.current || startingRecordingRef.current) {
+          void stopAndCleanupRecorder();
+        }
+      }
+    });
+    return () => {
+      sub.remove();
+    };
+  }, [stopAndCleanupRecorder]);
+
+  useEffect(() => {
+    return () => {
+      chatAudioCoordinator.pauseAll();
+      startingRecordingRef.current = false;
+      const wasRecording = isRecordingActiveRef.current;
+      isRecordingActiveRef.current = false;
+      let uriToDelete: string | null = null;
+      try {
+        uriToDelete = audioRecorder.uri ?? null;
+        if (wasRecording || audioRecorder.getStatus().isRecording) {
+          void audioRecorder.stop().catch(() => {});
+        }
+      } catch {
+        // Ignore if already released
+      }
+      if (wasRecording) {
+        void setAudioModeAsync({ allowsRecording: false }).catch(() => {});
+      }
+      if (uriToDelete) {
+        deleteTempAudioFile(uriToDelete);
+      }
+    };
+  }, [audioRecorder]);
 
   const listRef = useRef<FlatList<Message> | null>(null);
   // True while the user is at/near the bottom. Background syncs (cache
@@ -1123,9 +1200,18 @@ export default function ChatRoomScreen() {
   };
 
   const handleStartRecording = async () => {
-    if (sending || voiceUploading || recorderState.isRecording || !conversationId) {
+    if (
+      startingRecordingRef.current ||
+      isRecordingActiveRef.current ||
+      sending ||
+      voiceUploading ||
+      recorderState.isRecording ||
+      isCallActive ||
+      !conversationId
+    ) {
       return;
     }
+    startingRecordingRef.current = true;
     try {
       const perm = await requestRecordingPermissionsAsync();
       if (!perm.granted) {
@@ -1135,29 +1221,34 @@ export default function ChatRoomScreen() {
         );
         return;
       }
+      if (!startingRecordingRef.current || isCallActive) {
+        return;
+      }
       await setAudioModeAsync({
         allowsRecording: true,
         playsInSilentMode: true,
       });
       await audioRecorder.prepareToRecordAsync();
+      if (!startingRecordingRef.current || isCallActive) {
+        await setAudioModeAsync({ allowsRecording: false }).catch(() => {});
+        return;
+      }
       audioRecorder.record();
+      isRecordingActiveRef.current = true;
     } catch (err) {
+      isRecordingActiveRef.current = false;
+      await setAudioModeAsync({ allowsRecording: false }).catch(() => {});
       Alert.alert(
         'Recording failed',
         err instanceof Error ? err.message : 'Could not start voice recording.'
       );
+    } finally {
+      startingRecordingRef.current = false;
     }
   };
 
   const handleCancelRecording = async () => {
-    try {
-      if (recorderState.isRecording) {
-        await audioRecorder.stop();
-      }
-      await setAudioModeAsync({ allowsRecording: false });
-    } catch {
-      // Ignore stop errors
-    }
+    await stopAndCleanupRecorder();
   };
 
   const handleSendRecording = async () => {
@@ -1165,13 +1256,16 @@ export default function ChatRoomScreen() {
     const durationMs = Math.max(500, recorderState.durationMillis || 0);
     setVoiceUploading(true);
     setUploadProgress(0);
+    let recordedUri: string | null = null;
     try {
+      isRecordingActiveRef.current = false;
       await audioRecorder.stop();
       await setAudioModeAsync({ allowsRecording: false });
       const uri = audioRecorder.uri;
       if (!uri) {
         throw new Error('Voice recording file unavailable.');
       }
+      recordedUri = uri;
 
       const plainBuffer = await readLocalFileAsArrayBuffer(uri);
       if (plainBuffer.byteLength <= 0) {
@@ -1273,6 +1367,7 @@ export default function ChatRoomScreen() {
       }
 
       const decryptedSent = await decryptMessage(sent);
+      deleteTempAudioFile(recordedUri);
       setReplyingTo(null);
       setMessages((prev) => {
         const next = mergeMessages(prev, [decryptedSent]);
