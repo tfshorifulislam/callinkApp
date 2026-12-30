@@ -443,10 +443,10 @@ const styles = StyleSheet.create({
   },
   authorName: {
     flexShrink: 1,
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: "600",
     letterSpacing: -0.25,
-    lineHeight: 21,
+    lineHeight: 19,
   },
   authorTimestamp: {
     flexShrink: 0,

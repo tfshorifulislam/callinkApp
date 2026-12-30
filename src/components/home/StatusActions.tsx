@@ -103,8 +103,8 @@ export const StatusActions = memo(function StatusActions({
           {reacted ? (
             <Heart
               size={iconSize}
-              color={theme.primary}
-              fill={theme.primary}
+              color={theme.likeActive}
+              fill={theme.likeActive}
               strokeWidth={strokeWidth}
             />
           ) : (
@@ -117,7 +117,7 @@ export const StatusActions = memo(function StatusActions({
               styles.actionCount,
               vertical && styles.actionCountVertical,
               countShadowStyle,
-              { color: countColor },
+              { color: reacted ? theme.likeActive : countColor },
             ]}
           >
             {formatCompactCount(reactionCount)}
@@ -170,7 +170,7 @@ export const StatusActions = memo(function StatusActions({
       >
         <RefreshCw
           size={iconSize}
-          color={reposted ? theme.primary : iconColor}
+          color={reposted ? theme.repostActive : iconColor}
           strokeWidth={strokeWidth}
         />
         {repostCount > 0 ? (
@@ -179,7 +179,7 @@ export const StatusActions = memo(function StatusActions({
               styles.actionCount,
               vertical && styles.actionCountVertical,
               countShadowStyle,
-              { color: reposted ? theme.primary : countColor },
+              { color: reposted ? theme.repostActive : countColor },
             ]}
           >
             {formatCompactCount(repostCount)}

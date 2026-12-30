@@ -21,6 +21,8 @@ const SHARED_COLORS = {
   splashBackground: '#101820',
   googleBlue: '#4285F4',
   success: '#22C55E',
+  likeActive: '#F91880',
+  repostActive: '#00BA7C',
   dangerSolid: '#EF4444',
   onMedia: '#FFFFFF',
   onMediaMuted: '#CBD5E1',
