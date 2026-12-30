@@ -511,6 +511,16 @@ export function useStatusFeed({
       activeVideoIdRef.current = nextActiveId;
       setActiveVideoId((prev) => (prev === nextActiveId ? prev : nextActiveId));
 
+      if (activeAudioIdRef.current) {
+        const audioStillViewable = viewableItems.some(
+          (v) => v.isViewable && v.item?.id === activeAudioIdRef.current,
+        );
+        if (!audioStillViewable) {
+          activeAudioIdRef.current = null;
+          setActiveAudioId(null);
+        }
+      }
+
       const nextVideoKey = nextActiveId ? statusVideoKey(nextActiveId) : null;
       if (activeVideoKeyRef.current !== nextVideoKey) {
         if (activeVideoKeyRef.current) {

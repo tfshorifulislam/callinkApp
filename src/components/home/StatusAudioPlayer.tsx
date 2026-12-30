@@ -18,6 +18,7 @@ import {
 } from 'expo-audio';
 import { Pause, Play, RotateCcw, Volume1, Volume2, VolumeX } from 'lucide-react-native';
 
+import { withAlpha } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { getStatusById } from '@/services/api/statuses.api';
 import {
@@ -273,6 +274,7 @@ export function StatusAudioPlayer({
   // Pause automatically when scrolled off, another audio post plays, or screen becomes inactive
   useEffect(() => {
     if (!isActive) {
+      pendingAutoPlayRef.current = false;
       try {
         if (player.playing) {
           setSavedPostPosition(postId, player.currentTime);
@@ -565,11 +567,18 @@ export function StatusAudioPlayer({
 
   const activeVolume = muted ? 0 : volume;
   const activeBarIndex = Math.round(effectiveFraction * Math.max(0, bars.length - 1));
+  const isPlaying = Boolean(status.playing);
 
+  // Adaptive audio card using QMeet's active theme tokens
   const cardSurfaceColor = theme.backgroundElement;
-  const cardBorderColor = theme.border;
+  const cardBorderColor = isPlaying
+    ? withAlpha(theme.primaryRing, 0.75)
+    : theme.border;
+  const cardDividerColor = theme.border;
   const barInactiveColor = theme.mutedTrack;
   const controlPillBg = theme.controlPillBg;
+  const primaryText = theme.text;
+  const mutedText = theme.textSecondary;
   const VolumeIcon = activeVolume <= 0.02 ? VolumeX : activeVolume < 0.5 ? Volume1 : Volume2;
 
   return (
@@ -585,24 +594,36 @@ export function StatusAudioPlayer({
       >
         {/* Main Row: Play/Pause + Interactive Waveform */}
         <View style={styles.mainRow}>
-          <Pressable
-            onPress={handleTogglePlay}
-            accessibilityRole="button"
-            accessibilityLabel={status.playing ? 'Pause audio' : 'Play audio'}
-            style={({ pressed }) => [
-              styles.playButton,
-              { backgroundColor: theme.primary },
-              pressed ? styles.playButtonPressed : null,
+          <View
+            style={[
+              styles.playButtonRing,
+              isPlaying
+                ? {
+                    borderColor: withAlpha(theme.primaryRing, 0.55),
+                    backgroundColor: withAlpha(theme.primary, 0.12),
+                  }
+                : styles.playButtonRingIdle,
             ]}
           >
-            {isBufferingSource ? (
-              <ActivityIndicator size="small" color={theme.primaryForeground} />
-            ) : status.playing ? (
-              <Pause size={21} color={theme.primaryForeground} fill={theme.primaryForeground} />
-            ) : (
-              <Play size={21} color={theme.primaryForeground} fill={theme.primaryForeground} style={styles.playIconShift} />
-            )}
-          </Pressable>
+            <Pressable
+              onPress={handleTogglePlay}
+              accessibilityRole="button"
+              accessibilityLabel={isPlaying ? 'Pause audio' : 'Play audio'}
+              style={({ pressed }) => [
+                styles.playButton,
+                { backgroundColor: theme.primary },
+                pressed ? styles.playButtonPressed : null,
+              ]}
+            >
+              {isBufferingSource ? (
+                <ActivityIndicator size="small" color={theme.primaryForeground} />
+              ) : isPlaying ? (
+                <Pause size={19} color={theme.primaryForeground} fill={theme.primaryForeground} />
+              ) : (
+                <Play size={19} color={theme.primaryForeground} fill={theme.primaryForeground} style={styles.playIconShift} />
+              )}
+            </Pressable>
+          </View>
 
           <View style={styles.waveColumn}>
             <View
@@ -624,11 +645,11 @@ export function StatusAudioPlayer({
                 const barFraction = (idx + 0.5) / bars.length;
                 const isPlayed = barFraction <= effectiveFraction;
                 const isNearHead =
-                  status.playing && Math.abs(idx - activeBarIndex) <= 2;
+                  isPlaying && Math.abs(idx - activeBarIndex) <= 2;
                 const modulatedAmp = isNearHead
                   ? Math.min(1, amp + liveBoost * (1 - Math.abs(idx - activeBarIndex) * 0.28))
                   : amp;
-                const heightPx = Math.max(6, Math.round(modulatedAmp * 34));
+                const heightPx = Math.max(5, Math.round(modulatedAmp * 30));
 
                 return (
                   <View
@@ -638,7 +659,7 @@ export function StatusAudioPlayer({
                       {
                         height: heightPx,
                         backgroundColor: isPlayed ? theme.primary : barInactiveColor,
-                        opacity: isNearHead ? 1 : isPlayed ? 0.96 : 0.85,
+                        opacity: isNearHead ? 1 : isPlayed ? 0.96 : 0.8,
                       },
                     ]}
                   />
@@ -647,10 +668,10 @@ export function StatusAudioPlayer({
             </View>
 
             <View style={styles.timeRow}>
-              <Text style={[styles.timeText, { color: theme.text }]}>
+              <Text style={[styles.timeText, { color: primaryText }]}>
                 {formatAudioClock(displayCurrentSeconds)}
               </Text>
-              <Text style={[styles.timeText, { color: theme.textSecondary }]}>
+              <Text style={[styles.timeText, { color: mutedText }]}>
                 {formatAudioClock(totalDuration)}
               </Text>
             </View>
@@ -658,7 +679,7 @@ export function StatusAudioPlayer({
         </View>
 
         {/* Bottom Controls: Playback Speed (1x, 1.5x, 2x) + Volume Control */}
-        <View style={[styles.controlsRow, { borderTopColor: cardBorderColor }]}>
+        <View style={[styles.controlsRow, { borderTopColor: cardDividerColor }]}>
           <View style={[styles.speedGroup, { backgroundColor: controlPillBg }]}>
             {AUDIO_PLAYBACK_SPEEDS.map((option) => {
               const selected = speed === option;
@@ -676,7 +697,7 @@ export function StatusAudioPlayer({
                   <Text
                     style={[
                       styles.speedChipText,
-                      { color: selected ? theme.primaryForeground : theme.textSecondary },
+                      { color: selected ? theme.primaryForeground : mutedText },
                     ]}
                   >
                     {option}x
@@ -696,7 +717,7 @@ export function StatusAudioPlayer({
             >
               <VolumeIcon
                 size={16}
-                color={activeVolume <= 0.02 ? theme.error : theme.text}
+                color={activeVolume <= 0.02 ? theme.error : primaryText}
               />
             </Pressable>
 
@@ -729,7 +750,7 @@ export function StatusAudioPlayer({
                   styles.volumeThumb,
                   {
                     backgroundColor: theme.primary,
-                    borderColor: theme.primaryForeground,
+                    borderColor: cardSurfaceColor,
                     left: `${Math.round(activeVolume * 100)}%`,
                   },
                 ]}
@@ -751,8 +772,8 @@ export function StatusAudioPlayer({
               }}
               style={[styles.retryChip, { backgroundColor: controlPillBg }]}
             >
-              <RotateCcw size={12} color={theme.text} />
-              <Text style={[styles.retryChipText, { color: theme.text }]}>Retry</Text>
+              <RotateCcw size={12} color={primaryText} />
+              <Text style={[styles.retryChipText, { color: primaryText }]}>Retry</Text>
             </Pressable>
           </View>
         ) : null}
@@ -769,7 +790,7 @@ const styles = StyleSheet.create({
   },
   card: {
     width: '100%',
-    borderRadius: 12,
+    borderRadius: 16,
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 14,
     paddingTop: 12,
@@ -779,15 +800,27 @@ const styles = StyleSheet.create({
   mainRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
+    gap: 12,
   },
-  playButton: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+  playButtonRing: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    borderWidth: 1.5,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
+  },
+  playButtonRingIdle: {
+    borderColor: 'transparent',
+    backgroundColor: 'transparent',
+  },
+  playButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   playButtonPressed: {
     transform: [{ scale: 0.95 }],
@@ -798,10 +831,10 @@ const styles = StyleSheet.create({
   },
   waveColumn: {
     flex: 1,
-    gap: 6,
+    gap: 5,
   },
   waveformTouchArea: {
-    height: 40,
+    height: 36,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -809,9 +842,9 @@ const styles = StyleSheet.create({
   },
   waveBar: {
     flex: 1,
-    maxWidth: 4,
+    maxWidth: 3.5,
     minWidth: 2,
-    borderRadius: 2,
+    borderRadius: 999,
   },
   timeRow: {
     flexDirection: 'row',
@@ -819,7 +852,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   timeText: {
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },
