@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, AppState, type FlatList } from "react-native";
 
+import { voiceCommentAudioCoordinator } from "@/services/chat/audio-lifecycle";
+
 import {
   statusAudioKey,
   statusImageKey,
@@ -479,6 +481,21 @@ export function useStatusFeed({
     };
   }, [flushPendingLocalMedia, isPaneActive]);
 
+  useEffect(() => {
+    return voiceCommentAudioCoordinator.subscribeRecordingLock((locked) => {
+      if (!locked) return;
+      if (activeVideoKeyRef.current) {
+        setCachedMediaInUse(activeVideoKeyRef.current, false);
+        activeVideoKeyRef.current = null;
+      }
+      activeVideoIdRef.current = null;
+      setActiveVideoId(null);
+      activeAudioIdRef.current = null;
+      setActiveAudioId(null);
+      flushPendingLocalMedia();
+    });
+  }, [flushPendingLocalMedia]);
+
   const handleViewableItemsChanged = useCallback(
     ({
       viewableItems,
@@ -507,7 +524,11 @@ export function useStatusFeed({
 
       const firstViewable = viewableItems.find((v) => v.isViewable);
       const topItem = firstViewable?.item as StatusItem | undefined;
-      const nextActiveId = topItem?.type === "video" ? topItem.id : null;
+      const nextActiveId =
+        !voiceCommentAudioCoordinator.isRecordingLocked() &&
+        topItem?.type === "video"
+          ? topItem.id
+          : null;
       activeVideoIdRef.current = nextActiveId;
       setActiveVideoId((prev) => (prev === nextActiveId ? prev : nextActiveId));
 
@@ -1637,6 +1658,7 @@ export function useStatusFeed({
   }, []);
 
   const handleAudioPlaybackStart = useCallback((item: StatusItem) => {
+    if (voiceCommentAudioCoordinator.isRecordingLocked()) return;
     activeAudioIdRef.current = item.id;
     setActiveAudioId(item.id);
     if (activeVideoIdRef.current !== null) {

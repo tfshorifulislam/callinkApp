@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Platform,
@@ -107,6 +107,8 @@ export function VoiceCommentRecorder({
   const recordedUriRef = useRef<string | null>(null);
   const liveSamplesRef = useRef<number[]>([]);
   const elapsedMsRef = useRef(0);
+  const recorderId = useId();
+  const lockToken = `voice-comment-recorder:${recorderId}`;
 
   const cleanupUri = useCallback((uri: string | null) => {
     if (uri) {
@@ -141,9 +143,10 @@ export function VoiceCommentRecorder({
     setRecorded(null);
 
     try {
-      voiceCommentAudioCoordinator.pauseAll();
+      voiceCommentAudioCoordinator.acquireRecordingLock(lockToken);
       const permission = await requestRecordingPermissionsAsync();
       if (!permission.granted) {
+        voiceCommentAudioCoordinator.releaseRecordingLock(lockToken);
         if (!mountedRef.current) return;
         setMode('error');
         setErrorMessage('Microphone permission is required to record a voice comment.');
@@ -161,11 +164,12 @@ export function VoiceCommentRecorder({
         setMode('recording');
       }
     } catch {
+      voiceCommentAudioCoordinator.releaseRecordingLock(lockToken);
       if (!mountedRef.current) return;
       setMode('error');
       setErrorMessage('Unable to start microphone recording.');
     }
-  }, [audioRecorder, cleanupUri]);
+  }, [audioRecorder, cleanupUri, lockToken]);
 
   const finalizeRecording = useCallback(async () => {
     if (finalizingRef.current) return;
@@ -262,9 +266,10 @@ export function VoiceCommentRecorder({
         setErrorMessage('Failed to process recorded audio.');
       }
     } finally {
+      voiceCommentAudioCoordinator.releaseRecordingLock(lockToken);
       finalizingRef.current = false;
     }
-  }, [audioRecorder, cleanupUri]);
+  }, [audioRecorder, cleanupUri, lockToken]);
 
   // Start recording immediately on mount; clean up on unmount.
   useEffect(() => {
@@ -277,6 +282,7 @@ export function VoiceCommentRecorder({
     return () => {
       clearTimeout(initTimer);
       mountedRef.current = false;
+      voiceCommentAudioCoordinator.releaseRecordingLock(lockToken);
       void stopRecorderSilently();
       void setAudioModeAsync({
         allowsRecording: false,
@@ -287,7 +293,7 @@ export function VoiceCommentRecorder({
         recordedUriRef.current = null;
       }
     };
-  }, [cleanupUri, startRecording, stopRecorderSilently]);
+  }, [cleanupUri, lockToken, startRecording, stopRecorderSilently]);
 
   // Poll recorder metering and elapsed time while recording.
   useEffect(() => {
@@ -331,6 +337,7 @@ export function VoiceCommentRecorder({
 
   const handleDiscard = useCallback(async () => {
     await stopRecorderSilently();
+    voiceCommentAudioCoordinator.releaseRecordingLock(lockToken);
     voiceCommentAudioCoordinator.pauseAll();
     if (recordedUriRef.current) {
       cleanupUri(recordedUriRef.current);
@@ -338,7 +345,7 @@ export function VoiceCommentRecorder({
     }
     setRecorded(null);
     onCancel();
-  }, [cleanupUri, onCancel, stopRecorderSilently]);
+  }, [cleanupUri, lockToken, onCancel, stopRecorderSilently]);
 
   const handleReRecord = useCallback(async () => {
     await stopRecorderSilently();

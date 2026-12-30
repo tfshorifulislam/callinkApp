@@ -20,6 +20,7 @@ import { Pause, Play, RotateCcw, Volume1, Volume2, VolumeX } from 'lucide-react-
 
 import { withAlpha } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { voiceCommentAudioCoordinator } from '@/services/chat/audio-lifecycle';
 import { getStatusById } from '@/services/api/statuses.api';
 import {
   canAttemptMediaLoad,
@@ -286,6 +287,22 @@ export function StatusAudioPlayer({
     }
   }, [isActive, player, postId]);
 
+  // Pause immediately when a voice comment recording starts; never auto-resume.
+  useEffect(() => {
+    return voiceCommentAudioCoordinator.subscribeRecordingLock((locked) => {
+      if (!locked) return;
+      pendingAutoPlayRef.current = false;
+      try {
+        if (player.playing) {
+          setSavedPostPosition(postId, player.currentTime);
+          player.pause();
+        }
+      } catch {
+        // Ignore teardown race
+      }
+    });
+  }, [player, postId]);
+
   // Save current position and pause when component unmounts
   useEffect(() => {
     return () => {
@@ -313,6 +330,9 @@ export function StatusAudioPlayer({
 
   const startPlayback = useCallback(
     async (explicitSeekSeconds?: number) => {
+      if (voiceCommentAudioCoordinator.isRecordingLocked()) {
+        return;
+      }
       if (offlineError && !localUri) {
         setPlaybackError(offlineError);
         return;
@@ -436,7 +456,11 @@ export function StatusAudioPlayer({
 
       try {
         await player.seekTo(targetSec);
-        if (resumeIfPaused && !player.playing) {
+        if (
+          resumeIfPaused &&
+          !player.playing &&
+          !voiceCommentAudioCoordinator.isRecordingLocked()
+        ) {
           onPlaybackStart?.();
           await ensurePlaybackAudioMode();
           player.play();

@@ -39,8 +39,18 @@ export function deleteTempAudioFile(
 export class ChatAudioPlaybackCoordinator {
   private activeToken: string | null = null;
   private pauseActive: (() => void) | null = null;
+  private recordingLockToken: string | null = null;
+  private lockListeners = new Set<(locked: boolean) => void>();
 
   claim(token: string, pauseFn: () => void): void {
+    if (this.recordingLockToken !== null) {
+      try {
+        pauseFn();
+      } catch {
+        // Ignore stale player errors during pause.
+      }
+      return;
+    }
     if (this.activeToken && this.activeToken !== token && this.pauseActive) {
       try {
         this.pauseActive();
@@ -73,6 +83,44 @@ export class ChatAudioPlaybackCoordinator {
 
   getActiveToken(): string | null {
     return this.activeToken;
+  }
+
+  isRecordingLocked(): boolean {
+    return this.recordingLockToken !== null;
+  }
+
+  acquireRecordingLock(token: string): void {
+    const wasLocked = this.recordingLockToken !== null;
+    this.recordingLockToken = token;
+    this.pauseAll();
+    if (!wasLocked) {
+      for (const listener of this.lockListeners) {
+        try {
+          listener(true);
+        } catch {
+          // Ignore listener errors.
+        }
+      }
+    }
+  }
+
+  releaseRecordingLock(token: string): void {
+    if (this.recordingLockToken !== token) return;
+    this.recordingLockToken = null;
+    for (const listener of this.lockListeners) {
+      try {
+        listener(false);
+      } catch {
+        // Ignore listener errors.
+      }
+    }
+  }
+
+  subscribeRecordingLock(listener: (locked: boolean) => void): () => void {
+    this.lockListeners.add(listener);
+    return () => {
+      this.lockListeners.delete(listener);
+    };
   }
 }
 

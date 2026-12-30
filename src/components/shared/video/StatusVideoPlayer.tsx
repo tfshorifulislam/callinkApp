@@ -19,6 +19,7 @@ import {
 
 import { useTheme } from "@/hooks/use-theme";
 import { Colors, withAlpha } from "@/constants/theme";
+import { voiceCommentAudioCoordinator } from "@/services/chat/audio-lifecycle";
 import {
   isPlayableVideoUri,
   POSTER_FADE_DURATION_MS,
@@ -482,6 +483,10 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
   const [isUserPaused, setIsUserPaused] = useState(
     () => !(autoplay && isActive)
   );
+  const [recordingLocked, setRecordingLocked] = useState(() =>
+    voiceCommentAudioCoordinator.isRecordingLocked()
+  );
+  const [pausedByRecordingLock, setPausedByRecordingLock] = useState(false);
   const [hasEnded, setHasEnded] = useState(false);
   const [hasRenderedFirstFrame, setHasRenderedFirstFrame] = useState(false);
   const [prevUri, setPrevUri] = useState(activeUri);
@@ -553,6 +558,7 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
   if (playbackRequested !== prevPlaybackRequested) {
     setPrevPlaybackRequested(playbackRequested);
     setIsUserPaused(!playbackRequested);
+    setPausedByRecordingLock(false);
     if (playbackRequested) {
       logVideoTiming(videoId, "video_selected");
     }
@@ -858,7 +864,7 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
         return;
       }
     } else {
-      if (!isActive) {
+      if (!isActive || recordingLocked) {
         // The feed allows multiple videos to be partially visible, but only
         // the active one may play. A non-active video must not start from
         // its own controls and play alongside (over) the active video.
@@ -868,6 +874,7 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
         }
         return;
       }
+      setPausedByRecordingLock(false);
       setIsUserPaused(false);
       setHasEnded(false);
       // If ended (loop off): play() alone is a no-op at the end, so
@@ -893,7 +900,7 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
     // Keep the controller up and restart the inactivity timer.
     setControlsVisible(true);
     scheduleHide();
-  }, [player, scheduleHide, isActive, isPlayerInError, minimalPlayPause, showMinimalIndicator, onPlaybackStateChange]);
+  }, [player, scheduleHide, isActive, recordingLocked, isPlayerInError, minimalPlayPause, showMinimalIndicator, onPlaybackStateChange]);
 
   const handleVideoTap = useCallback(() => {
     if (minimalPlayPause) {
@@ -988,10 +995,25 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
     wasBufferingRef.current = isBuffering;
   }, [isBuffering, onPlaybackStall]);
 
+  // Pause immediately when voice comment recording starts; never auto-resume.
+  useEffect(() => {
+    return voiceCommentAudioCoordinator.subscribeRecordingLock((locked) => {
+      setRecordingLocked(locked);
+      if (locked) {
+        setPausedByRecordingLock(true);
+        try {
+          player.pause();
+        } catch {
+          // Ignore if player was released
+        }
+      }
+    });
+  }, [player]);
+
   // Play only while active; pause when scrolled away or app backgrounds
   // (the feed drives `isActive` from viewability + AppState).
   useEffect(() => {
-    if (!playerSource || hasTerminalError) {
+    if (!playerSource || hasTerminalError || recordingLocked) {
       try {
         player.pause();
       } catch {
@@ -1000,7 +1022,7 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
       return;
     }
     try {
-      if (shouldPlayVideo(isActive, autoplay)) {
+      if (shouldPlayVideo(isActive, autoplay) && !pausedByRecordingLock) {
         player.play();
       } else {
         player.pause();
@@ -1008,7 +1030,7 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
     } catch {
       // Ignore if player was released
     }
-  }, [player, playerSource, isActive, autoplay, hasTerminalError]);
+  }, [player, playerSource, isActive, autoplay, hasTerminalError, recordingLocked, pausedByRecordingLock]);
 
   const handleFirstFrameRender = useCallback(() => {
     if (firstFrameAtMsRef.current === null) {

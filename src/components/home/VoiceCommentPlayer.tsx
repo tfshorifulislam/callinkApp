@@ -163,6 +163,7 @@ export function VoiceCommentPlayer({
 
   const handleTogglePlay = useCallback(async () => {
     if (!hasMedia || !audioUrl || isUploading) return;
+    if (voiceCommentAudioCoordinator.isRecordingLocked()) return;
     const wasError = Boolean(playbackError);
     setPlaybackError(null);
 
