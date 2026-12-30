@@ -24,6 +24,7 @@ import { withAlpha } from '@/constants/theme';
 import { StatusVideoPlayer, VideoSeekBar } from '@/components/shared/video/StatusVideoPlayer';
 import { shouldMountReelVideo } from '@/components/shared/video/video-transition-state';
 import { EditPostModal } from '@/components/home/EditPostModal';
+import { PostCommentsModal } from '@/components/home/PostCommentsModal';
 import { RepostModal } from '@/components/home/RepostModal';
 import { StatusActions } from '@/components/home/StatusActions';
 import { StatusActionSheet } from '@/components/home/StatusActionSheet';
@@ -558,6 +559,7 @@ export default function Reels() {
   const [editTarget, setEditTarget] = useState<StatusItem | null>(null);
   const [shareTarget, setShareTarget] = useState<StatusItem | null>(null);
   const [repostTarget, setRepostTarget] = useState<StatusItem | null>(null);
+  const [commentTarget, setCommentTarget] = useState<StatusItem | null>(null);
 
   const authorIds = useMemo(
     () => items.map((s) => s.userId).filter(Boolean),
@@ -977,20 +979,10 @@ export default function Reels() {
     [requestUnmutual]
   );
 
-  const handleOpenComments = useCallback(
-    (reelItem: StatusItem) => {
-      setPendingCommentPost(reelItem);
-      router.push({
-        pathname: '/post-comments',
-        params: {
-          postId: reelItem.id,
-          postAuthorId: reelItem.userId,
-          initialCommentCount: String(reelItem.commentCount ?? 0),
-        },
-      } as never);
-    },
-    [router],
-  );
+  const handleOpenComments = useCallback((reelItem: StatusItem) => {
+    setPendingCommentPost(reelItem);
+    setCommentTarget(reelItem);
+  }, []);
 
   useEffect(() => {
     return subscribeCommentCountChange((id, commentCount) => {
@@ -1193,6 +1185,37 @@ export default function Reels() {
           setItems((prev) =>
             prev.map((s) => (s.id === updated.id ? { ...s, ...updated } : s))
           );
+        }}
+      />
+
+      <PostCommentsModal
+        visible={Boolean(commentTarget)}
+        postId={commentTarget?.id ?? null}
+        postAuthorId={commentTarget?.userId ?? null}
+        initialCommentCount={commentTarget?.commentCount ?? 0}
+        onClose={() => setCommentTarget(null)}
+        onCommentCountChange={(id, commentCount) => {
+          setItems((prev) =>
+            prev.map((s) => (s.id === id ? { ...s, commentCount } : s))
+          );
+          setCommentTarget((prev) =>
+            prev && prev.id === id ? { ...prev, commentCount } : prev
+          );
+        }}
+        onAuthorPress={(author) => {
+          setCommentTarget(null);
+          if (!author?.id) return;
+          router.navigate({
+            pathname: '/',
+            params: {
+              homeTab: 'profile',
+              viewUserId: author.id,
+              viewUsername: author.username ?? '',
+              viewName: author.name ?? '',
+              viewAvatarUrl: author.avatarUrl ?? '',
+              viewUserAt: String(Date.now()),
+            },
+          } as never);
         }}
       />
     </View>

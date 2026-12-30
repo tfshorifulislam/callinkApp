@@ -1048,7 +1048,7 @@ export function PostCommentsModal({
         </View>
       )}
 
-      {!asScreen && items.length === 0 ? (
+      {!asScreen && !listHeaderComponent && items.length === 0 ? (
         listEmptyNode
       ) : (
         <FlatList
@@ -1056,12 +1056,8 @@ export function PostCommentsModal({
           data={items}
           keyExtractor={(c) => c.id}
           renderItem={({ item }) => renderComment(item)}
-          ListHeaderComponent={
-            asScreen && listHeaderComponent ? listHeaderComponent : undefined
-          }
-          ListEmptyComponent={
-            asScreen && listEmptyNode ? listEmptyNode : undefined
-          }
+          ListHeaderComponent={listHeaderComponent ?? undefined}
+          ListEmptyComponent={listEmptyNode ?? undefined}
           initialNumToRender={10}
           windowSize={7}
           maxToRenderPerBatch={8}
@@ -1366,6 +1362,7 @@ export function PostCommentsModal({
           <View
             style={[
               styles.sheet,
+              listHeaderComponent ? styles.sheetWithHeader : null,
               {
                 backgroundColor: theme.card,
                 borderColor: theme.border,
@@ -1420,6 +1417,9 @@ const styles = StyleSheet.create({
     paddingTop: 16,
     paddingHorizontal: 16,
     paddingBottom: 12,
+  },
+  sheetWithHeader: {
+    minHeight: "62%",
   },
   header: {
     alignItems: "center",

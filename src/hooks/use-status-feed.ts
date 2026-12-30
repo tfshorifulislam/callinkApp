@@ -32,6 +32,7 @@ import {
 import {
   getPublicStatuses,
   getStatusById,
+  resolveStatusMediaUrl,
 } from "@/services/api/statuses.api";
 import {
   logMediaRequestDiag,
@@ -39,6 +40,7 @@ import {
   type RefreshedStatusMedia,
 } from "@/services/media/status-media-urls";
 import {
+  cacheMediaFile,
   getCachedMediaUri,
   getMemoryCachedFeed,
   getMemoryCachedProfile,
@@ -184,6 +186,7 @@ export function useStatusFeed({
   const [prevAuthorFilterKey, setPrevAuthorFilterKey] =
     useState(authorFilterKey);
   const [prevRepostsUserId, setPrevRepostsUserId] = useState(repostsUserId);
+  const [prevCurrentUserId, setPrevCurrentUserId] = useState(currentUserId);
 
   if (prevAuthorFilterKey !== authorFilterKey) {
     setPrevAuthorFilterKey(authorFilterKey);
@@ -245,6 +248,21 @@ export function useStatusFeed({
   const [localMedia, setLocalMedia] = useState<Record<string, string>>({});
   const [mediaChecked, setMediaChecked] = useState<Record<string, boolean>>({});
 
+  if (isMainHomeFeed && prevCurrentUserId !== currentUserId) {
+    setPrevCurrentUserId(currentUserId);
+    const nextPreview = getMemoryCachedFeed(currentUserId);
+    setItems(
+      nextPreview?.items ? reconcileStatusEdits(nextPreview.items) : [],
+    );
+    setNextCursor(nextPreview?.nextCursor ?? null);
+    setHasMore(nextPreview?.hasMore ?? false);
+    setLoading(!nextPreview?.items?.length);
+    setError(null);
+    setOwnOffline(false);
+    setLocalMedia({});
+    setMediaChecked({});
+  }
+
   const authorIds = useMemo(() => items.map((item) => item.userId), [items]);
   const {
     friendshipByUser,
@@ -295,6 +313,7 @@ export function useStatusFeed({
   const mountedVideoIdsRef = useRef<ReadonlySet<string>>(new Set());
   const pendingLocalMediaRef = useRef<Record<string, string>>({});
   const checkedMediaKeysRef = useRef<Set<string>>(new Set());
+  const prefetchedMediaKeysRef = useRef<Set<string>>(new Set());
   const isPaneActiveRef = useRef(Boolean(isPaneActive));
   const isAppActiveRef = useRef(isAppActive);
 
@@ -803,25 +822,23 @@ export function useStatusFeed({
         }
         if (isNetworkError(err)) {
           setOwnOffline(true);
-          if (!isRefresh && itemsRef.current.length === 0) {
-            const cached = await loadCachedFeed(currentUserId);
-            if (cached && cached.items.length > 0) {
-              if (!feedSessionRef.current.canCommitFirstPage(seq)) return;
-              feedSessionRef.current.markCursorBoundToSession(seq);
-              setItems(
-                replaceFeedItems(
-                  reconcileStatusEdits(cached.items),
-                  hiddenFeedIdsRef.current,
-                ),
-              );
-              setNextCursor(cached.nextCursor);
-              setHasMore(cached.hasMore);
-              setError(null);
-              return;
-            }
-          }
         }
         if (itemsRef.current.length === 0) {
+          const cached = await loadCachedFeed(currentUserId);
+          if (cached && cached.items.length > 0) {
+            if (!feedSessionRef.current.canCommitFirstPage(seq)) return;
+            feedSessionRef.current.markCursorBoundToSession(seq);
+            setItems(
+              replaceFeedItems(
+                reconcileStatusEdits(cached.items),
+                hiddenFeedIdsRef.current,
+              ),
+            );
+            setNextCursor(cached.nextCursor);
+            setHasMore(cached.hasMore);
+            setError(null);
+            return;
+          }
           setError("Couldn't load posts");
         }
       } finally {
@@ -1044,34 +1061,54 @@ export function useStatusFeed({
   useEffect(() => {
     if (savedMode || repostsMode || isAuthorFilterMode) return;
     let active = true;
-    let fetched = false;
+    let networkSucceeded = false;
     const seq = feedSessionRef.current.beginFirstPageLoad(false);
     const editEpochAtStart = getStatusEditEpoch();
     const initialSeed = createFeedRefreshSeed();
+    const knownOffline = Boolean(isOfflineProp) || globalOffline;
 
-    if (itemsRef.current.length === 0) {
-      void loadCachedFeed(currentUserId).then((cached) => {
-        if (
-          !active ||
-          fetched ||
-          !feedSessionRef.current.canCommitFirstPage(seq) ||
-          itemsRef.current.length > 0 ||
-          !cached ||
-          cached.items.length === 0
-        ) {
-          return;
+    const cachePromise =
+      itemsRef.current.length === 0
+        ? loadCachedFeed(currentUserId).then((cached) => {
+            if (
+              !active ||
+              networkSucceeded ||
+              !feedSessionRef.current.canCommitFirstPage(seq) ||
+              itemsRef.current.length > 0 ||
+              !cached ||
+              cached.items.length === 0
+            ) {
+              return cached;
+            }
+            setItems(
+              replaceFeedItems(
+                reconcileStatusEdits(cached.items),
+                hiddenFeedIdsRef.current,
+              ),
+            );
+            feedSessionRef.current.markCursorBoundToSession(seq);
+            setNextCursor(cached.nextCursor);
+            setHasMore(cached.hasMore);
+            setError(null);
+            setLoading(false);
+            return cached;
+          })
+        : Promise.resolve(null);
+
+    if (knownOffline) {
+      void cachePromise.finally(() => {
+        if (!active) return;
+        setOwnOffline(true);
+        if (feedSessionRef.current.finishFirstPageLoad(seq)) {
+          setLoading(false);
         }
-        setItems(
-          replaceFeedItems(
-            reconcileStatusEdits(cached.items),
-            hiddenFeedIdsRef.current,
-          ),
-        );
-        feedSessionRef.current.markCursorBoundToSession(seq);
-        setNextCursor(cached.nextCursor);
-        setHasMore(cached.hasMore);
-        setLoading(false);
+        if (itemsRef.current.length === 0) {
+          setError("Couldn't load posts");
+        }
       });
+      return () => {
+        active = false;
+      };
     }
 
     void runDeduped(
@@ -1083,7 +1120,7 @@ export function useStatusFeed({
         }),
     )
       .then((res) => {
-        fetched = true;
+        networkSucceeded = true;
         if (!active || !feedSessionRef.current.canCommitFirstPage(seq)) return;
         setOwnOffline(false);
         for (const item of res.items.slice(0, 4)) {
@@ -1107,33 +1144,32 @@ export function useStatusFeed({
         feedSessionRef.current.markCursorBoundToSession(seq);
         setNextCursor(res.nextCursor);
         setHasMore(res.hasMore);
+        setError(null);
       })
       .catch(async (err) => {
-        fetched = true;
         if (!active || !feedSessionRef.current.canCommitFirstPage(seq)) return;
         if (isNetworkError(err)) {
           setOwnOffline(true);
-          if (itemsRef.current.length === 0) {
-            const cached = await loadCachedFeed(currentUserId);
-            if (!active || !feedSessionRef.current.canCommitFirstPage(seq)) {
-              return;
-            }
-            if (cached && cached.items.length > 0) {
-              setItems(
-                replaceFeedItems(
-                  reconcileStatusEdits(cached.items),
-                  hiddenFeedIdsRef.current,
-                ),
-              );
-              feedSessionRef.current.markCursorBoundToSession(seq);
-              setNextCursor(cached.nextCursor);
-              setHasMore(cached.hasMore);
-              setError(null);
-              return;
-            }
-          }
         }
         if (itemsRef.current.length === 0) {
+          const cached = await cachePromise.catch(() => null) ??
+            (await loadCachedFeed(currentUserId));
+          if (!active || !feedSessionRef.current.canCommitFirstPage(seq)) {
+            return;
+          }
+          if (cached && cached.items.length > 0) {
+            setItems(
+              replaceFeedItems(
+                reconcileStatusEdits(cached.items),
+                hiddenFeedIdsRef.current,
+              ),
+            );
+            feedSessionRef.current.markCursorBoundToSession(seq);
+            setNextCursor(cached.nextCursor);
+            setHasMore(cached.hasMore);
+            setError(null);
+            return;
+          }
           setError("Couldn't load posts");
         }
       })
@@ -1145,7 +1181,7 @@ export function useStatusFeed({
     return () => {
       active = false;
     };
-  }, [currentUserId, isAuthorFilterMode, refreshKey, repostsMode, savedMode]);
+  }, [currentUserId, globalOffline, isAuthorFilterMode, isOfflineProp, refreshKey, repostsMode, savedMode]);
 
   useEffect(() => {
     return subscribeStatusSaveState(({ statusId, savedByMe }) => {
@@ -1239,12 +1275,79 @@ export function useStatusFeed({
   ]);
 
   useEffect(() => {
-    if (items.length === 0 || isAuthorFilterMode) return;
+    if (!isMainHomeFeed || !currentUserId || items.length === 0) return;
     const timer = setTimeout(() => {
       void saveCachedFeed(currentUserId, items, nextCursor, hasMore);
     }, 400);
     return () => clearTimeout(timer);
-  }, [currentUserId, isAuthorFilterMode, items, nextCursor, hasMore]);
+  }, [currentUserId, hasMore, isMainHomeFeed, items, nextCursor]);
+
+  // Bounded offline media prefetch for visible and nearby Home Feed video/audio
+  // posts only (never downloads the entire feed; respects 290 MB media budget).
+  useEffect(() => {
+    if (
+      !isMainHomeFeed ||
+      !isPaneActive ||
+      effectiveOffline ||
+      items.length === 0
+    ) {
+      return;
+    }
+    const startIdx = Math.max(0, viewableRange.min);
+    const endIdx = Math.min(items.length, viewableRange.max + 3);
+    const nearby = items.slice(startIdx, endIdx);
+    const tasks: { key: string; url: string; kind: "video" | "audio" | "image" }[] = [];
+
+    for (const item of nearby) {
+      if (item.type === "video" && item.videoUrl) {
+        const vKey = statusVideoKey(item.id);
+        const vUrl = resolveStatusMediaUrl(item.videoUrl) ?? item.videoUrl;
+        if (!prefetchedMediaKeysRef.current.has(vKey) && /^https?:\/\//i.test(vUrl)) {
+          prefetchedMediaKeysRef.current.add(vKey);
+          tasks.push({ key: vKey, url: vUrl, kind: "video" });
+        }
+        if (item.videoPreviewUrl) {
+          const tKey = statusVideoThumbKey(item.id);
+          const tUrl = resolveStatusMediaUrl(item.videoPreviewUrl) ?? item.videoPreviewUrl;
+          if (!prefetchedMediaKeysRef.current.has(tKey) && /^https?:\/\//i.test(tUrl)) {
+            prefetchedMediaKeysRef.current.add(tKey);
+            tasks.push({ key: tKey, url: tUrl, kind: "image" });
+          }
+        }
+      } else if (item.type === "audio" && item.audioUrl) {
+        const aKey = statusAudioKey(item.id);
+        const aUrl = resolveStatusMediaUrl(item.audioUrl) ?? item.audioUrl;
+        if (!prefetchedMediaKeysRef.current.has(aKey) && /^https?:\/\//i.test(aUrl)) {
+          prefetchedMediaKeysRef.current.add(aKey);
+          tasks.push({ key: aKey, url: aUrl, kind: "audio" });
+        }
+      }
+    }
+
+    if (tasks.length === 0) return;
+
+    for (const task of tasks) {
+      void cacheMediaFile({
+        key: task.key,
+        url: task.url,
+        kind: task.kind,
+        scope: "status",
+      }).then((localUri) => {
+        if (!isMountedRef.current || !localUri) return;
+        const activeVideoKey = activeVideoKeyRef.current;
+        const activeAudioKey = activeAudioIdRef.current
+          ? statusAudioKey(activeAudioIdRef.current)
+          : null;
+        if (task.key === activeVideoKey || task.key === activeAudioKey) {
+          pendingLocalMediaRef.current[task.key] = localUri;
+          return;
+        }
+        setLocalMedia((prev) =>
+          prev[task.key] === localUri ? prev : { ...prev, [task.key]: localUri },
+        );
+      });
+    }
+  }, [effectiveOffline, isMainHomeFeed, isPaneActive, items, viewableRange.max, viewableRange.min]);
 
   useEffect(() => {
     if (items.length === 0) return;

@@ -158,14 +158,25 @@ async function writeJson(fileName: string, data: unknown): Promise<void> {
 
 export function isNetworkError(err: unknown): boolean {
   if (err instanceof ApiError) {
-    return err.status === 0 || err.code === 'NETWORK_ERROR';
+    return (
+      err.status === 0 ||
+      err.status === 502 ||
+      err.status === 503 ||
+      err.status === 504 ||
+      err.code === 'NETWORK_ERROR'
+    );
   }
   if (err instanceof Error) {
+    if (err.name === 'AbortError') return true;
     const msg = err.message.toLowerCase();
     return (
       msg.includes('network') ||
       msg.includes('failed to fetch') ||
-      msg.includes('offline')
+      msg.includes('load failed') ||
+      msg.includes('offline') ||
+      msg.includes('timeout') ||
+      msg.includes('timed out') ||
+      msg.includes('aborted')
     );
   }
   return false;
@@ -1535,6 +1546,7 @@ export async function saveCachedFeed(
   nextCursor: string | null,
   hasMore: boolean
 ): Promise<void> {
+  if (!userId) return;
   const seen = new Set<string>();
   const deduped = items.filter((item) => {
     if (!item?.id || seen.has(item.id)) return false;
@@ -1554,6 +1566,7 @@ export async function saveCachedFeed(
 export async function loadCachedFeed(
   userId: string
 ): Promise<CachedFeed | null> {
+  if (!userId) return null;
   const memory = getMemoryCachedJson<CachedFeed>(memoryKey('feed', userId));
   if (memory) return memory;
   const data = await readJson<CachedFeed>(feedCacheFileName(userId));
