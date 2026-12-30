@@ -269,9 +269,10 @@ const styles = StyleSheet.create({
   actionCount: {
     fontSize: 13,
     fontVariant: ["tabular-nums"],
-    fontWeight: "500",
+    fontWeight: "400",
     includeFontPadding: false,
     letterSpacing: -0.1,
+    lineHeight: 18.2,
   },
   actionCountVertical: {
     fontSize: 12,

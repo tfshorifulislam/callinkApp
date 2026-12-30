@@ -446,13 +446,13 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: "600",
     letterSpacing: -0.25,
-    lineHeight: 20,
+    lineHeight: 21,
   },
   authorTimestamp: {
     flexShrink: 0,
-    fontSize: 13.5,
+    fontSize: 12,
     fontWeight: "400",
-    lineHeight: 20,
+    lineHeight: 16.8,
   },
   suggestedRow: {
     alignItems: "center",
@@ -471,6 +471,7 @@ const styles = StyleSheet.create({
   },
   captionText: {
     fontSize: 15,
+    fontWeight: "400",
     letterSpacing: -0.1,
     lineHeight: 21,
     paddingTop: 1,
