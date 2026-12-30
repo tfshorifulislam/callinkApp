@@ -338,7 +338,9 @@ export default function NotificationsScreen() {
 
   const handleRowItemPress = useCallback(
     (item: AppNotification) => {
-      if (item.type === "comment_mention") {
+      if (item.type === "follow" || item.type === "follow_back") {
+        openActorProfile(item);
+      } else if (item.type === "comment_mention") {
         openMentionPostAndComment(item);
       } else if (
         item.type === "post_mention" ||
@@ -354,6 +356,7 @@ export default function NotificationsScreen() {
     },
     [
       handleItemPress,
+      openActorProfile,
       openMentionPostAndComment,
       openNotificationComments,
       openNotificationPost,

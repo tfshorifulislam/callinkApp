@@ -301,7 +301,7 @@ export function StatusActionSheet({
                       { backgroundColor: theme.backgroundElement },
                     ]}
                   >
-                    {friendshipStatus === "mutual" ? (
+                    {friendshipStatus === "following" ? (
                       <>
                         <Pressable
                           disabled={friendshipActing}
@@ -323,7 +323,7 @@ export function StatusActionSheet({
                               },
                             ]}
                           >
-                            Unmutual
+                            Unfollow
                           </Text>
                           <UserMinus size={18} color={theme.text} />
                         </Pressable>
@@ -337,7 +337,7 @@ export function StatusActionSheet({
                     ) : null}
 
                     {friendshipStatus !== undefined &&
-                    friendshipStatus !== "mutual" ? (
+                    friendshipStatus !== "following" ? (
                       <>
                         <Pressable
                           disabled={friendshipActing}
@@ -359,17 +359,11 @@ export function StatusActionSheet({
                               },
                             ]}
                           >
-                            {friendshipStatus === "pending_outgoing"
-                              ? "Requested"
-                              : friendshipStatus === "pending_incoming"
-                                ? "Accept"
-                                : "Mutual"}
+                            {friendshipStatus === "follow_back"
+                              ? "Follow Back"
+                              : "Follow"}
                           </Text>
-                          {friendshipStatus === "pending_outgoing" ? (
-                            <UserCheck size={18} color={theme.text} />
-                          ) : (
-                            <UserPlus size={18} color={theme.text} />
-                          )}
+                          <UserPlus size={18} color={theme.text} />
                         </Pressable>
                         <View
                           style={[

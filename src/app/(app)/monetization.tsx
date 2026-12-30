@@ -360,7 +360,7 @@ export default function MonetizationScreen() {
           </Text>
 
           {eligibility?.criteria
-            .filter((criterion) => criterion.key === "mutuals" || criterion.key === "account_age" || criterion.key === "verified")
+            .filter((criterion) => criterion.key === "followers" || criterion.key === "account_age" || criterion.key === "verified")
             .map(renderCriterion)}
 
           {requestStatus ? (

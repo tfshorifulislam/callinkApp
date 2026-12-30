@@ -121,22 +121,28 @@ export const NotificationItem = memo(function NotificationItem({
 }: NotificationItemProps) {
   const unread = !item.readAt;
   const actorName = item.actor?.name || "Someone";
+  const isFollowNotif =
+    item.type === "follow" || item.type === "follow_back";
   const actionText =
-    item.type === "status_like"
-      ? "liked your status"
-      : item.type === "post_comment"
-        ? "commented on your status"
-        : item.type === "comment_reply"
-          ? "replied to your comment"
-          : item.type === "comment_mention"
-            ? "mentioned you in a comment"
-            : item.type === "post_mention"
-              ? "mentioned you in a post"
-              : item.type === "post_repost"
-                ? "reposted your post"
-                : item.type === "post_quote_repost"
-                  ? "quoted your post"
-                  : "reacted to your status";
+    item.type === "follow"
+      ? "started following you"
+      : item.type === "follow_back"
+        ? "followed you back"
+        : item.type === "status_like"
+          ? "liked your status"
+          : item.type === "post_comment"
+            ? "commented on your status"
+            : item.type === "comment_reply"
+              ? "replied to your comment"
+              : item.type === "comment_mention"
+                ? "mentioned you in a comment"
+                : item.type === "post_mention"
+                  ? "mentioned you in a post"
+                  : item.type === "post_repost"
+                    ? "reposted your post"
+                    : item.type === "post_quote_repost"
+                      ? "quoted your post"
+                      : "reacted to your status";
   const subText = item.actor?.username
     ? `@${item.actor.username} ${actionText}`
     : actionText;
@@ -197,7 +203,7 @@ export const NotificationItem = memo(function NotificationItem({
           {formatRelativeTime(item.createdAt)}
         </Text>
       </Pressable>
-      {item.status?.id ? (
+      {isFollowNotif ? null : item.status?.id ? (
         <Pressable
           accessibilityLabel="Open post"
           accessibilityRole="button"

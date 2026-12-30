@@ -48,8 +48,9 @@ type ProfilePanelProps = {
   username: string;
   avatarUrl: string | null;
   bio?: string;
-  /** Profile owner's accepted-Mutual total from the owner's profile response. */
-  mutualCount?: number;
+  /** Profile owner's follower/following counts from the profile response. */
+  followersCount?: number;
+  followingCount?: number;
   /** Effective Verified Profile status from the owner's profile response. */
   isVerified?: boolean;
   chats: Chat[];
@@ -72,7 +73,8 @@ function ProfilePanelInner({
   username,
   avatarUrl,
   bio,
-  mutualCount,
+  followersCount: propFollowersCount,
+  followingCount: propFollowingCount,
   isVerified,
   chats,
   isOffline,
@@ -124,15 +126,48 @@ function ProfilePanelInner({
   const shownBio =
     bio ?? (isOwnProfile ? ownCachedProfile?.bio : undefined) ?? "";
 
-  const ownerMutualCount =
-    typeof mutualCount === "number" && Number.isFinite(mutualCount)
-      ? mutualCount
+  const {
+    relKind,
+    relLabel,
+    relIsPrimary,
+    relIconName,
+    relForeground,
+    relDisabled,
+    relActing,
+    followersCount: relFollowersCount,
+    followingCount: relFollowingCount,
+    handleRelationshipPress,
+    openingChat,
+    handleMessagePress,
+  } = useProfileRelationship({
+    currentUserId,
+    viewedUserId,
+    viewedUserName: name,
+    isOwnProfile,
+  });
+
+  const rawFollowersCount =
+    relFollowersCount ??
+    (typeof propFollowersCount === "number" && Number.isFinite(propFollowersCount)
+      ? propFollowersCount
       : isOwnProfile
-        ? ownCachedProfile?.mutualCount
-        : undefined;
-  const shownMutualCount =
-    typeof ownerMutualCount === "number" && Number.isFinite(ownerMutualCount)
-      ? ownerMutualCount
+        ? ownCachedProfile?.followersCount
+        : undefined);
+  const shownFollowersCount =
+    typeof rawFollowersCount === "number" && Number.isFinite(rawFollowersCount)
+      ? rawFollowersCount
+      : null;
+
+  const rawFollowingCount =
+    relFollowingCount ??
+    (typeof propFollowingCount === "number" && Number.isFinite(propFollowingCount)
+      ? propFollowingCount
+      : isOwnProfile
+        ? ownCachedProfile?.followingCount
+        : undefined);
+  const shownFollowingCount =
+    typeof rawFollowingCount === "number" && Number.isFinite(rawFollowingCount)
+      ? rawFollowingCount
       : null;
 
   const subscribePostCount = useCallback(
@@ -199,24 +234,6 @@ function ProfilePanelInner({
     };
   }, [isOwnProfile, currentUserId, ownProfileKey, dispatch]);
 
-  const {
-    relKind,
-    relLabel,
-    relIsPrimary,
-    relIconName,
-    relForeground,
-    relDisabled,
-    relActing,
-    handleRelationshipPress,
-    openingChat,
-    handleMessagePress,
-  } = useProfileRelationship({
-    currentUserId,
-    viewedUserId,
-    viewedUserName: name,
-    isOwnProfile,
-  });
-
   const handleOpenMedia = useCallback((item: StatusItem) => {
     setMediaViewerItem(item);
   }, []);
@@ -239,7 +256,8 @@ function ProfilePanelInner({
       bio={shownBio}
       isVerified={shownIsVerified}
       postCount={postCount}
-      mutualCount={shownMutualCount}
+      followersCount={shownFollowersCount}
+      followingCount={shownFollowingCount}
       onEditProfile={onEditProfile}
       relationship={{
         kind: relKind,

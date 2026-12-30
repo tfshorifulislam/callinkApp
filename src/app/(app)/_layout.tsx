@@ -8,7 +8,6 @@ import { ForegroundMessageToast } from "@/components/shared/notifications/Foregr
 import { useTheme } from "@/hooks/use-theme";
 import { CallProvider } from "@/providers/call-provider";
 import { E2eeProvider } from "@/providers/e2ee-provider";
-import { MutualUnreadProvider } from "@/providers/mutual-unread-provider";
 import { NotificationsProvider } from "@/providers/notifications-provider";
 import { useConnectivity } from "@/services/network/connectivity";
 import { shouldShowFullScreenOffline } from "@/services/network/offline-routing";
@@ -25,9 +24,8 @@ export default function AppLayout() {
 
   return (
     <NotificationsProvider>
-      <MutualUnreadProvider>
-        <E2eeProvider>
-          <CallProvider>
+      <E2eeProvider>
+        <CallProvider>
             {/* index/mutual use animation 'none' so bottom-tab journeys to
                 Mutual/Profile switch instantly like Status/Messages pane
                 switches, with no distracting horizontal slide. The Mutual
@@ -105,7 +103,6 @@ export default function AppLayout() {
             <ForegroundMessageToast />
           </CallProvider>
         </E2eeProvider>
-      </MutualUnreadProvider>
     </NotificationsProvider>
   );
 }

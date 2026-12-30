@@ -41,7 +41,6 @@ export const SOCKET_EVENTS = {
   MESSAGE_REACTION_UPDATED: 'message:reaction:updated',
   CONVERSATION_DISAPPEARING_UPDATED: 'conversation:disappearing_updated',
   NOTIFICATION_NEW: 'notification:new',
-  FRIENDSHIP_REQUEST_NEW: 'friendship:request_new',
   RELATIONSHIP_UPDATED: 'relationship:updated',
   STATUS_REACTION_UPDATED: 'status:reaction:updated',
   TYPING_START: 'typing:start',

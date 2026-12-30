@@ -580,8 +580,11 @@ export default function HomeScreen() {
                 : (viewedProfile?.avatarUrl ?? viewingUser.avatarUrl)
             }
             bio={isViewedUserBlocked ? "" : viewedProfile?.bio}
-            mutualCount={
-              isViewedUserBlocked ? undefined : viewedProfile?.mutualCount
+            followersCount={
+              isViewedUserBlocked ? undefined : viewedProfile?.followersCount
+            }
+            followingCount={
+              isViewedUserBlocked ? undefined : viewedProfile?.followingCount
             }
             isVerified={
               isViewedUserBlocked
@@ -683,7 +686,8 @@ export default function HomeScreen() {
               username={activeOwnProfile?.username ?? ""}
               avatarUrl={displayAvatar}
               bio={activeOwnProfile?.bio}
-              mutualCount={activeOwnProfile?.mutualCount}
+              followersCount={activeOwnProfile?.followersCount}
+              followingCount={activeOwnProfile?.followingCount}
               isVerified={activeOwnProfile?.isVerified}
               chats={chats}
               isOffline={isOffline}

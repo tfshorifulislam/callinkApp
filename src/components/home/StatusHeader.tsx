@@ -6,12 +6,11 @@ import { Image, Pressable, StyleSheet, Text, View } from "react-native";
 import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
 import { withAlpha } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
-import { useMutualUnread } from "@/providers/mutual-unread-provider";
 import { useNotifications } from "@/providers/notifications-provider";
 import type { UserProfile } from "@/types/chat";
 
 /**
- * Top bar for the home Status feed: left-aligned QMeet logo with Mutual
+ * Top bar for the home Status feed: left-aligned QMeet logo with Followers/Following
  * and Notifications shortcut badges on the right. Reads unread counts directly
  * so badge updates never re-render the feed list.
  */
@@ -19,7 +18,6 @@ export const StatusHeader = memo(function StatusHeader() {
   const theme = useTheme();
   const router = useRouter();
   const { unreadCount: unreadNotificationCount } = useNotifications();
-  const { mutualUnreadCount } = useMutualUnread();
 
   return (
     <View style={styles.feedHeader}>
@@ -52,11 +50,7 @@ export const StatusHeader = memo(function StatusHeader() {
         </Pressable>
 
         <Pressable
-          accessibilityLabel={
-            mutualUnreadCount > 0
-              ? `Mutual, ${mutualUnreadCount > 99 ? "99+" : mutualUnreadCount} unread requests`
-              : "Mutual"
-          }
+          accessibilityLabel="Followers and Following"
           accessibilityRole="button"
           hitSlop={10}
           onPress={() => router.push("/mutual")}
@@ -67,26 +61,6 @@ export const StatusHeader = memo(function StatusHeader() {
         >
           <View style={styles.notificationBadgeWrap}>
             <User size={18} color={theme.text} strokeWidth={1.85} />
-            {mutualUnreadCount > 0 ? (
-              <View
-                style={[
-                  styles.notificationBadge,
-                  {
-                    backgroundColor: theme.primary,
-                    borderColor: theme.background,
-                  },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.notificationBadgeText,
-                    { color: theme.primaryForeground },
-                  ]}
-                >
-                  {mutualUnreadCount > 99 ? "99+" : mutualUnreadCount}
-                </Text>
-              </View>
-            ) : null}
           </View>
         </Pressable>
 

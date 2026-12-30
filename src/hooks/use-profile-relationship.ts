@@ -3,71 +3,48 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert } from "react-native";
 
 import { useTheme } from "@/hooks/use-theme";
-import { ApiError } from "@/services/api/client";
 import { createConversation } from "@/services/api/conversations.api";
 import {
-  getFriendshipRateLimitMessage,
-  MUTUAL_WEEKLY_APPROACHING_MESSAGE,
-  recordMutualSendSuccessForUser,
-  seedMutualUsageFromResponse,
-} from "@/services/api/friendship-rate-limit";
-import {
-  acceptMutualRequest,
-  cancelMutualRequest,
-  getFriendshipStatus,
-  sendMutualRequest,
-  unmutualUser,
-  type FriendshipStatus,
-} from "@/services/api/friendships.api";
-import {
-  getFriendshipPairVersion,
-  runDeduped,
-  subscribeFriendshipUpdates,
-  upsertCachedFriendshipStatus,
-} from "@/services/cache/offline-cache";
+  followUser,
+  getFollowStatus,
+  unfollowUser,
+  type FollowButtonState,
+  type FollowRelationshipStatus,
+} from "@/services/api/follows.api";
+import { runDeduped } from "@/services/cache/offline-cache";
 
 export type ProfileRelationshipKind =
   | "loading"
-  | "mutual"
-  | "cancel"
-  | "unmutual"
-  | "accept";
+  | "follow"
+  | "following"
+  | "follow_back";
 
 function notifyRelationshipError(
   title: string,
   err: unknown,
   fallback: string,
-  rateLimitAware = false,
 ) {
-  let message = fallback;
-  const status = err instanceof ApiError ? err.status : undefined;
-  if (status === 429 && rateLimitAware) {
-    message = getFriendshipRateLimitMessage(err) ?? fallback;
-  } else if (status === 429) {
-    message = fallback;
-  } else if (
+  const message =
     err instanceof Error &&
     err.message &&
     !/Request failed \(\d+\)/.test(err.message)
-  ) {
-    message = err.message;
-  }
+      ? err.message
+      : fallback;
   Alert.alert(title, message);
 }
 
 /**
- * Manages Mutual/Unmutual friendship relationship state and direct-message
- * launcher for another user's Profile pane, synced with the shared cache.
+ * Manages one-way Follow relationship state and direct-message launcher
+ * for another user's Profile pane.
  */
 export function useProfileRelationship({
   currentUserId,
   viewedUserId,
-  viewedUserName,
   isOwnProfile,
 }: {
   currentUserId: string;
   viewedUserId: string;
-  viewedUserName: string;
+  viewedUserName?: string;
   isOwnProfile: boolean;
 }) {
   const theme = useTheme();
@@ -75,7 +52,7 @@ export function useProfileRelationship({
   const relKey = `${currentUserId}:${viewedUserId}`;
   const [relState, setRelState] = useState<{
     key: string;
-    entry: FriendshipStatus | null;
+    entry: FollowRelationshipStatus | null;
   }>({ key: "", entry: null });
   const [relActing, setRelActing] = useState(false);
   const relActingRef = useRef(false);
@@ -84,303 +61,99 @@ export function useProfileRelationship({
   useEffect(() => {
     if (isOwnProfile || !viewedUserId || !currentUserId) return;
     let cancelled = false;
-    const versionAtStart = getFriendshipPairVersion(
-      currentUserId,
-      viewedUserId,
-    );
-    void runDeduped(`friendship:profile:${relKey}`, () =>
-      getFriendshipStatus(viewedUserId),
+    void runDeduped(`follow:profile:${relKey}`, () =>
+      getFollowStatus(viewedUserId),
     )
       .then((entry) => {
-        if (
-          cancelled ||
-          getFriendshipPairVersion(currentUserId, viewedUserId) !==
-            versionAtStart
-        ) {
-          return;
+        if (!cancelled) {
+          setRelState({ key: relKey, entry });
         }
-        setRelState({ key: relKey, entry });
-        seedMutualUsageFromResponse(currentUserId, entry.rateLimit);
-        upsertCachedFriendshipStatus(
-          currentUserId,
-          viewedUserId,
-          { status: entry.status, requestId: entry.requestId },
-          { authoritative: false },
-        );
       })
       .catch(() => {
-        if (
-          cancelled ||
-          getFriendshipPairVersion(currentUserId, viewedUserId) !==
-            versionAtStart
-        ) {
-          return;
+        if (!cancelled) {
+          setRelState({
+            key: relKey,
+            entry: {
+              userId: currentUserId,
+              targetUserId: viewedUserId,
+              isFollowing: false,
+              followsMe: false,
+              status: "follow",
+              followersCount: 0,
+              followingCount: 0,
+            },
+          });
         }
-        setRelState({
-          key: relKey,
-          entry: {
-            status: "none",
-            isMutual: false,
-            requestId: null,
-          },
-        });
       });
-    const unsubscribe = subscribeFriendshipUpdates(
-      currentUserId,
-      (targetUserId, entry) => {
-        if (targetUserId !== viewedUserId || relActingRef.current) return;
-        const normalizedStatus =
-          entry.status === "mutual" ||
-          entry.status === "pending_outgoing" ||
-          entry.status === "pending_incoming"
-            ? entry.status
-            : "none";
-        setRelState({
-          key: relKey,
-          entry: {
-            status: normalizedStatus,
-            isMutual: normalizedStatus === "mutual",
-            requestId: entry.requestId,
-          },
-        });
-      },
-    );
     return () => {
       cancelled = true;
-      unsubscribe();
     };
   }, [isOwnProfile, viewedUserId, currentUserId, relKey]);
-
-  const applyRelationship = useCallback(
-    (entry: FriendshipStatus) => {
-      setRelState({ key: relKey, entry });
-      upsertCachedFriendshipStatus(
-        currentUserId,
-        viewedUserId,
-        { status: entry.status, requestId: entry.requestId },
-        { authoritative: true },
-      );
-    },
-    [currentUserId, relKey, viewedUserId],
-  );
 
   const handleRelationshipPress = useCallback(() => {
     const entry = relEntry;
     if (!entry || relActingRef.current) return;
-    const prior = entry;
 
-    const beginActing = () => {
-      relActingRef.current = true;
-      setRelActing(true);
-    };
-    const clearActing = () => {
-      relActingRef.current = false;
-      setRelActing(false);
-    };
-
-    if (prior.status === "mutual") {
-      Alert.alert(
-        "Unmutual",
-        `Remove ${viewedUserName} from your Mutual connections?`,
-        [
-          { text: "Cancel", style: "cancel" },
-          {
-            text: "Unmutual",
-            style: "destructive",
-            onPress: () => {
-              if (relActingRef.current) return;
-              beginActing();
-              void (async () => {
-                try {
-                  await unmutualUser(viewedUserId);
-                  applyRelationship({
-                    status: "none",
-                    isMutual: false,
-                    requestId: null,
-                  });
-                } catch (err) {
-                  applyRelationship(prior);
-                  notifyRelationshipError(
-                    "Unmutual",
-                    err,
-                    "Could not unmutual. Please try again.",
-                  );
-                } finally {
-                  clearActing();
-                }
-              })();
-            },
-          },
-        ],
-      );
-      return;
-    }
-
-    beginActing();
+    relActingRef.current = true;
+    setRelActing(true);
     void (async () => {
       try {
-        if (prior.status === "pending_outgoing") {
-          let requestId = prior.requestId;
-          if (!requestId) {
-            try {
-              const fresh = await getFriendshipStatus(viewedUserId);
-              if (fresh.status !== "pending_outgoing") {
-                applyRelationship(fresh);
-                return;
-              }
-              requestId = fresh.requestId;
-            } catch (err) {
-              notifyRelationshipError(
-                "Cancel Request",
-                err,
-                "Could not cancel request. Please try again.",
-              );
-              return;
-            }
-            if (!requestId) {
-              notifyRelationshipError(
-                "Cancel Request",
-                null,
-                "Could not cancel request. Please try again.",
-              );
-              return;
-            }
-          }
-          try {
-            await cancelMutualRequest(requestId);
-            applyRelationship({
-              status: "none",
-              isMutual: false,
-              requestId: null,
-            });
-          } catch (err) {
-            applyRelationship(prior);
-            notifyRelationshipError(
-              "Cancel Request",
-              err,
-              "Could not cancel request. Please try again.",
-            );
-          }
-          return;
+        if (entry.isFollowing) {
+          const updated = await unfollowUser(viewedUserId);
+          setRelState({ key: relKey, entry: updated });
+        } else {
+          const updated = await followUser(viewedUserId);
+          setRelState({ key: relKey, entry: updated });
         }
-
-        if (prior.status === "pending_incoming") {
-          let requestId = prior.requestId;
-          if (!requestId) {
-            try {
-              const fresh = await getFriendshipStatus(viewedUserId);
-              if (fresh.status !== "pending_incoming") {
-                applyRelationship(fresh);
-                return;
-              }
-              requestId = fresh.requestId;
-            } catch (err) {
-              notifyRelationshipError(
-                "Mutual",
-                err,
-                "Could not accept mutual request. Please try again.",
-              );
-              return;
-            }
-            if (!requestId) {
-              notifyRelationshipError(
-                "Mutual",
-                null,
-                "Could not accept mutual request. Please try again.",
-              );
-              return;
-            }
-          }
-          try {
-            await acceptMutualRequest(requestId);
-            applyRelationship({
-              status: "mutual",
-              isMutual: true,
-              requestId: null,
-            });
-          } catch (err) {
-            applyRelationship(prior);
-            notifyRelationshipError(
-              "Mutual",
-              err,
-              "Could not accept mutual request. Please try again.",
-            );
-          }
-          return;
-        }
-
-        try {
-          const result = await sendMutualRequest(viewedUserId);
-          applyRelationship(result);
-          if (recordMutualSendSuccessForUser(currentUserId, result.rateLimit)) {
-            Alert.alert("Mutual", MUTUAL_WEEKLY_APPROACHING_MESSAGE);
-          }
-        } catch (err) {
-          applyRelationship(prior);
-          notifyRelationshipError(
-            "Mutual",
-            err,
-            "Could not send mutual request. Please try again.",
-            true,
-          );
-        }
+      } catch (err) {
+        notifyRelationshipError(
+          entry.isFollowing ? "Unfollow" : "Follow",
+          err,
+          "Could not update follow status. Please try again.",
+        );
       } finally {
-        clearActing();
+        relActingRef.current = false;
+        setRelActing(false);
       }
     })();
-  }, [
-    applyRelationship,
-    currentUserId,
-    relEntry,
-    viewedUserId,
-    viewedUserName,
-  ]);
+  }, [relEntry, relKey, viewedUserId]);
 
-  const relKind: ProfileRelationshipKind =
+  const resolvedStatus: FollowButtonState | "loading" =
     relEntry === null
       ? "loading"
-      : relEntry.status === "mutual"
-        ? "unmutual"
-        : relEntry.status === "pending_outgoing"
-          ? "cancel"
-          : relEntry.status === "pending_incoming"
-            ? "accept"
-            : "mutual";
+      : relEntry.isFollowing
+        ? "following"
+        : relEntry.followsMe
+          ? "follow_back"
+          : "follow";
+
+  const relKind: ProfileRelationshipKind =
+    resolvedStatus === "loading" ? "loading" : resolvedStatus;
 
   const relLabel =
-    relKind === "cancel"
-      ? "Requested"
-      : relKind === "unmutual"
-        ? "Unmutual"
-        : relKind === "accept"
-          ? "Accept"
-          : "Mutual";
-  const relIsPrimary = relKind === "mutual" || relKind === "accept";
+    relKind === "following"
+      ? "Following"
+      : relKind === "follow_back"
+        ? "Follow Back"
+        : "Follow";
+
+  const relIsPrimary = relKind === "follow" || relKind === "follow_back";
   const relIconName =
-    relKind === "cancel"
+    relKind === "following"
       ? ({
-          ios: "person.crop.circle.badge.xmark",
-          android: "person_remove",
-          web: "person_remove",
+          ios: "person.crop.circle.badge.checkmark",
+          android: "how_to_reg",
+          web: "how_to_reg",
         } as const)
-      : relKind === "unmutual"
-        ? ({
-            ios: "person.crop.circle.badge.minus",
-            android: "person_off",
-            web: "person_off",
-          } as const)
-        : relKind === "accept"
-          ? ({ ios: "checkmark", android: "check", web: "check" } as const)
-          : ({
-              ios: "person.crop.circle.badge.plus",
-              android: "person_add",
-              web: "person_add",
-            } as const);
+      : ({
+          ios: "person.crop.circle.badge.plus",
+          android: "person_add",
+          web: "person_add",
+        } as const);
+
   const relForeground = relIsPrimary
     ? theme.primaryForeground
-    : relKind === "unmutual"
-      ? theme.textSecondary
-      : theme.text;
+    : theme.text;
   const relDisabled = relKind === "loading" || relActing;
 
   const openingChatRef = useRef(false);
@@ -418,6 +191,8 @@ export function useProfileRelationship({
     relForeground,
     relDisabled,
     relActing,
+    followersCount: relEntry?.followersCount ?? null,
+    followingCount: relEntry?.followingCount ?? null,
     handleRelationshipPress,
     openingChat,
     handleMessagePress,

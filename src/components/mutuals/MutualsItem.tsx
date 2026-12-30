@@ -8,322 +8,158 @@ import {
 } from "react-native";
 
 import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
-import type { useTheme } from "@/hooks/use-theme";
-import type {
-  MutualFriend,
-  MutualRequest,
-  MutualUser,
-} from "@/store/api/baseApi";
+import { VerifiedSeal } from "@/components/shared/VerifiedSeal";
+import { useTheme } from "@/hooks/use-theme";
+import type { FollowUserItem } from "@/services/api/follows.api";
+import type { PublicUser } from "@/types/chat";
 
-export type MutualThemeColors = ReturnType<typeof useTheme>;
-
-function MutualUserMeta({
-  user,
-  theme,
-}: {
-  user: MutualUser;
-  theme: MutualThemeColors;
-}) {
-  return (
-    <View style={styles.userMeta}>
-      <Text numberOfLines={1} style={[styles.userName, { color: theme.text }]}>
-        {user.name}
-      </Text>
-      <Text
-        numberOfLines={1}
-        style={[styles.userUsername, { color: theme.textSecondary }]}
-      >
-        @{user.username}
-      </Text>
-    </View>
-  );
+export interface MutualsItemProps {
+  item: FollowUserItem;
+  acting: boolean;
+  onOpenProfile: (user: PublicUser) => void;
+  onToggleFollow: (item: FollowUserItem) => void;
 }
 
-export type MutualIncomingRowProps = {
-  item: MutualRequest;
-  theme: MutualThemeColors;
-  acting: boolean;
-  onOpenProfile: (user: MutualUser) => void;
-  onMarkViewed: (item: MutualRequest) => void;
-  onAccept: (item: MutualRequest) => void;
-  onReject: (item: MutualRequest) => void;
-};
-
-export const MutualIncomingRow = memo(function MutualIncomingRow({
+export const MutualsItem = memo(function MutualsItem({
   item,
-  theme,
   acting,
   onOpenProfile,
-  onMarkViewed,
-  onAccept,
-  onReject,
-}: MutualIncomingRowProps) {
+  onToggleFollow,
+}: MutualsItemProps) {
+  const theme = useTheme();
+  const user = item.user;
+  const isSelf = item.followStatus === "self";
+  const isPrimary =
+    item.followStatus === "follow" || item.followStatus === "follow_back";
+
+  const buttonLabel =
+    item.followStatus === "following"
+      ? "Following"
+      : item.followStatus === "follow_back"
+        ? "Follow Back"
+        : "Follow";
+
   return (
     <View
       style={[
-        styles.rowCard,
-        { backgroundColor: theme.card, borderColor: theme.border },
+        styles.row,
+        {
+          borderBottomColor: theme.border,
+          backgroundColor: theme.background,
+        },
       ]}
     >
       <Pressable
-        accessibilityLabel={`View profile of ${item.user.name}`}
-        onPress={() => {
-          onMarkViewed(item);
-          onOpenProfile(item.user);
-        }}
-        style={styles.rowMainPressable}
+        onPress={() => onOpenProfile(user)}
+        style={styles.userArea}
+        accessibilityRole="button"
+        accessibilityLabel={`View ${user.name}'s profile`}
       >
-        <AvatarBadge
-          uri={item.user.avatarUrl}
-          name={item.user.name}
-          size={48}
-        />
-        <MutualUserMeta user={item.user} theme={theme} />
-      </Pressable>
-      <View style={styles.rowActions}>
-        <Pressable
-          accessibilityLabel={`Reject request from ${item.user.name}`}
-          disabled={acting}
-          onPress={() => onReject(item)}
-          style={[
-            styles.rejectButton,
-            { borderColor: theme.border, opacity: acting ? 0.6 : 1 },
-          ]}
-        >
-          {acting ? (
-            <ActivityIndicator size="small" color={theme.error} />
-          ) : (
-            <Text style={[styles.rejectButtonText, { color: theme.error }]}>
-              Reject
+        <AvatarBadge uri={user.avatarUrl} name={user.name} size={44} />
+        <View style={styles.meta}>
+          <View style={styles.nameRow}>
+            <Text
+              numberOfLines={1}
+              style={[styles.name, { color: theme.text }]}
+            >
+              {user.name}
             </Text>
-          )}
-        </Pressable>
-        <Pressable
-          accessibilityLabel={`Accept request from ${item.user.name}`}
-          disabled={acting}
-          onPress={() => onAccept(item)}
-          style={[
-            styles.acceptButton,
-            {
-              backgroundColor: theme.primary,
-              opacity: acting ? 0.6 : 1,
-            },
-          ]}
-        >
+            {user.isVerified ? (
+              <VerifiedSeal size={14} style={{ marginLeft: 4 }} />
+            ) : null}
+          </View>
           <Text
-            style={[
-              styles.acceptButtonText,
-              { color: theme.primaryForeground },
-            ]}
+            numberOfLines={1}
+            style={[styles.username, { color: theme.textSecondary }]}
           >
-            Accept
-          </Text>
-        </Pressable>
-      </View>
-    </View>
-  );
-});
-
-export type MutualOutgoingRowProps = {
-  item: MutualRequest;
-  theme: MutualThemeColors;
-  acting: boolean;
-  onOpenProfile: (user: MutualUser) => void;
-  onCancel: (item: MutualRequest) => void;
-};
-
-export const MutualOutgoingRow = memo(function MutualOutgoingRow({
-  item,
-  theme,
-  acting,
-  onOpenProfile,
-  onCancel,
-}: MutualOutgoingRowProps) {
-  return (
-    <View
-      style={[
-        styles.rowCard,
-        { backgroundColor: theme.card, borderColor: theme.border },
-      ]}
-    >
-      <Pressable
-        accessibilityLabel={`View profile of ${item.user.name}`}
-        onPress={() => onOpenProfile(item.user)}
-        style={styles.rowMainPressable}
-      >
-        <AvatarBadge
-          uri={item.user.avatarUrl}
-          name={item.user.name}
-          size={48}
-        />
-        <MutualUserMeta user={item.user} theme={theme} />
-      </Pressable>
-      <View style={styles.rowSideColumn}>
-        <View
-          style={[
-            styles.statusChip,
-            {
-              backgroundColor: theme.backgroundElement,
-              borderColor: theme.border,
-            },
-          ]}
-        >
-          <Text style={[styles.statusChipText, { color: theme.textSecondary }]}>
-            Pending
+            @{user.username}
           </Text>
         </View>
+      </Pressable>
+
+      {!isSelf ? (
         <Pressable
-          accessibilityLabel={`Cancel request sent to ${item.user.name}`}
           disabled={acting}
-          onPress={() => onCancel(item)}
-          style={[
-            styles.cancelButton,
-            { borderColor: theme.border, opacity: acting ? 0.6 : 1 },
+          onPress={() => onToggleFollow(item)}
+          accessibilityRole="button"
+          accessibilityLabel={buttonLabel}
+          style={({ pressed }) => [
+            styles.followBtn,
+            {
+              backgroundColor: isPrimary
+                ? theme.primary
+                : theme.backgroundElement,
+              borderColor: isPrimary ? theme.primary : theme.border,
+              opacity: acting ? 0.6 : pressed ? 0.8 : 1,
+            },
           ]}
         >
           {acting ? (
-            <ActivityIndicator size="small" color={theme.textSecondary} />
+            <ActivityIndicator
+              size="small"
+              color={isPrimary ? theme.primaryForeground : theme.text}
+            />
           ) : (
-            <Text style={[styles.cancelButtonText, { color: theme.text }]}>
-              Cancel Request
+            <Text
+              style={[
+                styles.followBtnText,
+                {
+                  color: isPrimary ? theme.primaryForeground : theme.text,
+                },
+              ]}
+            >
+              {buttonLabel}
             </Text>
           )}
         </Pressable>
-      </View>
+      ) : null}
     </View>
   );
 });
 
-export type MutualAllRowProps = {
-  item: MutualFriend;
-  theme: MutualThemeColors;
-  acting: boolean;
-  onOpenProfile: (user: MutualUser) => void;
-  onUnmutual: (item: MutualFriend) => void;
-};
-
-export const MutualAllRow = memo(function MutualAllRow({
-  item,
-  theme,
-  acting,
-  onOpenProfile,
-  onUnmutual,
-}: MutualAllRowProps) {
-  return (
-    <View
-      style={[
-        styles.rowCard,
-        { backgroundColor: theme.card, borderColor: theme.border },
-      ]}
-    >
-      <Pressable
-        accessibilityLabel={`View profile of ${item.user.name}`}
-        onPress={() => onOpenProfile(item.user)}
-        style={styles.rowMainPressable}
-      >
-        <AvatarBadge
-          uri={item.user.avatarUrl}
-          name={item.user.name}
-          size={48}
-        />
-        <MutualUserMeta user={item.user} theme={theme} />
-      </Pressable>
-      <Pressable
-        accessibilityLabel={`Unmutual ${item.user.name}`}
-        disabled={acting}
-        onPress={() => onUnmutual(item)}
-        style={[
-          styles.cancelButton,
-          { borderColor: theme.border, opacity: acting ? 0.6 : 1 },
-        ]}
-      >
-        {acting ? (
-          <ActivityIndicator size="small" color={theme.textSecondary} />
-        ) : (
-          <Text style={[styles.cancelButtonText, { color: theme.text }]}>
-            Unmutual
-          </Text>
-        )}
-      </Pressable>
-    </View>
-  );
-});
-
-export const mutualRowStyles = StyleSheet.create({
-  rowCard: {
-    alignItems: "center",
-    borderRadius: 18,
-    borderWidth: StyleSheet.hairlineWidth,
+const styles = StyleSheet.create({
+  row: {
     flexDirection: "row",
-    gap: 10,
-    padding: 14,
-  },
-  rowMainPressable: {
     alignItems: "center",
-    flex: 1,
-    flexDirection: "row",
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     gap: 12,
-    minWidth: 0,
   },
-  userMeta: {
+  userArea: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  meta: {
     flex: 1,
     minWidth: 0,
   },
-  userName: {
-    fontSize: 15,
-    fontWeight: "700",
-  },
-  userUsername: {
-    fontSize: 13,
-    marginTop: 2,
-  },
-  rowActions: {
+  nameRow: {
     flexDirection: "row",
-    gap: 8,
+    alignItems: "center",
   },
-  rowSideColumn: {
-    alignItems: "flex-end",
-    gap: 8,
+  name: {
+    fontSize: 15,
+    fontWeight: "600",
+    flexShrink: 1,
   },
-  acceptButton: {
-    borderRadius: 999,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-  },
-  acceptButtonText: {
+  username: {
     fontSize: 13,
-    fontWeight: "700",
+    marginTop: 1,
   },
-  rejectButton: {
-    borderRadius: 999,
+  followBtn: {
+    minWidth: 96,
+    height: 34,
+    paddingHorizontal: 14,
+    borderRadius: 10,
     borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    alignItems: "center",
+    justifyContent: "center",
   },
-  rejectButtonText: {
+  followBtnText: {
     fontSize: 13,
-    fontWeight: "700",
-  },
-  cancelButton: {
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-  },
-  cancelButtonText: {
-    fontSize: 13,
-    fontWeight: "700",
-  },
-  statusChip: {
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-  },
-  statusChipText: {
-    fontSize: 11,
-    fontWeight: "700",
+    fontWeight: "600",
   },
 });
-
-const styles = mutualRowStyles;

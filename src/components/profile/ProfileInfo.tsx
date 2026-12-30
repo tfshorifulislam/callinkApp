@@ -36,7 +36,8 @@ export interface ProfileInfoProps {
   bio: string;
   isVerified: boolean;
   postCount: number | null;
-  mutualCount: number | null;
+  followersCount: number | null;
+  followingCount: number | null;
   onEditProfile?: () => void;
   relationship: {
     kind: ProfileRelationshipKind;
@@ -67,7 +68,8 @@ export const ProfileInfo = memo(function ProfileInfo({
   bio,
   isVerified,
   postCount,
-  mutualCount,
+  followersCount,
+  followingCount,
   onEditProfile,
   relationship,
 }: ProfileInfoProps) {
@@ -173,32 +175,54 @@ export const ProfileInfo = memo(function ProfileInfo({
           </Text>
 
           <Pressable
-            accessibilityRole={isOwnProfile ? "button" : undefined}
-            accessibilityLabel={isOwnProfile ? "All Mutual" : undefined}
-            accessibilityState={
-              isOwnProfile ? { disabled: false } : undefined
-            }
-            disabled={!isOwnProfile}
+            accessibilityRole="button"
+            accessibilityLabel="Followers"
             hitSlop={10}
-            onPress={
-              isOwnProfile
-                ? () =>
-                    router.push({
-                      pathname: "/mutual",
-                      params: { initialTab: "all", from: "profile" },
-                    } as never)
-                : undefined
+            onPress={() =>
+              router.push({
+                pathname: "/mutual",
+                params: { initialTab: "followers", userId: userId ?? "", from: "profile" },
+              } as never)
             }
             style={({ pressed }) => [
               styles.stat,
-              isOwnProfile && pressed && styles.pressed,
+              pressed && styles.pressed,
             ]}
           >
             <Text style={[styles.statValue, { color: theme.text }]}>
-              {formatCount(mutualCount)}
+              {formatCount(followersCount)}
             </Text>
             <Text style={[styles.statLabel, { color: theme.textSecondary }]}>
-              Mutual
+              Followers
+            </Text>
+          </Pressable>
+
+          <Text
+            style={[styles.statSeparator, { color: theme.textSecondary }]}
+          >
+            ·
+          </Text>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Following"
+            hitSlop={10}
+            onPress={() =>
+              router.push({
+                pathname: "/mutual",
+                params: { initialTab: "following", userId: userId ?? "", from: "profile" },
+              } as never)
+            }
+            style={({ pressed }) => [
+              styles.stat,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={[styles.statValue, { color: theme.text }]}>
+              {formatCount(followingCount)}
+            </Text>
+            <Text style={[styles.statLabel, { color: theme.textSecondary }]}>
+              Following
             </Text>
           </Pressable>
         </View>

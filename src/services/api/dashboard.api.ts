@@ -11,7 +11,7 @@ type DataResponse<T> = {
  */
 export type DashboardInsights = {
   views: number;
-  newMutuals: number;
+  newFollowers: number;
   periodStart: string;
   periodEnd: string;
   verified: boolean;

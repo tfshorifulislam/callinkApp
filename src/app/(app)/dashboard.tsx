@@ -205,13 +205,13 @@ export default function DashboardScreen() {
               <Users size={20} color={theme.text} strokeWidth={2} />
 
               <Text style={[styles.insightValue, { color: theme.text }]}>
-                {insights ? insights.newMutuals.toLocaleString("en-US") : "—"}
+                {insights ? insights.newFollowers.toLocaleString("en-US") : "—"}
               </Text>
 
               <Text
                 style={[styles.insightLabel, { color: theme.textSecondary }]}
               >
-                New Mutuals
+                New Followers
               </Text>
             </View>
           </View>
