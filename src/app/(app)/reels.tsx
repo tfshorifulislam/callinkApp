@@ -118,6 +118,12 @@ const ReelItem = memo(function ReelItem({
   const [positionRevision, setPositionRevision] = useState(0);
   const [controlsVisible, setControlsVisible] = useState(false);
   const [skipFeedback, setSkipFeedback] = useState<'back' | 'forward' | null>(null);
+  const [captionExpanded, setCaptionExpanded] = useState(false);
+  const [prevItemId, setPrevItemId] = useState(item.id);
+  if (item.id !== prevItemId) {
+    setPrevItemId(item.id);
+    setCaptionExpanded(false);
+  }
   const [skipFeedbackOpacity] = useState(() => new Animated.Value(0));
   const wasPlayingBeforeScrubRef = useRef(false);
   const isPausedRef = useRef(false);
@@ -327,49 +333,38 @@ const ReelItem = memo(function ReelItem({
             right: 76 + insets.right,
           },
         ]}
+        pointerEvents="box-none"
       >
-        <View style={styles.creatorRow}>
-          <Pressable
-            accessibilityLabel="Creator profile"
-            accessibilityRole="button"
-            hitSlop={8}
-            onPress={handleAuthorPress}
-            style={[
-              styles.creatorAvatar,
-              {
-                borderColor: theme.onMedia,
-                backgroundColor: withAlpha(theme.primary, 0.3),
-              },
-            ]}
+        <Pressable onPress={handleAuthorPress} hitSlop={8} style={styles.namePressable}>
+          <Text
+            style={[styles.authorName, { color: theme.onMedia }]}
+            numberOfLines={1}
           >
-            {avatarUri ? (
-              <Image source={{ uri: avatarUri }} style={styles.creatorAvatarImage} />
-            ) : (
-              <Text style={[styles.creatorAvatarInitial, { color: theme.onMedia }]}>
-                {authorInitial}
-              </Text>
-            )}
-          </Pressable>
-
-          <Pressable onPress={handleAuthorPress} hitSlop={8} style={styles.namePressable}>
+            {authorName}
+          </Text>
+        </Pressable>
+        {item.textContent ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              captionExpanded ? 'Collapse caption' : 'Expand caption'
+            }
+            hitSlop={4}
+            onPress={(e) => {
+              e.stopPropagation?.();
+              setCaptionExpanded((prev) => !prev);
+            }}
+          >
             <Text
-              style={[styles.authorName, { color: theme.onMedia }]}
-              numberOfLines={1}
+              style={[
+                styles.caption,
+                { color: withAlpha(theme.onMedia, 0.94) },
+              ]}
+              numberOfLines={captionExpanded ? undefined : 2}
             >
-              {authorName}
+              {item.textContent}
             </Text>
           </Pressable>
-        </View>
-        {item.textContent ? (
-          <Text
-            style={[
-              styles.caption,
-              { color: withAlpha(theme.onMedia, 0.94) },
-            ]}
-            numberOfLines={4}
-          >
-            {item.textContent}
-          </Text>
         ) : null}
       </View>
 
@@ -459,6 +454,28 @@ const ReelItem = memo(function ReelItem({
           },
         ]}
       >
+        <Pressable
+          accessibilityLabel="Creator profile"
+          accessibilityRole="button"
+          hitSlop={8}
+          onPress={handleAuthorPress}
+          style={[
+            styles.creatorAvatar,
+            {
+              borderColor: theme.onMedia,
+              backgroundColor: withAlpha(theme.primary, 0.3),
+            },
+          ]}
+        >
+          {avatarUri ? (
+            <Image source={{ uri: avatarUri }} style={styles.creatorAvatarImage} />
+          ) : (
+            <Text style={[styles.creatorAvatarInitial, { color: theme.onMedia }]}>
+              {authorInitial}
+            </Text>
+          )}
+        </Pressable>
+
         <StatusActions
           item={item}
           theme={theme}
@@ -1191,23 +1208,22 @@ const styles = StyleSheet.create({
   mediaFallbackText: { fontSize: 15, fontWeight: '600' },
   overlayContent: {
     position: 'absolute',
-    gap: 6,
+    gap: 4,
     zIndex: 20,
   },
-  creatorRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   creatorAvatar: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     borderWidth: 1.5,
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
-    flexShrink: 0,
+    marginBottom: 16,
   },
   creatorAvatarImage: { width: '100%', height: '100%' },
-  creatorAvatarInitial: { fontSize: 14, fontWeight: '700' },
-  namePressable: { flex: 1, minWidth: 0 },
+  creatorAvatarInitial: { fontSize: 16, fontWeight: '700' },
+  namePressable: { alignSelf: 'flex-start', maxWidth: '100%' },
   authorName: {
     fontWeight: '600',
     fontSize: 15,
