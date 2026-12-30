@@ -66,8 +66,10 @@ export type StatusPanelProps = {
   authorFilterUserIds?: string[];
   /** Saved-posts mode: show posts bookmarked by the authenticated user. */
   savedMode?: boolean;
-  /** Reposts mode: show posts reposted by the authenticated user. */
+  /** Reposts mode: show posts reposted by the target (or authenticated) user. */
   repostsMode?: boolean;
+  /** Target user ID when viewing another user's Reposts tab. */
+  repostsUserId?: string;
   /** Hide the built-in feed header (used by profile & search results pages). */
   hideFeedHeader?: boolean;
   /** External header rendered as the list header (e.g. ProfileInfo). */
@@ -90,6 +92,7 @@ function StatusPanelInner({
   authorFilterUserIds,
   savedMode = false,
   repostsMode = false,
+  repostsUserId,
   hideFeedHeader,
   listHeaderComponent,
   onOpenAuthorProfile,
@@ -159,6 +162,7 @@ function StatusPanelInner({
     authorFilterUserIds,
     savedMode,
     repostsMode,
+    repostsUserId,
     refreshKey,
     reselectKey,
     isOfflineProp,
@@ -486,7 +490,9 @@ function StatusPanelInner({
           savedMode
             ? "Tap the bookmark icon on any post to save it here."
             : repostsMode
-              ? "Tap the repost icon on any post to share it here."
+              ? repostsUserId && repostsUserId !== currentUserId
+                ? "Reposts from this user will appear here."
+                : "Tap the repost icon on any post to share it here."
               : isAuthorFilterMode
                 ? authorFilterKey.includes(",")
                   ? "None of these users have posted yet."
@@ -495,7 +501,7 @@ function StatusPanelInner({
         }
       />
     ),
-    [savedMode, repostsMode, isAuthorFilterMode, authorFilterKey],
+    [savedMode, repostsMode, repostsUserId, currentUserId, isAuthorFilterMode, authorFilterKey],
   );
 
   const feedFooter = useMemo(

@@ -85,6 +85,7 @@ export interface UseStatusFeedOptions {
   authorFilterUserIds?: string[];
   savedMode?: boolean;
   repostsMode?: boolean;
+  repostsUserId?: string;
   refreshKey?: number;
   reselectKey?: number;
   isOfflineProp?: boolean;
@@ -108,6 +109,7 @@ export function useStatusFeed({
   authorFilterUserIds,
   savedMode = false,
   repostsMode = false,
+  repostsUserId,
   refreshKey,
   reselectKey,
   isOfflineProp,
@@ -680,7 +682,7 @@ export function useStatusFeed({
         if (repostsMode) {
           const res = await dispatch(
             baseApi.endpoints.getRepostedStatuses.initiate(
-              { page: 1, limit: FEED_PAGE_SIZE },
+              { page: 1, limit: FEED_PAGE_SIZE, userId: repostsUserId },
               { forceRefetch: true },
             ),
           ).unwrap();
@@ -795,6 +797,7 @@ export function useStatusFeed({
       fetchAuthorPosts,
       isAuthorFilterMode,
       repostsMode,
+      repostsUserId,
       savedMode,
       singleAuthorId,
       sortByCreatedDesc,
@@ -967,7 +970,7 @@ export function useStatusFeed({
         setError(null);
         return dispatch(
           baseApi.endpoints.getRepostedStatuses.initiate(
-            { page: 1, limit: FEED_PAGE_SIZE },
+            { page: 1, limit: FEED_PAGE_SIZE, userId: repostsUserId },
             { forceRefetch: true },
           ),
         ).unwrap();
@@ -995,7 +998,7 @@ export function useStatusFeed({
     return () => {
       active = false;
     };
-  }, [currentUserId, dispatch, refreshKey, repostsMode]);
+  }, [currentUserId, dispatch, refreshKey, repostsMode, repostsUserId]);
 
   useEffect(() => {
     if (savedMode || repostsMode || isAuthorFilterMode) return;
@@ -1121,10 +1124,12 @@ export function useStatusFeed({
     });
   }, [savedMode]);
 
+  const isViewingOwnReposts = !repostsUserId || repostsUserId === currentUserId;
+
   useEffect(() => {
     return subscribeStatusRepostState(({ statusId, repostedByMe, repostCount }) => {
       setItems((prev) => {
-        if (repostsMode && !repostedByMe) {
+        if (repostsMode && isViewingOwnReposts && !repostedByMe) {
           const next = prev.filter((item) => item.id !== statusId);
           return next.length === prev.length ? prev : next;
         }
@@ -1141,7 +1146,7 @@ export function useStatusFeed({
         return changed ? next : prev;
       });
     });
-  }, [repostsMode]);
+  }, [isViewingOwnReposts, repostsMode]);
 
   useEffect(() => {
     const focus = focusStatus;
@@ -1343,7 +1348,7 @@ export function useStatusFeed({
       try {
         const res = await dispatch(
           baseApi.endpoints.getRepostedStatuses.initiate(
-            { page: page + 1, limit: FEED_PAGE_SIZE },
+            { page: page + 1, limit: FEED_PAGE_SIZE, userId: repostsUserId },
             { forceRefetch: true },
           ),
         ).unwrap();
@@ -1868,7 +1873,7 @@ export function useStatusFeed({
           emitStatusRepostState(targetId, res.repostedByMe, res.repostCount);
         } catch (err) {
           emitStatusRepostState(targetId, prevReposted, prevCount);
-          if (repostsMode && prevIndex >= 0) {
+          if (repostsMode && isViewingOwnReposts && prevIndex >= 0) {
             setItems((curr) =>
               curr.some((s) => s.id === item.id)
                 ? curr
@@ -1890,7 +1895,7 @@ export function useStatusFeed({
           repostInFlightRef.current.delete(targetId);
         }
       },
-      [repostsMode, undoRepostStatusMutation],
+      [isViewingOwnReposts, repostsMode, undoRepostStatusMutation],
     ),
     handleHideFeedPost,
     removeStatusLocal,

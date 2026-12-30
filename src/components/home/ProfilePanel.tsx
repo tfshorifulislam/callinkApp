@@ -92,6 +92,15 @@ function ProfilePanelInner({
   const [profileTab, setProfileTab] = useState<"posts" | "reposts" | "saved">(
     "posts",
   );
+  const [prevViewedUserId, setPrevViewedUserId] = useState(viewedUserId);
+  if (prevViewedUserId !== viewedUserId) {
+    setPrevViewedUserId(viewedUserId);
+    if (profileTab !== "posts") {
+      setProfileTab("posts");
+    }
+  }
+  const activeProfileTab =
+    !isOwnProfile && profileTab === "saved" ? "posts" : profileTab;
 
   const [ownCachedProfile, setOwnCachedProfile] = useState<UserProfile | null>(
     () =>
@@ -269,69 +278,73 @@ function ProfilePanelInner({
   const profileHeaderWithTabs = (
     <>
       {profileInfoHeader}
-      {isOwnProfile ? (
-        <View
+      <View
+        style={[
+          styles.profileTabsRow,
+          { borderBottomColor: theme.border },
+        ]}
+      >
+        <Pressable
+          accessibilityRole="tab"
+          accessibilityLabel="Posts"
+          accessibilityState={{ selected: activeProfileTab === "posts" }}
+          onPress={() => setProfileTab("posts")}
           style={[
-            styles.profileTabsRow,
-            { borderBottomColor: theme.border },
+            styles.profileTabBtn,
+            activeProfileTab === "posts" && {
+              borderBottomColor: theme.primary,
+            },
           ]}
         >
-          <Pressable
-            accessibilityRole="tab"
-            accessibilityLabel="Posts"
-            accessibilityState={{ selected: profileTab === "posts" }}
-            onPress={() => setProfileTab("posts")}
+          <Text
             style={[
-              styles.profileTabBtn,
-              profileTab === "posts" && {
-                borderBottomColor: theme.primary,
+              styles.profileTabText,
+              {
+                color:
+                  activeProfileTab === "posts"
+                    ? theme.text
+                    : theme.textSecondary,
               },
             ]}
           >
-            <Text
-              style={[
-                styles.profileTabText,
-                {
-                  color:
-                    profileTab === "posts" ? theme.text : theme.textSecondary,
-                },
-              ]}
-            >
-              Posts
-            </Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="tab"
-            accessibilityLabel="Reposts"
-            accessibilityState={{ selected: profileTab === "reposts" }}
-            onPress={() => setProfileTab("reposts")}
+            Posts
+          </Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="tab"
+          accessibilityLabel="Reposts"
+          accessibilityState={{ selected: activeProfileTab === "reposts" }}
+          onPress={() => setProfileTab("reposts")}
+          style={[
+            styles.profileTabBtn,
+            activeProfileTab === "reposts" && {
+              borderBottomColor: theme.primary,
+            },
+          ]}
+        >
+          <Text
             style={[
-              styles.profileTabBtn,
-              profileTab === "reposts" && {
-                borderBottomColor: theme.primary,
+              styles.profileTabText,
+              {
+                color:
+                  activeProfileTab === "reposts"
+                    ? theme.text
+                    : theme.textSecondary,
               },
             ]}
           >
-            <Text
-              style={[
-                styles.profileTabText,
-                {
-                  color:
-                    profileTab === "reposts" ? theme.text : theme.textSecondary,
-                },
-              ]}
-            >
-              Reposts
-            </Text>
-          </Pressable>
+            Reposts
+          </Text>
+        </Pressable>
+        {isOwnProfile ? (
           <Pressable
             accessibilityRole="tab"
             accessibilityLabel="Saved"
-            accessibilityState={{ selected: profileTab === "saved" }}
+            accessibilityState={{ selected: activeProfileTab === "saved" }}
             onPress={() => setProfileTab("saved")}
             style={[
               styles.profileTabBtn,
-              profileTab === "saved" && {
+              activeProfileTab === "saved" && {
                 borderBottomColor: theme.primary,
               },
             ]}
@@ -341,15 +354,17 @@ function ProfilePanelInner({
                 styles.profileTabText,
                 {
                   color:
-                    profileTab === "saved" ? theme.text : theme.textSecondary,
+                    activeProfileTab === "saved"
+                      ? theme.text
+                      : theme.textSecondary,
                 },
               ]}
             >
               Saved
             </Text>
           </Pressable>
-        </View>
-      ) : null}
+        ) : null}
+      </View>
     </>
   );
 
@@ -357,7 +372,7 @@ function ProfilePanelInner({
     <View style={[styles.screen, { backgroundColor: theme.background }]}>
       <ProfileHeader username={shownUsername} />
 
-      {isOwnProfile && profileTab === "saved" ? (
+      {isOwnProfile && activeProfileTab === "saved" ? (
         <StatusPanel
           currentUserId={currentUserId}
           chats={chats}
@@ -371,7 +386,7 @@ function ProfilePanelInner({
           onOpenMedia={handleOpenMedia}
           onScroll={onScroll}
         />
-      ) : isOwnProfile && profileTab === "reposts" ? (
+      ) : activeProfileTab === "reposts" ? (
         <StatusPanel
           currentUserId={currentUserId}
           chats={chats}
@@ -379,6 +394,7 @@ function ProfilePanelInner({
           isPaneActive={isPaneActive && mediaViewerItem === null}
           refreshKey={refreshKey}
           repostsMode
+          repostsUserId={viewedUserId}
           hideFeedHeader
           listHeaderComponent={profileHeaderWithTabs}
           onOpenAuthorProfile={onOpenAuthorProfile}
