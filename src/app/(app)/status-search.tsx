@@ -1,9 +1,10 @@
 import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import { SymbolView } from "expo-symbols";
-import { Hash, Search, X } from "lucide-react-native";
+import { Hash, Search, Users, X } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
     ActivityIndicator,
+    Alert,
     FlatList,
     Keyboard,
     Platform,
@@ -25,6 +26,7 @@ import { SearchSkeleton } from "@/components/shared/SkeletonLayouts";
 import { VerifiedSeal } from "@/components/shared/VerifiedSeal";
 import { useTheme } from "@/hooks/use-theme";
 import { useAuth } from "@/providers/auth-provider";
+import { ApiError } from "@/services/api/client";
 import {
     SEARCH_PAGE_LIMIT,
     searchAll,
@@ -33,14 +35,23 @@ import {
     type SearchTabType,
 } from "@/services/api/search.api";
 import {
+    joinSpace,
+    leaveSpace,
+    listSpaces,
+    subscribeSpaceUpdates,
+} from "@/services/api/spaces.api";
+import {
     setPendingCommentPost,
     subscribeCommentCountChange,
 } from "@/services/api/post-comment-handoff";
-import type { StatusItem } from "@/types/chat";
+import type { SpaceItem, StatusItem } from "@/types/chat";
 
-const SEARCH_TABS: { key: SearchTabType; label: string }[] = [
+type GlobalSearchTab = SearchTabType | "spaces";
+
+const SEARCH_TABS: { key: GlobalSearchTab; label: string }[] = [
   { key: "top", label: "Top" },
   { key: "people", label: "People" },
+  { key: "spaces", label: "Spaces" },
   { key: "posts", label: "Posts" },
   { key: "hashtags", label: "Hashtags" },
 ];
@@ -48,6 +59,7 @@ const SEARCH_TABS: { key: SearchTabType; label: string }[] = [
 type UnifiedRow =
   | { kind: "section"; key: string; title: string }
   | { kind: "person"; key: string; person: SearchPersonItem }
+  | { kind: "space"; key: string; space: SpaceItem }
   | { kind: "hashtag"; key: string; hashtag: SearchHashtagItem }
   | { kind: "post"; key: string; post: StatusItem };
 
@@ -85,11 +97,13 @@ export default function StatusSearchScreen() {
     return init ?? "";
   });
   const [submittedQuery, setSubmittedQuery] = useState("");
-  const [activeTab, setActiveTab] = useState<SearchTabType>("top");
+  const [activeTab, setActiveTab] = useState<GlobalSearchTab>("top");
 
   const [people, setPeople] = useState<SearchPersonItem[]>([]);
+  const [spaces, setSpaces] = useState<SpaceItem[]>([]);
   const [posts, setPosts] = useState<StatusItem[]>([]);
   const [hashtags, setHashtags] = useState<SearchHashtagItem[]>([]);
+  const [joiningSpaceId, setJoiningSpaceId] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -112,10 +126,18 @@ export default function StatusSearchScreen() {
     });
   }, []);
 
+  useEffect(() => {
+    return subscribeSpaceUpdates((updated) => {
+      setSpaces((prev) =>
+        prev.map((sp) => (sp.id === updated.id ? updated : sp)),
+      );
+    });
+  }, []);
+
   const executeSearch = useCallback(
     async (
       queryText: string,
-      tab: SearchTabType,
+      tab: GlobalSearchTab,
       targetPage: number,
       mode: "new" | "more",
     ) => {
@@ -131,12 +153,48 @@ export default function StatusSearchScreen() {
       }
 
       try {
-        const res = await searchAll({
-          q: cleaned,
-          type: tab,
-          page: targetPage,
-          limit: SEARCH_PAGE_LIMIT,
-        });
+        if (tab === "spaces") {
+          const spacesRes = await listSpaces({
+            q: cleaned,
+            page: targetPage,
+            limit: SEARCH_PAGE_LIMIT,
+          });
+          if (seq !== seqRef.current) return;
+          if (mode === "more") {
+            setSpaces((prev) => {
+              const seen = new Set(prev.map((s) => s.id));
+              return [
+                ...prev,
+                ...spacesRes.items.filter((s) => !seen.has(s.id)),
+              ];
+            });
+          } else {
+            setSpaces(spacesRes.items);
+            setPeople([]);
+            setPosts([]);
+            setHashtags([]);
+          }
+          setPage(spacesRes.pagination.page);
+          setHasMore(
+            spacesRes.pagination.page < spacesRes.pagination.totalPages,
+          );
+          setSearched(true);
+          return;
+        }
+
+        const [res, topSpacesRes] = await Promise.all([
+          searchAll({
+            q: cleaned,
+            type: tab,
+            page: targetPage,
+            limit: SEARCH_PAGE_LIMIT,
+          }),
+          tab === "top" && mode === "new"
+            ? listSpaces({ q: cleaned, page: 1, limit: 5 }).catch(() => ({
+                items: [] as SpaceItem[],
+              }))
+            : Promise.resolve(null),
+        ]);
         if (seq !== seqRef.current) return;
 
         if (mode === "more") {
@@ -151,6 +209,7 @@ export default function StatusSearchScreen() {
           setPeople(res.people);
           setPosts(res.posts);
           setHashtags(res.hashtags);
+          setSpaces(topSpacesRes ? topSpacesRes.items : []);
         }
         setPage(res.pagination.page);
         setHasMore(res.pagination.hasMore);
@@ -179,7 +238,7 @@ export default function StatusSearchScreen() {
   }, [activeTab, executeSearch, inputValue]);
 
   const handleTabPress = useCallback(
-    (tab: SearchTabType) => {
+    (tab: GlobalSearchTab) => {
       if (tab === activeTab) return;
       setActiveTab(tab);
       const q = submittedQuery || inputValue.trim();
@@ -189,6 +248,57 @@ export default function StatusSearchScreen() {
       }
     },
     [activeTab, executeSearch, inputValue, searched, submittedQuery],
+  );
+
+  const handleToggleSpaceMembership = useCallback(
+    async (space: SpaceItem) => {
+      if (joiningSpaceId) return;
+      if (space.isMember) {
+        Alert.alert(
+          `Leave ${space.name}?`,
+          "You can rejoin this Space anytime.",
+          [
+            { text: "Cancel", style: "cancel" },
+            {
+              text: "Leave",
+              style: "destructive",
+              onPress: () => {
+                setJoiningSpaceId(space.id);
+                void leaveSpace(space.id)
+                  .catch((err) => {
+                    Alert.alert(
+                      "Could Not Leave Space",
+                      err instanceof Error ? err.message : "Please try again.",
+                    );
+                  })
+                  .finally(() => setJoiningSpaceId(null));
+              },
+            },
+          ],
+        );
+        return;
+      }
+
+      setJoiningSpaceId(space.id);
+      try {
+        await joinSpace(space.id);
+      } catch (err) {
+        if (err instanceof ApiError && err.code === "SPACE_JOIN_LIMIT_REACHED") {
+          Alert.alert(
+            "Space Limit Reached",
+            "You can join a maximum of 5 Spaces. Leave a Space before joining another.",
+          );
+        } else {
+          Alert.alert(
+            "Could Not Join Space",
+            err instanceof Error ? err.message : "Please try again.",
+          );
+        }
+      } finally {
+        setJoiningSpaceId(null);
+      }
+    },
+    [joiningSpaceId],
   );
 
   const handleOpenPerson = useCallback(
@@ -239,6 +349,12 @@ export default function StatusSearchScreen() {
       }
       return list;
     }
+    if (activeTab === "spaces") {
+      for (const space of spaces) {
+        list.push({ kind: "space", key: `sp-${space.id}`, space });
+      }
+      return list;
+    }
     if (activeTab === "hashtags") {
       for (const hashtag of hashtags) {
         list.push({ kind: "hashtag", key: `h-${hashtag.id}`, hashtag });
@@ -259,6 +375,12 @@ export default function StatusSearchScreen() {
         list.push({ kind: "person", key: `top-p-${person.id}`, person });
       }
     }
+    if (spaces.length > 0) {
+      list.push({ kind: "section", key: "sec-spaces", title: "Spaces" });
+      for (const space of spaces) {
+        list.push({ kind: "space", key: `top-sp-${space.id}`, space });
+      }
+    }
     if (hashtags.length > 0) {
       list.push({ kind: "section", key: "sec-hashtags", title: "Hashtags" });
       for (const hashtag of hashtags) {
@@ -272,7 +394,7 @@ export default function StatusSearchScreen() {
       }
     }
     return list;
-  }, [activeTab, hashtags, people, posts]);
+  }, [activeTab, hashtags, people, posts, spaces]);
 
   // Preserve legacy author-filter mode when opened with `userIds`.
   if (userIds.length > 0) {
@@ -549,6 +671,92 @@ export default function StatusSearchScreen() {
                 </Pressable>
               );
             }
+            if (item.kind === "space") {
+              const sp = item.space;
+              const isJoining = joiningSpaceId === sp.id;
+              return (
+                <Pressable
+                  onPress={() => router.push(`/space/${sp.id}` as never)}
+                  style={[
+                    styles.spaceRow,
+                    { borderBottomColor: theme.border },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.hashtagIconWrap,
+                      { backgroundColor: theme.backgroundElement },
+                    ]}
+                  >
+                    <Users size={18} color={theme.primary} strokeWidth={2} />
+                  </View>
+                  <View style={styles.personMeta}>
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.personName, { color: theme.text }]}
+                    >
+                      {sp.name}
+                    </Text>
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.personUsername,
+                        { color: theme.textSecondary },
+                      ]}
+                    >
+                      {sp.memberCount}{" "}
+                      {sp.memberCount === 1 ? "member" : "members"}
+                      {sp.description ? ` · ${sp.description}` : ""}
+                    </Text>
+                  </View>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={sp.isMember ? "Joined" : "Join"}
+                    disabled={Boolean(joiningSpaceId)}
+                    hitSlop={6}
+                    onPress={(e) => {
+                      e.stopPropagation();
+                      void handleToggleSpaceMembership(sp);
+                    }}
+                    style={({ pressed }) => [
+                      styles.spaceJoinBtn,
+                      sp.isMember
+                        ? {
+                            backgroundColor: theme.backgroundElement,
+                            borderColor: theme.border,
+                            borderWidth: StyleSheet.hairlineWidth,
+                          }
+                        : {
+                            backgroundColor: theme.primary,
+                          },
+                      pressed && { opacity: 0.72 },
+                    ]}
+                  >
+                    {isJoining ? (
+                      <ActivityIndicator
+                        size="small"
+                        color={
+                          sp.isMember ? theme.text : theme.primaryForeground
+                        }
+                      />
+                    ) : (
+                      <Text
+                        style={[
+                          styles.spaceJoinBtnText,
+                          {
+                            color: sp.isMember
+                              ? theme.text
+                              : theme.primaryForeground,
+                          },
+                        ]}
+                      >
+                        {sp.isMember ? "Joined" : "Join"}
+                      </Text>
+                    )}
+                  </Pressable>
+                </Pressable>
+              );
+            }
             if (item.kind === "hashtag") {
               const h = item.hashtag;
               return (
@@ -745,6 +953,26 @@ const styles = StyleSheet.create({
     gap: 12,
     paddingHorizontal: 16,
     paddingVertical: 12,
+  },
+  spaceRow: {
+    alignItems: "center",
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    flexDirection: "row",
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+  },
+  spaceJoinBtn: {
+    alignItems: "center",
+    borderRadius: 999,
+    height: 30,
+    justifyContent: "center",
+    minWidth: 72,
+    paddingHorizontal: 14,
+  },
+  spaceJoinBtnText: {
+    fontSize: 12.5,
+    fontWeight: "600",
   },
   hashtagIconWrap: {
     alignItems: "center",
