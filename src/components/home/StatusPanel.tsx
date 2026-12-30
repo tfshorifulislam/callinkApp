@@ -623,46 +623,50 @@ function StatusPanelInner({
         />
       )}
 
-      <StatusActionSheet
-        target={menuTarget}
-        currentUserId={currentUserId}
-        friendshipStatus={
-          menuTarget ? friendshipByUser[menuTarget.userId]?.status : undefined
-        }
-        friendshipActing={
-          menuTarget ? friendshipActingIds.has(menuTarget.userId) : false
-        }
-        onClose={closeMenu}
-        onEditPost={setEditTarget}
-        onHidePost={handleHideFeedPost}
-        onPostDeleted={removeStatusLocal}
-        onUserBlocked={removeAuthorStatusesLocal}
-        onUnmutual={handleUnmutual}
-        onMutualAction={handlePostFriendshipPress}
-      />
+      {menuTarget ? (
+        <StatusActionSheet
+          target={menuTarget}
+          currentUserId={currentUserId}
+          friendshipStatus={friendshipByUser[menuTarget.userId]?.status}
+          friendshipActing={friendshipActingIds.has(menuTarget.userId)}
+          onClose={closeMenu}
+          onEditPost={setEditTarget}
+          onHidePost={handleHideFeedPost}
+          onPostDeleted={removeStatusLocal}
+          onUserBlocked={removeAuthorStatusesLocal}
+          onUnmutual={handleUnmutual}
+          onMutualAction={handlePostFriendshipPress}
+        />
+      ) : null}
 
-      <ShareStatusModal
-        visible={Boolean(shareTarget)}
-        status={shareTarget}
-        chats={chats}
-        onClose={() => setShareTarget(null)}
-      />
+      {shareTarget ? (
+        <ShareStatusModal
+          visible
+          status={shareTarget}
+          chats={chats}
+          onClose={() => setShareTarget(null)}
+        />
+      ) : null}
 
-      <RepostModal
-        item={repostTarget}
-        currentUserId={currentUserId}
-        onClose={() => setRepostTarget(null)}
-        onRepost={handleRepost}
-        onQuoteRepost={handleQuoteRepost}
-        onUndoRepost={handleUndoRepost}
-      />
+      {repostTarget ? (
+        <RepostModal
+          item={repostTarget}
+          currentUserId={currentUserId}
+          onClose={() => setRepostTarget(null)}
+          onRepost={handleRepost}
+          onQuoteRepost={handleQuoteRepost}
+          onUndoRepost={handleUndoRepost}
+        />
+      ) : null}
 
-      <EditPostModal
-        visible={Boolean(editTarget)}
-        post={editTarget}
-        currentUserId={currentUserId}
-        onClose={() => setEditTarget(null)}
-      />
+      {editTarget ? (
+        <EditPostModal
+          visible
+          post={editTarget}
+          currentUserId={currentUserId}
+          onClose={() => setEditTarget(null)}
+        />
+      ) : null}
     </View>
   );
 }

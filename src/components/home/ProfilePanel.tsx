@@ -7,6 +7,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
+  ActivityIndicator,
   StyleSheet,
   Text,
   View,
@@ -121,12 +122,40 @@ function ProfilePanelInner({
   const handleSelectProfileTab = useCallback(
     (tab: "posts" | "reposts" | "saved") => {
       setProfileTab(tab);
-      if (tab === "reposts" || tab === "saved") {
-        setVisitedTabs((prev) => (prev[tab] ? prev : { ...prev, [tab]: true }));
-      }
     },
     [],
   );
+
+  // Defer mounting heavy unvisited tab feeds (StatusPanel + FlatList + hooks)
+  // until after the tab switch and underline spring start, so the first tap
+  // responds immediately without blocking the JS thread.
+  useEffect(() => {
+    if (activeProfileTab !== "reposts" && activeProfileTab !== "saved") {
+      return;
+    }
+    if (visitedTabs[activeProfileTab]) {
+      return;
+    }
+    const targetTab = activeProfileTab;
+    let cancelled = false;
+    let raf2 = 0;
+    const mount = () => {
+      if (cancelled) return;
+      setVisitedTabs((prev) =>
+        prev[targetTab] ? prev : { ...prev, [targetTab]: true },
+      );
+    };
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(mount);
+    });
+    const fallbackTimer = setTimeout(mount, 80);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf1);
+      if (raf2) cancelAnimationFrame(raf2);
+      clearTimeout(fallbackTimer);
+    };
+  }, [activeProfileTab, visitedTabs]);
 
   const [ownCachedProfile, setOwnCachedProfile] = useState<UserProfile | null>(
     () =>
@@ -420,6 +449,13 @@ function ProfilePanelInner({
               onScroll={onScroll}
             />
           </View>
+        ) : activeProfileTab === "reposts" ? (
+          <View style={styles.tabPane}>
+            {profileHeaderWithTabs}
+            <View style={styles.tabPlaceholder}>
+              <ActivityIndicator size="small" color={theme.primary} />
+            </View>
+          </View>
         ) : null}
 
         {isOwnProfile && visitedTabs.saved ? (
@@ -450,6 +486,13 @@ function ProfilePanelInner({
               onScroll={onScroll}
             />
           </View>
+        ) : isOwnProfile && activeProfileTab === "saved" ? (
+          <View style={styles.tabPane}>
+            {profileHeaderWithTabs}
+            <View style={styles.tabPlaceholder}>
+              <ActivityIndicator size="small" color={theme.primary} />
+            </View>
+          </View>
         ) : null}
       </View>
 
@@ -472,6 +515,10 @@ const styles = StyleSheet.create({
   tabPane: { flex: 1 },
   tabPaneVisible: { display: "flex" },
   tabPaneHidden: { display: "none" },
+  tabPlaceholder: {
+    alignItems: "center",
+    paddingVertical: 32,
+  },
   unavailableContainer: {
     flex: 1,
     alignItems: "center",
