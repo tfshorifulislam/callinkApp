@@ -16,7 +16,7 @@ export interface ProfilePostsProps {
   isOffline: boolean;
   isPaneActive?: boolean;
   refreshKey?: number;
-  headerElement: ReactElement;
+  headerElement?: ReactElement;
   onOpenAuthorProfile?: (author: StatusAuthor | undefined) => void;
   onOpenMedia: (item: StatusItem) => void;
   onPostCountResolved?: (total: number) => void;

@@ -390,6 +390,7 @@ function ProfilePanelInner({
   return (
     <View style={[styles.screen, { backgroundColor: theme.background }]}>
       <ProfileHeader username={shownUsername} />
+      {profileHeaderWithTabs}
 
       <View style={styles.tabsBody}>
         <View
@@ -412,7 +413,6 @@ function ProfilePanelInner({
               activeProfileTab === "posts"
             }
             refreshKey={refreshKey}
-            headerElement={profileHeaderWithTabs}
             onOpenAuthorProfile={onOpenAuthorProfile}
             onOpenMedia={handleOpenMedia}
             onScroll={onScroll}
@@ -442,7 +442,6 @@ function ProfilePanelInner({
               repostsMode
               repostsUserId={viewedUserId}
               hideFeedHeader
-              listHeaderComponent={profileHeaderWithTabs}
               onOpenAuthorProfile={onOpenAuthorProfile}
               onOpenMedia={handleOpenMedia}
               onScroll={onScroll}
@@ -450,7 +449,6 @@ function ProfilePanelInner({
           </View>
         ) : activeProfileTab === "reposts" ? (
           <View style={styles.tabPane}>
-            {profileHeaderWithTabs}
             <ProfileTabSkeleton borderColor={theme.border} fillColor={theme.backgroundElement} />
           </View>
         ) : null}
@@ -477,7 +475,6 @@ function ProfilePanelInner({
               refreshKey={refreshKey}
               savedMode
               hideFeedHeader
-              listHeaderComponent={profileHeaderWithTabs}
               onOpenAuthorProfile={onOpenAuthorProfile}
               onOpenMedia={handleOpenMedia}
               onScroll={onScroll}
@@ -485,7 +482,6 @@ function ProfilePanelInner({
           </View>
         ) : isOwnProfile && activeProfileTab === "saved" ? (
           <View style={styles.tabPane}>
-            {profileHeaderWithTabs}
             <ProfileTabSkeleton borderColor={theme.border} fillColor={theme.backgroundElement} />
           </View>
         ) : null}
@@ -500,7 +496,7 @@ function ProfilePanelInner({
   );
 }
 
-function ProfileTabSkeleton({
+export function ProfileTabSkeleton({
   borderColor,
   fillColor,
 }: {
@@ -509,16 +505,25 @@ function ProfileTabSkeleton({
 }) {
   return (
     <View style={styles.skeletonWrap} accessibilityElementsHidden>
-      {[0, 1].map((idx) => (
+      {[0, 1, 2].map((idx) => (
         <View
           key={idx}
           style={[styles.skeletonRow, { borderBottomColor: borderColor }]}
         >
           <View style={[styles.skeletonAvatar, { backgroundColor: fillColor }]} />
           <View style={styles.skeletonBody}>
-            <View style={[styles.skeletonLineShort, { backgroundColor: fillColor }]} />
+            <View style={styles.skeletonMetaRow}>
+              <View style={[styles.skeletonAuthor, { backgroundColor: fillColor }]} />
+              <View style={[styles.skeletonTime, { backgroundColor: fillColor }]} />
+            </View>
             <View style={[styles.skeletonLineLong, { backgroundColor: fillColor }]} />
             <View style={[styles.skeletonLineMed, { backgroundColor: fillColor }]} />
+            <View style={styles.skeletonActionsRow}>
+              <View style={[styles.skeletonAction, { backgroundColor: fillColor }]} />
+              <View style={[styles.skeletonAction, { backgroundColor: fillColor }]} />
+              <View style={[styles.skeletonAction, { backgroundColor: fillColor }]} />
+              <View style={[styles.skeletonAction, { backgroundColor: fillColor }]} />
+            </View>
           </View>
         </View>
       ))}
@@ -542,7 +547,7 @@ const styles = StyleSheet.create({
   skeletonRow: {
     borderBottomWidth: StyleSheet.hairlineWidth,
     flexDirection: "row",
-    gap: 12,
+    gap: 8,
     paddingHorizontal: 16,
     paddingVertical: 14,
   },
@@ -553,22 +558,43 @@ const styles = StyleSheet.create({
   },
   skeletonBody: {
     flex: 1,
-    gap: 8,
+    gap: 6,
   },
-  skeletonLineShort: {
+  skeletonMetaRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 6,
+    minHeight: 20,
+  },
+  skeletonAuthor: {
     borderRadius: 6,
-    height: 12,
-    width: "36%",
+    height: 13,
+    width: 110,
+  },
+  skeletonTime: {
+    borderRadius: 5,
+    height: 11,
+    width: 28,
   },
   skeletonLineLong: {
     borderRadius: 6,
-    height: 12,
-    width: "88%",
+    height: 13,
+    width: "90%",
   },
   skeletonLineMed: {
     borderRadius: 6,
-    height: 12,
+    height: 13,
     width: "62%",
+  },
+  skeletonActionsRow: {
+    flexDirection: "row",
+    gap: 20,
+    marginTop: 4,
+  },
+  skeletonAction: {
+    borderRadius: 7,
+    height: 14,
+    width: 28,
   },
   unavailableContainer: {
     flex: 1,

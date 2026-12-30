@@ -593,7 +593,82 @@ function StatusPanelInner({
         <>
           {!hideFeedHeader ? <StatusHeader /> : null}
           {listHeaderComponent}
-          <FeedSkeleton count={hideFeedHeader ? 2 : 4} />
+          {hideFeedHeader ? (
+            <View accessibilityElementsHidden>
+              {[0, 1, 2].map((idx) => (
+                <View
+                  key={idx}
+                  style={[
+                    styles.compactSkeletonRow,
+                    { borderBottomColor: theme.border },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.compactSkeletonAvatar,
+                      { backgroundColor: theme.backgroundElement },
+                    ]}
+                  />
+                  <View style={styles.compactSkeletonBody}>
+                    <View style={styles.compactSkeletonMeta}>
+                      <View
+                        style={[
+                          styles.compactSkeletonAuthor,
+                          { backgroundColor: theme.backgroundElement },
+                        ]}
+                      />
+                      <View
+                        style={[
+                          styles.compactSkeletonTime,
+                          { backgroundColor: theme.backgroundElement },
+                        ]}
+                      />
+                    </View>
+                    <View
+                      style={[
+                        styles.compactSkeletonLineLong,
+                        { backgroundColor: theme.backgroundElement },
+                      ]}
+                    />
+                    <View
+                      style={[
+                        styles.compactSkeletonLineMed,
+                        { backgroundColor: theme.backgroundElement },
+                      ]}
+                    />
+                    <View style={styles.compactSkeletonActions}>
+                      <View
+                        style={[
+                          styles.compactSkeletonAction,
+                          { backgroundColor: theme.backgroundElement },
+                        ]}
+                      />
+                      <View
+                        style={[
+                          styles.compactSkeletonAction,
+                          { backgroundColor: theme.backgroundElement },
+                        ]}
+                      />
+                      <View
+                        style={[
+                          styles.compactSkeletonAction,
+                          { backgroundColor: theme.backgroundElement },
+                        ]}
+                      />
+                      <View
+                        style={[
+                          styles.compactSkeletonAction,
+                          { backgroundColor: theme.backgroundElement },
+                        ]}
+                      />
+                    </View>
+                  </View>
+                </View>
+              ))}
+            </View>
+          ) : (
+            <FeedSkeleton />
+          )}
         </>
       ) : error && items.length === 0 ? (
         <>
@@ -706,5 +781,57 @@ const styles = StyleSheet.create({
     borderRadius: 6,
     height: 12,
     width: "45%",
+  },
+  compactSkeletonRow: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    flexDirection: "row",
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+  },
+  compactSkeletonAvatar: {
+    borderRadius: 19,
+    height: 38,
+    width: 38,
+  },
+  compactSkeletonBody: {
+    flex: 1,
+    gap: 6,
+  },
+  compactSkeletonMeta: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 6,
+    minHeight: 20,
+  },
+  compactSkeletonAuthor: {
+    borderRadius: 6,
+    height: 13,
+    width: 110,
+  },
+  compactSkeletonTime: {
+    borderRadius: 5,
+    height: 11,
+    width: 28,
+  },
+  compactSkeletonLineLong: {
+    borderRadius: 6,
+    height: 13,
+    width: "90%",
+  },
+  compactSkeletonLineMed: {
+    borderRadius: 6,
+    height: 13,
+    width: "62%",
+  },
+  compactSkeletonActions: {
+    flexDirection: "row",
+    gap: 20,
+    marginTop: 4,
+  },
+  compactSkeletonAction: {
+    borderRadius: 7,
+    height: 14,
+    width: 28,
   },
 });
