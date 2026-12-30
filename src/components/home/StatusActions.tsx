@@ -188,6 +188,26 @@ export const StatusActions = memo(function StatusActions({
       </Pressable>
 
       <Pressable
+        accessibilityLabel="Share post"
+        accessibilityRole="button"
+        onPress={() => onShare(item)}
+        hitSlop={8}
+        style={({ pressed }) => [
+          styles.actionBtn,
+          vertical && styles.actionBtnVertical,
+          pressed && styles.actionPressed,
+        ]}
+      >
+        {shareIcon ?? (
+          <SendHorizontal
+            size={iconSize}
+            color={iconColor}
+            strokeWidth={strokeWidth}
+          />
+        )}
+      </Pressable>
+
+      <Pressable
         accessibilityLabel={saved ? "Unsave post" : "Save post"}
         accessibilityRole="button"
         accessibilityState={{ selected: saved }}
@@ -206,26 +226,6 @@ export const StatusActions = memo(function StatusActions({
           fill={saved ? theme.primary : "none"}
           strokeWidth={strokeWidth}
         />
-      </Pressable>
-
-      <Pressable
-        accessibilityLabel="Share post"
-        accessibilityRole="button"
-        onPress={() => onShare(item)}
-        hitSlop={8}
-        style={({ pressed }) => [
-          styles.actionBtn,
-          vertical && styles.actionBtnVertical,
-          pressed && styles.actionPressed,
-        ]}
-      >
-        {shareIcon ?? (
-          <SendHorizontal
-            size={iconSize}
-            color={iconColor}
-            strokeWidth={strokeWidth}
-          />
-        )}
       </Pressable>
     </View>
   );
