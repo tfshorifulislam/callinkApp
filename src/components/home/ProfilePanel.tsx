@@ -327,6 +327,7 @@ function ProfilePanelInner({
   const profileHeaderWithTabs = useMemo(
     () => (
       <>
+        <ProfileHeader username={shownUsername} />
         <ProfileInfo
           isOwnProfile={isOwnProfile}
           isLoading={showProfileSkeleton}
@@ -350,10 +351,10 @@ function ProfilePanelInner({
       </>
     ),
     [
+      shownUsername,
       isOwnProfile,
       showProfileSkeleton,
       shownName,
-      shownUsername,
       viewedUserId,
       shownAvatarUrl,
       shownBio,
@@ -389,9 +390,6 @@ function ProfilePanelInner({
 
   return (
     <View style={[styles.screen, { backgroundColor: theme.background }]}>
-      <ProfileHeader username={shownUsername} />
-      {profileHeaderWithTabs}
-
       <View style={styles.tabsBody}>
         <View
           pointerEvents={activeProfileTab === "posts" ? "auto" : "none"}
@@ -413,6 +411,7 @@ function ProfilePanelInner({
               activeProfileTab === "posts"
             }
             refreshKey={refreshKey}
+            headerElement={profileHeaderWithTabs}
             onOpenAuthorProfile={onOpenAuthorProfile}
             onOpenMedia={handleOpenMedia}
             onScroll={onScroll}
@@ -442,6 +441,7 @@ function ProfilePanelInner({
               repostsMode
               repostsUserId={viewedUserId}
               hideFeedHeader
+              listHeaderComponent={profileHeaderWithTabs}
               onOpenAuthorProfile={onOpenAuthorProfile}
               onOpenMedia={handleOpenMedia}
               onScroll={onScroll}
@@ -449,6 +449,7 @@ function ProfilePanelInner({
           </View>
         ) : activeProfileTab === "reposts" ? (
           <View style={styles.tabPane}>
+            {profileHeaderWithTabs}
             <ProfileTabSkeleton borderColor={theme.border} fillColor={theme.backgroundElement} />
           </View>
         ) : null}
@@ -475,6 +476,7 @@ function ProfilePanelInner({
               refreshKey={refreshKey}
               savedMode
               hideFeedHeader
+              listHeaderComponent={profileHeaderWithTabs}
               onOpenAuthorProfile={onOpenAuthorProfile}
               onOpenMedia={handleOpenMedia}
               onScroll={onScroll}
@@ -482,6 +484,7 @@ function ProfilePanelInner({
           </View>
         ) : isOwnProfile && activeProfileTab === "saved" ? (
           <View style={styles.tabPane}>
+            {profileHeaderWithTabs}
             <ProfileTabSkeleton borderColor={theme.border} fillColor={theme.backgroundElement} />
           </View>
         ) : null}

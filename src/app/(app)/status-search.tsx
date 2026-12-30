@@ -332,15 +332,6 @@ export default function StatusSearchScreen() {
     setPosts((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
   }, []);
 
-  const handleCommentCountChange = useCallback(
-    (postId: string, commentCount: number) => {
-      setPosts((prev) =>
-        prev.map((it) => (it.id === postId ? { ...it, commentCount } : it)),
-      );
-    },
-    [],
-  );
-
   const rows: UnifiedRow[] = useMemo(() => {
     const list: UnifiedRow[] = [];
     if (activeTab === "people") {

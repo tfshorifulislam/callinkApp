@@ -8,7 +8,7 @@ import {
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import type { VideoThumbnail } from 'expo-video';
-import { useRouter } from 'expo-router';
+import { useIsFocused, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { BarChart2, ChevronRight, Mic, Upload, X } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -185,6 +185,7 @@ export function StatusComposerModal({
   initialSpace = null,
 }: StatusComposerModalProps) {
   const router = useRouter();
+  const isFocused = useIsFocused();
   const theme = useTheme();
   const { session } = useAuth();
   const user = session?.user;
@@ -548,13 +549,13 @@ export function StatusComposerModal({
   }, [asScreen, content, onClose, pickedMedia, pollMode, pollOptions, posting, recordMode, resetRecordingState, videoThumbnailUri]);
 
   useEffect(() => {
-    if (!asScreen || !visible) return;
+    if (!asScreen || !visible || !isFocused) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       handleCloseModal();
       return true;
     });
     return () => sub.remove();
-  }, [asScreen, handleCloseModal, visible]);
+  }, [asScreen, handleCloseModal, isFocused, visible]);
 
   const finalizeRecording = useCallback(async () => {
     if (stoppingRecordRef.current) return;

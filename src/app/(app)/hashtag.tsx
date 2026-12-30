@@ -129,15 +129,6 @@ export default function HashtagScreen() {
     setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
   }, []);
 
-  const handleCommentCountChange = useCallback(
-    (postId: string, commentCount: number) => {
-      setItems((prev) =>
-        prev.map((it) => (it.id === postId ? { ...it, commentCount } : it))
-      );
-    },
-    []
-  );
-
   return (
     <SafeAreaView
       edges={['top', 'bottom']}

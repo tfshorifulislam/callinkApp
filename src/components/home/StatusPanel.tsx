@@ -586,94 +586,119 @@ function StatusPanelInner({
     [hideFeedHeader, ownProfile, onOpenComposer, listHeaderComponent],
   );
 
+  const compactLoadingSkeleton = useMemo(
+    () => (
+      <View accessibilityElementsHidden>
+        {[0, 1, 2].map((idx) => (
+          <View
+            key={idx}
+            style={[
+              styles.compactSkeletonRow,
+              { borderBottomColor: theme.border },
+            ]}
+          >
+            <View
+              style={[
+                styles.compactSkeletonAvatar,
+                { backgroundColor: theme.backgroundElement },
+              ]}
+            />
+            <View style={styles.compactSkeletonBody}>
+              <View style={styles.compactSkeletonMeta}>
+                <View
+                  style={[
+                    styles.compactSkeletonAuthor,
+                    { backgroundColor: theme.backgroundElement },
+                  ]}
+                />
+                <View
+                  style={[
+                    styles.compactSkeletonTime,
+                    { backgroundColor: theme.backgroundElement },
+                  ]}
+                />
+              </View>
+              <View
+                style={[
+                  styles.compactSkeletonLineLong,
+                  { backgroundColor: theme.backgroundElement },
+                ]}
+              />
+              <View
+                style={[
+                  styles.compactSkeletonLineMed,
+                  { backgroundColor: theme.backgroundElement },
+                ]}
+              />
+              <View style={styles.compactSkeletonActions}>
+                <View
+                  style={[
+                    styles.compactSkeletonAction,
+                    { backgroundColor: theme.backgroundElement },
+                  ]}
+                />
+                <View
+                  style={[
+                    styles.compactSkeletonAction,
+                    { backgroundColor: theme.backgroundElement },
+                  ]}
+                />
+                <View
+                  style={[
+                    styles.compactSkeletonAction,
+                    { backgroundColor: theme.backgroundElement },
+                  ]}
+                />
+                <View
+                  style={[
+                    styles.compactSkeletonAction,
+                    { backgroundColor: theme.backgroundElement },
+                  ]}
+                />
+              </View>
+            </View>
+          </View>
+        ))}
+      </View>
+    ),
+    [theme.backgroundElement, theme.border],
+  );
+
+  const listEmptyNode = useMemo(() => {
+    if (loading && items.length === 0) {
+      return hideFeedHeader ? compactLoadingSkeleton : <FeedSkeleton />;
+    }
+    if (error && items.length === 0) {
+      return (
+        <EmptyState
+          title={error}
+          isError
+          onRetry={() => void fetchStatuses()}
+        />
+      );
+    }
+    return feedEmpty;
+  }, [
+    compactLoadingSkeleton,
+    error,
+    feedEmpty,
+    fetchStatuses,
+    hideFeedHeader,
+    items.length,
+    loading,
+  ]);
+
   return (
     <View style={styles.container}>
       <OfflineBanner visible={effectiveOffline} />
-      {loading && items.length === 0 ? (
+      {!listHeaderComponent && loading && items.length === 0 ? (
         <>
           {!hideFeedHeader ? <StatusHeader /> : null}
-          {listHeaderComponent}
-          {hideFeedHeader ? (
-            <View accessibilityElementsHidden>
-              {[0, 1, 2].map((idx) => (
-                <View
-                  key={idx}
-                  style={[
-                    styles.compactSkeletonRow,
-                    { borderBottomColor: theme.border },
-                  ]}
-                >
-                  <View
-                    style={[
-                      styles.compactSkeletonAvatar,
-                      { backgroundColor: theme.backgroundElement },
-                    ]}
-                  />
-                  <View style={styles.compactSkeletonBody}>
-                    <View style={styles.compactSkeletonMeta}>
-                      <View
-                        style={[
-                          styles.compactSkeletonAuthor,
-                          { backgroundColor: theme.backgroundElement },
-                        ]}
-                      />
-                      <View
-                        style={[
-                          styles.compactSkeletonTime,
-                          { backgroundColor: theme.backgroundElement },
-                        ]}
-                      />
-                    </View>
-                    <View
-                      style={[
-                        styles.compactSkeletonLineLong,
-                        { backgroundColor: theme.backgroundElement },
-                      ]}
-                    />
-                    <View
-                      style={[
-                        styles.compactSkeletonLineMed,
-                        { backgroundColor: theme.backgroundElement },
-                      ]}
-                    />
-                    <View style={styles.compactSkeletonActions}>
-                      <View
-                        style={[
-                          styles.compactSkeletonAction,
-                          { backgroundColor: theme.backgroundElement },
-                        ]}
-                      />
-                      <View
-                        style={[
-                          styles.compactSkeletonAction,
-                          { backgroundColor: theme.backgroundElement },
-                        ]}
-                      />
-                      <View
-                        style={[
-                          styles.compactSkeletonAction,
-                          { backgroundColor: theme.backgroundElement },
-                        ]}
-                      />
-                      <View
-                        style={[
-                          styles.compactSkeletonAction,
-                          { backgroundColor: theme.backgroundElement },
-                        ]}
-                      />
-                    </View>
-                  </View>
-                </View>
-              ))}
-            </View>
-          ) : (
-            <FeedSkeleton />
-          )}
+          {hideFeedHeader ? compactLoadingSkeleton : <FeedSkeleton />}
         </>
-      ) : error && items.length === 0 ? (
+      ) : !listHeaderComponent && error && items.length === 0 ? (
         <>
           {!hideFeedHeader ? <StatusHeader /> : null}
-          {listHeaderComponent}
           <EmptyState
             title={error}
             isError
@@ -703,7 +728,7 @@ function StatusPanelInner({
           showsVerticalScrollIndicator={false}
           refreshControl={feedRefreshControl}
           ListHeaderComponent={listHeader}
-          ListEmptyComponent={feedEmpty}
+          ListEmptyComponent={listEmptyNode}
           ListFooterComponent={feedFooter}
           renderItem={renderPostItem}
         />

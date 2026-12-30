@@ -23,7 +23,10 @@ import {
   listSpaces,
   subscribeSpaceUpdates,
 } from '@/services/api/spaces.api';
-import { consumePendingSpacePickerCallback } from '@/services/spaces/space-picker-bus';
+import {
+  consumePendingSpacePickerCallback,
+  setPendingSpacePickerCallback,
+} from '@/services/spaces/space-picker-bus';
 import type { SpaceItem, SpaceSummary } from '@/types/chat';
 
 export default function SpacePickerScreen() {
@@ -52,6 +55,7 @@ export default function SpacePickerScreen() {
       .catch(() => {});
     return () => {
       active = false;
+      setPendingSpacePickerCallback(null);
     };
   }, []);
 

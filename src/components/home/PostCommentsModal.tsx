@@ -663,7 +663,13 @@ export function PostCommentsModal({
         });
     }, 250);
     return () => clearTimeout(timer);
-  }, [draft]);
+  }, [draft, dispatch]);
+
+  useEffect(() => {
+    return () => {
+      voiceCommentAudioCoordinator.pauseAll();
+    };
+  }, []);
 
   const pickSuggestion = useCallback((user: PublicUser) => {
     setDraft((prev) => prev.replace(/@([A-Za-z0-9_]*)$/, `@${user.username} `));

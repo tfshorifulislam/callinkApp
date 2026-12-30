@@ -65,6 +65,14 @@ export default function AppLayout() {
                 name="status-search"
                 options={{ animation: "fade" }}
               />
+              <Stack.Screen
+                name="space/[id]"
+                options={{ animation: "slide_from_right" }}
+              />
+              <Stack.Screen
+                name="space-picker"
+                options={{ animation: "slide_from_bottom" }}
+              />
               <Stack.Screen name="hashtag" options={{ animation: "fade" }} />
               <Stack.Screen name="dashboard" options={{ animation: "fade" }} />
               <Stack.Screen name="block-users" options={{ animation: "fade" }} />
