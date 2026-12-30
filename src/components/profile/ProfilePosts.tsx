@@ -1,4 +1,4 @@
-import { memo, type ReactElement } from "react";
+import { memo, useMemo, type ReactElement } from "react";
 import {
   StyleSheet,
   type NativeScrollEvent,
@@ -40,6 +40,8 @@ export const ProfilePosts = memo(function ProfilePosts({
   onPostCountResolved,
   onScroll,
 }: ProfilePostsProps) {
+  const authorFilterUserIds = useMemo(() => [viewedUserId], [viewedUserId]);
+
   if (!viewedUserId) {
     return (
       <>
@@ -57,7 +59,7 @@ export const ProfilePosts = memo(function ProfilePosts({
       isPaneActive={isPaneActive}
       refreshKey={refreshKey}
       onOpenAuthorProfile={onOpenAuthorProfile}
-      authorFilterUserIds={[viewedUserId]}
+      authorFilterUserIds={authorFilterUserIds}
       hideFeedHeader
       onOpenMedia={onOpenMedia}
       listHeaderComponent={headerElement}

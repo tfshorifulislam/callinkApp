@@ -1,4 +1,11 @@
-import { memo, useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   StyleSheet,
   Text,
@@ -94,15 +101,32 @@ function ProfilePanelInner({
   const [profileTab, setProfileTab] = useState<"posts" | "reposts" | "saved">(
     "posts",
   );
+  const [visitedTabs, setVisitedTabs] = useState<{
+    reposts: boolean;
+    saved: boolean;
+  }>({ reposts: false, saved: false });
   const [prevViewedUserId, setPrevViewedUserId] = useState(viewedUserId);
   if (prevViewedUserId !== viewedUserId) {
     setPrevViewedUserId(viewedUserId);
     if (profileTab !== "posts") {
       setProfileTab("posts");
     }
+    if (visitedTabs.reposts || visitedTabs.saved) {
+      setVisitedTabs({ reposts: false, saved: false });
+    }
   }
   const activeProfileTab =
     !isOwnProfile && profileTab === "saved" ? "posts" : profileTab;
+
+  const handleSelectProfileTab = useCallback(
+    (tab: "posts" | "reposts" | "saved") => {
+      setProfileTab(tab);
+      if (tab === "reposts" || tab === "saved") {
+        setVisitedTabs((prev) => (prev[tab] ? prev : { ...prev, [tab]: true }));
+      }
+    },
+    [],
+  );
 
   const [ownCachedProfile, setOwnCachedProfile] = useState<UserProfile | null>(
     () =>
@@ -245,33 +269,75 @@ function ProfilePanelInner({
       !username &&
       ownProfileResolvedKey !== ownProfileKey);
 
-  const profileInfoHeader = (
-    <ProfileInfo
-      isOwnProfile={isOwnProfile}
-      isLoading={showProfileSkeleton}
-      name={shownName}
-      username={shownUsername}
-      userId={viewedUserId}
-      avatarUrl={shownAvatarUrl}
-      bio={shownBio}
-      isVerified={shownIsVerified}
-      postCount={postCount}
-      followersCount={shownFollowersCount}
-      followingCount={shownFollowingCount}
-      onEditProfile={onEditProfile}
-      relationship={{
-        kind: relKind,
-        label: relLabel,
-        isPrimary: relIsPrimary,
-        iconName: relIconName,
-        foreground: relForeground,
-        disabled: relDisabled,
-        acting: relActing,
-        onPress: handleRelationshipPress,
-        openingChat,
-        onMessagePress: handleMessagePress,
-      }}
-    />
+  const relationshipProp = useMemo(
+    () => ({
+      kind: relKind,
+      label: relLabel,
+      isPrimary: relIsPrimary,
+      iconName: relIconName,
+      foreground: relForeground,
+      disabled: relDisabled,
+      acting: relActing,
+      onPress: handleRelationshipPress,
+      openingChat,
+      onMessagePress: handleMessagePress,
+    }),
+    [
+      relKind,
+      relLabel,
+      relIsPrimary,
+      relIconName,
+      relForeground,
+      relDisabled,
+      relActing,
+      handleRelationshipPress,
+      openingChat,
+      handleMessagePress,
+    ],
+  );
+
+  const profileHeaderWithTabs = useMemo(
+    () => (
+      <>
+        <ProfileInfo
+          isOwnProfile={isOwnProfile}
+          isLoading={showProfileSkeleton}
+          name={shownName}
+          username={shownUsername}
+          userId={viewedUserId}
+          avatarUrl={shownAvatarUrl}
+          bio={shownBio}
+          isVerified={shownIsVerified}
+          postCount={postCount}
+          followersCount={shownFollowersCount}
+          followingCount={shownFollowingCount}
+          onEditProfile={onEditProfile}
+          relationship={relationshipProp}
+        />
+        <ProfileTabs
+          activeTab={activeProfileTab}
+          showSavedTab={isOwnProfile}
+          onSelectTab={handleSelectProfileTab}
+        />
+      </>
+    ),
+    [
+      isOwnProfile,
+      showProfileSkeleton,
+      shownName,
+      shownUsername,
+      viewedUserId,
+      shownAvatarUrl,
+      shownBio,
+      shownIsVerified,
+      postCount,
+      shownFollowersCount,
+      shownFollowingCount,
+      onEditProfile,
+      relationshipProp,
+      activeProfileTab,
+      handleSelectProfileTab,
+    ],
   );
 
   if (isProfileUnavailable && !isOwnProfile) {
@@ -293,64 +359,99 @@ function ProfilePanelInner({
     );
   }
 
-  const profileHeaderWithTabs = (
-    <>
-      {profileInfoHeader}
-      <ProfileTabs
-        activeTab={activeProfileTab}
-        showSavedTab={isOwnProfile}
-        onSelectTab={setProfileTab}
-      />
-    </>
-  );
-
   return (
     <View style={[styles.screen, { backgroundColor: theme.background }]}>
       <ProfileHeader username={shownUsername} />
 
-      {isOwnProfile && activeProfileTab === "saved" ? (
-        <StatusPanel
-          currentUserId={currentUserId}
-          chats={chats}
-          isOffline={isOffline}
-          isPaneActive={isPaneActive && mediaViewerItem === null}
-          refreshKey={refreshKey}
-          savedMode
-          hideFeedHeader
-          listHeaderComponent={profileHeaderWithTabs}
-          onOpenAuthorProfile={onOpenAuthorProfile}
-          onOpenMedia={handleOpenMedia}
-          onScroll={onScroll}
-        />
-      ) : activeProfileTab === "reposts" ? (
-        <StatusPanel
-          currentUserId={currentUserId}
-          chats={chats}
-          isOffline={isOffline}
-          isPaneActive={isPaneActive && mediaViewerItem === null}
-          refreshKey={refreshKey}
-          repostsMode
-          repostsUserId={viewedUserId}
-          hideFeedHeader
-          listHeaderComponent={profileHeaderWithTabs}
-          onOpenAuthorProfile={onOpenAuthorProfile}
-          onOpenMedia={handleOpenMedia}
-          onScroll={onScroll}
-        />
-      ) : (
-        <ProfilePosts
-          currentUserId={currentUserId}
-          viewedUserId={viewedUserId}
-          chats={chats}
-          isOffline={isOffline}
-          isPaneActive={isPaneActive && mediaViewerItem === null}
-          refreshKey={refreshKey}
-          headerElement={profileHeaderWithTabs}
-          onOpenAuthorProfile={onOpenAuthorProfile}
-          onOpenMedia={handleOpenMedia}
-          onScroll={onScroll}
-        />
-      )}
+      <View style={styles.tabsBody}>
+        <View
+          pointerEvents={activeProfileTab === "posts" ? "auto" : "none"}
+          style={[
+            styles.tabPane,
+            activeProfileTab === "posts"
+              ? styles.tabPaneVisible
+              : styles.tabPaneHidden,
+          ]}
+        >
+          <ProfilePosts
+            currentUserId={currentUserId}
+            viewedUserId={viewedUserId}
+            chats={chats}
+            isOffline={isOffline}
+            isPaneActive={
+              isPaneActive &&
+              mediaViewerItem === null &&
+              activeProfileTab === "posts"
+            }
+            refreshKey={refreshKey}
+            headerElement={profileHeaderWithTabs}
+            onOpenAuthorProfile={onOpenAuthorProfile}
+            onOpenMedia={handleOpenMedia}
+            onScroll={onScroll}
+          />
+        </View>
+
+        {visitedTabs.reposts ? (
+          <View
+            pointerEvents={activeProfileTab === "reposts" ? "auto" : "none"}
+            style={[
+              styles.tabPane,
+              activeProfileTab === "reposts"
+                ? styles.tabPaneVisible
+                : styles.tabPaneHidden,
+            ]}
+          >
+            <StatusPanel
+              currentUserId={currentUserId}
+              chats={chats}
+              isOffline={isOffline}
+              isPaneActive={
+                isPaneActive &&
+                mediaViewerItem === null &&
+                activeProfileTab === "reposts"
+              }
+              refreshKey={refreshKey}
+              repostsMode
+              repostsUserId={viewedUserId}
+              hideFeedHeader
+              listHeaderComponent={profileHeaderWithTabs}
+              onOpenAuthorProfile={onOpenAuthorProfile}
+              onOpenMedia={handleOpenMedia}
+              onScroll={onScroll}
+            />
+          </View>
+        ) : null}
+
+        {isOwnProfile && visitedTabs.saved ? (
+          <View
+            pointerEvents={activeProfileTab === "saved" ? "auto" : "none"}
+            style={[
+              styles.tabPane,
+              activeProfileTab === "saved"
+                ? styles.tabPaneVisible
+                : styles.tabPaneHidden,
+            ]}
+          >
+            <StatusPanel
+              currentUserId={currentUserId}
+              chats={chats}
+              isOffline={isOffline}
+              isPaneActive={
+                isPaneActive &&
+                mediaViewerItem === null &&
+                activeProfileTab === "saved"
+              }
+              refreshKey={refreshKey}
+              savedMode
+              hideFeedHeader
+              listHeaderComponent={profileHeaderWithTabs}
+              onOpenAuthorProfile={onOpenAuthorProfile}
+              onOpenMedia={handleOpenMedia}
+              onScroll={onScroll}
+            />
+          </View>
+        ) : null}
+      </View>
 
       <StatusMediaViewer
         visible={mediaViewerItem !== null}
@@ -367,6 +468,10 @@ export const ProfilePanel = memo(ProfilePanelInner);
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
+  tabsBody: { flex: 1 },
+  tabPane: { flex: 1 },
+  tabPaneVisible: { display: "flex" },
+  tabPaneHidden: { display: "none" },
   unavailableContainer: {
     flex: 1,
     alignItems: "center",
