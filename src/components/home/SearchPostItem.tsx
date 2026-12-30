@@ -64,6 +64,8 @@ type SearchPostItemProps = {
   onOpenComments: (item: StatusItem) => void;
   onOpenMedia: (item: StatusItem) => void;
   onShare: (item: StatusItem) => void;
+  onOpenMenu?: (item: StatusItem) => void;
+  onHidePost?: (item: StatusItem) => void;
 };
 
 const noop = () => undefined;
@@ -75,6 +77,8 @@ export const SearchPostItem = memo(function SearchPostItem({
   onOpenComments,
   onOpenMedia,
   onShare,
+  onOpenMenu,
+  onHidePost,
 }: SearchPostItemProps) {
   const theme = useTheme();
   const router = useRouter();
@@ -319,8 +323,8 @@ export const SearchPostItem = memo(function SearchPostItem({
       shouldMountVideo={false}
       videoMuted={muted}
       onAuthorPress={handleAuthorPress}
-      onHidePost={noop}
-      onOpenMenu={noop}
+      onHidePost={onHidePost ?? noop}
+      onOpenMenu={onOpenMenu ?? noop}
       onToggleLike={handleToggleLike}
       onShare={onShare}
       onPressRepost={setRepostTarget}

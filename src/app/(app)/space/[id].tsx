@@ -1,6 +1,6 @@
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import { ChevronLeft } from 'lucide-react-native';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -13,15 +13,19 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { EditPostModal } from '@/components/home/EditPostModal';
 import {
   SearchPostItem,
   SearchPostListModals,
 } from '@/components/home/SearchPostItem';
+import { StatusActionSheet } from '@/components/home/StatusActionSheet';
 import { AvatarBadge } from '@/components/shared/avatars/AvatarBadge';
 import { FeedSkeleton } from '@/components/shared/SkeletonLayouts';
+import { usePostFriendships } from '@/hooks/use-post-friendships';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/providers/auth-provider';
 import { ApiError } from '@/services/api/client';
+import { hideFeedPost } from '@/services/api/feed.api';
 import {
   setPendingCommentPost,
   subscribeCommentCountChange,
@@ -41,6 +45,7 @@ const SPACE_POSTS_PAGE_SIZE = 10;
 export default function SpaceDetailScreen() {
   const theme = useTheme();
   const router = useRouter();
+  const isFocused = useIsFocused();
   const { session } = useAuth();
   const currentUser = session?.user;
   const currentUserId = currentUser?.id ?? '';
@@ -64,6 +69,20 @@ export default function SpaceDetailScreen() {
 
   const [mediaViewerItem, setMediaViewerItem] = useState<StatusItem | null>(null);
   const [shareTarget, setShareTarget] = useState<StatusItem | null>(null);
+  const [menuTarget, setMenuTarget] = useState<StatusItem | null>(null);
+  const [editTarget, setEditTarget] = useState<StatusItem | null>(null);
+
+  const authorIds = useMemo(() => items.map((p) => p.userId), [items]);
+  const {
+    friendshipByUser,
+    friendshipActingIds,
+    handleFriendshipPress,
+    requestUnmutual,
+  } = usePostFriendships({
+    currentUserId,
+    authorIds,
+    isActive: isFocused,
+  });
 
   const seqRef = useRef(0);
   const refreshOnFocusRef = useRef(false);
@@ -285,6 +304,30 @@ export default function SpaceDetailScreen() {
     [router]
   );
 
+  const handleHideSpacePost = useCallback((post: StatusItem) => {
+    setItems((prev) => {
+      const idx = prev.findIndex((s) => s.id === post.id);
+      if (idx === -1) return prev;
+      const next = [...prev.slice(0, idx), ...prev.slice(idx + 1)];
+      void hideFeedPost(post.id).catch(() => {
+        setItems((current) =>
+          current.some((s) => s.id === post.id)
+            ? current
+            : [...current.slice(0, idx), post, ...current.slice(idx)]
+        );
+      });
+      return next;
+    });
+  }, []);
+
+  const handlePostDeleted = useCallback((statusId: string) => {
+    setItems((prev) => prev.filter((s) => s.id !== statusId));
+  }, []);
+
+  const handleUserBlocked = useCallback((blockedUserId: string) => {
+    setItems((prev) => prev.filter((s) => s.userId !== blockedUserId));
+  }, []);
+
   return (
     <SafeAreaView
       edges={['top', 'bottom']}
@@ -439,6 +482,8 @@ export default function SpaceDetailScreen() {
               onOpenComments={handleOpenComments}
               onOpenMedia={setMediaViewerItem}
               onShare={setShareTarget}
+              onOpenMenu={setMenuTarget}
+              onHidePost={handleHideSpacePost}
             />
           )}
           ListEmptyComponent={
@@ -492,6 +537,38 @@ export default function SpaceDetailScreen() {
         shareTarget={shareTarget}
         onCloseShare={() => setShareTarget(null)}
       />
+
+      {menuTarget ? (
+        <StatusActionSheet
+          target={menuTarget}
+          currentUserId={currentUserId}
+          friendshipStatus={friendshipByUser[menuTarget.userId]?.status}
+          friendshipActing={friendshipActingIds.has(menuTarget.userId)}
+          onClose={() => setMenuTarget(null)}
+          onEditPost={setEditTarget}
+          onHidePost={handleHideSpacePost}
+          onPostDeleted={handlePostDeleted}
+          onUserBlocked={handleUserBlocked}
+          onUnmutual={(authorId, authorName) =>
+            requestUnmutual(authorId, authorName)
+          }
+          onMutualAction={handleFriendshipPress}
+        />
+      ) : null}
+
+      {editTarget ? (
+        <EditPostModal
+          visible
+          post={editTarget}
+          currentUserId={currentUserId}
+          onClose={() => setEditTarget(null)}
+          onSaved={(updated) => {
+            setItems((prev) =>
+              prev.map((s) => (s.id === updated.id ? { ...s, ...updated } : s))
+            );
+          }}
+        />
+      ) : null}
     </SafeAreaView>
   );
 }
