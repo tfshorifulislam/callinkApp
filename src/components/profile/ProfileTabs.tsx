@@ -21,14 +21,22 @@ export interface ProfileTabsProps {
 
 const INDICATOR_HEIGHT = 2;
 
+type TabLayout = {
+  x: number;
+  width: number;
+};
+
 export const ProfileTabs = memo(function ProfileTabs({
   activeTab,
   showSavedTab,
   onSelectTab,
 }: ProfileTabsProps) {
   const theme = useTheme();
-  const [rowWidth, setRowWidth] = useState(0);
-  const translateX = useRef(new Animated.Value(0)).current;
+  const [tabLayouts, setTabLayouts] = useState<
+    Partial<Record<ProfileTabKey, TabLayout>>
+  >({});
+  const indicatorLeft = useRef(new Animated.Value(0)).current;
+  const indicatorWidth = useRef(new Animated.Value(0)).current;
   const hasMeasuredRef = useRef(false);
 
   const tabs = useMemo<{ key: ProfileTabKey; label: string }[]>(() => {
@@ -42,39 +50,50 @@ export const ProfileTabs = memo(function ProfileTabs({
     return base;
   }, [showSavedTab]);
 
-  const activeIndex = Math.max(
-    0,
-    tabs.findIndex((t) => t.key === activeTab),
-  );
-  const tabWidth = rowWidth > 0 ? rowWidth / tabs.length : 0;
+  const activeLayout = tabLayouts[activeTab];
 
   useEffect(() => {
-    if (tabWidth <= 0) return;
-    const targetX = activeIndex * tabWidth;
+    if (!activeLayout || activeLayout.width <= 0) return;
+
     if (!hasMeasuredRef.current) {
       hasMeasuredRef.current = true;
-      translateX.setValue(targetX);
+      indicatorLeft.setValue(activeLayout.x);
+      indicatorWidth.setValue(activeLayout.width);
       return;
     }
-    Animated.spring(translateX, {
-      toValue: targetX,
-      damping: 26,
-      mass: 0.8,
-      stiffness: 280,
-      useNativeDriver: true,
-    }).start();
-  }, [activeIndex, tabWidth, translateX]);
 
-  const handleLayout = (e: LayoutChangeEvent) => {
-    const nextWidth = e.nativeEvent.layout.width;
-    if (nextWidth > 0 && nextWidth !== rowWidth) {
-      setRowWidth(nextWidth);
-    }
+    Animated.parallel([
+      Animated.spring(indicatorLeft, {
+        toValue: activeLayout.x,
+        damping: 26,
+        mass: 0.8,
+        stiffness: 280,
+        useNativeDriver: false,
+      }),
+      Animated.spring(indicatorWidth, {
+        toValue: activeLayout.width,
+        damping: 26,
+        mass: 0.8,
+        stiffness: 280,
+        useNativeDriver: false,
+      }),
+    ]).start();
+  }, [activeLayout, indicatorLeft, indicatorWidth]);
+
+  const handleTabLayout = (key: ProfileTabKey) => (e: LayoutChangeEvent) => {
+    const { x, width } = e.nativeEvent.layout;
+    if (width <= 0) return;
+    setTabLayouts((prev) => {
+      const existing = prev[key];
+      if (existing && existing.x === x && existing.width === width) {
+        return prev;
+      }
+      return { ...prev, [key]: { x, width } };
+    });
   };
 
   return (
     <View
-      onLayout={handleLayout}
       accessibilityRole="tablist"
       style={[
         styles.tabsRow,
@@ -86,6 +105,7 @@ export const ProfileTabs = memo(function ProfileTabs({
         return (
           <Pressable
             key={tab.key}
+            onLayout={handleTabLayout(tab.key)}
             accessibilityRole="tab"
             accessibilityLabel={tab.label}
             accessibilityState={{ selected: isActive }}
@@ -111,15 +131,15 @@ export const ProfileTabs = memo(function ProfileTabs({
         );
       })}
 
-      {tabWidth > 0 ? (
+      {activeLayout && activeLayout.width > 0 ? (
         <Animated.View
           pointerEvents="none"
           style={[
             styles.indicator,
             {
-              width: tabWidth,
               backgroundColor: theme.text,
-              transform: [{ translateX }],
+              left: indicatorLeft,
+              width: indicatorWidth,
             },
           ]}
         />
@@ -155,7 +175,6 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     bottom: 0,
     height: INDICATOR_HEIGHT,
-    left: 0,
     position: "absolute",
   },
 });
