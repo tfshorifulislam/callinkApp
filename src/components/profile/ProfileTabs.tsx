@@ -32,7 +32,10 @@ export const ProfileTabs = memo(function ProfileTabs({
   onSelectTab,
 }: ProfileTabsProps) {
   const theme = useTheme();
-  const [tabLayouts, setTabLayouts] = useState<
+  const [btnLayouts, setBtnLayouts] = useState<
+    Partial<Record<ProfileTabKey, TabLayout>>
+  >({});
+  const [textLayouts, setTextLayouts] = useState<
     Partial<Record<ProfileTabKey, TabLayout>>
   >({});
   const indicatorLeft = useRef(new Animated.Value(0)).current;
@@ -50,7 +53,22 @@ export const ProfileTabs = memo(function ProfileTabs({
     return base;
   }, [showSavedTab]);
 
-  const activeLayout = tabLayouts[activeTab];
+  const activeBtnLayout = btnLayouts[activeTab];
+  const activeTextLayout = textLayouts[activeTab];
+  const activeLayout = useMemo<TabLayout | undefined>(() => {
+    if (
+      !activeBtnLayout ||
+      !activeTextLayout ||
+      activeBtnLayout.width <= 0 ||
+      activeTextLayout.width <= 0
+    ) {
+      return undefined;
+    }
+    return {
+      x: activeBtnLayout.x + activeTextLayout.x,
+      width: activeTextLayout.width,
+    };
+  }, [activeBtnLayout, activeTextLayout]);
 
   useEffect(() => {
     if (!activeLayout || activeLayout.width <= 0) return;
@@ -80,10 +98,22 @@ export const ProfileTabs = memo(function ProfileTabs({
     ]).start();
   }, [activeLayout, indicatorLeft, indicatorWidth]);
 
-  const handleTabLayout = (key: ProfileTabKey) => (e: LayoutChangeEvent) => {
+  const handleBtnLayout = (key: ProfileTabKey) => (e: LayoutChangeEvent) => {
     const { x, width } = e.nativeEvent.layout;
     if (width <= 0) return;
-    setTabLayouts((prev) => {
+    setBtnLayouts((prev) => {
+      const existing = prev[key];
+      if (existing && existing.x === x && existing.width === width) {
+        return prev;
+      }
+      return { ...prev, [key]: { x, width } };
+    });
+  };
+
+  const handleTextLayout = (key: ProfileTabKey) => (e: LayoutChangeEvent) => {
+    const { x, width } = e.nativeEvent.layout;
+    if (width <= 0) return;
+    setTextLayouts((prev) => {
       const existing = prev[key];
       if (existing && existing.x === x && existing.width === width) {
         return prev;
@@ -105,7 +135,7 @@ export const ProfileTabs = memo(function ProfileTabs({
         return (
           <Pressable
             key={tab.key}
-            onLayout={handleTabLayout(tab.key)}
+            onLayout={handleBtnLayout(tab.key)}
             accessibilityRole="tab"
             accessibilityLabel={tab.label}
             accessibilityState={{ selected: isActive }}
@@ -117,6 +147,7 @@ export const ProfileTabs = memo(function ProfileTabs({
           >
             <Text
               numberOfLines={1}
+              onLayout={handleTextLayout(tab.key)}
               style={[
                 styles.tabLabel,
                 {
@@ -152,6 +183,7 @@ const styles = StyleSheet.create({
   tabsRow: {
     borderBottomWidth: StyleSheet.hairlineWidth,
     flexDirection: "row",
+    paddingHorizontal: 12,
     position: "relative",
     width: "100%",
   },
@@ -160,6 +192,7 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: "center",
     minHeight: 44,
+    minWidth: 0,
     paddingVertical: 11,
   },
   tabPressed: {

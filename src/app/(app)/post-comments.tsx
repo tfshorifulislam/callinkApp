@@ -1,5 +1,4 @@
-import { useIsFocused } from "@react-navigation/native";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
 
@@ -43,20 +42,31 @@ export default function PostCommentsScreen() {
   const currentUserId = session?.user.id ?? "";
 
   const params = useLocalSearchParams<{
-    postId?: string;
-    postAuthorId?: string;
-    focusCommentId?: string;
-    initialCommentCount?: string;
+    postId?: string | string[];
+    postAuthorId?: string | string[];
+    focusCommentId?: string | string[];
+    initialCommentCount?: string | string[];
   }>();
 
-  const postId = typeof params.postId === "string" ? params.postId : "";
+  const rawPostId = Array.isArray(params.postId) ? params.postId[0] : params.postId;
+  const rawPostAuthorId = Array.isArray(params.postAuthorId)
+    ? params.postAuthorId[0]
+    : params.postAuthorId;
+  const rawFocusCommentId = Array.isArray(params.focusCommentId)
+    ? params.focusCommentId[0]
+    : params.focusCommentId;
+  const rawInitialCommentCount = Array.isArray(params.initialCommentCount)
+    ? params.initialCommentCount[0]
+    : params.initialCommentCount;
+
+  const postId = typeof rawPostId === "string" ? rawPostId : "";
   const postAuthorId =
-    typeof params.postAuthorId === "string" ? params.postAuthorId : null;
+    typeof rawPostAuthorId === "string" ? rawPostAuthorId : null;
   const focusCommentId =
-    typeof params.focusCommentId === "string" ? params.focusCommentId : null;
+    typeof rawFocusCommentId === "string" ? rawFocusCommentId : null;
   const parsedInitialCount =
-    typeof params.initialCommentCount === "string"
-      ? Number(params.initialCommentCount)
+    typeof rawInitialCommentCount === "string"
+      ? Number(rawInitialCommentCount)
       : undefined;
   const initialCommentCount =
     typeof parsedInitialCount === "number" && Number.isFinite(parsedInitialCount)
@@ -239,9 +249,17 @@ export default function PostCommentsScreen() {
 
   const handleCommentCountChange = useCallback(
     (id: string, commentCount: number) => {
-      setPost((prev) => (prev ? { ...prev, commentCount } : prev));
+      let changed = false;
+      setPost((prev) => {
+        if (!prev) return prev;
+        if (prev.commentCount === commentCount) return prev;
+        changed = true;
+        return { ...prev, commentCount };
+      });
       emitCommentCountChange(id, commentCount);
-      dispatch(baseApi.util.invalidateTags(["StatusFeed", "Status"]));
+      if (changed) {
+        dispatch(baseApi.util.invalidateTags(["StatusFeed", "Status"]));
+      }
     },
     [dispatch],
   );
@@ -323,27 +341,33 @@ export default function PostCommentsScreen() {
         onAuthorPress={handleAuthorPress}
       />
 
-      <StatusMediaViewer
-        visible={mediaViewerItem !== null}
-        item={mediaViewerItem as StatusItem}
-        onClose={() => setMediaViewerItem(null)}
-      />
+      {mediaViewerItem ? (
+        <StatusMediaViewer
+          visible
+          item={mediaViewerItem}
+          onClose={() => setMediaViewerItem(null)}
+        />
+      ) : null}
 
-      <ShareStatusModal
-        visible={Boolean(shareTarget)}
-        status={shareTarget}
-        chats={chats}
-        onClose={() => setShareTarget(null)}
-      />
+      {shareTarget ? (
+        <ShareStatusModal
+          visible
+          status={shareTarget}
+          chats={chats}
+          onClose={() => setShareTarget(null)}
+        />
+      ) : null}
 
-      <RepostModal
-        item={repostTarget}
-        currentUserId={currentUserId}
-        onClose={() => setRepostTarget(null)}
-        onRepost={handleRepost}
-        onQuoteRepost={handleQuoteRepost}
-        onUndoRepost={handleUndoRepost}
-      />
+      {repostTarget ? (
+        <RepostModal
+          item={repostTarget}
+          currentUserId={currentUserId}
+          onClose={() => setRepostTarget(null)}
+          onRepost={handleRepost}
+          onQuoteRepost={handleQuoteRepost}
+          onUndoRepost={handleUndoRepost}
+        />
+      ) : null}
     </View>
   );
 }

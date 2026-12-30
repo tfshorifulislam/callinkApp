@@ -1023,7 +1023,7 @@ export function PostCommentsModal({
             <ArrowLeft size={22} color={theme.text} />
           </Pressable>
           <Text style={[styles.title, { color: theme.text }]}>
-            Thread
+            QMeet
             {commentCount > 0 ? ` (${formatCompactCount(commentCount)})` : ""}
           </Text>
           <View style={styles.screenBackBtn} />
