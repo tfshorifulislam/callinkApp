@@ -1,9 +1,11 @@
 import * as ImagePicker from "expo-image-picker";
-import { useState } from "react";
+import { type ComponentRef, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  Keyboard,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -47,6 +49,17 @@ export default function EditProfileScreen() {
   } | null>(null);
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [avatarProgress, setAvatarProgress] = useState(0);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
+  const bioFocusedRef = useRef(false);
+
+  useEffect(() => {
+    const sub = Keyboard.addListener("keyboardDidShow", () => {
+      if (bioFocusedRef.current) {
+        scrollRef.current?.scrollToEnd({ animated: true });
+      }
+    });
+    return () => sub.remove();
+  }, []);
 
   if (profile && syncedProfileId !== profile.id) {
     setSyncedProfileId(profile.id);
@@ -252,6 +265,7 @@ export default function EditProfileScreen() {
   return (
     <SettingsScreenShell
       title="Profile Name"
+      scrollRef={scrollRef}
       contentContainerStyle={styles.body}
     >
       <View style={styles.avatarSection}>
@@ -434,9 +448,19 @@ export default function EditProfileScreen() {
         <TextInput
           value={bio}
           onChangeText={handleBioChange}
+          onFocus={() => {
+            bioFocusedRef.current = true;
+            setTimeout(() => {
+              scrollRef.current?.scrollToEnd({ animated: true });
+            }, 120);
+          }}
+          onBlur={() => {
+            bioFocusedRef.current = false;
+          }}
           placeholder="Bio"
           placeholderTextColor={theme.textSecondary}
           multiline
+          scrollEnabled
           maxLength={BIO_MAX_LENGTH}
           textAlignVertical="top"
           accessibilityLabel="Bio"
@@ -488,6 +512,7 @@ export default function EditProfileScreen() {
 const styles = StyleSheet.create({
   body: {
     gap: 16,
+    paddingBottom: 24,
     paddingHorizontal: 16,
     paddingTop: 20,
   },
@@ -549,6 +574,7 @@ const styles = StyleSheet.create({
   },
   bioInput: {
     height: undefined,
+    maxHeight: 160,
     minHeight: 96,
     paddingBottom: 12,
     paddingTop: 12,

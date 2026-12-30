@@ -1,7 +1,9 @@
 import { useRouter } from "expo-router";
 import { ArrowLeft, ChevronRight } from "lucide-react-native";
-import { type ReactNode } from "react";
+import { type ComponentRef, type ReactNode, type RefObject } from "react";
 import {
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -18,6 +20,7 @@ export interface SettingsScreenShellProps {
   title: string;
   headerRight?: ReactNode;
   contentContainerStyle?: StyleProp<ViewStyle>;
+  scrollRef?: RefObject<ComponentRef<typeof ScrollView> | null>;
   children: ReactNode;
 }
 
@@ -29,6 +32,7 @@ export function SettingsScreenShell({
   title,
   headerRight,
   contentContainerStyle,
+  scrollRef,
   children,
 }: SettingsScreenShellProps) {
   const theme = useTheme();
@@ -62,12 +66,20 @@ export function SettingsScreenShell({
         <View style={styles.headerSideRight}>{headerRight ?? null}</View>
       </View>
 
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={[styles.body, contentContainerStyle]}
+      <KeyboardAvoidingView
+        style={styles.keyboardWrap}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
       >
-        {children}
-      </ScrollView>
+        <ScrollView
+          ref={scrollRef}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={[styles.body, contentContainerStyle]}
+        >
+          {children}
+        </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
@@ -220,5 +232,8 @@ const styles = StyleSheet.create({
     height: StyleSheet.hairlineWidth,
     marginLeft: 68,
     opacity: 0.6,
+  },
+  keyboardWrap: {
+    flex: 1,
   },
 });
