@@ -479,7 +479,7 @@ export const StatusMedia = memo(function StatusMedia({
 
   let mediaContent: React.ReactNode = null;
 
-  if (item.type === "text") {
+  if (item.type === "text" || item.type === "poll") {
     mediaContent = null;
   } else if (item.type === "video" && item.videoUrl && activePlayerUri) {
     mediaContent = mediaUnavailableOffline ? (

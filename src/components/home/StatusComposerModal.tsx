@@ -9,7 +9,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import type { VideoThumbnail } from 'expo-video';
 import { SymbolView } from 'expo-symbols';
-import { Mic, Upload, X } from 'lucide-react-native';
+import { BarChart2, Mic, Upload, X } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -27,6 +27,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { PollComposerSection } from '@/components/home/PollComposerSection';
 import {
   StatusAudioRecorderCard,
   StatusPickedMediaPreview,
@@ -48,6 +49,14 @@ import {
   MAX_STATUS_VIDEO_DURATION_SECONDS,
 } from '@/services/api/statuses.api';
 import { readLocalFileAsArrayBuffer } from '@/services/api/upload-utils';
+import {
+  createPoll,
+  MAX_POLL_OPTIONS,
+  MAX_POLL_OPTION_LENGTH,
+  MAX_POLL_QUESTION_LENGTH,
+  MIN_POLL_OPTIONS,
+} from '@/services/api/polls.api';
+import type { PollDurationHours } from '@/types/chat';
 import { ApiError } from '@/services/api/client';
 import {
   compressAndSaveVideoThumbnail,
@@ -204,6 +213,11 @@ export function StatusComposerModal({
   const [uploadProgress, setUploadProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [preparingAudio, setPreparingAudio] = useState(false);
+  const [pollMode, setPollMode] = useState(false);
+  const [pollOptions, setPollOptions] = useState<string[]>(['', '']);
+  const [pollDurationHours, setPollDurationHours] =
+    useState<PollDurationHours>(24);
+  const [pollPreview, setPollPreview] = useState(false);
 
   const audioRecorder = useAudioRecorder(AUDIO_RECORDING_OPTIONS);
   const [recordMode, setRecordMode] = useState(false);
@@ -216,8 +230,11 @@ export function StatusComposerModal({
   const startingRecordingRef = useRef(false);
   const recordedAudioUriRef = useRef<string | null>(null);
 
-  const maxChars =
-    pickedMedia || recordMode ? MAX_IMAGE_CAPTION_LENGTH : MAX_TEXT_STATUS_LENGTH;
+  const maxChars = pollMode
+    ? MAX_POLL_QUESTION_LENGTH
+    : pickedMedia || recordMode
+      ? MAX_IMAGE_CAPTION_LENGTH
+      : MAX_TEXT_STATUS_LENGTH;
 
   const { suggestions: mentionSuggestions, selectMention } =
     useMentionAutocomplete(content, setContent, { maxLength: maxChars });
@@ -467,8 +484,19 @@ export function StatusComposerModal({
 
   const handleCloseModal = useCallback(() => {
     if (posting) return;
+    const hasPollDraft =
+      pollMode && pollOptions.some((o) => o.trim().length > 0);
     const hasDraft =
-      content.trim().length > 0 || Boolean(pickedMedia) || recordMode;
+      content.trim().length > 0 ||
+      Boolean(pickedMedia) ||
+      recordMode ||
+      hasPollDraft;
+    const resetPollDraft = () => {
+      setPollMode(false);
+      setPollOptions(['', '']);
+      setPollDurationHours(24);
+      setPollPreview(false);
+    };
     if (asScreen && hasDraft) {
       Alert.alert(
         'Discard post?',
@@ -488,6 +516,7 @@ export function StatusComposerModal({
               thumbResultRef.current = null;
               deleteTempThumbnailFile(videoThumbnailUri);
               setVideoThumbnailUri(null);
+              resetPollDraft();
               void resetRecordingState();
               onClose();
             },
@@ -505,9 +534,10 @@ export function StatusComposerModal({
     thumbResultRef.current = null;
     deleteTempThumbnailFile(videoThumbnailUri);
     setVideoThumbnailUri(null);
+    resetPollDraft();
     void resetRecordingState();
     onClose();
-  }, [asScreen, content, onClose, pickedMedia, posting, recordMode, resetRecordingState, videoThumbnailUri]);
+  }, [asScreen, content, onClose, pickedMedia, pollMode, pollOptions, posting, recordMode, resetRecordingState, videoThumbnailUri]);
 
   useEffect(() => {
     if (!asScreen || !visible) return;
@@ -766,18 +796,51 @@ export function StatusComposerModal({
   const handlePublish = async () => {
     const trimmed = content.trim();
     if (posting || publishingRef.current || recordMode || preparingAudio) return;
-    if (!trimmed && !pickedMedia) {
-      setError('Please enter some text or select media before publishing.');
-      return;
-    }
-    // Media posts always require a caption.
-    if (pickedMedia && !trimmed) {
-      setError('A caption is required for photo, video, and audio posts.');
-      return;
-    }
-    if (trimmed.length > maxChars) {
-      setError(`Post cannot exceed ${maxChars} characters.`);
-      return;
+    if (pollMode) {
+      if (!trimmed) {
+        setError('Please enter a poll question.');
+        return;
+      }
+      if (trimmed.length > MAX_POLL_QUESTION_LENGTH) {
+        setError(
+          `Poll question cannot exceed ${MAX_POLL_QUESTION_LENGTH} characters.`
+        );
+        return;
+      }
+      const trimmedOptions = pollOptions.map((o) => o.trim());
+      if (
+        trimmedOptions.length < MIN_POLL_OPTIONS ||
+        trimmedOptions.length > MAX_POLL_OPTIONS
+      ) {
+        setError(
+          `Please provide between ${MIN_POLL_OPTIONS} and ${MAX_POLL_OPTIONS} poll options.`
+        );
+        return;
+      }
+      if (trimmedOptions.some((o) => o.length === 0)) {
+        setError('All poll options must be non-empty.');
+        return;
+      }
+      if (trimmedOptions.some((o) => o.length > MAX_POLL_OPTION_LENGTH)) {
+        setError(
+          `Poll options cannot exceed ${MAX_POLL_OPTION_LENGTH} characters.`
+        );
+        return;
+      }
+    } else {
+      if (!trimmed && !pickedMedia) {
+        setError('Please enter some text or select media before publishing.');
+        return;
+      }
+      // Media posts always require a caption.
+      if (pickedMedia && !trimmed) {
+        setError('A caption is required for photo, video, and audio posts.');
+        return;
+      }
+      if (trimmed.length > maxChars) {
+        setError(`Post cannot exceed ${maxChars} characters.`);
+        return;
+      }
     }
 
     publishingRef.current = true;
@@ -786,7 +849,13 @@ export function StatusComposerModal({
     setUploadProgress(0);
 
     try {
-      if (mediaType === 'image' && pickedMedia) {
+      if (pollMode) {
+        await createPoll({
+          question: trimmed,
+          options: pollOptions.map((o) => o.trim()),
+          durationHours: pollDurationHours,
+        });
+      } else if (mediaType === 'image' && pickedMedia) {
         await createImageStatus(
           {
             uri: pickedMedia.uri,
@@ -858,6 +927,10 @@ export function StatusComposerModal({
         recordedAudioUriRef.current = null;
       }
       setContent('');
+      setPollMode(false);
+      setPollOptions(['', '']);
+      setPollDurationHours(24);
+      setPollPreview(false);
       setPickedMedia(null);
       setMediaType('none');
       setUploadProgress(0);
@@ -883,7 +956,10 @@ export function StatusComposerModal({
   };
 
   const canPublish =
-    (Boolean(content.trim()) || Boolean(pickedMedia)) &&
+    (pollMode
+      ? Boolean(content.trim()) &&
+        pollOptions.filter((o) => o.trim().length > 0).length >= MIN_POLL_OPTIONS
+      : Boolean(content.trim()) || Boolean(pickedMedia)) &&
     !posting &&
     !recordMode &&
     !preparingAudio;
@@ -987,9 +1063,11 @@ export function StatusComposerModal({
                   autoFocus
                   maxLength={maxChars}
                   placeholder={
-                    pickedMedia
-                      ? 'Add a caption (required)...'
-                      : "What's new?"
+                    pollMode
+                      ? 'Ask a question...'
+                      : pickedMedia
+                        ? 'Add a caption (required)...'
+                        : "What's new?"
                   }
                   placeholderTextColor={composerPlaceholderColor}
                   cursorColor={theme.primary}
@@ -1041,7 +1119,44 @@ export function StatusComposerModal({
                   />
                 ) : null}
 
-                {!pickedMedia && !recordMode ? (
+                {pollMode ? (
+                  <PollComposerSection
+                    question={content}
+                    options={pollOptions}
+                    durationHours={pollDurationHours}
+                    showPreview={pollPreview}
+                    theme={theme}
+                    onChangeOption={(idx, val) => {
+                      setError(null);
+                      setPollOptions((prev) =>
+                        prev.map((item, i) => (i === idx ? val : item))
+                      );
+                    }}
+                    onAddOption={() => {
+                      setError(null);
+                      setPollOptions((prev) =>
+                        prev.length < MAX_POLL_OPTIONS ? [...prev, ''] : prev
+                      );
+                    }}
+                    onRemoveOption={(idx) => {
+                      setError(null);
+                      setPollOptions((prev) =>
+                        prev.length > MIN_POLL_OPTIONS
+                          ? prev.filter((_, i) => i !== idx)
+                          : prev
+                      );
+                    }}
+                    onChangeDuration={setPollDurationHours}
+                    onTogglePreview={() => setPollPreview((p) => !p)}
+                    onExitPollMode={() => {
+                      setPollMode(false);
+                      setPollPreview(false);
+                      setError(null);
+                    }}
+                  />
+                ) : null}
+
+                {!pickedMedia && !recordMode && !pollMode ? (
                   <View style={styles.screenToolbar}>
                     <Pressable
                       onPress={handlePickImage}
@@ -1129,6 +1244,29 @@ export function StatusComposerModal({
                           { color: theme.textSecondary },
                         ]}>
                         Record
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      onPress={() => {
+                        setError(null);
+                        setPollMode(true);
+                        if (content.length > MAX_POLL_QUESTION_LENGTH) {
+                          setContent(content.slice(0, MAX_POLL_QUESTION_LENGTH));
+                        }
+                      }}
+                      hitSlop={8}
+                      style={[
+                        styles.screenToolBtn,
+                        { backgroundColor: theme.backgroundElement },
+                      ]}>
+                      <BarChart2 size={16} color={theme.textSecondary} />
+                      <Text
+                        style={[
+                          styles.screenToolText,
+                          { color: theme.textSecondary },
+                        ]}>
+                        Poll
                       </Text>
                     </Pressable>
                   </View>
@@ -1258,7 +1396,7 @@ export function StatusComposerModal({
             ) : null}
 
             {/* Media picker buttons */}
-            {!pickedMedia && !recordMode ? (
+            {!pickedMedia && !recordMode && !pollMode ? (
               <>
                 <View style={styles.mediaBtnsGrid}>
                   <Pressable
@@ -1342,6 +1480,27 @@ export function StatusComposerModal({
                       Record Audio
                     </Text>
                   </Pressable>
+
+                  <Pressable
+                    onPress={() => {
+                      setError(null);
+                      setPollMode(true);
+                      if (content.length > MAX_POLL_QUESTION_LENGTH) {
+                        setContent(content.slice(0, MAX_POLL_QUESTION_LENGTH));
+                      }
+                    }}
+                    style={[
+                      styles.mediaBtn,
+                      {
+                        backgroundColor: theme.backgroundElement,
+                        borderColor: theme.border,
+                      },
+                    ]}>
+                    <BarChart2 size={17} color={theme.primaryRing} />
+                    <Text style={[styles.mediaBtnText, { color: theme.text }]}>
+                      Poll
+                    </Text>
+                  </Pressable>
                 </View>
                 <Text
                   style={[styles.videoLimitHint, { color: theme.textSecondary }]}>
@@ -1361,9 +1520,11 @@ export function StatusComposerModal({
                 multiline
                 maxLength={maxChars}
                 placeholder={
-                  pickedMedia
-                    ? 'Add a caption (required)...'
-                    : "Share what's on your mind..."
+                  pollMode
+                    ? 'Ask a question...'
+                    : pickedMedia
+                      ? 'Add a caption (required)...'
+                      : "Share what's on your mind..."
                 }
                 placeholderTextColor={composerPlaceholderColor}
                 cursorColor={theme.primary}
@@ -1390,6 +1551,43 @@ export function StatusComposerModal({
               suggestions={mentionSuggestions}
               onSelect={selectMention}
             />
+
+            {pollMode ? (
+              <PollComposerSection
+                question={content}
+                options={pollOptions}
+                durationHours={pollDurationHours}
+                showPreview={pollPreview}
+                theme={theme}
+                onChangeOption={(idx, val) => {
+                  setError(null);
+                  setPollOptions((prev) =>
+                    prev.map((item, i) => (i === idx ? val : item))
+                  );
+                }}
+                onAddOption={() => {
+                  setError(null);
+                  setPollOptions((prev) =>
+                    prev.length < MAX_POLL_OPTIONS ? [...prev, ''] : prev
+                  );
+                }}
+                onRemoveOption={(idx) => {
+                  setError(null);
+                  setPollOptions((prev) =>
+                    prev.length > MIN_POLL_OPTIONS
+                      ? prev.filter((_, i) => i !== idx)
+                      : prev
+                  );
+                }}
+                onChangeDuration={setPollDurationHours}
+                onTogglePreview={() => setPollPreview((p) => !p)}
+                onExitPollMode={() => {
+                  setPollMode(false);
+                  setPollPreview(false);
+                  setError(null);
+                }}
+              />
+            ) : null}
 
             {error ? (
               <View style={styles.errorBanner}>

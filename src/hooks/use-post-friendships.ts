@@ -244,7 +244,7 @@ export function usePostFriendships({
 
   // Fetch friendship status once per unique author in the feed.
   useEffect(() => {
-    if (authorIds.length === 0) return;
+    if (!currentUserId || authorIds.length === 0) return;
     for (const authorId of authorIds) {
       if (!authorId || authorId === currentUserId) continue;
       if (friendshipRequestedRef.current.has(authorId)) continue;
@@ -290,7 +290,12 @@ export function usePostFriendships({
   // Keep the active creator synchronized with the backend when returning to
   // the pane or switching to a Reel.
   useEffect(() => {
-    if (!isActive || !activeAuthorId || activeAuthorId === currentUserId) {
+    if (
+      !currentUserId ||
+      !isActive ||
+      !activeAuthorId ||
+      activeAuthorId === currentUserId
+    ) {
       return;
     }
     const seqAtStart = friendshipSeqRef.current.get(activeAuthorId) ?? 0;

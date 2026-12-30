@@ -1907,5 +1907,30 @@ export function useStatusFeed({
     flushPendingLocalVideo,
     handleAudioPlaybackStart,
     handleVideoAspectRatio,
+    handlePollUpdated: useCallback(
+      (statusId: string, updatedPoll: import("@/types/chat").PollData) => {
+        setItems((prev) => {
+          let changed = false;
+          const next = prev.map((post) => {
+            if (post.id !== statusId) return post;
+            changed = true;
+            return { ...post, poll: updatedPoll };
+          });
+          return changed ? next : prev;
+        });
+        if (singleAuthorId) {
+          updateProfilePostsCacheItems(singleAuthorId, (prev) => {
+            let changed = false;
+            const next = prev.map((post) => {
+              if (post.id !== statusId) return post;
+              changed = true;
+              return { ...post, poll: updatedPoll };
+            });
+            return changed ? next : prev;
+          });
+        }
+      },
+      [singleAuthorId],
+    ),
   };
 }

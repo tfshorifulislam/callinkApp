@@ -227,7 +227,33 @@ export type SendMessageInput = {
   clientMessageId?: string;
 };
 
-export type StatusType = 'text' | 'image' | 'video' | 'audio';
+export type StatusType = 'text' | 'image' | 'video' | 'audio' | 'poll';
+
+export type PollDurationHours = 1 | 24 | 72 | 168;
+
+export type PollOptionData = {
+  id: string;
+  text: string;
+  position: number;
+  voteCount: number;
+  percentage: number;
+};
+
+export type PollData = {
+  id: string;
+  statusId: string;
+  userId: string;
+  question: string;
+  options: PollOptionData[];
+  totalVotes: number;
+  expiresAt: string;
+  isClosed: boolean;
+  isExpired: boolean;
+  closedAt: string | null;
+  createdAt: string;
+  hasVoted: boolean;
+  userVotedOptionId: string | null;
+};
 
 export type StatusAuthor = {
   id: string;
@@ -281,6 +307,7 @@ export type StatusItem = {
   repost?: PostRepostInfo | null;
   author: StatusAuthor;
   mentionedUsers?: { id: string; username: string }[];
+  poll?: PollData | null;
   /** Personalized-feed provenance; absent on non-feed status responses. */
   feedSource?: FeedSource;
   /** Optional backend-provided explanation for recommended posts. */

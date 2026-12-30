@@ -230,27 +230,31 @@ export function StatusActionSheet({
                       { backgroundColor: theme.backgroundElement },
                     ]}
                   >
-                    <Pressable
-                      onPress={() => {
-                        onClose();
-                        onEditPost(target);
-                      }}
-                      style={({ pressed }) => [
-                        styles.menuItem,
-                        pressed && styles.menuItemPressed,
-                      ]}
-                    >
-                      <Text style={[styles.menuItemText, { color: theme.text }]}>
-                        Edit Post
-                      </Text>
-                      <Pencil size={18} color={theme.text} />
-                    </Pressable>
-                    <View
-                      style={[
-                        styles.sheetSeparator,
-                        { backgroundColor: theme.border },
-                      ]}
-                    />
+                    {target.type !== "poll" ? (
+                      <>
+                        <Pressable
+                          onPress={() => {
+                            onClose();
+                            onEditPost(target);
+                          }}
+                          style={({ pressed }) => [
+                            styles.menuItem,
+                            pressed && styles.menuItemPressed,
+                          ]}
+                        >
+                          <Text style={[styles.menuItemText, { color: theme.text }]}>
+                            Edit Post
+                          </Text>
+                          <Pencil size={18} color={theme.text} />
+                        </Pressable>
+                        <View
+                          style={[
+                            styles.sheetSeparator,
+                            { backgroundColor: theme.border },
+                          ]}
+                        />
+                      </>
+                    ) : null}
                     <Pressable
                       onPress={() => {
                         onClose();

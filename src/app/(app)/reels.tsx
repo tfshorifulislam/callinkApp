@@ -7,7 +7,9 @@ import {
   AppState,
   FlatList,
   Image,
+  Platform,
   Pressable,
+  RefreshControl,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -32,7 +34,6 @@ import { usePostFriendships } from '@/hooks/use-post-friendships';
 import { hideFeedPost } from '@/services/api/feed.api';
 import { getReels } from '@/services/api/reels.api';
 import { getStatusById, resolveStatusMediaUrl } from '@/services/api/statuses.api';
-import { useConnectivity } from '@/services/network/connectivity';
 import { requestStatusMediaRefresh, subscribeStatusMediaRefreshed } from '@/services/media/status-media-urls';
 import {
   emitStatusRepostState,
@@ -65,21 +66,6 @@ type ReelsViewToken = {
   index?: number | null;
   item?: StatusItem | null;
 };
-
-function formatPostTime(createdAt: string): string {
-  const d = new Date(createdAt);
-  if (!Number.isFinite(d.getTime())) return '';
-  const diffMs = Date.now() - d.getTime();
-  const diffSec = Math.floor(diffMs / 1000);
-  if (diffSec < 60) return 'just now';
-  const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin}m ago`;
-  const diffH = Math.floor(diffMin / 60);
-  if (diffH < 24) return `${diffH}h ago`;
-  const diffD = Math.floor(diffH / 24);
-  if (diffD < 7) return `${diffD}d ago`;
-  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-}
 
 function commitPlayerSeek(
   targetPlayer: VideoPlayer,
@@ -143,11 +129,7 @@ const ReelItem = memo(function ReelItem({
   const imageUri = resolveStatusMediaUrl(item.imageUrl);
   const avatarUri = resolveStatusMediaUrl(item.author?.avatarUrl);
 
-  const postTime = useMemo(() => formatPostTime(item.createdAt), [item.createdAt]);
-
   const authorName = item.author?.name ?? item.author?.username ?? item.userId;
-  const authorUsername = item.author?.username;
-  const showUsername = Boolean(authorUsername && authorUsername !== authorName);
 
   const handleAuthorPress = useCallback(() => {
     const author = item.author;
@@ -338,61 +320,45 @@ const ReelItem = memo(function ReelItem({
 
       <View
         style={[
-          styles.bottomOverlay,
-          {
-            height: 200 + bottomInset,
-            experimental_backgroundImage: `linear-gradient(to bottom, ${withAlpha(theme.mediaBackground, 0)} 0%, ${withAlpha(theme.mediaBackground, 0.24)} 48%, ${withAlpha(theme.mediaBackground, 0.65)} 100%)`,
-          },
-        ]}
-        pointerEvents="none"
-      />
-
-      <View
-        style={[
           styles.overlayContent,
           {
-            bottom: bottomInset + 36,
-            left: 16 + insets.left,
-            right: 88 + insets.right,
+            bottom: bottomInset + 22,
+            left: 14 + insets.left,
+            right: 76 + insets.right,
           },
         ]}
       >
         <View style={styles.creatorRow}>
-          <View style={styles.creatorMeta}>
-            <Pressable onPress={handleAuthorPress} hitSlop={10} style={styles.namePressable}>
-              <Text
-                style={[styles.authorName, { color: theme.onMedia }]}
-                numberOfLines={1}
-              >
-                {authorName}
+          <Pressable
+            accessibilityLabel="Creator profile"
+            accessibilityRole="button"
+            hitSlop={8}
+            onPress={handleAuthorPress}
+            style={[
+              styles.creatorAvatar,
+              {
+                borderColor: theme.onMedia,
+                backgroundColor: withAlpha(theme.primary, 0.3),
+              },
+            ]}
+          >
+            {avatarUri ? (
+              <Image source={{ uri: avatarUri }} style={styles.creatorAvatarImage} />
+            ) : (
+              <Text style={[styles.creatorAvatarInitial, { color: theme.onMedia }]}>
+                {authorInitial}
               </Text>
-            </Pressable>
-            <View style={styles.usernameTimeRow}>
-              {showUsername ? (
-                <Pressable onPress={handleAuthorPress} hitSlop={10}>
-                  <Text
-                    style={[
-                      styles.authorUsername,
-                      { color: withAlpha(theme.onMedia, 0.78) },
-                    ]}
-                    numberOfLines={1}
-                  >
-                    @{authorUsername}
-                  </Text>
-                </Pressable>
-              ) : null}
-              {postTime ? (
-                <Text
-                  style={[
-                    styles.postTime,
-                    { color: withAlpha(theme.onMedia, 0.68) },
-                  ]}
-                >
-                  {showUsername ? `· ${postTime}` : postTime}
-                </Text>
-              ) : null}
-            </View>
-          </View>
+            )}
+          </Pressable>
+
+          <Pressable onPress={handleAuthorPress} hitSlop={8} style={styles.namePressable}>
+            <Text
+              style={[styles.authorName, { color: theme.onMedia }]}
+              numberOfLines={1}
+            >
+              {authorName}
+            </Text>
+          </Pressable>
         </View>
         {item.textContent ? (
           <Text
@@ -400,7 +366,7 @@ const ReelItem = memo(function ReelItem({
               styles.caption,
               { color: withAlpha(theme.onMedia, 0.94) },
             ]}
-            numberOfLines={3}
+            numberOfLines={4}
           >
             {item.textContent}
           </Text>
@@ -488,35 +454,11 @@ const ReelItem = memo(function ReelItem({
         style={[
           styles.actionBarContainer,
           {
-            bottom: bottomInset + 38,
-            right: 12 + insets.right,
+            bottom: bottomInset + 22,
+            right: 10 + insets.right,
           },
         ]}
       >
-        <View style={styles.actionAvatarWrapper}>
-          <Pressable
-            accessibilityLabel="Creator profile"
-            accessibilityRole="button"
-            hitSlop={10}
-            onPress={handleAuthorPress}
-            style={[
-              styles.actionAvatar,
-              {
-                borderColor: theme.onMedia,
-                backgroundColor: withAlpha(theme.primary, 0.28),
-              },
-            ]}
-          >
-            {avatarUri ? (
-              <Image source={{ uri: avatarUri }} style={styles.actionAvatarImage} />
-            ) : (
-              <Text style={[styles.actionAvatarInitial, { color: theme.onMedia }]}>
-                {authorInitial}
-              </Text>
-            )}
-          </Pressable>
-        </View>
-
         <StatusActions
           item={item}
           theme={theme}
@@ -586,6 +528,7 @@ export default function Reels() {
   const [cursor, setCursor] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(true);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -616,13 +559,17 @@ export default function Reels() {
     isActive: isScreenActive,
   });
 
+  const flatListExtraData = `${activeIndex}:${isScreenActive ? 1 : 0}`;
+
+  const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const [viewportHeight, setViewportHeight] = useState(0);
   const itemHeight = viewportHeight > 0 ? viewportHeight : windowHeight;
+  const flatListRef = useRef<FlatList<StatusItem> | null>(null);
   const loadingMoreRef = useRef(false);
+  const refreshInFlightRef = useRef(false);
   const isFocusedRef = useRef(isFocused);
   const isAppActiveRef = useRef(isAppActive);
-  const { isOffline } = useConnectivity();
 
   const dedupe = useCallback((list: StatusItem[]) => {
     const seen = new Set<string>();
@@ -636,10 +583,11 @@ export default function Reels() {
 
   const fetchPage = useCallback(
     async (nextCursor: string | null, isRefresh = false) => {
-      const key = `reels:${nextCursor ?? 'first'}`;
-      const res = await runDeduped(key, () =>
-        getReels({ cursor: nextCursor, limit: PAGE_SIZE })
-      );
+      const res = isRefresh
+        ? await getReels({ cursor: null, limit: PAGE_SIZE })
+        : await runDeduped(`reels:${nextCursor ?? 'first'}`, () =>
+            getReels({ cursor: nextCursor, limit: PAGE_SIZE })
+          );
       const incoming = Array.isArray(res?.items) ? res.items : [];
       setItems((prev) => {
         const merged = isRefresh ? incoming : [...prev, ...incoming];
@@ -650,6 +598,31 @@ export default function Reels() {
     },
     [dedupe]
   );
+
+  const handleRefresh = useCallback(async () => {
+    if (refreshInFlightRef.current) return;
+    refreshInFlightRef.current = true;
+    setRefreshing(true);
+    try {
+      await fetchPage(null, true);
+      setError(null);
+      loadingMoreRef.current = false;
+      setLoadingMore(false);
+      setActiveIndex(0);
+      flatListRef.current?.scrollToOffset({ offset: 0, animated: false });
+    } catch (e) {
+      const message =
+        e instanceof Error ? e.message : 'Could not refresh reels.';
+      if (items.length === 0) {
+        setError(message);
+      } else {
+        Alert.alert("Couldn't refresh reels", message);
+      }
+    } finally {
+      refreshInFlightRef.current = false;
+      setRefreshing(false);
+    }
+  }, [fetchPage, items.length]);
 
   useEffect(() => {
     let active = true;
@@ -987,113 +960,161 @@ export default function Reels() {
     [requestUnmutual]
   );
 
+  const handleOpenComments = useCallback((reelItem: StatusItem) => {
+    setCommentsTarget({
+      postId: reelItem.id,
+      postAuthorId: reelItem.userId,
+    });
+  }, []);
+
+  const handleRootLayout = useCallback(
+    (event: { nativeEvent: { layout: { height: number } } }) => {
+      const nextHeight = event.nativeEvent.layout.height;
+      if (nextHeight > 0 && Math.abs(nextHeight - viewportHeight) > 0.5) {
+        setViewportHeight(nextHeight);
+      }
+    },
+    [viewportHeight]
+  );
+
+  const renderReelItem = useCallback(
+    ({ item, index }: { item: StatusItem; index: number }) => {
+      const isActive = index === activeIndex;
+      return (
+        <ReelItem
+          item={item}
+          height={itemHeight}
+          isActive={isActive && isScreenActive}
+          shouldMountVideo={shouldMountReelVideo({
+            index,
+            activeIndex,
+            isScreenActive,
+          })}
+          theme={theme}
+          onToggleLike={handleToggleLike}
+          onToggleSave={handleToggleSave}
+          onPressRepost={setRepostTarget}
+          onOpenComments={handleOpenComments}
+          onShare={setShareTarget}
+          onOpenMenu={setMenuTarget}
+          onSeekingChange={setIsSeeking}
+        />
+      );
+    },
+    [
+      activeIndex,
+      handleOpenComments,
+      handleToggleLike,
+      handleToggleSave,
+      isScreenActive,
+      itemHeight,
+      theme,
+    ]
+  );
+
   if (loading) {
-    if (__DEV__) console.log('[Reels Screen] Rendering: loading state');
     return (
-      <View style={[styles.center, { backgroundColor: theme.background }]}>
+      <View style={[styles.center, { backgroundColor: theme.mediaBackground }]}>
         <ActivityIndicator color={theme.primary} size="large" />
+        <Text style={[styles.stateSubtitle, { color: withAlpha(theme.onMedia, 0.72) }]}>
+          Loading Reels…
+        </Text>
       </View>
     );
   }
 
   if (error && items.length === 0) {
-    if (__DEV__) console.log('[Reels Screen] Rendering: error state', { error, items: items.length });
     return (
-      <View style={[styles.center, { backgroundColor: theme.background }]}>
-        <Text style={{ color: theme.text }}>{error}</Text>
-        <Pressable onPress={() => fetchPage(null, true)} style={styles.retry}>
-          <Text style={{ color: theme.primary }}>Retry</Text>
+      <View style={[styles.center, { backgroundColor: theme.mediaBackground }]}>
+        <Text style={[styles.stateTitle, { color: theme.onMedia }]}>{error}</Text>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => {
+            setError(null);
+            setLoading(true);
+            void fetchPage(null, true)
+              .catch((e) => {
+                setError(e instanceof Error ? e.message : 'Failed to load reels');
+              })
+              .finally(() => setLoading(false));
+          }}
+          style={({ pressed }) => [
+            styles.retryBtn,
+            { backgroundColor: theme.primary, opacity: pressed ? 0.85 : 1 },
+          ]}
+        >
+          <Text style={[styles.retryBtnText, { color: theme.primaryForeground }]}>
+            Retry
+          </Text>
         </Pressable>
       </View>
     );
   }
 
   if (items.length === 0) {
-    if (__DEV__) console.log('[Reels Screen] Rendering: empty state');
     return (
-      <View style={[styles.center, { backgroundColor: theme.background }]}>
-        <Text style={{ color: theme.textSecondary }}>No reels yet</Text>
+      <View style={[styles.center, { backgroundColor: theme.mediaBackground }]}>
+        <Text style={[styles.stateTitle, { color: theme.onMedia }]}>No reels yet</Text>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => {
+            setLoading(true);
+            void fetchPage(null, true)
+              .catch((e) => {
+                setError(e instanceof Error ? e.message : 'Failed to load reels');
+              })
+              .finally(() => setLoading(false));
+          }}
+          style={({ pressed }) => [
+            styles.retryBtn,
+            { backgroundColor: theme.primary, opacity: pressed ? 0.85 : 1 },
+          ]}
+        >
+          <Text style={[styles.retryBtnText, { color: theme.primaryForeground }]}>
+            Refresh
+          </Text>
+        </Pressable>
       </View>
     );
   }
 
-  if (__DEV__) {
-    console.log('[Reels Screen] Rendering: video list', {
-      items: items.length,
-      activeIndex,
-      loadingMore,
-      cursor,
-      hasMore,
-    });
-
-    items.forEach((item, i) => {
-      console.log(`[Reels Screen] item[${i}] id=${item.id} videoUrl=${item.videoUrl ?? 'none'} imageUrl=${item.imageUrl ?? 'none'} author=${item.author?.username ?? item.author?.name ?? item.userId ?? 'none'}`);
-    });
-  }
-
   return (
     <View
-      style={[styles.root, { backgroundColor: theme.background }]}
-      onLayout={(event) => {
-        const nextHeight = event.nativeEvent.layout.height;
-        if (
-          nextHeight > 0 &&
-          Math.abs(nextHeight - viewportHeight) > 0.5
-        ) {
-          setViewportHeight(nextHeight);
-        }
-      }}
+      style={[styles.root, { backgroundColor: theme.mediaBackground }]}
+      onLayout={handleRootLayout}
     >
       <FlatList
+        ref={flatListRef}
         style={styles.list}
         data={items}
-        extraData={`${activeIndex}:${isScreenActive ? 1 : 0}`}
+        extraData={flatListExtraData}
         keyExtractor={(item) => item.id}
         getItemLayout={getItemLayout}
         initialNumToRender={2}
         maxToRenderPerBatch={2}
         windowSize={3}
+        removeClippedSubviews={Platform.OS === 'android'}
         scrollEnabled={!isSeeking}
         pagingEnabled
         snapToInterval={itemHeight}
         snapToAlignment="start"
         decelerationRate="fast"
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => void handleRefresh()}
+            tintColor={theme.primary}
+            colors={[theme.primary]}
+            progressBackgroundColor={theme.mediaBackground}
+            progressViewOffset={insets.top + 8}
+          />
+        }
         onEndReached={loadMore}
         onEndReachedThreshold={0.5}
         onViewableItemsChanged={handleViewableItemsChanged}
         viewabilityConfig={REELS_VIEWABILITY_CONFIG}
-        renderItem={({ item, index }) => {
-          const isActive = index === activeIndex;
-
-          return (
-            <ReelItem
-              item={item}
-              height={itemHeight}
-              isActive={isActive && isScreenActive}
-              shouldMountVideo={shouldMountReelVideo({
-                index,
-                activeIndex,
-                isScreenActive,
-              })}
-              theme={theme}
-              onToggleLike={handleToggleLike}
-              onToggleSave={handleToggleSave}
-              onPressRepost={setRepostTarget}
-              onOpenComments={(reelItem) => {
-                setCommentsTarget({
-                  postId: reelItem.id,
-                  postAuthorId: reelItem.userId,
-                });
-              }}
-              onShare={(reelItem) => {
-                setShareTarget(reelItem);
-              }}
-              onOpenMenu={setMenuTarget}
-              onSeekingChange={setIsSeeking}
-            />
-          );
-        }}
+        renderItem={renderReelItem}
         ListFooterComponent={
           loadingMore ? <ActivityIndicator color={theme.primary} /> : undefined
         }
@@ -1158,55 +1179,44 @@ export default function Reels() {
 const styles = StyleSheet.create({
   root: { flex: 1 },
   list: { flex: 1 },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
-  retry: { padding: 8 },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 24 },
+  stateTitle: { fontSize: 16, fontWeight: '600', textAlign: 'center' },
+  stateSubtitle: { fontSize: 14, fontWeight: '500', textAlign: 'center' },
+  retryBtn: { borderRadius: 999, paddingHorizontal: 20, paddingVertical: 10 },
+  retryBtnText: { fontSize: 14, fontWeight: '700' },
   page: { width: '100%', height: '100%', overflow: 'hidden' },
   videoArea: { width: '100%', height: '100%' },
   video: { width: '100%', height: '100%' },
   mediaFallback: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
   mediaFallbackText: { fontSize: 15, fontWeight: '600' },
-  bottomOverlay: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-  },
   overlayContent: {
     position: 'absolute',
-    gap: 8,
+    gap: 6,
     zIndex: 20,
   },
-  creatorRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  creatorMeta: { flexShrink: 1, minWidth: 0, gap: 2 },
-  namePressable: { flexShrink: 1, minWidth: 0 },
-  usernameTimeRow: {
-    flexDirection: 'row',
+  creatorRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  creatorAvatar: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: 1.5,
+    overflow: 'hidden',
     alignItems: 'center',
-    gap: 6,
-    flexWrap: 'wrap',
+    justifyContent: 'center',
+    flexShrink: 0,
   },
+  creatorAvatarImage: { width: '100%', height: '100%' },
+  creatorAvatarInitial: { fontSize: 14, fontWeight: '700' },
+  namePressable: { flex: 1, minWidth: 0 },
   authorName: {
-    fontWeight: '700',
-    fontSize: 16,
+    fontWeight: '600',
+    fontSize: 15,
+    lineHeight: 20,
     letterSpacing: -0.2,
     flexShrink: 1,
     textShadowColor: 'rgba(0, 0, 0, 0.55)',
     textShadowOffset: { width: 0, height: 1 },
     textShadowRadius: 3,
-  },
-  authorUsername: {
-    fontSize: 13,
-    fontWeight: '500',
-    textShadowColor: 'rgba(0, 0, 0, 0.5)',
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 2,
-  },
-  postTime: {
-    fontSize: 12,
-    fontWeight: '500',
-    textShadowColor: 'rgba(0, 0, 0, 0.5)',
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 2,
   },
   caption: {
     fontSize: 14,
@@ -1280,27 +1290,5 @@ const styles = StyleSheet.create({
   moreActionBtnPressed: {
     opacity: 0.55,
     transform: [{ scale: 0.92 }],
-  },
-  actionAvatarWrapper: {
-    position: 'relative',
-    alignItems: 'center',
-    marginBottom: 10,
-  },
-  actionAvatar: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    borderWidth: 1.5,
-    overflow: 'hidden',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  actionAvatarImage: {
-    width: '100%',
-    height: '100%',
-  },
-  actionAvatarInitial: {
-    fontSize: 17,
-    fontWeight: '700',
   },
 });

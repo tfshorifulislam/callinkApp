@@ -150,6 +150,7 @@ function StatusPanelInner({
     handleQuoteRepost,
     handleUndoRepost,
     handleHideFeedPost,
+    handlePollUpdated,
     removeStatusLocal,
     removeAuthorStatusesLocal,
     handleCommentCountChange,
@@ -390,6 +391,7 @@ function StatusPanelInner({
           onAudioPlaybackStart={handleAudioPlaybackStart}
           onOpenMedia={onOpenMedia}
           onVideoAspectRatio={handleVideoAspectRatio}
+          onPollUpdated={handlePollUpdated}
         />
       );
     },
@@ -408,6 +410,7 @@ function StatusPanelInner({
       videoMuted,
       handleAuthorPress,
       handleHideFeedPost,
+    handlePollUpdated,
       openMenu,
       handleToggleLike,
       handleToggleSave,

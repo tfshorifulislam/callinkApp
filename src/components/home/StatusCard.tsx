@@ -2,6 +2,7 @@ import { Ellipsis, RefreshCw } from "lucide-react-native";
 import { memo, useCallback, useMemo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
+import { PollCard } from "@/components/home/PollCard";
 import { StatusActions } from "@/components/home/StatusActions";
 import { FEED_AVATAR_CONTENT_GAP } from "@/components/home/StatusHeader";
 import { StatusMedia } from "@/components/home/StatusMedia";
@@ -10,7 +11,7 @@ import { ExpandableText } from "@/components/shared/ExpandableText";
 import { VerifiedSeal } from "@/components/shared/VerifiedSeal";
 import { withAlpha } from "@/constants/theme";
 import type { useTheme } from "@/hooks/use-theme";
-import type { StatusAuthor, StatusItem } from "@/types/chat";
+import type { PollData, StatusAuthor, StatusItem } from "@/types/chat";
 
 type ThemeColors = ReturnType<typeof useTheme>;
 
@@ -55,6 +56,7 @@ export interface StatusCardProps {
   onAudioPlaybackStart: (item: StatusItem) => void;
   onOpenMedia?: (item: StatusItem) => void;
   onVideoAspectRatio?: (postId: string, ratio: number) => void;
+  onPollUpdated?: (statusId: string, updatedPoll: PollData) => void;
 }
 
 /**
@@ -90,6 +92,7 @@ export const StatusCard = memo(function StatusCard({
   onAudioPlaybackStart,
   onOpenMedia,
   onVideoAspectRatio,
+  onPollUpdated,
 }: StatusCardProps) {
   const relativeTime = useMemo(
     () => formatRelativeTime(item.createdAt),
@@ -304,26 +307,36 @@ export const StatusCard = memo(function StatusCard({
                     theme={theme}
                   />
                 ) : null}
-                <StatusMedia
-                  item={item}
-                  localVideoUri={localVideoUri}
-                  localImageUri={localImageUri}
-                  localAudioUri={localAudioUri}
-                  remoteVideoUrl={remoteVideoUrl}
-                  remoteImageUrl={remoteImageUrl}
-                  remoteAudioUrl={remoteAudioUrl}
-                  mediaUnavailableOffline={mediaUnavailableOffline}
-                  isActiveVideo={isActiveVideo}
-                  isActiveAudio={isActiveAudio}
-                  shouldMountVideo={shouldMountVideo}
-                  isFeedActive={isFeedActive}
-                  cachedVideoAspectRatio={cachedVideoAspectRatio}
-                  videoMuted={videoMuted}
-                  onToggleMute={onToggleMute}
-                  onAudioPlaybackStart={onAudioPlaybackStart}
-                  onOpenMedia={onOpenMedia}
-                  onVideoAspectRatio={onVideoAspectRatio}
-                />
+                {item.type !== "poll" ? (
+                  <StatusMedia
+                    item={item}
+                    localVideoUri={localVideoUri}
+                    localImageUri={localImageUri}
+                    localAudioUri={localAudioUri}
+                    remoteVideoUrl={remoteVideoUrl}
+                    remoteImageUrl={remoteImageUrl}
+                    remoteAudioUrl={remoteAudioUrl}
+                    mediaUnavailableOffline={mediaUnavailableOffline}
+                    isActiveVideo={isActiveVideo}
+                    isActiveAudio={isActiveAudio}
+                    shouldMountVideo={shouldMountVideo}
+                    isFeedActive={isFeedActive}
+                    cachedVideoAspectRatio={cachedVideoAspectRatio}
+                    videoMuted={videoMuted}
+                    onToggleMute={onToggleMute}
+                    onAudioPlaybackStart={onAudioPlaybackStart}
+                    onOpenMedia={onOpenMedia}
+                    onVideoAspectRatio={onVideoAspectRatio}
+                  />
+                ) : null}
+                {item.type === "poll" && item.poll ? (
+                  <PollCard
+                    poll={item.poll}
+                    theme={theme}
+                    isMine={isMine}
+                    onPollUpdated={onPollUpdated}
+                  />
+                ) : null}
               </View>
             </>
           ) : (
@@ -345,26 +358,36 @@ export const StatusCard = memo(function StatusCard({
                 />
               ) : null}
 
-              <StatusMedia
-                item={item}
-                localVideoUri={localVideoUri}
-                localImageUri={localImageUri}
-                localAudioUri={localAudioUri}
-                remoteVideoUrl={remoteVideoUrl}
-                remoteImageUrl={remoteImageUrl}
-                remoteAudioUrl={remoteAudioUrl}
-                mediaUnavailableOffline={mediaUnavailableOffline}
-                isActiveVideo={isActiveVideo}
-                isActiveAudio={isActiveAudio}
-                shouldMountVideo={shouldMountVideo}
-                isFeedActive={isFeedActive}
-                cachedVideoAspectRatio={cachedVideoAspectRatio}
-                videoMuted={videoMuted}
-                onToggleMute={onToggleMute}
-                onAudioPlaybackStart={onAudioPlaybackStart}
-                onOpenMedia={onOpenMedia}
-                onVideoAspectRatio={onVideoAspectRatio}
-              />
+              {item.type !== "poll" ? (
+                <StatusMedia
+                  item={item}
+                  localVideoUri={localVideoUri}
+                  localImageUri={localImageUri}
+                  localAudioUri={localAudioUri}
+                  remoteVideoUrl={remoteVideoUrl}
+                  remoteImageUrl={remoteImageUrl}
+                  remoteAudioUrl={remoteAudioUrl}
+                  mediaUnavailableOffline={mediaUnavailableOffline}
+                  isActiveVideo={isActiveVideo}
+                  isActiveAudio={isActiveAudio}
+                  shouldMountVideo={shouldMountVideo}
+                  isFeedActive={isFeedActive}
+                  cachedVideoAspectRatio={cachedVideoAspectRatio}
+                  videoMuted={videoMuted}
+                  onToggleMute={onToggleMute}
+                  onAudioPlaybackStart={onAudioPlaybackStart}
+                  onOpenMedia={onOpenMedia}
+                  onVideoAspectRatio={onVideoAspectRatio}
+                />
+              ) : null}
+              {item.type === "poll" && item.poll ? (
+                <PollCard
+                  poll={item.poll}
+                  theme={theme}
+                  isMine={isMine}
+                  onPollUpdated={onPollUpdated}
+                />
+              ) : null}
             </>
           )}
 
