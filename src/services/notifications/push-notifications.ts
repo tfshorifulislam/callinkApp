@@ -469,6 +469,8 @@ const COMMENT_NOTIFICATION_TYPES = new Set([
   'comment_reply',
   'comment_mention',
   'post_mention',
+  'post_repost',
+  'post_quote_repost',
 ]);
 
 /**

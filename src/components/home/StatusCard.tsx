@@ -1,4 +1,4 @@
-import { Ellipsis } from "lucide-react-native";
+import { Ellipsis, RefreshCw } from "lucide-react-native";
 import { memo, useMemo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
@@ -48,6 +48,7 @@ export interface StatusCardProps {
   onToggleLike: (item: StatusItem) => void;
   onShare: (item: StatusItem) => void;
   onToggleSave?: (item: StatusItem) => void;
+  onPressRepost?: (item: StatusItem) => void;
   onOpenComments: (item: StatusItem) => void;
   onToggleMute: () => void;
   onAudioPlaybackStart: (item: StatusItem) => void;
@@ -82,6 +83,7 @@ export const StatusCard = memo(function StatusCard({
   onToggleLike,
   onShare,
   onToggleSave,
+  onPressRepost,
   onOpenComments,
   onToggleMute,
   onAudioPlaybackStart,
@@ -93,19 +95,64 @@ export const StatusCard = memo(function StatusCard({
     [item.createdAt],
   );
 
+  const isQuoteRepost = Boolean(item.repost?.quoteText);
+  const isNormalRepost = Boolean(item.repost && !item.repost.quoteText);
+
   return (
     <View style={styles.postItem}>
+      {isNormalRepost && item.repost ? (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() =>
+            onAuthorPress({
+              id: item.repost!.user.id,
+              name: item.repost!.user.name,
+              username: item.repost!.user.username,
+              avatarUrl: item.repost!.user.avatarUrl,
+            })
+          }
+          style={styles.repostBannerRow}
+        >
+          <RefreshCw size={13} color={theme.textSecondary} strokeWidth={2} />
+          <Text
+            numberOfLines={1}
+            style={[styles.repostBannerText, { color: theme.textSecondary }]}
+          >
+            {item.repost.user.name} reposted
+          </Text>
+        </Pressable>
+      ) : null}
+
       <View style={styles.postRow}>
         <Pressable
           accessibilityLabel={`View ${item.author?.name ?? "author"}'s profile`}
           accessibilityRole="button"
           hitSlop={4}
-          onPress={() => onAuthorPress(item.author)}
+          onPress={() =>
+            onAuthorPress(
+              isQuoteRepost && item.repost
+                ? {
+                    id: item.repost.user.id,
+                    name: item.repost.user.name,
+                    username: item.repost.user.username,
+                    avatarUrl: item.repost.user.avatarUrl,
+                  }
+                : item.author,
+            )
+          }
           style={({ pressed }) => [styles.avatarRail, pressed && styles.pressed]}
         >
           <AvatarBadge
-            uri={item.author?.avatarUrl}
-            name={item.author?.name}
+            uri={
+              isQuoteRepost && item.repost
+                ? item.repost.user.avatarUrl
+                : item.author?.avatarUrl
+            }
+            name={
+              isQuoteRepost && item.repost
+                ? item.repost.user.name
+                : item.author?.name
+            }
             size={38}
           />
         </Pressable>
@@ -116,7 +163,18 @@ export const StatusCard = memo(function StatusCard({
               accessibilityLabel={`View ${item.author?.name ?? "author"}'s profile`}
               accessibilityRole="button"
               hitSlop={4}
-              onPress={() => onAuthorPress(item.author)}
+              onPress={() =>
+                onAuthorPress(
+                  isQuoteRepost && item.repost
+                    ? {
+                        id: item.repost.user.id,
+                        name: item.repost.user.name,
+                        username: item.repost.user.username,
+                        avatarUrl: item.repost.user.avatarUrl,
+                      }
+                    : item.author,
+                )
+              }
               style={({ pressed }) => [
                 styles.authorMeta,
                 pressed && styles.pressed,
@@ -127,9 +185,13 @@ export const StatusCard = memo(function StatusCard({
                   numberOfLines={1}
                   style={[styles.authorName, { color: theme.text }]}
                 >
-                  {item.author?.name}
+                  {isQuoteRepost && item.repost
+                    ? item.repost.user.name
+                    : item.author?.name}
                 </Text>
-                {item.author?.isVerified ? <VerifiedSeal size={14} /> : null}
+                {!isQuoteRepost && item.author?.isVerified ? (
+                  <VerifiedSeal size={14} />
+                ) : null}
               </View>
             </Pressable>
 
@@ -191,43 +253,116 @@ export const StatusCard = memo(function StatusCard({
             </View>
           ) : null}
 
-          {item.textContent ? (
-            <ExpandableText
-              text={item.textContent}
-              textStyle={styles.captionText}
-              mentionedUsers={item.mentionedUsers}
-              onPressMention={(mention) =>
-                onAuthorPress({
-                  id: mention.id,
-                  name: mention.username,
-                  username: mention.username,
-                  avatarUrl: null,
-                })
-              }
-              theme={theme}
-            />
-          ) : null}
+          {isQuoteRepost && item.repost?.quoteText ? (
+            <>
+              <Text style={[styles.captionText, { color: theme.text }]}>
+                {item.repost.quoteText}
+              </Text>
+              <View
+                style={[
+                  styles.quotedCard,
+                  {
+                    backgroundColor: theme.backgroundElement,
+                    borderColor: withAlpha(theme.border, 0.85),
+                  },
+                ]}
+              >
+                <Pressable
+                  onPress={() => onAuthorPress(item.author)}
+                  style={styles.quotedAuthorRow}
+                >
+                  <AvatarBadge
+                    uri={item.author?.avatarUrl}
+                    name={item.author?.name}
+                    size={20}
+                  />
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.quotedAuthorName, { color: theme.text }]}
+                  >
+                    {item.author?.name}
+                  </Text>
+                  {item.author?.isVerified ? <VerifiedSeal size={12} /> : null}
+                </Pressable>
+                {item.textContent ? (
+                  <ExpandableText
+                    text={item.textContent}
+                    textStyle={styles.captionText}
+                    mentionedUsers={item.mentionedUsers}
+                    onPressMention={(mention) =>
+                      onAuthorPress({
+                        id: mention.id,
+                        name: mention.username,
+                        username: mention.username,
+                        avatarUrl: null,
+                      })
+                    }
+                    theme={theme}
+                  />
+                ) : null}
+                <StatusMedia
+                  item={item}
+                  localVideoUri={localVideoUri}
+                  localImageUri={localImageUri}
+                  localAudioUri={localAudioUri}
+                  remoteVideoUrl={remoteVideoUrl}
+                  remoteImageUrl={remoteImageUrl}
+                  remoteAudioUrl={remoteAudioUrl}
+                  mediaUnavailableOffline={mediaUnavailableOffline}
+                  isActiveVideo={isActiveVideo}
+                  isActiveAudio={isActiveAudio}
+                  shouldMountVideo={shouldMountVideo}
+                  isFeedActive={isFeedActive}
+                  cachedVideoAspectRatio={cachedVideoAspectRatio}
+                  videoMuted={videoMuted}
+                  onToggleMute={onToggleMute}
+                  onAudioPlaybackStart={onAudioPlaybackStart}
+                  onOpenMedia={onOpenMedia}
+                  onVideoAspectRatio={onVideoAspectRatio}
+                />
+              </View>
+            </>
+          ) : (
+            <>
+              {item.textContent ? (
+                <ExpandableText
+                  text={item.textContent}
+                  textStyle={styles.captionText}
+                  mentionedUsers={item.mentionedUsers}
+                  onPressMention={(mention) =>
+                    onAuthorPress({
+                      id: mention.id,
+                      name: mention.username,
+                      username: mention.username,
+                      avatarUrl: null,
+                    })
+                  }
+                  theme={theme}
+                />
+              ) : null}
 
-          <StatusMedia
-            item={item}
-            localVideoUri={localVideoUri}
-            localImageUri={localImageUri}
-            localAudioUri={localAudioUri}
-            remoteVideoUrl={remoteVideoUrl}
-            remoteImageUrl={remoteImageUrl}
-            remoteAudioUrl={remoteAudioUrl}
-            mediaUnavailableOffline={mediaUnavailableOffline}
-            isActiveVideo={isActiveVideo}
-            isActiveAudio={isActiveAudio}
-            shouldMountVideo={shouldMountVideo}
-            isFeedActive={isFeedActive}
-            cachedVideoAspectRatio={cachedVideoAspectRatio}
-            videoMuted={videoMuted}
-            onToggleMute={onToggleMute}
-            onAudioPlaybackStart={onAudioPlaybackStart}
-            onOpenMedia={onOpenMedia}
-            onVideoAspectRatio={onVideoAspectRatio}
-          />
+              <StatusMedia
+                item={item}
+                localVideoUri={localVideoUri}
+                localImageUri={localImageUri}
+                localAudioUri={localAudioUri}
+                remoteVideoUrl={remoteVideoUrl}
+                remoteImageUrl={remoteImageUrl}
+                remoteAudioUrl={remoteAudioUrl}
+                mediaUnavailableOffline={mediaUnavailableOffline}
+                isActiveVideo={isActiveVideo}
+                isActiveAudio={isActiveAudio}
+                shouldMountVideo={shouldMountVideo}
+                isFeedActive={isFeedActive}
+                cachedVideoAspectRatio={cachedVideoAspectRatio}
+                videoMuted={videoMuted}
+                onToggleMute={onToggleMute}
+                onAudioPlaybackStart={onAudioPlaybackStart}
+                onOpenMedia={onOpenMedia}
+                onVideoAspectRatio={onVideoAspectRatio}
+              />
+            </>
+          )}
 
           <StatusActions
             item={item}
@@ -236,6 +371,7 @@ export const StatusCard = memo(function StatusCard({
             onOpenComments={onOpenComments}
             onShare={onShare}
             onToggleSave={onToggleSave}
+            onPressRepost={onPressRepost}
           />
         </View>
       </View>
@@ -345,6 +481,34 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.6,
+  },
+  repostBannerRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 6,
+    paddingLeft: 44,
+    paddingRight: 16,
+    paddingTop: 12,
+  },
+  repostBannerText: {
+    fontSize: 12.5,
+    fontWeight: "600",
+  },
+  quotedCard: {
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    marginTop: 8,
+    padding: 12,
+  },
+  quotedAuthorRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 6,
+    marginBottom: 4,
+  },
+  quotedAuthorName: {
+    fontSize: 13.5,
+    fontWeight: "600",
   },
 });
 

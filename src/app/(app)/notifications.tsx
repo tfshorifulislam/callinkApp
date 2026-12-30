@@ -340,7 +340,11 @@ export default function NotificationsScreen() {
     (item: AppNotification) => {
       if (item.type === "comment_mention") {
         openMentionPostAndComment(item);
-      } else if (item.type === "post_mention") {
+      } else if (
+        item.type === "post_mention" ||
+        item.type === "post_repost" ||
+        item.type === "post_quote_repost"
+      ) {
         openNotificationPost(item);
       } else if (item.commentId) {
         openNotificationComments(item);
@@ -360,7 +364,11 @@ export default function NotificationsScreen() {
     (item: AppNotification) => {
       if (item.type === "comment_mention") {
         openMentionPostAndComment(item);
-      } else if (item.type === "post_mention") {
+      } else if (
+        item.type === "post_mention" ||
+        item.type === "post_repost" ||
+        item.type === "post_quote_repost"
+      ) {
         openNotificationPost(item);
       } else if (item.commentId) {
         openNotificationComments(item);

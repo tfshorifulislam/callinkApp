@@ -1,4 +1,4 @@
-import { Bookmark } from "lucide-react-native";
+import { Bookmark, RefreshCw } from "lucide-react-native";
 import { memo, useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import {
   Pressable,
@@ -90,7 +90,9 @@ function ProfilePanelInner({
   const [mediaViewerItem, setMediaViewerItem] = useState<StatusItem | null>(
     null,
   );
-  const [profileTab, setProfileTab] = useState<"posts" | "saved">("posts");
+  const [profileTab, setProfileTab] = useState<"posts" | "reposts" | "saved">(
+    "posts",
+  );
 
   const [ownCachedProfile, setOwnCachedProfile] = useState<UserProfile | null>(
     () =>
@@ -301,6 +303,37 @@ function ProfilePanelInner({
           </Pressable>
           <Pressable
             accessibilityRole="tab"
+            accessibilityLabel="Reposts"
+            accessibilityState={{ selected: profileTab === "reposts" }}
+            onPress={() => setProfileTab("reposts")}
+            style={[
+              styles.profileTabBtn,
+              profileTab === "reposts" && {
+                borderBottomColor: theme.primary,
+              },
+            ]}
+          >
+            <RefreshCw
+              size={14}
+              color={
+                profileTab === "reposts" ? theme.primary : theme.textSecondary
+              }
+              strokeWidth={2}
+            />
+            <Text
+              style={[
+                styles.profileTabText,
+                {
+                  color:
+                    profileTab === "reposts" ? theme.text : theme.textSecondary,
+                },
+              ]}
+            >
+              Reposts
+            </Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="tab"
             accessibilityLabel="Saved"
             accessibilityState={{ selected: profileTab === "saved" }}
             onPress={() => setProfileTab("saved")}
@@ -348,6 +381,20 @@ function ProfilePanelInner({
           isPaneActive={isPaneActive && mediaViewerItem === null}
           refreshKey={refreshKey}
           savedMode
+          hideFeedHeader
+          listHeaderComponent={profileHeaderWithTabs}
+          onOpenAuthorProfile={onOpenAuthorProfile}
+          onOpenMedia={handleOpenMedia}
+          onScroll={onScroll}
+        />
+      ) : isOwnProfile && profileTab === "reposts" ? (
+        <StatusPanel
+          currentUserId={currentUserId}
+          chats={chats}
+          isOffline={isOffline}
+          isPaneActive={isPaneActive && mediaViewerItem === null}
+          refreshKey={refreshKey}
+          repostsMode
           hideFeedHeader
           listHeaderComponent={profileHeaderWithTabs}
           onOpenAuthorProfile={onOpenAuthorProfile}

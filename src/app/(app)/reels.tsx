@@ -22,6 +22,7 @@ import { withAlpha } from '@/constants/theme';
 import { StatusVideoPlayer, VideoSeekBar } from '@/components/shared/video/StatusVideoPlayer';
 import { shouldMountReelVideo } from '@/components/shared/video/video-transition-state';
 import { EditPostModal } from '@/components/home/EditPostModal';
+import { RepostModal } from '@/components/home/RepostModal';
 import { StatusActions } from '@/components/home/StatusActions';
 import { StatusActionSheet } from '@/components/home/StatusActionSheet';
 import { ShareStatusModal } from '@/components/home/ShareStatusModal';
@@ -34,13 +35,20 @@ import { getStatusById, resolveStatusMediaUrl } from '@/services/api/statuses.ap
 import { useConnectivity } from '@/services/network/connectivity';
 import { requestStatusMediaRefresh, subscribeStatusMediaRefreshed } from '@/services/media/status-media-urls';
 import {
+  emitStatusRepostState,
+  subscribeStatusRepostState,
+} from '@/services/api/status-repost-events';
+import {
   emitStatusSaveState,
   subscribeStatusSaveState,
 } from '@/services/api/status-save-events';
 import {
   useGetMyProfileQuery,
+  useQuoteRepostStatusMutation,
+  useRepostStatusMutation,
   useSaveStatusMutation,
   useToggleStatusReactionMutation,
+  useUndoRepostStatusMutation,
   useUnsaveStatusMutation,
 } from '@/store/api/baseApi';
 import { runDeduped } from '@/services/cache/offline-cache';
@@ -97,6 +105,7 @@ type ReelItemProps = {
   theme: ReturnType<typeof useTheme>;
   onToggleLike: (item: StatusItem) => void;
   onToggleSave?: (item: StatusItem) => void;
+  onPressRepost?: (item: StatusItem) => void;
   onOpenComments: (item: StatusItem) => void;
   onShare: (item: StatusItem) => void;
   onOpenMenu: (item: StatusItem) => void;
@@ -111,6 +120,7 @@ const ReelItem = memo(function ReelItem({
   theme,
   onToggleLike,
   onToggleSave,
+  onPressRepost,
   onOpenComments,
   onShare,
   onOpenMenu,
@@ -166,6 +176,7 @@ const ReelItem = memo(function ReelItem({
       hideTimerRef.current = null;
     }
   }, []);
+
 
   const scheduleControlsHide = useCallback(() => {
     clearHideTimer();
@@ -265,6 +276,7 @@ const ReelItem = memo(function ReelItem({
   const handlePlayerError = useCallback(() => {
     setPlayer(null);
   }, []);
+
 
   const handleScrubStart = useCallback(() => {
     isScrubbingRef.current = true;
@@ -510,6 +522,7 @@ const ReelItem = memo(function ReelItem({
           theme={theme}
           onToggleLike={onToggleLike}
           onOpenComments={onOpenComments}
+          onPressRepost={onPressRepost}
           onShare={onShare}
           onToggleSave={onToggleSave}
           vertical
@@ -555,6 +568,7 @@ export default function Reels() {
     return () => sub.remove();
   }, []);
 
+
   const isScreenActive = isFocused && isAppActive;
   const { data: myProfile } = useGetMyProfileQuery(undefined);
   const currentUserId = myProfile?.id ?? '';
@@ -562,7 +576,11 @@ export default function Reels() {
   const [toggleReaction] = useToggleStatusReactionMutation();
   const [saveStatus] = useSaveStatusMutation();
   const [unsaveStatus] = useUnsaveStatusMutation();
+  const [repostStatus] = useRepostStatusMutation();
+  const [quoteRepostStatus] = useQuoteRepostStatusMutation();
+  const [undoRepostStatus] = useUndoRepostStatusMutation();
   const saveInFlightRef = useRef(new Set<string>());
+  const repostInFlightRef = useRef(new Set<string>());
 
   const [items, setItems] = useState<StatusItem[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -575,6 +593,7 @@ export default function Reels() {
   const [menuTarget, setMenuTarget] = useState<StatusItem | null>(null);
   const [editTarget, setEditTarget] = useState<StatusItem | null>(null);
   const [shareTarget, setShareTarget] = useState<StatusItem | null>(null);
+  const [repostTarget, setRepostTarget] = useState<StatusItem | null>(null);
   const [commentsTarget, setCommentsTarget] = useState<{
     postId: string;
     postAuthorId?: string;
@@ -613,6 +632,7 @@ export default function Reels() {
       return true;
     });
   }, []);
+
 
   const fetchPage = useCallback(
     async (nextCursor: string | null, isRefresh = false) => {
@@ -671,6 +691,7 @@ export default function Reels() {
     });
   }, []);
 
+
   useEffect(() => {
     return subscribeStatusMediaRefreshed((refreshed) => {
       setItems((prev) => {
@@ -696,6 +717,24 @@ export default function Reels() {
             videoUrl: nextVideo,
             videoPreviewUrl: nextPreview,
           };
+        });
+        return changed ? next : prev;
+      });
+    });
+  }, []);
+
+
+  useEffect(() => {
+    return subscribeStatusRepostState(({ statusId, repostedByMe, repostCount }) => {
+      setItems((prev) => {
+        let changed = false;
+        const next = prev.map((item) => {
+          if (item.id !== statusId) return item;
+          if (item.repostedByMe === repostedByMe && item.repostCount === repostCount) {
+            return item;
+          }
+          changed = true;
+          return { ...item, repostedByMe, repostCount };
         });
         return changed ? next : prev;
       });
@@ -771,6 +810,105 @@ export default function Reels() {
     [saveStatus, unsaveStatus]
   );
 
+  const handleRepost = useCallback(
+    async (target: StatusItem) => {
+      const targetId = target.id;
+      if (!targetId || repostInFlightRef.current.has(targetId)) return;
+      repostInFlightRef.current.add(targetId);
+
+      const prevReposted = Boolean(target.repostedByMe);
+      const prevCount = target.repostCount ?? 0;
+      emitStatusRepostState(targetId, true, prevReposted ? prevCount : prevCount + 1);
+      try {
+        const res = await repostStatus({ statusId: targetId }).unwrap();
+        emitStatusRepostState(targetId, res.repostedByMe, res.repostCount);
+      } catch (err) {
+        emitStatusRepostState(targetId, prevReposted, prevCount);
+        const message =
+          err &&
+          typeof err === 'object' &&
+          'data' in err &&
+          err.data &&
+          typeof (err.data as { message?: unknown }).message === 'string'
+            ? (err.data as { message: string }).message
+            : err instanceof Error
+              ? err.message
+              : 'Could not repost.';
+        Alert.alert("Couldn't repost", message);
+      } finally {
+        repostInFlightRef.current.delete(targetId);
+      }
+    },
+    [repostStatus]
+  );
+
+  const handleQuoteRepost = useCallback(
+    async (target: StatusItem, quoteText: string) => {
+      const targetId = target.id;
+      if (!targetId || repostInFlightRef.current.has(targetId)) return;
+      repostInFlightRef.current.add(targetId);
+
+      const prevReposted = Boolean(target.repostedByMe);
+      const prevCount = target.repostCount ?? 0;
+      emitStatusRepostState(targetId, true, prevReposted ? prevCount : prevCount + 1);
+      try {
+        const res = await quoteRepostStatus({
+          statusId: targetId,
+          quoteText,
+        }).unwrap();
+        emitStatusRepostState(targetId, res.repostedByMe, res.repostCount);
+      } catch (err) {
+        emitStatusRepostState(targetId, prevReposted, prevCount);
+        const message =
+          err &&
+          typeof err === 'object' &&
+          'data' in err &&
+          err.data &&
+          typeof (err.data as { message?: unknown }).message === 'string'
+            ? (err.data as { message: string }).message
+            : err instanceof Error
+              ? err.message
+              : 'Could not quote repost.';
+        Alert.alert("Couldn't quote repost", message);
+      } finally {
+        repostInFlightRef.current.delete(targetId);
+      }
+    },
+    [quoteRepostStatus]
+  );
+
+  const handleUndoRepost = useCallback(
+    async (target: StatusItem) => {
+      const targetId = target.id;
+      if (!targetId || repostInFlightRef.current.has(targetId)) return;
+      repostInFlightRef.current.add(targetId);
+
+      const prevReposted = Boolean(target.repostedByMe);
+      const prevCount = target.repostCount ?? 0;
+      emitStatusRepostState(targetId, false, prevReposted ? Math.max(0, prevCount - 1) : prevCount);
+      try {
+        const res = await undoRepostStatus({ statusId: targetId }).unwrap();
+        emitStatusRepostState(targetId, res.repostedByMe, res.repostCount);
+      } catch (err) {
+        emitStatusRepostState(targetId, prevReposted, prevCount);
+        const message =
+          err &&
+          typeof err === 'object' &&
+          'data' in err &&
+          err.data &&
+          typeof (err.data as { message?: unknown }).message === 'string'
+            ? (err.data as { message: string }).message
+            : err instanceof Error
+              ? err.message
+              : 'Could not undo repost.';
+        Alert.alert("Couldn't undo repost", message);
+      } finally {
+        repostInFlightRef.current.delete(targetId);
+      }
+    },
+    [undoRepostStatus]
+  );
+
   const handleToggleLike = useCallback(
     (item: StatusItem) => {
       const desired = !item.reactedByMe;
@@ -796,6 +934,7 @@ export default function Reels() {
     setMenuTarget(null);
   }, []);
 
+
   const removeReelLocal = useCallback((statusId: string) => {
     setItems((prev) => {
       const next = prev.filter((s) => s.id !== statusId);
@@ -806,6 +945,7 @@ export default function Reels() {
     });
   }, []);
 
+
   const removeReelAuthorLocal = useCallback((userId: string) => {
     setItems((prev) => {
       const next = prev.filter((s) => s.userId !== userId);
@@ -815,6 +955,7 @@ export default function Reels() {
       return next;
     });
   }, []);
+
 
   const handleHideReelPost = useCallback((post: StatusItem) => {
     setItems((prev) => {
@@ -837,6 +978,7 @@ export default function Reels() {
       return next;
     });
   }, []);
+
 
   const handleUnmutual = useCallback(
     (authorId: string, authorName: string | null | undefined) => {
@@ -937,6 +1079,7 @@ export default function Reels() {
               theme={theme}
               onToggleLike={handleToggleLike}
               onToggleSave={handleToggleSave}
+              onPressRepost={setRepostTarget}
               onOpenComments={(reelItem) => {
                 setCommentsTarget({
                   postId: reelItem.id,
@@ -979,6 +1122,15 @@ export default function Reels() {
         status={shareTarget}
         chats={chats}
         onClose={() => setShareTarget(null)}
+      />
+
+      <RepostModal
+        item={repostTarget}
+        currentUserId={currentUserId}
+        onClose={() => setRepostTarget(null)}
+        onRepost={handleRepost}
+        onQuoteRepost={handleQuoteRepost}
+        onUndoRepost={handleUndoRepost}
       />
 
       <PostCommentsModal

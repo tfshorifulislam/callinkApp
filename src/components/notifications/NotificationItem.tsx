@@ -132,7 +132,11 @@ export const NotificationItem = memo(function NotificationItem({
             ? "mentioned you in a comment"
             : item.type === "post_mention"
               ? "mentioned you in a post"
-              : "reacted to your status";
+              : item.type === "post_repost"
+                ? "reposted your post"
+                : item.type === "post_quote_repost"
+                  ? "quoted your post"
+                  : "reacted to your status";
   const subText = item.actor?.username
     ? `@${item.actor.username} ${actionText}`
     : actionText;

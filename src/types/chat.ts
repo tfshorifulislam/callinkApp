@@ -240,6 +240,18 @@ export type StatusAuthor = {
 
 export type FeedSource = 'mutual' | 'public' | 'recommended' | 'sponsored';
 
+export type PostRepostInfo = {
+  id: string;
+  user: {
+    id: string;
+    name: string;
+    username: string;
+    avatarUrl: string | null;
+  };
+  quoteText: string | null;
+  createdAt: string;
+};
+
 export type StatusItem = {
   id: string;
   userId: string;
@@ -264,6 +276,9 @@ export type StatusItem = {
   commentCount?: number;
   reactedByMe?: boolean;
   savedByMe?: boolean;
+  repostCount?: number;
+  repostedByMe?: boolean;
+  repost?: PostRepostInfo | null;
   author: StatusAuthor;
   mentionedUsers?: { id: string; username: string }[];
   /** Personalized-feed provenance; absent on non-feed status responses. */

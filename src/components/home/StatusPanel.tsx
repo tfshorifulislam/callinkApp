@@ -20,6 +20,7 @@ import {
 
 import { EditPostModal } from "@/components/home/EditPostModal";
 import { PostCommentsModal } from "@/components/home/PostCommentsModal";
+import { RepostModal } from "@/components/home/RepostModal";
 import { ShareStatusModal } from "@/components/home/ShareStatusModal";
 import { StatusActionSheet } from "@/components/home/StatusActionSheet";
 import { StatusCard } from "@/components/home/StatusCard";
@@ -65,6 +66,8 @@ export type StatusPanelProps = {
   authorFilterUserIds?: string[];
   /** Saved-posts mode: show posts bookmarked by the authenticated user. */
   savedMode?: boolean;
+  /** Reposts mode: show posts reposted by the authenticated user. */
+  repostsMode?: boolean;
   /** Hide the built-in feed header (used by profile & search results pages). */
   hideFeedHeader?: boolean;
   /** External header rendered as the list header (e.g. ProfileInfo). */
@@ -86,6 +89,7 @@ function StatusPanelInner({
   isOffline: isOfflineProp,
   authorFilterUserIds,
   savedMode = false,
+  repostsMode = false,
   hideFeedHeader,
   listHeaderComponent,
   onOpenAuthorProfile,
@@ -102,6 +106,7 @@ function StatusPanelInner({
   const [menuTarget, setMenuTarget] = useState<StatusItem | null>(null);
   const [editTarget, setEditTarget] = useState<StatusItem | null>(null);
   const [shareTarget, setShareTarget] = useState<StatusItem | null>(null);
+  const [repostTarget, setRepostTarget] = useState<StatusItem | null>(null);
   const [commentsTarget, setCommentsTarget] = useState<{
     postId: string;
     postAuthorId?: string;
@@ -137,6 +142,9 @@ function StatusPanelInner({
     handleViewableItemsChanged,
     handleToggleLike,
     handleToggleSave,
+    handleRepost,
+    handleQuoteRepost,
+    handleUndoRepost,
     handleHideFeedPost,
     removeStatusLocal,
     removeAuthorStatusesLocal,
@@ -150,6 +158,7 @@ function StatusPanelInner({
     currentUserId,
     authorFilterUserIds,
     savedMode,
+    repostsMode,
     refreshKey,
     reselectKey,
     isOfflineProp,
@@ -369,6 +378,7 @@ function StatusPanelInner({
           onOpenMenu={openMenu}
           onToggleLike={handleToggleLike}
           onShare={setShareTarget}
+          onPressRepost={setRepostTarget}
           onToggleSave={handleToggleSave}
           onOpenComments={handleOpenComments}
           onToggleMute={toggleVideoMute}
@@ -466,22 +476,26 @@ function StatusPanelInner({
         title={
           savedMode
             ? "No saved posts yet"
-            : isAuthorFilterMode
-              ? "No posts found"
-              : "No posts yet"
+            : repostsMode
+              ? "No reposts yet"
+              : isAuthorFilterMode
+                ? "No posts found"
+                : "No posts yet"
         }
         subtitle={
           savedMode
             ? "Tap the bookmark icon on any post to save it here."
-            : isAuthorFilterMode
-              ? authorFilterKey.includes(",")
-                ? "None of these users have posted yet."
-                : "This user hasn't posted anything yet."
-              : "Posts from QMeet users will appear here. Tap Post below to create your first post."
+            : repostsMode
+              ? "Tap the repost icon on any post to share it here."
+              : isAuthorFilterMode
+                ? authorFilterKey.includes(",")
+                  ? "None of these users have posted yet."
+                  : "This user hasn't posted anything yet."
+                : "Posts from QMeet users will appear here. Tap Post below to create your first post."
         }
       />
     ),
-    [savedMode, isAuthorFilterMode, authorFilterKey],
+    [savedMode, repostsMode, isAuthorFilterMode, authorFilterKey],
   );
 
   const feedFooter = useMemo(
@@ -583,6 +597,15 @@ function StatusPanelInner({
         status={shareTarget}
         chats={chats}
         onClose={() => setShareTarget(null)}
+      />
+
+      <RepostModal
+        item={repostTarget}
+        currentUserId={currentUserId}
+        onClose={() => setRepostTarget(null)}
+        onRepost={handleRepost}
+        onQuoteRepost={handleQuoteRepost}
+        onUndoRepost={handleUndoRepost}
       />
 
       <PostCommentsModal

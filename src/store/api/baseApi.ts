@@ -750,6 +750,89 @@ export const baseApi = createApi({
         extractData(response),
     }),
 
+    repostStatus: builder.mutation<
+      {
+        statusId: string;
+        repostedByMe: boolean;
+        alreadyReposted: boolean;
+        repostCount: number;
+        quoteText: string | null;
+        repostQuota: { limit: number; used: number; remaining: number };
+      },
+      { statusId: string; quoteText?: string }
+    >({
+      query: ({ statusId, quoteText }) => ({
+        url: `/statuses/${encodeURIComponent(statusId)}/repost`,
+        method: 'POST',
+        body: quoteText ? { quoteText } : {},
+      }),
+      transformResponse: (
+        response: DataResponse<{
+          statusId: string;
+          repostedByMe: boolean;
+          alreadyReposted: boolean;
+          repostCount: number;
+          quoteText: string | null;
+          repostQuota: { limit: number; used: number; remaining: number };
+        }>
+      ) => extractData(response),
+    }),
+
+    quoteRepostStatus: builder.mutation<
+      {
+        statusId: string;
+        repostedByMe: boolean;
+        alreadyReposted: boolean;
+        repostCount: number;
+        quoteText: string | null;
+        repostQuota: { limit: number; used: number; remaining: number };
+      },
+      { statusId: string; quoteText: string }
+    >({
+      query: ({ statusId, quoteText }) => ({
+        url: `/statuses/${encodeURIComponent(statusId)}/quote`,
+        method: 'POST',
+        body: { quoteText },
+      }),
+      transformResponse: (
+        response: DataResponse<{
+          statusId: string;
+          repostedByMe: boolean;
+          alreadyReposted: boolean;
+          repostCount: number;
+          quoteText: string | null;
+          repostQuota: { limit: number; used: number; remaining: number };
+        }>
+      ) => extractData(response),
+    }),
+
+    undoRepostStatus: builder.mutation<
+      { statusId: string; repostedByMe: boolean; repostCount: number },
+      { statusId: string }
+    >({
+      query: ({ statusId }) => ({
+        url: `/statuses/${encodeURIComponent(statusId)}/repost`,
+        method: 'DELETE',
+      }),
+      transformResponse: (
+        response: DataResponse<{
+          statusId: string;
+          repostedByMe: boolean;
+          repostCount: number;
+        }>
+      ) => extractData(response),
+    }),
+
+    getRepostedStatuses: builder.query<
+      PaginatedStatuses,
+      { page?: number; limit?: number; userId?: string }
+    >({
+      query: ({ page = 1, limit = 20, userId } = {}) =>
+        `/statuses/reposts?page=${page}&limit=${limit}${userId ? `&userId=${encodeURIComponent(userId)}` : ''}`,
+      transformResponse: (response: DataResponse<PaginatedStatuses>) =>
+        extractData(response),
+    }),
+
     // ── Personalized Feed ────────────────────────────────────────
 
     getPersonalizedFeed: builder.query<
@@ -856,6 +939,10 @@ export const {
   useSaveStatusMutation,
   useUnsaveStatusMutation,
   useGetSavedStatusesQuery,
+  useRepostStatusMutation,
+  useQuoteRepostStatusMutation,
+  useUndoRepostStatusMutation,
+  useGetRepostedStatusesQuery,
   useGetPersonalizedFeedQuery,
   useHideFeedPostMutation,
   useGetFeedPreferencesQuery,

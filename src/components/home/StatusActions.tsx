@@ -2,6 +2,7 @@ import {
   Bookmark,
   Heart,
   MessageCircle,
+  RefreshCw,
   SendHorizontal,
 } from "lucide-react-native";
 import { memo, useEffect, useRef, type ReactNode } from "react";
@@ -24,6 +25,7 @@ export interface StatusActionsProps {
   onOpenComments: (item: StatusItem) => void;
   onShare: (item: StatusItem) => void;
   onToggleSave?: (item: StatusItem) => void;
+  onPressRepost?: (item: StatusItem) => void;
   /** Stack actions vertically (used for the Reels right-side action bar). */
   vertical?: boolean;
   /** Override the share button icon (Reels uses a custom share icon; Home Feed keeps SendHorizontal). */
@@ -44,6 +46,7 @@ export const StatusActions = memo(function StatusActions({
   onOpenComments,
   onShare,
   onToggleSave,
+  onPressRepost,
   vertical = false,
   shareIcon,
   onMedia = false,
@@ -51,6 +54,8 @@ export const StatusActions = memo(function StatusActions({
 }: StatusActionsProps) {
   const reacted = Boolean(item.reactedByMe);
   const saved = Boolean(item.savedByMe);
+  const reposted = Boolean(item.repostedByMe);
+  const repostCount = item.repostCount ?? 0;
   const reactionCount = item.reactionCount ?? 0;
   const commentCount = item.commentCount ?? 0;
   const iconColor = onMedia ? theme.onMedia : theme.text;
@@ -146,6 +151,38 @@ export const StatusActions = memo(function StatusActions({
             ]}
           >
             {formatCompactCount(commentCount)}
+          </Text>
+        ) : null}
+      </Pressable>
+
+      <Pressable
+        accessibilityLabel={reposted ? "Undo repost" : "Repost"}
+        accessibilityRole="button"
+        accessibilityState={{ selected: reposted }}
+        disabled={!onPressRepost}
+        onPress={() => onPressRepost?.(item)}
+        hitSlop={8}
+        style={({ pressed }) => [
+          styles.actionBtn,
+          vertical && styles.actionBtnVertical,
+          pressed && styles.actionPressed,
+        ]}
+      >
+        <RefreshCw
+          size={iconSize}
+          color={reposted ? theme.primary : iconColor}
+          strokeWidth={reposted ? 2.15 : strokeWidth}
+        />
+        {repostCount > 0 ? (
+          <Text
+            style={[
+              styles.actionCount,
+              vertical && styles.actionCountVertical,
+              countShadowStyle,
+              { color: reposted ? theme.primary : countColor },
+            ]}
+          >
+            {formatCompactCount(repostCount)}
           </Text>
         ) : null}
       </Pressable>
