@@ -1,6 +1,5 @@
 import { memo, useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import {
-  Pressable,
   StyleSheet,
   Text,
   View,
@@ -13,6 +12,7 @@ import { StatusPanel } from "@/components/home/StatusPanel";
 import { ProfileHeader } from "@/components/profile/ProfileHeader";
 import { ProfileInfo } from "@/components/profile/ProfileInfo";
 import { ProfilePosts } from "@/components/profile/ProfilePosts";
+import { ProfileTabs } from "@/components/profile/ProfileTabs";
 import { useProfileRelationship } from "@/hooks/use-profile-relationship";
 import { useTheme } from "@/hooks/use-theme";
 import {
@@ -278,93 +278,11 @@ function ProfilePanelInner({
   const profileHeaderWithTabs = (
     <>
       {profileInfoHeader}
-      <View
-        style={[
-          styles.profileTabsRow,
-          { borderBottomColor: theme.border },
-        ]}
-      >
-        <Pressable
-          accessibilityRole="tab"
-          accessibilityLabel="Posts"
-          accessibilityState={{ selected: activeProfileTab === "posts" }}
-          onPress={() => setProfileTab("posts")}
-          style={[
-            styles.profileTabBtn,
-            activeProfileTab === "posts" && {
-              borderBottomColor: theme.primary,
-            },
-          ]}
-        >
-          <Text
-            style={[
-              styles.profileTabText,
-              {
-                color:
-                  activeProfileTab === "posts"
-                    ? theme.text
-                    : theme.textSecondary,
-              },
-            ]}
-          >
-            Posts
-          </Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="tab"
-          accessibilityLabel="Reposts"
-          accessibilityState={{ selected: activeProfileTab === "reposts" }}
-          onPress={() => setProfileTab("reposts")}
-          style={[
-            styles.profileTabBtn,
-            activeProfileTab === "reposts" && {
-              borderBottomColor: theme.primary,
-            },
-          ]}
-        >
-          <Text
-            style={[
-              styles.profileTabText,
-              {
-                color:
-                  activeProfileTab === "reposts"
-                    ? theme.text
-                    : theme.textSecondary,
-              },
-            ]}
-          >
-            Reposts
-          </Text>
-        </Pressable>
-        {isOwnProfile ? (
-          <Pressable
-            accessibilityRole="tab"
-            accessibilityLabel="Saved"
-            accessibilityState={{ selected: activeProfileTab === "saved" }}
-            onPress={() => setProfileTab("saved")}
-            style={[
-              styles.profileTabBtn,
-              activeProfileTab === "saved" && {
-                borderBottomColor: theme.primary,
-              },
-            ]}
-          >
-            <Text
-              style={[
-                styles.profileTabText,
-                {
-                  color:
-                    activeProfileTab === "saved"
-                      ? theme.text
-                      : theme.textSecondary,
-                },
-              ]}
-            >
-              Saved
-            </Text>
-          </Pressable>
-        ) : null}
-      </View>
+      <ProfileTabs
+        activeTab={activeProfileTab}
+        showSavedTab={isOwnProfile}
+        onSelectTab={setProfileTab}
+      />
     </>
   );
 
@@ -431,24 +349,6 @@ export const ProfilePanel = memo(ProfilePanelInner);
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  profileTabsRow: {
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    flexDirection: "row",
-  },
-  profileTabBtn: {
-    alignItems: "center",
-    borderBottomColor: "transparent",
-    borderBottomWidth: 2,
-    flex: 1,
-    flexDirection: "row",
-    gap: 6,
-    justifyContent: "center",
-    paddingVertical: 12,
-  },
-  profileTabText: {
-    fontSize: 14,
-    fontWeight: "600",
-  },
   unavailableContainer: {
     flex: 1,
     alignItems: "center",
