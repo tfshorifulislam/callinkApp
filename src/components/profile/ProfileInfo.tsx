@@ -117,25 +117,6 @@ export const ProfileInfo = memo(function ProfileInfo({
             />
           </View>
         </View>
-
-        <View style={styles.tabBarWrap}>
-          <View style={styles.tabBarTrack}>
-            <View style={styles.tabBarItem}>
-              <Text style={[styles.tabBarLabel, { color: theme.text }]}>
-                Posts
-              </Text>
-              <View
-                style={[
-                  styles.tabActiveIndicator,
-                  { backgroundColor: theme.text },
-                ]}
-              />
-            </View>
-          </View>
-          <View
-            style={[styles.tabBarDivider, { backgroundColor: theme.border }]}
-          />
-        </View>
       </>
     );
   }
@@ -345,25 +326,6 @@ export const ProfileInfo = memo(function ProfileInfo({
         </View>
       </View>
 
-      <View style={styles.tabBarWrap}>
-        <View style={styles.tabBarTrack}>
-          <View style={styles.tabBarItem}>
-            <Text style={[styles.tabBarLabel, { color: theme.text }]}>
-              Posts
-            </Text>
-            <View
-              style={[
-                styles.tabActiveIndicator,
-                { backgroundColor: theme.text },
-              ]}
-            />
-          </View>
-        </View>
-        <View
-          style={[styles.tabBarDivider, { backgroundColor: theme.border }]}
-        />
-      </View>
-
       {shareProfileVisible ? (
         <ShareProfileModal
           visible
@@ -492,33 +454,6 @@ const styles = StyleSheet.create({
     transform: [{ scale: 0.985 }],
   },
   pressed: {
-    opacity: 0.6,
-  },
-  tabBarWrap: {
-    width: "100%",
-  },
-  tabBarTrack: {
-    alignItems: "flex-start",
-    flexDirection: "row",
-    paddingHorizontal: 16,
-  },
-  tabBarItem: {
-    alignItems: "center",
-    paddingTop: 6,
-  },
-  tabBarLabel: {
-    fontSize: 14,
-    fontWeight: "600",
-    letterSpacing: -0.1,
-  },
-  tabActiveIndicator: {
-    alignSelf: "stretch",
-    borderRadius: 999,
-    height: 2,
-    marginTop: 9,
-  },
-  tabBarDivider: {
-    height: StyleSheet.hairlineWidth,
     opacity: 0.6,
   },
   skeletonNameRow: {

@@ -1,4 +1,3 @@
-import { Bookmark, RefreshCw } from "lucide-react-native";
 import { memo, useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import {
   Pressable,
@@ -313,13 +312,6 @@ function ProfilePanelInner({
               },
             ]}
           >
-            <RefreshCw
-              size={14}
-              color={
-                profileTab === "reposts" ? theme.primary : theme.textSecondary
-              }
-              strokeWidth={2}
-            />
             <Text
               style={[
                 styles.profileTabText,
@@ -344,14 +336,6 @@ function ProfilePanelInner({
               },
             ]}
           >
-            <Bookmark
-              size={15}
-              color={
-                profileTab === "saved" ? theme.primary : theme.textSecondary
-              }
-              fill={profileTab === "saved" ? theme.primary : "none"}
-              strokeWidth={2}
-            />
             <Text
               style={[
                 styles.profileTabText,

@@ -171,7 +171,7 @@ export const StatusActions = memo(function StatusActions({
         <RefreshCw
           size={iconSize}
           color={reposted ? theme.primary : iconColor}
-          strokeWidth={reposted ? 2.15 : strokeWidth}
+          strokeWidth={strokeWidth}
         />
         {repostCount > 0 ? (
           <Text
@@ -185,6 +185,27 @@ export const StatusActions = memo(function StatusActions({
             {formatCompactCount(repostCount)}
           </Text>
         ) : null}
+      </Pressable>
+
+      <Pressable
+        accessibilityLabel={saved ? "Unsave post" : "Save post"}
+        accessibilityRole="button"
+        accessibilityState={{ selected: saved }}
+        disabled={!onToggleSave}
+        onPress={() => onToggleSave?.(item)}
+        hitSlop={8}
+        style={({ pressed }) => [
+          styles.actionBtn,
+          vertical && styles.actionBtnVertical,
+          pressed && styles.actionPressed,
+        ]}
+      >
+        <Bookmark
+          size={iconSize}
+          color={saved ? theme.primary : iconColor}
+          fill={saved ? theme.primary : "none"}
+          strokeWidth={strokeWidth}
+        />
       </Pressable>
 
       <Pressable
@@ -206,28 +227,6 @@ export const StatusActions = memo(function StatusActions({
           />
         )}
       </Pressable>
-
-      <Pressable
-        accessibilityLabel={saved ? "Unsave post" : "Save post"}
-        accessibilityRole="button"
-        accessibilityState={{ selected: saved }}
-        disabled={!onToggleSave}
-        onPress={() => onToggleSave?.(item)}
-        hitSlop={8}
-        style={({ pressed }) => [
-          styles.actionBtn,
-          vertical && styles.actionBtnVertical,
-          !vertical && styles.saveBtnRight,
-          pressed && styles.actionPressed,
-        ]}
-      >
-        <Bookmark
-          size={iconSize}
-          color={saved ? theme.primary : iconColor}
-          fill={saved ? theme.primary : "none"}
-          strokeWidth={strokeWidth}
-        />
-      </Pressable>
     </View>
   );
 });
@@ -236,8 +235,9 @@ const styles = StyleSheet.create({
   actionBar: {
     alignItems: "center",
     flexDirection: "row",
+    flexWrap: "nowrap",
     justifyContent: "flex-start",
-    gap: 20,
+    gap: 16,
     minHeight: 32,
     paddingTop: 10,
     width: "100%",
@@ -285,8 +285,5 @@ const styles = StyleSheet.create({
   actionPressed: {
     opacity: 0.55,
     transform: [{ scale: 0.92 }],
-  },
-  saveBtnRight: {
-    marginLeft: "auto",
   },
 });

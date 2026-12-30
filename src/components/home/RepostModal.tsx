@@ -5,6 +5,7 @@ import {
   Modal,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -53,10 +54,11 @@ export const RepostModal = memo(function RepostModal({
       visible={Boolean(item)}
       transparent
       animationType="slide"
+      statusBarTranslucent={false}
       onRequestClose={onClose}
     >
       <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
         style={styles.backdropWrap}
       >
         <Pressable
@@ -149,7 +151,12 @@ export const RepostModal = memo(function RepostModal({
               ) : null}
             </View>
           ) : (
-            <View style={styles.quoteWrap}>
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              bounces={false}
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={styles.quoteWrap}
+            >
               <TextInput
                 autoFocus
                 multiline
@@ -226,7 +233,7 @@ export const RepostModal = memo(function RepostModal({
                   </Text>
                 </Pressable>
               </View>
-            </View>
+            </ScrollView>
           )}
         </View>
       </KeyboardAvoidingView>
@@ -251,6 +258,7 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 20,
     borderTopWidth: StyleSheet.hairlineWidth,
     gap: 12,
+    maxHeight: "88%",
     paddingBottom: 24,
     paddingHorizontal: 16,
     paddingTop: 10,
