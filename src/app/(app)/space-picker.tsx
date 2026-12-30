@@ -1,8 +1,9 @@
 import { useRouter } from 'expo-router';
-import { ChevronLeft, Search, Users, X } from 'lucide-react-native';
+import { ChevronLeft, Plus, Search, Users, X } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
   Pressable,
   StyleSheet,
@@ -13,10 +14,14 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useTheme } from '@/hooks/use-theme';
+import { ApiError } from '@/services/api/client';
 import {
   addRecentSpace,
+  createSpace,
   getRecentSpaces,
+  joinSpace,
   listSpaces,
+  subscribeSpaceUpdates,
 } from '@/services/api/spaces.api';
 import { consumePendingSpacePickerCallback } from '@/services/spaces/space-picker-bus';
 import type { SpaceItem, SpaceSummary } from '@/types/chat';
@@ -28,7 +33,14 @@ export default function SpacePickerScreen() {
   const [recentSpaces, setRecentSpaces] = useState<SpaceSummary[]>([]);
   const [spaces, setSpaces] = useState<SpaceItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [joiningIds, setJoiningIds] = useState<Record<string, boolean>>({});
+  const joiningIdsRef = useRef<Set<string>>(new Set());
   const requestSeqRef = useRef(0);
 
   useEffect(() => {
@@ -43,38 +55,107 @@ export default function SpacePickerScreen() {
     };
   }, []);
 
-  const fetchSpaces = useCallback(async (searchText: string) => {
-    const seq = ++requestSeqRef.current;
-    setLoading(true);
-    setError(null);
+  useEffect(() => {
+    return subscribeSpaceUpdates((updatedSpace) => {
+      setSpaces((prev) =>
+        prev.map((item) => (item.id === updatedSpace.id ? updatedSpace : item))
+      );
+    });
+  }, []);
+
+  const fetchSpaces = useCallback(async (searchText: string, targetPage = 1) => {
+    const seq = targetPage === 1 ? ++requestSeqRef.current : requestSeqRef.current;
+    if (targetPage === 1) {
+      setLoading(true);
+      setError(null);
+    } else {
+      setLoadingMore(true);
+    }
     try {
       const res = await listSpaces({
         q: searchText.trim() || undefined,
-        page: 1,
-        limit: 30,
+        page: targetPage,
+        limit: 20,
       });
       if (seq === requestSeqRef.current) {
-        setSpaces(res.items);
+        setSpaces((prev) => {
+          if (targetPage === 1) {
+            return res.items;
+          }
+          const seen = new Set(prev.map((item) => item.id));
+          const uniqueNew = res.items.filter((item) => !seen.has(item.id));
+          return [...prev, ...uniqueNew];
+        });
+        setPage(res.pagination.page);
+        setHasMore(res.pagination.page < res.pagination.totalPages);
       }
     } catch (err) {
-      if (seq === requestSeqRef.current) {
+      if (seq === requestSeqRef.current && targetPage === 1) {
         setError(
           err instanceof Error ? err.message : 'Could not load Spaces.'
         );
       }
     } finally {
       if (seq === requestSeqRef.current) {
-        setLoading(false);
+        if (targetPage === 1) {
+          setLoading(false);
+        } else {
+          setLoadingMore(false);
+        }
       }
     }
   }, []);
 
+  const handleQueryChange = useCallback((nextQuery: string) => {
+    setQuery(nextQuery);
+    setCreateError(null);
+  }, []);
+
   useEffect(() => {
     const timer = setTimeout(() => {
-      void fetchSpaces(query);
-    }, query.trim() ? 220 : 0);
+      void fetchSpaces(query, 1);
+    }, query.trim() ? 350 : 0);
     return () => clearTimeout(timer);
   }, [query, fetchSpaces]);
+
+  const handleLoadMore = useCallback(() => {
+    if (loading || loadingMore || !hasMore) return;
+    void fetchSpaces(query, page + 1);
+  }, [fetchSpaces, hasMore, loading, loadingMore, page, query]);
+
+  const handleJoinSpace = useCallback(async (space: SpaceItem) => {
+    if (space.isMember || joiningIdsRef.current.has(space.id)) return;
+    joiningIdsRef.current.add(space.id);
+    setJoiningIds((prev) => ({ ...prev, [space.id]: true }));
+    try {
+      const updated = await joinSpace(space.id);
+      setSpaces((prev) =>
+        prev.map((item) => (item.id === updated.id ? updated : item))
+      );
+    } catch (err) {
+      if (
+        err instanceof ApiError &&
+        (err.code === 'SPACE_JOIN_LIMIT_REACHED' ||
+          err.code === 'SPACE_TOTAL_LIMIT_REACHED' ||
+          err.code === 'SPACE_CREATE_LIMIT_REACHED')
+      ) {
+        Alert.alert('Space Limit Reached', err.message);
+      } else {
+        Alert.alert(
+          'Could Not Join Space',
+          err instanceof Error ? err.message : 'Please try again.'
+        );
+      }
+    } finally {
+      joiningIdsRef.current.delete(space.id);
+      setJoiningIds((prev) => {
+        if (!prev[space.id]) return prev;
+        const next = { ...prev };
+        delete next[space.id];
+        return next;
+      });
+    }
+  }, []);
 
   const handleSelectSpace = useCallback(
     async (space: SpaceSummary) => {
@@ -86,7 +167,58 @@ export default function SpacePickerScreen() {
   );
 
   const trimmedQuery = query.trim();
+  const normalizedQuery = trimmedQuery.toLowerCase();
+  const exactMatch =
+    trimmedQuery.length > 0
+      ? spaces.find(
+          (item) => item.name.trim().toLowerCase() === normalizedQuery
+        ) ?? null
+      : null;
   const showRecents = trimmedQuery.length === 0 && recentSpaces.length > 0;
+  const showCreateOption =
+    !loading &&
+    trimmedQuery.length >= 2 &&
+    trimmedQuery.length <= 60 &&
+    !exactMatch;
+
+  const handleCreateTopic = useCallback(async () => {
+    if (creating || !trimmedQuery) return;
+
+    if (exactMatch) {
+      await handleSelectSpace({ id: exactMatch.id, name: exactMatch.name });
+      return;
+    }
+
+    setCreating(true);
+    setCreateError(null);
+    try {
+      const created = await createSpace({ name: trimmedQuery });
+      await handleSelectSpace({ id: created.id, name: created.name });
+    } catch (err) {
+      if (
+        err instanceof ApiError &&
+        (err.status === 409 || err.code === 'SPACE_NAME_TAKEN')
+      ) {
+        try {
+          const res = await listSpaces({ q: trimmedQuery, page: 1, limit: 30 });
+          const existing = res.items.find(
+            (item) => item.name.trim().toLowerCase() === normalizedQuery
+          );
+          if (existing) {
+            await handleSelectSpace({ id: existing.id, name: existing.name });
+            return;
+          }
+        } catch {
+          // Fall through to showing error message.
+        }
+      }
+      setCreateError(
+        err instanceof Error ? err.message : 'Could not create Space.'
+      );
+    } finally {
+      setCreating(false);
+    }
+  }, [creating, exactMatch, handleSelectSpace, normalizedQuery, trimmedQuery]);
 
   return (
     <SafeAreaView
@@ -123,7 +255,7 @@ export default function SpacePickerScreen() {
           <TextInput
             autoFocus
             value={query}
-            onChangeText={setQuery}
+            onChangeText={handleQueryChange}
             placeholder="Search Spaces..."
             placeholderTextColor={theme.textSecondary}
             cursorColor={theme.primary}
@@ -135,7 +267,7 @@ export default function SpacePickerScreen() {
             <Pressable
               accessibilityLabel="Clear search"
               hitSlop={8}
-              onPress={() => setQuery('')}
+              onPress={() => handleQueryChange('')}
             >
               <X size={16} color={theme.textSecondary} />
             </Pressable>
@@ -148,6 +280,8 @@ export default function SpacePickerScreen() {
         keyExtractor={(item) => item.id}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.listContent}
+        onEndReached={handleLoadMore}
+        onEndReachedThreshold={0.4}
         ListHeaderComponent={
           <>
             {showRecents ? (
@@ -196,43 +330,88 @@ export default function SpacePickerScreen() {
             </Text>
           </>
         }
-        renderItem={({ item }) => (
-          <Pressable
-            onPress={() =>
-              void handleSelectSpace({ id: item.id, name: item.name })
-            }
-            style={({ pressed }) => [
-              styles.row,
-              { borderBottomColor: theme.border },
-              pressed && styles.pressed,
-            ]}
-          >
-            <View
-              style={[
-                styles.spaceIcon,
-                { backgroundColor: theme.backgroundElement },
+        renderItem={({ item }) => {
+          const isJoining = Boolean(joiningIds[item.id]);
+          const isJoined = item.isMember;
+          return (
+            <Pressable
+              onPress={() =>
+                void handleSelectSpace({ id: item.id, name: item.name })
+              }
+              style={({ pressed }) => [
+                styles.row,
+                { borderBottomColor: theme.border },
+                pressed && styles.pressed,
               ]}
             >
-              <Users size={16} color={theme.textSecondary} strokeWidth={2} />
-            </View>
-            <View style={styles.rowBody}>
-              <Text
-                numberOfLines={1}
-                style={[styles.spaceName, { color: theme.text }]}
+              <View
+                style={[
+                  styles.spaceIcon,
+                  { backgroundColor: theme.backgroundElement },
+                ]}
               >
-                {item.name}
-              </Text>
-              <Text
-                numberOfLines={1}
-                style={[styles.spaceMeta, { color: theme.textSecondary }]}
+                <Users size={16} color={theme.textSecondary} strokeWidth={2} />
+              </View>
+              <View style={styles.rowBody}>
+                <Text
+                  numberOfLines={1}
+                  style={[styles.spaceName, { color: theme.text }]}
+                >
+                  {item.name}
+                </Text>
+                <Text
+                  numberOfLines={1}
+                  style={[styles.spaceMeta, { color: theme.textSecondary }]}
+                >
+                  {item.memberCount}{' '}
+                  {item.memberCount === 1 ? 'member' : 'members'}
+                  {item.description ? ` · ${item.description}` : ''}
+                </Text>
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={
+                  isJoined ? `Joined ${item.name}` : `Join ${item.name}`
+                }
+                disabled={isJoined || isJoining}
+                onPress={(e) => {
+                  e.stopPropagation();
+                  void handleJoinSpace(item);
+                }}
+                style={({ pressed }) => [
+                  styles.joinBtn,
+                  isJoined
+                    ? [
+                        styles.joinedBtn,
+                        {
+                          backgroundColor: theme.backgroundElement,
+                          borderColor: theme.border,
+                        },
+                      ]
+                    : { backgroundColor: theme.primary },
+                  (pressed || isJoining) && styles.pressed,
+                ]}
               >
-                {item.memberCount}{' '}
-                {item.memberCount === 1 ? 'member' : 'members'}
-                {item.description ? ` · ${item.description}` : ''}
-              </Text>
-            </View>
-          </Pressable>
-        )}
+                {isJoining ? (
+                  <ActivityIndicator size="small" color={theme.background} />
+                ) : (
+                  <Text
+                    style={[
+                      styles.joinBtnText,
+                      {
+                        color: isJoined
+                          ? theme.textSecondary
+                          : theme.background,
+                      },
+                    ]}
+                  >
+                    {isJoined ? 'Joined' : 'Join'}
+                  </Text>
+                )}
+              </Pressable>
+            </Pressable>
+          );
+        }}
         ListEmptyComponent={
           loading ? (
             <View style={styles.centerBox}>
@@ -251,6 +430,64 @@ export default function SpacePickerScreen() {
               </Text>
             </View>
           )
+        }
+        ListFooterComponent={
+          showCreateOption || loadingMore ? (
+            <View style={styles.footerWrap}>
+              {loadingMore ? (
+                <View style={styles.loadingMoreBox}>
+                  <ActivityIndicator size="small" color={theme.primary} />
+                </View>
+              ) : null}
+              {showCreateOption ? (
+                <>
+                  {createError ? (
+                    <Text
+                      style={[styles.createErrorText, { color: theme.error }]}
+                    >
+                      {createError}
+                    </Text>
+                  ) : null}
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Tag new topic ${trimmedQuery}`}
+                    disabled={creating}
+                    onPress={() => void handleCreateTopic()}
+                    style={({ pressed }) => [
+                      styles.row,
+                      { borderBottomColor: theme.border },
+                      (pressed || creating) && styles.pressed,
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.spaceIcon,
+                        { backgroundColor: theme.backgroundElement },
+                      ]}
+                    >
+                      {creating ? (
+                        <ActivityIndicator size="small" color={theme.primary} />
+                      ) : (
+                        <Plus
+                          size={16}
+                          color={theme.primary}
+                          strokeWidth={2.2}
+                        />
+                      )}
+                    </View>
+                    <View style={styles.rowBody}>
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.spaceName, { color: theme.primary }]}
+                      >
+                        {`+ Tag new topic "${trimmedQuery}"`}
+                      </Text>
+                    </View>
+                  </Pressable>
+                </>
+              ) : null}
+            </View>
+          ) : undefined
         }
       />
     </SafeAreaView>
@@ -338,12 +575,38 @@ const styles = StyleSheet.create({
   spaceMeta: {
     fontSize: 12.5,
   },
+  joinBtn: {
+    alignItems: 'center',
+    borderRadius: 999,
+    justifyContent: 'center',
+    minWidth: 68,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+  },
+  joinedBtn: {
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  joinBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  loadingMoreBox: {
+    alignItems: 'center',
+    paddingVertical: 12,
+  },
   centerBox: {
     alignItems: 'center',
     paddingVertical: 28,
   },
   emptyText: {
     fontSize: 14,
+  },
+  footerWrap: {
+    marginTop: 4,
+  },
+  createErrorText: {
+    fontSize: 13,
+    paddingTop: 8,
   },
   pressed: {
     opacity: 0.7,

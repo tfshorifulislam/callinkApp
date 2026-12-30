@@ -208,7 +208,7 @@ export default function SpaceDetailScreen() {
       if (err instanceof ApiError && err.code === 'SPACE_JOIN_LIMIT_REACHED') {
         Alert.alert(
           'Space Limit Reached',
-          'You can join a maximum of 5 Spaces. Leave a Space before joining another.'
+          'You can join up to 5 Spaces created by others (and create up to 5 of your own). Leave a Space before joining another.'
         );
       } else {
         Alert.alert(

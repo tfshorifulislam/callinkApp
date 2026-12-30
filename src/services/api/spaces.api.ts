@@ -33,6 +33,10 @@ let recentSpacesMemory: SpaceSummary[] | null = null;
 const spaceCache = new Map<string, SpaceItem>();
 const userJoinedSpacesCache = new Map<string, SpaceItem[]>();
 const spaceUpdateListeners = new Set<(space: SpaceItem) => void>();
+const inFlightListRequests = new Map<
+  string,
+  Promise<{ items: SpaceItem[]; pagination: PaginationMeta }>
+>();
 
 function getRecentSpacesFile(): File | null {
   try {
@@ -127,21 +131,50 @@ export async function listSpaces(params?: {
   page?: number;
   limit?: number;
 }): Promise<{ items: SpaceItem[]; pagination: PaginationMeta }> {
-  const response = await apiRequest<PaginatedSpacesResponse>('/spaces', {
+  const q = params?.q?.trim() || undefined;
+  const page = params?.page ?? 1;
+  const limit = params?.limit ?? 20;
+  const requestKey = `${q ?? ''}|${page}|${limit}`;
+
+  const existing = inFlightListRequests.get(requestKey);
+  if (existing) {
+    return existing;
+  }
+
+  const pending = apiRequest<PaginatedSpacesResponse>('/spaces', {
     method: 'GET',
-    query: {
-      q: params?.q?.trim() || undefined,
-      page: params?.page ?? 1,
-      limit: params?.limit ?? 20,
+    query: { q, page, limit },
+  })
+    .then((response) => {
+      for (const item of response.data) {
+        spaceCache.set(item.id, item);
+      }
+      return {
+        items: response.data,
+        pagination: response.pagination,
+      };
+    })
+    .finally(() => {
+      inFlightListRequests.delete(requestKey);
+    });
+
+  inFlightListRequests.set(requestKey, pending);
+  return pending;
+}
+
+export async function createSpace(input: {
+  name: string;
+  description?: string;
+}): Promise<SpaceItem> {
+  const response = await apiRequest<DataResponse<SpaceItem>>('/spaces', {
+    method: 'POST',
+    body: {
+      name: input.name.trim(),
+      description: input.description?.trim() || undefined,
     },
   });
-  for (const item of response.data) {
-    spaceCache.set(item.id, item);
-  }
-  return {
-    items: response.data,
-    pagination: response.pagination,
-  };
+  emitSpaceUpdated(response.data);
+  return response.data;
 }
 
 export async function getSpaceById(
