@@ -1,4 +1,5 @@
-import { Ellipsis, RefreshCw } from "lucide-react-native";
+import { useRouter } from "expo-router";
+import { ChevronRight, Ellipsis, RefreshCw } from "lucide-react-native";
 import { memo, useCallback, useMemo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
@@ -94,6 +95,7 @@ export const StatusCard = memo(function StatusCard({
   onVideoAspectRatio,
   onPollUpdated,
 }: StatusCardProps) {
+  const router = useRouter();
   const relativeTime = useMemo(
     () => formatRelativeTime(item.createdAt),
     [item.createdAt],
@@ -175,38 +177,66 @@ export const StatusCard = memo(function StatusCard({
 
         <View style={styles.postContent}>
           <View style={styles.postHeader}>
-            <Pressable
-              accessibilityLabel={`View ${item.author?.name ?? "author"}'s profile`}
-              accessibilityRole="button"
-              hitSlop={4}
-              onPress={() =>
-                onAuthorPress(
-                  isQuoteRepost && item.repost
-                    ? {
-                        id: item.repost.user.id,
-                        name: item.repost.user.name,
-                        username: item.repost.user.username,
-                        avatarUrl: item.repost.user.avatarUrl,
-                      }
-                    : item.author,
-                )
-              }
-              style={({ pressed }) => [
-                styles.authorMeta,
-                pressed && styles.pressed,
-              ]}
-            >
+            <View style={styles.authorMeta}>
               <View style={styles.authorNameRow}>
-                <Text
-                  numberOfLines={1}
-                  style={[styles.authorName, { color: theme.text }]}
+                <Pressable
+                  accessibilityLabel={`View ${item.author?.name ?? "author"}'s profile`}
+                  accessibilityRole="button"
+                  hitSlop={4}
+                  onPress={() =>
+                    onAuthorPress(
+                      isQuoteRepost && item.repost
+                        ? {
+                            id: item.repost.user.id,
+                            name: item.repost.user.name,
+                            username: item.repost.user.username,
+                            avatarUrl: item.repost.user.avatarUrl,
+                          }
+                        : item.author,
+                    )
+                  }
+                  style={({ pressed }) => [
+                    styles.authorNameTap,
+                    pressed && styles.pressed,
+                  ]}
                 >
-                  {isQuoteRepost && item.repost
-                    ? item.repost.user.name
-                    : item.author?.name}
-                </Text>
-                {!isQuoteRepost && item.author?.isVerified ? (
-                  <VerifiedSeal size={14} />
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.authorName, { color: theme.text }]}
+                  >
+                    {isQuoteRepost && item.repost
+                      ? item.repost.user.name
+                      : item.author?.name}
+                  </Text>
+                  {!isQuoteRepost && item.author?.isVerified ? (
+                    <VerifiedSeal size={14} />
+                  ) : null}
+                </Pressable>
+                {item.space ? (
+                  <Pressable
+                    accessibilityLabel={`Open Space ${item.space.name}`}
+                    accessibilityRole="button"
+                    hitSlop={4}
+                    onPress={() =>
+                      router.push(`/space/${item.space!.id}` as never)
+                    }
+                    style={({ pressed }) => [
+                      styles.spaceTagTap,
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <ChevronRight
+                      size={13}
+                      color={theme.textSecondary}
+                      strokeWidth={2}
+                    />
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.spaceTagName, { color: theme.primary }]}
+                    >
+                      {item.space.name}
+                    </Text>
+                  </Pressable>
                 ) : null}
                 <Text
                   numberOfLines={1}
@@ -218,7 +248,7 @@ export const StatusCard = memo(function StatusCard({
                   {relativeTime}
                 </Text>
               </View>
-            </Pressable>
+            </View>
 
             <Pressable
               accessibilityLabel="Post options"
@@ -464,6 +494,26 @@ const styles = StyleSheet.create({
     flexWrap: "nowrap",
     gap: 5,
     minWidth: 0,
+  },
+  authorNameTap: {
+    alignItems: "center",
+    flexDirection: "row",
+    flexShrink: 1,
+    gap: 4,
+    minWidth: 0,
+  },
+  spaceTagTap: {
+    alignItems: "center",
+    flexDirection: "row",
+    flexShrink: 1,
+    gap: 2,
+    minWidth: 0,
+  },
+  spaceTagName: {
+    flexShrink: 1,
+    fontSize: 13.5,
+    fontWeight: "600",
+    lineHeight: 19,
   },
   authorName: {
     flexShrink: 1,

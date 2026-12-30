@@ -86,6 +86,7 @@ export async function getMyStatuses(): Promise<StatusItem[]> {
 export async function createTextStatus(input: {
   textContent: string;
   backgroundColor?: string;
+  spaceId?: string | null;
 }): Promise<StatusItem> {
   const response = await apiRequest<DataResponse<StatusItem>>('/statuses', {
     method: 'POST',
@@ -103,6 +104,7 @@ export async function createImageStatus(
     mimeType: string;
     width?: number;
     caption?: string;
+    spaceId?: string | null;
   },
   onProgress?: (percent: number) => void
 ): Promise<StatusItem> {
@@ -185,6 +187,9 @@ export async function createImageStatus(
     params.set('fileName', optimizedFileName || 'status.jpg');
     if (input.caption?.trim()) {
       params.set('caption', input.caption.trim());
+    }
+    if (input.spaceId) {
+      params.set('spaceId', input.spaceId);
     }
 
     const url = `${API_BASE_URL}/statuses/image?${params.toString()}`;
@@ -616,6 +621,7 @@ export async function createVideoStatus(
     /** Optional locally generated WebP thumbnail URI (never uploaded). */
     thumbnailUri?: string | null;
     thumbnailAspectRatio?: number | null;
+    spaceId?: string | null;
   },
   onProgress?: (percent: number) => void
 ): Promise<StatusItem> {
@@ -736,6 +742,7 @@ export async function createVideoStatus(
         mimeType,
         caption: input.caption?.trim() || undefined,
         ...(attachedPreview ?? {}),
+        ...(input.spaceId ? { spaceId: input.spaceId } : {}),
       },
     }
   );
@@ -788,6 +795,7 @@ export async function createAudioStatus(
     durationSeconds: number;
     caption?: string;
     waveform?: number[];
+    spaceId?: string | null;
   },
   onProgress?: (percent: number) => void
 ): Promise<StatusItem> {
@@ -857,6 +865,7 @@ export async function createAudioStatus(
         ...(input.waveform && input.waveform.length >= 4
           ? { waveform: input.waveform }
           : {}),
+        ...(input.spaceId ? { spaceId: input.spaceId } : {}),
       },
     }
   );

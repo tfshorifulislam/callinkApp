@@ -8,8 +8,9 @@ import {
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import type { VideoThumbnail } from 'expo-video';
+import { useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { BarChart2, Mic, Upload, X } from 'lucide-react-native';
+import { BarChart2, ChevronRight, Mic, Upload, X } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -56,7 +57,8 @@ import {
   MAX_POLL_QUESTION_LENGTH,
   MIN_POLL_OPTIONS,
 } from '@/services/api/polls.api';
-import type { PollDurationHours } from '@/types/chat';
+import type { PollDurationHours, SpaceSummary } from '@/types/chat';
+import { setPendingSpacePickerCallback } from '@/services/spaces/space-picker-bus';
 import { ApiError } from '@/services/api/client';
 import {
   compressAndSaveVideoThumbnail,
@@ -81,6 +83,7 @@ type StatusComposerModalProps = {
   onClose: () => void;
   onStatusPosted?: () => void;
   asScreen?: boolean;
+  initialSpace?: SpaceSummary | null;
 };
 
 type MediaType = 'none' | 'image' | 'video' | 'audio';
@@ -179,11 +182,16 @@ export function StatusComposerModal({
   onClose,
   onStatusPosted,
   asScreen = false,
+  initialSpace = null,
 }: StatusComposerModalProps) {
+  const router = useRouter();
   const theme = useTheme();
   const { session } = useAuth();
   const user = session?.user;
   const [content, setContent] = useState('');
+  const [selectedSpace, setSelectedSpace] = useState<SpaceSummary | null>(
+    initialSpace ?? null
+  );
   const [mediaType, setMediaType] = useState<MediaType>('none');
   const [pickedMedia, setPickedMedia] = useState<PickedMedia | null>(null);
   const [videoThumbnailUri, setVideoThumbnailUri] = useState<string | null>(null);
@@ -854,6 +862,7 @@ export function StatusComposerModal({
           question: trimmed,
           options: pollOptions.map((o) => o.trim()),
           durationHours: pollDurationHours,
+          spaceId: selectedSpace?.id ?? null,
         });
       } else if (mediaType === 'image' && pickedMedia) {
         await createImageStatus(
@@ -862,6 +871,7 @@ export function StatusComposerModal({
             fileName: pickedMedia.fileName,
             mimeType: pickedMedia.mimeType,
             caption: trimmed,
+            spaceId: selectedSpace?.id ?? null,
           },
           (pct) => setUploadProgress(pct)
         );
@@ -896,6 +906,7 @@ export function StatusComposerModal({
             caption: trimmed,
             thumbnailUri: savedThumb?.uri ?? videoThumbnailUri ?? null,
             thumbnailAspectRatio: savedThumb?.aspectRatio ?? null,
+            spaceId: selectedSpace?.id ?? null,
           },
           (pct) => setUploadProgress(pct)
         );
@@ -909,12 +920,14 @@ export function StatusComposerModal({
             durationSeconds: pickedMedia.durationSeconds ?? 0,
             caption: trimmed,
             waveform: pickedMedia.waveform,
+            spaceId: selectedSpace?.id ?? null,
           },
           (pct) => setUploadProgress(pct)
         );
       } else {
         await createTextStatus({
           textContent: trimmed,
+          spaceId: selectedSpace?.id ?? null,
         });
       }
 
@@ -1054,9 +1067,63 @@ export function StatusComposerModal({
               </View>
 
               <View style={styles.threadBodyCol}>
-                <Text style={[styles.threadAuthorName, { color: theme.text }]}>
-                  {authorDisplayName}
-                </Text>
+                <View style={styles.threadAuthorHeaderRow}>
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.threadAuthorName, { color: theme.text }]}
+                  >
+                    {authorDisplayName}
+                  </Text>
+                  <ChevronRight
+                    size={14}
+                    color={theme.textSecondary}
+                    strokeWidth={2.2}
+                  />
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      selectedSpace
+                        ? `Selected Space ${selectedSpace.name}, tap to change`
+                        : 'Tag Space'
+                    }
+                    hitSlop={6}
+                    onPress={() => {
+                      setPendingSpacePickerCallback((space) => {
+                        setSelectedSpace(space);
+                      });
+                      router.push('/space-picker' as never);
+                    }}
+                    style={({ pressed }) => [
+                      styles.spaceTagBtn,
+                      pressed && { opacity: 0.7 },
+                    ]}
+                  >
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.spaceTagText,
+                        {
+                          color: selectedSpace
+                            ? theme.primary
+                            : theme.textSecondary,
+                        },
+                      ]}
+                    >
+                      {selectedSpace ? selectedSpace.name : 'Tag Space'}
+                    </Text>
+                  </Pressable>
+                  {selectedSpace ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Remove selected Space"
+                      hitSlop={8}
+                      onPress={() => setSelectedSpace(null)}
+                      style={styles.spaceClearBtn}
+                    >
+                      <X size={13} color={theme.textSecondary} strokeWidth={2.2} />
+                    </Pressable>
+                  ) : null}
+                </View>
 
                 <TextInput
                   multiline
@@ -1833,10 +1900,28 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingBottom: 8,
   },
+  threadAuthorHeaderRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 4,
+    marginBottom: 2,
+  },
   threadAuthorName: {
+    flexShrink: 1,
     fontSize: 15,
     fontWeight: '700',
-    marginBottom: 2,
+  },
+  spaceTagBtn: {
+    flexShrink: 1,
+    paddingVertical: 1,
+  },
+  spaceTagText: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  spaceClearBtn: {
+    padding: 2,
   },
   screenInput: {
     fontSize: 15,

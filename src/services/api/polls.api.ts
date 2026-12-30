@@ -28,6 +28,7 @@ export async function createPoll(input: {
   question: string;
   options: string[];
   durationHours: PollDurationHours;
+  spaceId?: string | null;
 }): Promise<StatusItem> {
   const response = await apiRequest<DataResponse<StatusItem>>('/polls', {
     method: 'POST',
@@ -35,6 +36,7 @@ export async function createPoll(input: {
       question: input.question.trim(),
       options: input.options.map((o) => o.trim()),
       durationHours: input.durationHours,
+      ...(input.spaceId ? { spaceId: input.spaceId } : {}),
     },
   });
   recordPostCreated(response.data.userId, response.data.id);

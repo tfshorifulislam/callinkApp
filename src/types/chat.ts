@@ -313,6 +313,23 @@ export type StatusItem = {
   recommendationReason?: string | null;
   /** Delivering campaign id; present only on sponsored feed items. */
   sponsoredCampaignId?: string | null;
+  /** Optional Space associated with this post. */
+  space?: SpaceSummary | null;
+};
+
+export type SpaceSummary = {
+  id: string;
+  name: string;
+};
+
+export type SpaceItem = {
+  id: string;
+  name: string;
+  description: string;
+  creatorId: string | null;
+  memberCount: number;
+  isMember: boolean;
+  createdAt: string;
 };
 
 export type PaginatedStatuses<T = StatusItem> = {

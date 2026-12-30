@@ -1,10 +1,12 @@
 import { useRouter } from "expo-router";
 import { SymbolView } from "expo-symbols";
-import { Share } from "lucide-react-native";
-import { memo, useState, type ComponentProps } from "react";
+import { Share, Users, X } from "lucide-react-native";
+import { memo, useEffect, useState, type ComponentProps } from "react";
 import {
   ActivityIndicator,
+  Modal,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -21,6 +23,12 @@ import { ShareProfileModal } from "@/components/profile/ShareProfileModal";
 import { Colors } from "@/constants/theme";
 import type { ProfileRelationshipKind } from "@/hooks/use-profile-relationship";
 import { useTheme } from "@/hooks/use-theme";
+import {
+  getCachedUserJoinedSpaces,
+  getUserJoinedSpaces,
+  subscribeSpaceUpdates,
+} from "@/services/api/spaces.api";
+import type { SpaceItem } from "@/types/chat";
 
 function formatCount(value: number | null): string {
   return value === null ? "—" : String(value);
@@ -77,8 +85,35 @@ export const ProfileInfo = memo(function ProfileInfo({
   const primaryButtonTextColor = theme.primaryForeground;
   const router = useRouter();
   const [shareProfileVisible, setShareProfileVisible] = useState(false);
+  const [spacesModalVisible, setSpacesModalVisible] = useState(false);
+  const [joinedSpaces, setJoinedSpaces] = useState<SpaceItem[]>(() =>
+    userId ? (getCachedUserJoinedSpaces(userId) ?? []) : []
+  );
   const cleanUsername = username?.trim().replace(/^@/, "") ?? "";
   const trimmedBio = bio.trim();
+
+  useEffect(() => {
+    if (!userId) {
+      setJoinedSpaces([]);
+      return;
+    }
+    let active = true;
+    const loadSpaces = (force = false) => {
+      getUserJoinedSpaces(userId, { force })
+        .then((items) => {
+          if (active) setJoinedSpaces(items);
+        })
+        .catch(() => {});
+    };
+    loadSpaces(false);
+    const unsub = subscribeSpaceUpdates(() => {
+      loadSpaces(true);
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [userId]);
 
   if (isLoading) {
     return (
@@ -156,6 +191,58 @@ export const ProfileInfo = memo(function ProfileInfo({
           <Text style={[styles.bioText, { color: theme.text }]}>
             {trimmedBio}
           </Text>
+        ) : null}
+
+        {joinedSpaces.length > 0 ? (
+          <View style={styles.spacesRow}>
+            {joinedSpaces.slice(0, 2).map((space) => (
+              <Pressable
+                key={space.id}
+                accessibilityRole="button"
+                accessibilityLabel={`Open Space ${space.name}`}
+                onPress={() => router.push(`/space/${space.id}` as never)}
+                style={({ pressed }) => [
+                  styles.spacePill,
+                  {
+                    backgroundColor: theme.backgroundElement,
+                    borderColor: theme.border,
+                  },
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text
+                  numberOfLines={1}
+                  style={[styles.spacePillText, { color: theme.textSecondary }]}
+                >
+                  {space.name}
+                </Text>
+              </Pressable>
+            ))}
+            {joinedSpaces.length > 2 ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Show all ${joinedSpaces.length} joined Spaces`}
+                onPress={() => setSpacesModalVisible(true)}
+                style={({ pressed }) => [
+                  styles.moreSpacesCircle,
+                  {
+                    backgroundColor: theme.backgroundElement,
+                    borderColor: theme.border,
+                  },
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.moreSpacesText,
+                    { color: theme.textSecondary },
+                  ]}
+                >
+                  +{joinedSpaces.length - 2}
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
         ) : null}
 
         <View style={styles.statsRow}>
@@ -360,6 +447,98 @@ export const ProfileInfo = memo(function ProfileInfo({
           onClose={() => setShareProfileVisible(false)}
         />
       ) : null}
+
+      <Modal
+        visible={spacesModalVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setSpacesModalVisible(false)}
+      >
+        <Pressable
+          style={[styles.modalBackdrop, { backgroundColor: theme.backdrop }]}
+          onPress={() => setSpacesModalVisible(false)}
+        >
+          <Pressable
+            onPress={(e) => e.stopPropagation()}
+            style={[
+              styles.spacesSheet,
+              { backgroundColor: theme.sheetBg, borderColor: theme.border },
+            ]}
+          >
+            <View style={styles.spacesSheetHandleWrap}>
+              <View
+                style={[
+                  styles.spacesSheetHandle,
+                  { backgroundColor: theme.sheetHandle },
+                ]}
+              />
+            </View>
+            <View
+              style={[
+                styles.spacesSheetHeader,
+                { borderBottomColor: theme.sheetSeparator },
+              ]}
+            >
+              <Text style={[styles.spacesSheetTitle, { color: theme.text }]}>
+                Joined Spaces
+              </Text>
+              <Pressable
+                accessibilityLabel="Close"
+                hitSlop={8}
+                onPress={() => setSpacesModalVisible(false)}
+              >
+                <X size={20} color={theme.textSecondary} />
+              </Pressable>
+            </View>
+            <ScrollView style={styles.spacesSheetList}>
+              {joinedSpaces.map((space) => (
+                <Pressable
+                  key={space.id}
+                  onPress={() => {
+                    setSpacesModalVisible(false);
+                    router.push(`/space/${space.id}` as never);
+                  }}
+                  style={({ pressed }) => [
+                    styles.spacesSheetRow,
+                    { borderBottomColor: theme.sheetSeparator },
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.spacesSheetIcon,
+                      { backgroundColor: theme.backgroundElement },
+                    ]}
+                  >
+                    <Users
+                      size={16}
+                      color={theme.textSecondary}
+                      strokeWidth={2}
+                    />
+                  </View>
+                  <View style={styles.spacesSheetMeta}>
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.spacesSheetName, { color: theme.text }]}
+                    >
+                      {space.name}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.spacesSheetCount,
+                        { color: theme.textSecondary },
+                      ]}
+                    >
+                      {space.memberCount}{" "}
+                      {space.memberCount === 1 ? "member" : "members"}
+                    </Text>
+                  </View>
+                </Pressable>
+              ))}
+            </ScrollView>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </>
   );
 });
@@ -499,5 +678,96 @@ const styles = StyleSheet.create({
   skeletonShareButton: {
     flex: 0,
     width: 36,
+  },
+  spacesRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+    marginTop: 10,
+  },
+  spacePill: {
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    maxWidth: 160,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  spacePillText: {
+    fontSize: 12.5,
+    fontWeight: "500",
+  },
+  moreSpacesCircle: {
+    alignItems: "center",
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    height: 24,
+    justifyContent: "center",
+    minWidth: 26,
+    paddingHorizontal: 6,
+  },
+  moreSpacesText: {
+    fontSize: 11.5,
+    fontWeight: "600",
+  },
+  modalBackdrop: {
+    flex: 1,
+    justifyContent: "flex-end",
+  },
+  spacesSheet: {
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    borderWidth: StyleSheet.hairlineWidth,
+    maxHeight: "60%",
+    paddingBottom: 24,
+  },
+  spacesSheetHandleWrap: {
+    alignItems: "center",
+    paddingTop: 10,
+  },
+  spacesSheetHandle: {
+    borderRadius: 999,
+    height: 4,
+    width: 36,
+  },
+  spacesSheetHeader: {
+    alignItems: "center",
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+  },
+  spacesSheetTitle: {
+    fontSize: 16,
+    fontWeight: "700",
+  },
+  spacesSheetList: {
+    paddingHorizontal: 18,
+  },
+  spacesSheetRow: {
+    alignItems: "center",
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    flexDirection: "row",
+    gap: 12,
+    paddingVertical: 12,
+  },
+  spacesSheetIcon: {
+    alignItems: "center",
+    borderRadius: 18,
+    height: 36,
+    justifyContent: "center",
+    width: 36,
+  },
+  spacesSheetMeta: {
+    flex: 1,
+    gap: 2,
+  },
+  spacesSheetName: {
+    fontSize: 15,
+    fontWeight: "600",
+  },
+  spacesSheetCount: {
+    fontSize: 12.5,
   },
 });
