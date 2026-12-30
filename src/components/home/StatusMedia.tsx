@@ -5,11 +5,11 @@ import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Animated,
+  Dimensions,
   PixelRatio,
   Platform,
   Pressable,
   StyleSheet,
-  useWindowDimensions,
   View,
 } from "react-native";
 
@@ -108,7 +108,7 @@ export const StatusMedia = memo(function StatusMedia({
     id: string;
     ratio: number;
   } | null>(null);
-  const { width: windowWidth } = useWindowDimensions();
+  const windowWidth = Dimensions.get("window").width;
   // StatusCard postRow horizontal padding (32) + avatarRail (40) + gap (12) = 84.
   const effectiveMediaWidth = Math.max(0, windowWidth - 84);
   const [refreshedVideoEntry, setRefreshedVideoEntry] = useState<{

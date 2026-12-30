@@ -11,6 +11,7 @@ import {
 import {
   ActivityIndicator,
   FlatList,
+  Platform,
   RefreshControl,
   StyleSheet,
   View,
@@ -474,6 +475,14 @@ function StatusPanelInner({
     [refreshing, fetchStatuses, theme.primary],
   );
 
+  const handleListScroll = useCallback(
+    (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+      if (singleAuthorId) handleFeedScroll(e);
+      onScroll?.(e);
+    },
+    [handleFeedScroll, onScroll, singleAuthorId],
+  );
+
   const feedEmpty = useMemo(
     () => (
       <EmptyState
@@ -559,17 +568,15 @@ function StatusPanelInner({
               ? styles.feedContentNoTopPadding
               : styles.feedContent
           }
-          initialNumToRender={4}
-          windowSize={7}
-          maxToRenderPerBatch={3}
+          initialNumToRender={5}
+          windowSize={5}
+          maxToRenderPerBatch={4}
           updateCellsBatchingPeriod={50}
+          removeClippedSubviews={Platform.OS === "android"}
           viewabilityConfigCallbackPairs={viewabilityConfigCallbackPairs}
           onEndReached={handleEndReached}
           onEndReachedThreshold={1.5}
-          onScroll={(e) => {
-            if (singleAuthorId) handleFeedScroll(e);
-            onScroll?.(e);
-          }}
+          onScroll={handleListScroll}
           scrollEventThrottle={16}
           showsVerticalScrollIndicator={false}
           refreshControl={feedRefreshControl}

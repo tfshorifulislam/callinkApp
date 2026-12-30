@@ -1,5 +1,5 @@
 import { Ellipsis, RefreshCw } from "lucide-react-native";
-import { memo, useMemo } from "react";
+import { memo, useCallback, useMemo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { StatusActions } from "@/components/home/StatusActions";
@@ -93,6 +93,18 @@ export const StatusCard = memo(function StatusCard({
   const relativeTime = useMemo(
     () => formatRelativeTime(item.createdAt),
     [item.createdAt],
+  );
+
+  const handlePressMention = useCallback(
+    (mention: { id: string; username: string }) => {
+      onAuthorPress({
+        id: mention.id,
+        name: mention.username,
+        username: mention.username,
+        avatarUrl: null,
+      });
+    },
+    [onAuthorPress],
   );
 
   const isQuoteRepost = Boolean(item.repost?.quoteText);
@@ -287,14 +299,7 @@ export const StatusCard = memo(function StatusCard({
                     text={item.textContent}
                     textStyle={styles.captionText}
                     mentionedUsers={item.mentionedUsers}
-                    onPressMention={(mention) =>
-                      onAuthorPress({
-                        id: mention.id,
-                        name: mention.username,
-                        username: mention.username,
-                        avatarUrl: null,
-                      })
-                    }
+                    onPressMention={handlePressMention}
                     theme={theme}
                   />
                 ) : null}
@@ -395,7 +400,7 @@ const styles = StyleSheet.create({
   postRow: {
     alignItems: "flex-start",
     flexDirection: "row",
-    gap: 12,
+    gap: 8,
     paddingHorizontal: 16,
     paddingTop: 14,
     paddingBottom: 14,
