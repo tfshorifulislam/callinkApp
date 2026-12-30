@@ -157,8 +157,9 @@ export function useStatusFeed({
       : {},
   );
 
+  const isMainHomeFeed = !isAuthorFilterMode && !savedMode && !repostsMode;
   const [initialFeedPreview] = useState(() =>
-    isAuthorFilterMode ? null : getMemoryCachedFeed(currentUserId),
+    isMainHomeFeed ? getMemoryCachedFeed(currentUserId) : null,
   );
   const [items, setItems] = useState<StatusItem[]>(() =>
     hasInitialAuthorCache && initialAuthorCache
@@ -182,6 +183,7 @@ export function useStatusFeed({
   const [ownOffline, setOwnOffline] = useState(false);
   const [prevAuthorFilterKey, setPrevAuthorFilterKey] =
     useState(authorFilterKey);
+  const [prevRepostsUserId, setPrevRepostsUserId] = useState(repostsUserId);
 
   if (prevAuthorFilterKey !== authorFilterKey) {
     setPrevAuthorFilterKey(authorFilterKey);
@@ -198,6 +200,14 @@ export function useStatusFeed({
         setError(null);
       }
     }
+  }
+
+  if (repostsMode && prevRepostsUserId !== repostsUserId) {
+    setPrevRepostsUserId(repostsUserId);
+    setItems([]);
+    setLoading(true);
+    setError(null);
+    setOwnOffline(false);
   }
 
   const [ownProfile, setOwnProfile] = useState<UserProfile | null>(() =>
@@ -273,7 +283,7 @@ export function useStatusFeed({
   }, [myProfileData, currentUserId]);
 
   const feedSessionRef = useRef(new FeedSessionController());
-  const itemsRef = useRef<StatusItem[]>(initialFeedPreview?.items ?? []);
+  const itemsRef = useRef<StatusItem[]>(items);
   useEffect(() => {
     itemsRef.current = items;
   }, [items]);
