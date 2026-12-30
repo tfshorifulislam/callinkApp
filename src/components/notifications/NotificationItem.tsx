@@ -1,10 +1,15 @@
 import { SymbolView } from "expo-symbols";
-import { memo } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { memo, useCallback, useRef, useState } from "react";
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 
 import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
 import { ManagedRemoteImage } from "@/components/shared/ManagedRemoteImage";
 import { useTheme } from "@/hooks/use-theme";
+import {
+  followUser,
+  showFollowErrorAlert,
+  unfollowUser,
+} from "@/services/api/follows.api";
 import { resolveStatusMediaUrl } from "@/services/api/statuses.api";
 import type { AppNotification } from "@/store/api/baseApi";
 
@@ -123,6 +128,43 @@ export const NotificationItem = memo(function NotificationItem({
   const actorName = item.actor?.name || "Someone";
   const isFollowNotif =
     item.type === "follow" || item.type === "follow_back";
+  const [isFollowing, setIsFollowing] = useState(
+    () => Boolean(item.isFollowingActor),
+  );
+  const [prevPropFollowing, setPrevPropFollowing] = useState(
+    item.isFollowingActor,
+  );
+  if (item.isFollowingActor !== prevPropFollowing) {
+    setPrevPropFollowing(item.isFollowingActor);
+    setIsFollowing(Boolean(item.isFollowingActor));
+  }
+  const [actingFollow, setActingFollow] = useState(false);
+  const actingFollowRef = useRef(false);
+
+  const handleFollowToggle = useCallback(() => {
+    const actorId = item.actor?.id;
+    if (!actorId || actingFollowRef.current) return;
+
+    const wasFollowing = isFollowing;
+    actingFollowRef.current = true;
+    setActingFollow(true);
+    setIsFollowing(!wasFollowing);
+
+    void (async () => {
+      try {
+        const res = wasFollowing
+          ? await unfollowUser(actorId)
+          : await followUser(actorId);
+        setIsFollowing(res.isFollowing);
+      } catch (err) {
+        setIsFollowing(wasFollowing);
+        showFollowErrorAlert(err, wasFollowing);
+      } finally {
+        actingFollowRef.current = false;
+        setActingFollow(false);
+      }
+    })();
+  }, [isFollowing, item.actor?.id]);
   const actionText =
     item.type === "follow"
       ? "started following you"
@@ -203,7 +245,42 @@ export const NotificationItem = memo(function NotificationItem({
           {formatRelativeTime(item.createdAt)}
         </Text>
       </Pressable>
-      {isFollowNotif ? null : item.status?.id ? (
+      {isFollowNotif && item.actor?.id ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={isFollowing ? "Following" : "Follow Back"}
+          disabled={actingFollow}
+          onPress={handleFollowToggle}
+          style={({ pressed }) => [
+            styles.followBtn,
+            {
+              backgroundColor: isFollowing
+                ? theme.backgroundElement
+                : theme.primary,
+              borderColor: isFollowing ? theme.border : theme.primary,
+              opacity: actingFollow ? 0.65 : pressed ? 0.8 : 1,
+            },
+          ]}
+        >
+          {actingFollow ? (
+            <ActivityIndicator
+              size="small"
+              color={isFollowing ? theme.text : theme.primaryForeground}
+            />
+          ) : (
+            <Text
+              style={[
+                styles.followBtnText,
+                {
+                  color: isFollowing ? theme.text : theme.primaryForeground,
+                },
+              ]}
+            >
+              {isFollowing ? "Following" : "Follow Back"}
+            </Text>
+          )}
+        </Pressable>
+      ) : isFollowNotif ? null : item.status?.id ? (
         <Pressable
           accessibilityLabel="Open post"
           accessibilityRole="button"
@@ -353,5 +430,18 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     height: 44,
     width: 44,
+  },
+  followBtn: {
+    minWidth: 96,
+    height: 32,
+    paddingHorizontal: 12,
+    borderRadius: 9,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  followBtnText: {
+    fontSize: 12.5,
+    fontWeight: "600",
   },
 });

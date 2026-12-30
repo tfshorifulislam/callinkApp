@@ -35,6 +35,7 @@ export type AppNotification = {
   } | null;
   postId?: string | null;
   commentId?: string | null;
+  isFollowingActor?: boolean;
 };
 
 export type PaginatedNotifications = {
