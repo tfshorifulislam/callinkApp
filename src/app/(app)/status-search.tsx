@@ -560,16 +560,15 @@ export default function StatusSearchScreen() {
           return (
             <Pressable
               key={tab.key}
+              accessibilityRole="tab"
+              accessibilityState={{ selected }}
               onPress={() => handleTabPress(tab.key)}
-              style={[
-                styles.tabBtn,
-                selected && {
-                  borderBottomColor: theme.text,
-                  borderBottomWidth: 2,
-                },
-              ]}
+              style={styles.tabBtn}
             >
               <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.85}
                 style={[
                   styles.tabLabel,
                   {
@@ -580,6 +579,14 @@ export default function StatusSearchScreen() {
               >
                 {tab.label}
               </Text>
+              {selected ? (
+                <View
+                  style={[
+                    styles.tabIndicator,
+                    { backgroundColor: theme.text },
+                  ]}
+                />
+              ) : null}
             </Pressable>
           );
         })}
@@ -912,14 +919,28 @@ const styles = StyleSheet.create({
   tabsRow: {
     borderBottomWidth: StyleSheet.hairlineWidth,
     flexDirection: "row",
+    paddingHorizontal: 8,
+    width: "100%",
   },
   tabBtn: {
     alignItems: "center",
     flex: 1,
+    justifyContent: "center",
+    minWidth: 0,
+    paddingHorizontal: 2,
     paddingVertical: 11,
+    position: "relative",
   },
   tabLabel: {
     fontSize: 13,
+    textAlign: "center",
+  },
+  tabIndicator: {
+    borderRadius: 999,
+    bottom: 0,
+    height: 2,
+    position: "absolute",
+    width: "72%",
   },
   sectionHeader: {
     borderBottomWidth: StyleSheet.hairlineWidth,
