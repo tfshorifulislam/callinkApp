@@ -480,19 +480,21 @@ describe('E2EE Strict Device-Level Message Isolation', () => {
       false
     );
     assert.equal(
-      groupEnc.distributionEnvelopes?.some(
+      (groupEnc.distributionEnvelopes ?? []).some(
         (e) => e.recipientUserId === tfUserId && e.recipientDeviceId === phone2DeviceId
       ),
       false
     );
 
-    // User B processes distribution and decrypts group message
-    await userB.decryptEnvelopes(
-      tfUserId,
-      phone1DeviceId,
-      groupEnc.distributionEnvelopes.filter((e) => e.recipientUserId === userBId),
-      'dist-1'
-    );
+    if (groupEnc.distributionEnvelopes) {
+      // User B processes distribution if sender-key distribution is present
+      await userB.decryptEnvelopes(
+        tfUserId,
+        phone1DeviceId,
+        groupEnc.distributionEnvelopes.filter((e) => e.recipientUserId === userBId),
+        'dist-1'
+      );
+    }
     const decB = await userB.decryptEnvelopes(
       tfUserId,
       phone1DeviceId,
@@ -673,5 +675,129 @@ describe('E2EE Strict Device-Level Message Isolation', () => {
       'multi-2'
     );
     assert.equal(decAtA.text, 'Reply from Phone 2');
+  });
+
+  it('excludes removed group members immediately even when offline and supports Signal Double Ratchet replay rejection', async () => {
+    const aliceId = '10101010-1010-4010-8010-101010101010';
+    const bobId = '20202020-2020-4020-8020-202020202020';
+    const charlieId = '30303030-3030-4030-8030-303030303030';
+    const groupId = '40404040-4040-4040-8040-404040404040';
+    const backend = createInMemoryBackend();
+
+    const alice = new MobileE2eeManager(aliceId, {
+      store: new CallinkMobileSignalStore(aliceId, new MemoryKeyValueAdapter()),
+      api: backend.apiForUser(aliceId),
+    });
+    const bob = new MobileE2eeManager(bobId, {
+      store: new CallinkMobileSignalStore(bobId, new MemoryKeyValueAdapter()),
+      api: backend.apiForUser(bobId),
+    });
+    const charlie = new MobileE2eeManager(charlieId, {
+      store: new CallinkMobileSignalStore(charlieId, new MemoryKeyValueAdapter()),
+      api: backend.apiForUser(charlieId),
+    });
+
+    const aliceDev = await alice.ensureInitialized();
+    await bob.ensureInitialized();
+    await charlie.ensureInitialized();
+
+    // Before removal: both Bob and Charlie can decrypt
+    const msg1 = await alice.encryptGroupText(groupId, [bobId, charlieId], 'Before removal');
+    const decBob1 = await bob.decryptEnvelopes(
+      aliceId,
+      aliceDev,
+      msg1.envelopes.filter((e) => e.recipientUserId === bobId)
+    );
+    const decCharlie1 = await charlie.decryptEnvelopes(
+      aliceId,
+      aliceDev,
+      msg1.envelopes.filter((e) => e.recipientUserId === charlieId)
+    );
+    assert.equal(decBob1.text, 'Before removal');
+    assert.equal(decCharlie1.text, 'Before removal');
+
+    // Replay of Signal message without messageId cache must fail
+    await assert.rejects(
+      () =>
+        bob.decryptEnvelopes(
+          aliceId,
+          aliceDev,
+          msg1.envelopes.filter((e) => e.recipientUserId === bobId)
+        )
+    );
+
+    // Charlie removed from group (even while offline): Alice encrypts only for [bobId]
+    const msg2 = await alice.encryptGroupText(groupId, [bobId], 'After removal secret');
+    assert.equal(
+      msg2.envelopes.some((e) => e.recipientUserId === charlieId),
+      false
+    );
+    await assert.rejects(
+      () => charlie.decryptEnvelopes(aliceId, aliceDev, msg2.envelopes),
+      /No encrypted envelope addressed to this device/
+    );
+    const decBob2 = await bob.decryptEnvelopes(
+      aliceId,
+      aliceDev,
+      msg2.envelopes.filter((e) => e.recipientUserId === bobId)
+    );
+    assert.equal(decBob2.text, 'After removal secret');
+  });
+
+  it('detects and blocks sending when a peer identity key changes on an existing session', async () => {
+    const aliceId = '50505050-5050-4050-8050-505050505050';
+    const bobId = '60606060-6060-4060-8060-606060606060';
+    const backend = createInMemoryBackend();
+
+    const alice = new MobileE2eeManager(aliceId, {
+      store: new CallinkMobileSignalStore(aliceId, new MemoryKeyValueAdapter()),
+      api: backend.apiForUser(aliceId),
+    });
+    const bob1 = new MobileE2eeManager(bobId, {
+      store: new CallinkMobileSignalStore(bobId, new MemoryKeyValueAdapter()),
+      api: backend.apiForUser(bobId),
+    });
+
+    await alice.ensureInitialized();
+    const bobDevId = await bob1.ensureInitialized();
+
+    // Establish initial session
+    await alice.encryptPairwiseText([bobId], 'Initial hello');
+
+    // Simulate Bob's deviceId re-registering with a different identity key
+    await backend.apiForUser(bobId).registerDevice({
+      deviceId: bobDevId,
+      deviceName: 'Swapped Key Device',
+      registrationId: 9999,
+      identityKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+      signedPreKey: {
+        keyId: 1,
+        publicKey: 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=',
+        signature: 'CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC=',
+      },
+      oneTimePreKeys: [],
+    });
+
+    // Clear bundle cache by waiting or revoking/re-fetching: force fresh bundle list
+    const freshManager = new MobileE2eeManager(aliceId, {
+      store: alice['store'],
+      api: backend.apiForUser(aliceId),
+    });
+    await assert.rejects(
+      () => freshManager.encryptPairwiseText([bobId], 'Should block'),
+      /Safety number changed|Unverified identity key change/
+    );
+    const alerts = await freshManager.getPeerIdentityChangeAlerts(bobId);
+    assert.equal(alerts.length, 1);
+    assert.equal(alerts[0].deviceId, bobDevId);
+
+    // Explicit verification clears the alert
+    await freshManager.verifyPeerDeviceIdentity(
+      bobId,
+      bobDevId,
+      'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
+    );
+    const alertsAfter = await freshManager.getPeerIdentityChangeAlerts(bobId);
+    assert.equal(alertsAfter.length, 0);
   });
 });

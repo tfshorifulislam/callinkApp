@@ -35,5 +35,5 @@ export function buildProfileShareUrl({
 
   query.set("viewUserAt", String(Date.now()));
 
-  return `callink:///?${query.toString()}`;
+  return `qmeet:///?${query.toString()}`;
 }

@@ -14,6 +14,7 @@ import { clearAllMemoryCaches } from '@/services/cache/offline-cache';
 import { clearProfilePostCounts } from '@/services/cache/profile-post-count';
 import { clearProfilePostsCache } from '@/services/cache/profile-posts-cache';
 import { clearVideoMetaCache } from '@/services/media/video-meta';
+import { clearDecryptedAttachmentCache } from '@/services/chat/attachment-files';
 import { stopAllCallTones } from '@/services/calls/call-ringtone';
 import {
   fetchSessionUser,
@@ -166,6 +167,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
     clearProfilePostCounts();
     clearProfilePostsCache();
     clearVideoMetaCache();
+    clearDecryptedAttachmentCache();
     dispatch(clearUser());
     dispatch(baseApi.util.resetApiState());
     applySession(nextSession);
@@ -222,6 +224,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       // on disk, keyed by user id, for later offline use by that account.
       clearAllMemoryCaches();
       clearVideoMetaCache();
+      clearDecryptedAttachmentCache();
       dispatch(clearUser());
       dispatch(baseApi.util.resetApiState());
       applySession(null);

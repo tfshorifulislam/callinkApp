@@ -7,12 +7,12 @@ function validateHttpUrl(raw: string, envName: string): string {
   try {
     parsed = new URL(trimmed);
   } catch {
-    throw new Error(`[CallinkConfig] Invalid URL for ${envName}: "${raw}"`);
+    throw new Error(`[QMeetConfig] Invalid URL for ${envName}: "${raw}"`);
   }
 
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new Error(
-      `[CallinkConfig] Invalid protocol for ${envName}: "${parsed.protocol}". Expected http: or https:.`
+      `[QMeetConfig] Invalid protocol for ${envName}: "${parsed.protocol}". Expected http: or https:.`
     );
   }
 

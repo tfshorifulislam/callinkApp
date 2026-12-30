@@ -16,7 +16,7 @@ describe('Profile share links', () => {
       avatarUrl: 'https://example.com/alice.png',
     });
 
-    assert.ok(url?.startsWith('callink:///'));
+    assert.ok(url?.startsWith('qmeet:///'));
 
     const params = parseParams(url);
     assert.equal(params.homeTab, 'profile');
@@ -33,7 +33,7 @@ describe('Profile share links', () => {
       username: 'bob',
     });
 
-    assert.ok(url?.startsWith('callink:///'));
+    assert.ok(url?.startsWith('qmeet:///'));
     assert.equal(parseParams(url).viewUserId, 'user_other');
     assert.equal(parseParams(url).viewUsername, 'bob');
   });

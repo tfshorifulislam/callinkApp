@@ -1,4 +1,6 @@
-import { File, Paths } from 'expo-file-system';
+import { gcm } from '@noble/ciphers/aes.js';
+import { Directory, File, Paths } from 'expo-file-system';
+import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 
 import {
@@ -11,8 +13,124 @@ import {
   registerCachedMediaFile,
   type CacheMediaKind,
 } from '@/services/cache/offline-cache';
+import { ensureCryptoRandomValues } from '@/services/e2ee/crypto-polyfill';
+import { arrayBufferToBase64, base64ToArrayBuffer } from '@/services/e2ee/encoding';
 import { decryptMediaBytes } from '@/services/e2ee/media-crypto';
 import type { Message } from '@/types/chat';
+
+const LOCAL_CACHE_KEY_STORE = 'callink.e2ee.local_cache_key';
+let cachedLocalAesKey: Uint8Array | null = null;
+
+async function getOrCreateLocalCacheKey(): Promise<Uint8Array> {
+  if (cachedLocalAesKey) return cachedLocalAesKey;
+  if (Platform.OS === 'web') {
+    throw new Error('Local encrypted cache is unavailable on web.');
+  }
+  const existing = await SecureStore.getItemAsync(LOCAL_CACHE_KEY_STORE);
+  if (existing) {
+    cachedLocalAesKey = new Uint8Array(base64ToArrayBuffer(existing));
+    return cachedLocalAesKey;
+  }
+  ensureCryptoRandomValues();
+  const key = globalThis.crypto.getRandomValues(new Uint8Array(32));
+  await SecureStore.setItemAsync(
+    LOCAL_CACHE_KEY_STORE,
+    arrayBufferToBase64(key.buffer as ArrayBuffer),
+    { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY }
+  );
+  cachedLocalAesKey = key;
+  return key;
+}
+
+async function writeEncryptedAtRestCopy(
+  attachmentId: string,
+  plainBytes: Uint8Array
+): Promise<void> {
+  if (Platform.OS === 'web' || !attachmentId || plainBytes.byteLength <= 0) {
+    return;
+  }
+  try {
+    const key = await getOrCreateLocalCacheKey();
+    ensureCryptoRandomValues();
+    const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+    const cipher = gcm(key, iv).encrypt(plainBytes);
+    const out = new Uint8Array(12 + cipher.byteLength);
+    out.set(iv, 0);
+    out.set(cipher, 12);
+    const encFile = new File(Paths.cache, `enc_att_${attachmentId}.bin`);
+    await encFile.write(out);
+  } catch {
+    // Non-fatal encrypted-at-rest mirror error
+  }
+}
+
+async function readEncryptedAtRestCopy(
+  attachmentId: string
+): Promise<Uint8Array | null> {
+  if (Platform.OS === 'web' || !attachmentId) return null;
+  try {
+    const encFile = new File(Paths.cache, `enc_att_${attachmentId}.bin`);
+    if (!isNonEmptyFile(encFile)) return null;
+    const raw = await encFile.bytes();
+    if (raw.byteLength <= 12) return null;
+    const key = await getOrCreateLocalCacheKey();
+    const iv = raw.subarray(0, 12);
+    const cipher = raw.subarray(12);
+    return gcm(key, iv).decrypt(cipher);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Purges plaintext `dec_*` and temp `dl_enc_*` files from `Paths.cache` on app
+ * startup/restart (e.g. after a crash), while preserving encrypted-at-rest
+ * `enc_att_*` mirrors for the active account.
+ */
+export function clearStaleDecryptedTempFiles(): void {
+  if (Platform.OS === 'web') return;
+  try {
+    const cacheDir = new Directory(Paths.cache);
+    if (!cacheDir.exists) return;
+    for (const entry of cacheDir.list()) {
+      if (
+        entry instanceof File &&
+        (entry.name.startsWith('dec_') || entry.name.startsWith('dl_enc_'))
+      ) {
+        deleteFileQuietly(entry);
+      }
+    }
+  } catch {
+    // Ignore cleanup errors
+  }
+}
+
+/**
+ * Deletes all decrypted (`dec_*`), temporary encrypted download (`dl_enc_*`),
+ * and encrypted-at-rest (`enc_att_*`) attachment files from `Paths.cache`.
+ * Called on logout and account switching.
+ */
+export function clearDecryptedAttachmentCache(): void {
+  activeDownloadsByAttachmentId.clear();
+  cachedLocalAesKey = null;
+  if (Platform.OS === 'web') return;
+  try {
+    const cacheDir = new Directory(Paths.cache);
+    if (!cacheDir.exists) return;
+    for (const entry of cacheDir.list()) {
+      if (
+        entry instanceof File &&
+        (entry.name.startsWith('dec_') ||
+          entry.name.startsWith('dl_enc_') ||
+          entry.name.startsWith('enc_att_'))
+      ) {
+        deleteFileQuietly(entry);
+      }
+    }
+  } catch {
+    // Ignore cleanup errors
+  }
+}
 
 export type AttachmentDownloadResult = {
   fileUri: string;
@@ -120,6 +238,7 @@ export function seedDecryptedAttachmentCache(input: {
       deleteFileQuietly(destination);
       return null;
     }
+    void writeEncryptedAtRestCopy(input.attachmentId, input.plainBytes);
     void registerCachedMediaFile({
       key: `chat-attachment:${input.attachmentId}`,
       localUri: destination.uri,
@@ -255,6 +374,23 @@ const MAX_IN_MEMORY_E2EE_BYTES = 25 * 1024 * 1024;
       onProgress?.(100);
       return { fileUri: destination.uri, targetName, targetMime };
     }
+    if (!forceRefresh) {
+      const restoredPlain = await readEncryptedAtRestCopy(attachment.id);
+      if (restoredPlain && restoredPlain.byteLength > 0) {
+        await destination.write(restoredPlain);
+        if (isNonEmptyFile(destination)) {
+          void registerCachedMediaFile({
+            key: cacheKey,
+            localUri: destination.uri,
+            kind: mediaKind,
+            scope: 'chat',
+            url,
+          });
+          onProgress?.(100);
+          return { fileUri: destination.uri, targetName, targetMime };
+        }
+      }
+    }
     deleteFileQuietly(destination);
 
     onProgress?.(4);
@@ -320,6 +456,7 @@ const MAX_IN_MEMORY_E2EE_BYTES = 25 * 1024 * 1024;
       deleteFileQuietly(destination);
       throw new Error('Failed to write decrypted attachment to cache.');
     }
+    void writeEncryptedAtRestCopy(attachment.id, plainBytes);
     void registerCachedMediaFile({
       key: cacheKey,
       localUri: destination.uri,

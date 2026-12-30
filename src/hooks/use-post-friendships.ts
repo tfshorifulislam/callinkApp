@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert } from "react-native";
 
 import {
   followUser,
   getFollowStatus,
+  showFollowErrorAlert,
   unfollowUser,
   type FollowButtonState,
 } from "@/services/api/follows.api";
@@ -126,12 +126,7 @@ export function usePostFriendships({
             res.status === "self" ? "follow" : res.status;
           applyEntry(authorId, { status: nextStatus, requestId: null });
         } catch (err) {
-          Alert.alert(
-            isFollowing ? "Unfollow" : "Follow",
-            err instanceof Error
-              ? err.message
-              : "Could not update follow status. Please try again.",
-          );
+          showFollowErrorAlert(err, isFollowing);
         } finally {
           setActing(authorId, false);
         }
@@ -153,12 +148,7 @@ export function usePostFriendships({
             res.status === "self" ? "follow" : res.status;
           applyEntry(authorId, { status: nextStatus, requestId: null });
         } catch (err) {
-          Alert.alert(
-            "Unfollow",
-            err instanceof Error
-              ? err.message
-              : "Could not unfollow. Please try again.",
-          );
+          showFollowErrorAlert(err, true);
         } finally {
           setActing(authorId, false);
         }

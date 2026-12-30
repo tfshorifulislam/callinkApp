@@ -84,7 +84,6 @@ import {
 import {
   deleteMessage,
   editMessage,
-  forwardMessage,
   getMessages,
   markConversationRead,
   MAX_IMAGE_ATTACHMENT_BYTES,
@@ -234,12 +233,39 @@ export default function ChatRoomScreen() {
     decryptMessages,
     cacheSentMessagePlaintext,
     cacheSentMediaPlaintext,
+    getPeerIdentityChangeAlerts,
   } = useE2ee();
   const currentUserId = session?.user.id ?? '';
+  const [identityAlerts, setIdentityAlerts] = useState<
+    { deviceId: number; detectedAt: string }[]
+  >([]);
 
   // Cache reads removed — messages load fresh from the API on open and
   // via socket reconnect. The OfflineBanner indicates connectivity.
   const [chat, setChat] = useState<Chat | null>(null);
+
+  useEffect(() => {
+    const peerId = chat?.type === 'private' ? chat.participant?.id : undefined;
+    let active = true;
+    if (!peerId || !e2eeReady) {
+      void Promise.resolve().then(() => {
+        if (active) setIdentityAlerts([]);
+      });
+      return () => {
+        active = false;
+      };
+    }
+    void getPeerIdentityChangeAlerts(peerId)
+      .then((alerts) => {
+        if (active) setIdentityAlerts(alerts);
+      })
+      .catch(() => {
+        if (active) setIdentityAlerts([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [chat?.participant?.id, chat?.type, e2eeReady, getPeerIdentityChangeAlerts]);
   const [messages, setMessages] = useState<Message[]>([]);
   const [loading, setLoading] = useState(true);
   // Older-message pagination (scroll-up only). The initial load fetches
@@ -2577,6 +2603,22 @@ export default function ChatRoomScreen() {
 
       <OfflineBanner visible={isOffline} />
 
+      {chat?.type === 'private' && identityAlerts.length > 0 ? (
+        <Pressable
+          onPress={() => router.push('/settings/encryption')}
+          style={[
+            styles.offlineBanner,
+            {
+              backgroundColor: '#FFF3CD',
+              borderBottomColor: '#FFE082',
+            },
+          ]}>
+          <Text style={{ color: '#664D03', fontSize: 12, fontWeight: '600', flex: 1 }}>
+            Security notice: {chat.participant?.name || 'Contact'}&apos;s encryption key changed on {identityAlerts.length} device(s). Tap to verify safety number.
+          </Text>
+        </Pressable>
+      ) : null}
+
       {isPendingIncoming && chat ? (
         <View
           style={[
@@ -3156,7 +3198,159 @@ export default function ChatRoomScreen() {
               onPress={() => {
                 if (!forwardTarget || forwardSelectedIds.length === 0) return;
                 setForwardSending(true);
-                void forwardMessage(forwardTarget.id, forwardSelectedIds)
+                void (async () => {
+                  const targetChatMap = new Map(
+                    forwardChats.map((c) => [c.id, c])
+                  );
+                  const isAttachment = Boolean(
+                    forwardTarget.attachment &&
+                      (forwardTarget.messageType === 'image' ||
+                        forwardTarget.messageType === 'file')
+                  );
+                  let plainMediaBytes: Uint8Array | null = null;
+                  let sourceFileName =
+                    forwardTarget.e2eeMedia?.fileName ||
+                    forwardTarget.attachment?.fileName ||
+                    'attachment';
+                  let sourceMime =
+                    forwardTarget.e2eeMedia?.mimeType ||
+                    forwardTarget.attachment?.mimeType ||
+                    'application/octet-stream';
+                  let sourceDurationMs = forwardTarget.e2eeMedia?.durationMs;
+                  let sourceIsVoice = forwardTarget.e2eeMedia?.isVoice;
+
+                  if (isAttachment && forwardTarget.attachment) {
+                    const localRes = await ensureAttachmentLocalFile({
+                      attachment: forwardTarget.attachment,
+                      e2eeMedia: forwardTarget.e2eeMedia ?? undefined,
+                    });
+                    const buf = await readLocalFileAsArrayBuffer(localRes.fileUri);
+                    plainMediaBytes = new Uint8Array(buf);
+                  }
+
+                  const textToForward =
+                    forwardTarget.content || '[Encrypted message]';
+
+                  for (const targetConvId of forwardSelectedIds) {
+                    const targetChat =
+                      targetChatMap.get(targetConvId) ??
+                      (await getConversation(targetConvId));
+
+                    let uploadedToken: string | undefined;
+                    let mediaDescriptor:
+                      | {
+                          keyBase64: string;
+                          ivBase64: string;
+                          sha256Base64: string;
+                          fileName: string;
+                          mimeType: string;
+                          byteSize: number;
+                          durationMs?: number;
+                          isVoice?: boolean;
+                        }
+                      | undefined;
+
+                    if (plainMediaBytes) {
+                      const reEncrypted = await encryptMediaBytes(plainMediaBytes);
+                      mediaDescriptor = {
+                        keyBase64: reEncrypted.keyBase64,
+                        ivBase64: reEncrypted.ivBase64,
+                        sha256Base64: reEncrypted.sha256Base64,
+                        fileName: sourceFileName,
+                        mimeType: sourceMime,
+                        byteSize: plainMediaBytes.byteLength,
+                        ...(sourceDurationMs !== undefined
+                          ? { durationMs: sourceDurationMs }
+                          : {}),
+                        ...(sourceIsVoice !== undefined
+                          ? { isVoice: sourceIsVoice }
+                          : {}),
+                      };
+                      const uploaded = await uploadEncryptedMessageAttachment(
+                        targetConvId,
+                        reEncrypted.ciphertext,
+                        sourceFileName,
+                        undefined,
+                        sourceMime
+                      );
+                      uploadedToken = uploaded.attachmentToken;
+                    }
+
+                    const msgType: 'text' | 'image' | 'file' =
+                      forwardTarget.messageType === 'image'
+                        ? 'image'
+                        : isAttachment
+                          ? 'file'
+                          : 'text';
+
+                    if (targetChat.type === 'private') {
+                      const recipientId = targetChat.participant?.id;
+                      if (!recipientId) {
+                        throw new Error(
+                          'Recipient unavailable for encrypted forwarding.'
+                        );
+                      }
+                      const enc = mediaDescriptor
+                        ? await encryptPrivateMediaMessage(
+                            recipientId,
+                            mediaDescriptor,
+                            forwardTarget.content || undefined
+                          )
+                        : await encryptPrivateTextMessage(
+                            recipientId,
+                            textToForward
+                          );
+                      await sendMessage(targetConvId, {
+                        content: '[Encrypted message]',
+                        messageType: msgType,
+                        ...(uploadedToken ? { attachmentToken: uploadedToken } : {}),
+                        isEncrypted: true,
+                        encryptionVersion: 1,
+                        senderDeviceId: enc.senderDeviceId,
+                        encryptedEnvelopes: enc.envelopes,
+                        clientMessageId: createClientMessageId(),
+                      });
+                    } else {
+                      const memberIds = await getGroupMemberIds(targetConvId);
+                      const enc = mediaDescriptor
+                        ? await encryptGroupMediaMessage(
+                            targetConvId,
+                            memberIds,
+                            mediaDescriptor,
+                            forwardTarget.content || undefined
+                          )
+                        : await encryptGroupTextMessage(
+                            targetConvId,
+                            memberIds,
+                            textToForward
+                          );
+                      if (
+                        enc.distributionEnvelopes &&
+                        enc.distributionEnvelopes.length > 0
+                      ) {
+                        await sendMessage(targetConvId, {
+                          content: '[Encrypted group key]',
+                          messageType: 'text',
+                          isEncrypted: true,
+                          encryptionVersion: 1,
+                          senderDeviceId: enc.senderDeviceId,
+                          encryptedEnvelopes: enc.distributionEnvelopes,
+                          clientMessageId: createClientMessageId(),
+                        });
+                      }
+                      await sendMessage(targetConvId, {
+                        content: '[Encrypted message]',
+                        messageType: msgType,
+                        ...(uploadedToken ? { attachmentToken: uploadedToken } : {}),
+                        isEncrypted: true,
+                        encryptionVersion: 1,
+                        senderDeviceId: enc.senderDeviceId,
+                        encryptedEnvelopes: enc.envelopes,
+                        clientMessageId: createClientMessageId(),
+                      });
+                    }
+                  }
+                })()
                   .then(() => {
                     setForwardTarget(null);
                     setForwardSelectedIds([]);

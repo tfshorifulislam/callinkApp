@@ -31,7 +31,8 @@ export default function EncryptionSettingsScreen() {
     devices,
     refreshDevices,
     revokeDevice,
-    computeSafetyNumber,
+    computeAllDeviceSafetyNumbers,
+    verifyPeerDeviceIdentity,
   } = useE2ee();
 
   const { data: contactsData } = useGetContactsQuery(undefined, {
@@ -43,7 +44,14 @@ export default function EncryptionSettingsScreen() {
   const [selectedContact, setSelectedContact] = useState<PublicUser | null>(
     null,
   );
-  const [safetyNumber, setSafetyNumber] = useState<string | null>(null);
+  const [deviceSafetyList, setDeviceSafetyList] = useState<
+    Array<{
+      deviceId: number;
+      safetyNumber: string;
+      identityKey: string;
+      hasUnverifiedChange: boolean;
+    }>
+  >([]);
   const [safetyLoading, setSafetyLoading] = useState(false);
 
   useEffect(() => {
@@ -100,13 +108,13 @@ export default function EncryptionSettingsScreen() {
 
   const handleInspectSafetyNumber = async (contact: PublicUser) => {
     setSelectedContact(contact);
-    setSafetyNumber(null);
+    setDeviceSafetyList([]);
     setSafetyLoading(true);
     try {
-      const code = await computeSafetyNumber(contact.id);
-      setSafetyNumber(code);
+      const list = await computeAllDeviceSafetyNumbers(contact.id);
+      setDeviceSafetyList(list);
     } catch {
-      setSafetyNumber(null);
+      setDeviceSafetyList([]);
     } finally {
       setSafetyLoading(false);
     }
@@ -288,13 +296,55 @@ export default function EncryptionSettingsScreen() {
                 size="small"
                 style={{ marginVertical: 6 }}
               />
-            ) : safetyNumber ? (
-              <Text
-                selectable
-                style={[styles.safetyDigits, { color: theme.text }]}
-              >
-                {formatSafetyNumber(safetyNumber)}
-              </Text>
+            ) : deviceSafetyList.length > 0 ? (
+              <View style={{ gap: 10 }}>
+                {deviceSafetyList.map((entry) => (
+                  <View key={entry.deviceId} style={{ gap: 4 }}>
+                    <Text
+                      style={{
+                        color: entry.hasUnverifiedChange
+                          ? "#E53935"
+                          : theme.textSecondary,
+                        fontSize: 12,
+                        fontWeight: "600",
+                      }}
+                    >
+                      Device #{entry.deviceId}
+                      {entry.hasUnverifiedChange
+                        ? " • Identity Key Changed (Unverified)"
+                        : ""}
+                    </Text>
+                    <Text
+                      selectable
+                      style={[styles.safetyDigits, { color: theme.text }]}
+                    >
+                      {formatSafetyNumber(entry.safetyNumber)}
+                    </Text>
+                    {entry.hasUnverifiedChange ? (
+                      <Pressable
+                        onPress={() => {
+                          if (!selectedContact) return;
+                          void verifyPeerDeviceIdentity(
+                            selectedContact.id,
+                            entry.deviceId,
+                            entry.identityKey
+                          ).then(() => handleInspectSafetyNumber(selectedContact));
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: theme.primary,
+                            fontSize: 12,
+                            fontWeight: "700",
+                          }}
+                        >
+                          Verify & Trust New Key
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                ))}
+              </View>
             ) : (
               <Text style={{ color: theme.textSecondary, fontSize: 13 }}>
                 No active E2EE identity key found for this contact.

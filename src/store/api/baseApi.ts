@@ -15,41 +15,6 @@ import type {
   PaginationMeta,
 } from '@/types/chat';
 
-// Types defined locally (friendships.api.ts types are not exported from
-// @/types/chat to avoid creating a dependency on the API service layer).
-
-export type MutualUser = {
-  id: string;
-  name: string;
-  username: string;
-  avatarUrl: string | null;
-};
-
-export type MutualRequest = {
-  requestId: string;
-  user: MutualUser;
-  createdAt: string | null;
-  recipientReadAt?: string | null;
-};
-
-export type MutualFriend = {
-  user: MutualUser;
-  friendshipId: string | null;
-  createdAt: string | null;
-};
-
-export type FriendshipStatusKind =
-  | 'mutual'
-  | 'pending_outgoing'
-  | 'pending_incoming'
-  | 'none';
-
-export type FriendshipStatus = {
-  status: FriendshipStatusKind;
-  isMutual: boolean;
-  requestId: string | null;
-};
-
 export type AppNotification = {
   id: string;
   type: string;
@@ -153,26 +118,6 @@ type ShareStatusResult = {
   conversationIds: string[];
 };
 
-type MarkMutualRequestReadResult = {
-  unreadCount: number | null;
-  recipientReadAt: string | null;
-};
-
-type GetUnreadIncomingMutualCountResponse = {
-  success: boolean;
-  data?: { unreadCount?: unknown; count?: unknown };
-};
-
-type FriendshipStatusResponse = {
-  success: boolean;
-  data: unknown;
-};
-
-type SendMutualRequestResponse = {
-  success: boolean;
-  data: unknown;
-};
-
 /**
  * Base query that reuses the existing API base URL and token retrieval.
  * Authorization header is injected from the existing SecureStore-backed
@@ -211,11 +156,6 @@ export const baseApi = createApi({
     'ProfileMe',
     'PublicUser',
     'Notifications',
-    'Friends',
-    'IncomingRequests',
-    'OutgoingRequests',
-    'MutualFriends',
-    'FriendshipStatus',
     'Status',
     'StatusFeed',
     'StatusItem',
@@ -362,207 +302,6 @@ export const baseApi = createApi({
         response: DataResponse<MarkAllNotificationsReadResult>
       ) => extractData(response),
       invalidatesTags: [{ type: 'Notifications', id: 'LIST' }],
-    }),
-
-    // ── Friends API ──────────────────────────────────────────────
-
-    getIncomingMutualRequests: builder.query<
-      { items: MutualRequest[]; pagination: PaginationMeta },
-      { page?: number; limit?: number }
-    >({
-      query: ({ page = 1, limit = 10 } = {}) => ({
-        url: '/friendships/requests/incoming',
-        params: { page, limit: Math.min(10, Math.max(1, limit)) },
-      }),
-      transformResponse: (response: PaginatedResponse<unknown>) => {
-        const items = Array.isArray(response.data) ? response.data : [];
-        return {
-          items: items as MutualRequest[],
-          pagination: response.pagination,
-        };
-      },
-      providesTags: (result) =>
-        result
-          ? [
-              { type: 'IncomingRequests', id: 'LIST' },
-              ...result.items.map(({ requestId }) => ({
-                type: 'IncomingRequests' as const,
-                id: requestId ?? 'unknown',
-              })),
-            ]
-          : [{ type: 'IncomingRequests', id: 'LIST' }],
-    }),
-
-    getOutgoingMutualRequests: builder.query<
-      { items: MutualRequest[]; pagination: PaginationMeta },
-      { page?: number; limit?: number }
-    >({
-      query: ({ page = 1, limit = 10 } = {}) => ({
-        url: '/friendships/requests/outgoing',
-        params: { page, limit: Math.min(10, Math.max(1, limit)) },
-      }),
-      transformResponse: (response: PaginatedResponse<unknown>) => {
-        const items = Array.isArray(response.data) ? response.data : [];
-        return {
-          items: items as MutualRequest[],
-          pagination: response.pagination,
-        };
-      },
-      providesTags: (result) =>
-        result
-          ? [
-              { type: 'OutgoingRequests', id: 'LIST' },
-              ...result.items.map(({ requestId }) => ({
-                type: 'OutgoingRequests' as const,
-                id: requestId ?? 'unknown',
-              })),
-            ]
-          : [{ type: 'OutgoingRequests', id: 'LIST' }],
-    }),
-
-    getMutualFriends: builder.query<
-      { items: MutualFriend[]; pagination: PaginationMeta },
-      { page?: number; limit?: number }
-    >({
-      query: ({ page = 1, limit = 10 } = {}) => ({
-        url: '/friendships',
-        params: { page, limit: Math.min(10, Math.max(1, limit)) },
-      }),
-      transformResponse: (response: PaginatedResponse<unknown>) => {
-        const items = Array.isArray(response.data) ? response.data : [];
-        return {
-          items: items as MutualFriend[],
-          pagination: response.pagination,
-        };
-      },
-      providesTags: (result) =>
-        result
-          ? [
-              { type: 'MutualFriends', id: 'LIST' },
-              ...result.items.map(({ user }) => ({
-                type: 'MutualFriends' as const,
-                id: user.id,
-              })),
-            ]
-          : [{ type: 'MutualFriends', id: 'LIST' }],
-    }),
-
-    acceptMutualRequest: builder.mutation<void, string>({
-      query: (requestId) => ({
-        url: `/friendships/requests/${encodeURIComponent(requestId)}/accept`,
-        method: 'POST',
-      }),
-      transformResponse: () => undefined,
-      invalidatesTags: (result, error, requestId) => [
-        { type: 'IncomingRequests', id: 'LIST' },
-        { type: 'IncomingRequests', id: requestId },
-        { type: 'MutualFriends', id: 'LIST' },
-        { type: 'Friends', id: 'LIST' },
-      ],
-    }),
-
-    rejectMutualRequest: builder.mutation<void, string>({
-      query: (requestId) => ({
-        url: `/friendships/requests/${encodeURIComponent(requestId)}/reject`,
-        method: 'POST',
-      }),
-      transformResponse: () => undefined,
-      invalidatesTags: (result, error, requestId) => [
-        { type: 'IncomingRequests', id: 'LIST' },
-        { type: 'IncomingRequests', id: requestId },
-        { type: 'Friends', id: 'LIST' },
-      ],
-    }),
-
-    cancelMutualRequest: builder.mutation<void, string>({
-      query: (requestId) => ({
-        url: `/friendships/requests/${encodeURIComponent(requestId)}/cancel`,
-        method: 'POST',
-      }),
-      transformResponse: () => undefined,
-      invalidatesTags: (result, error, requestId) => [
-        { type: 'OutgoingRequests', id: 'LIST' },
-        { type: 'OutgoingRequests', id: requestId },
-        { type: 'Friends', id: 'LIST' },
-      ],
-    }),
-
-    unmutualUser: builder.mutation<void, string>({
-      query: (userId) => ({
-        url: `/friendships/${encodeURIComponent(userId)}`,
-        method: 'DELETE',
-      }),
-      transformResponse: () => undefined,
-      invalidatesTags: (result, error, userId) => [
-        { type: 'MutualFriends', id: 'LIST' },
-        { type: 'MutualFriends', id: userId },
-        { type: 'Friends', id: 'LIST' },
-      ],
-    }),
-
-    getFriendshipStatus: builder.query<FriendshipStatus, string>({
-      query: (userId) => ({
-        url: `/friendships/status/${encodeURIComponent(userId)}`,
-      }),
-      transformResponse: (response: FriendshipStatusResponse) => {
-        return response.data as FriendshipStatus;
-      },
-      providesTags: (result, error, userId) => [
-        { type: 'FriendshipStatus', id: userId },
-      ],
-    }),
-
-    sendMutualRequest: builder.mutation<FriendshipStatus, string>({
-      query: (recipientId) => ({
-        url: '/friendships/requests',
-        method: 'POST',
-        body: { recipientId },
-      }),
-      transformResponse: (response: SendMutualRequestResponse) => {
-        return response.data as FriendshipStatus;
-      },
-      invalidatesTags: (result, error, recipientId) => [
-        { type: 'OutgoingRequests', id: 'LIST' },
-        { type: 'OutgoingRequests', id: recipientId },
-        { type: 'IncomingRequests', id: 'LIST' },
-        { type: 'Friends', id: 'LIST' },
-        { type: 'FriendshipStatus', id: recipientId },
-      ],
-    }),
-
-    getUnreadIncomingMutualCount: builder.query<number, void>({
-      query: () => '/friendships/requests/incoming/unread-count',
-      transformResponse: (response: GetUnreadIncomingMutualCountResponse) => {
-        const raw = response.data?.unreadCount ?? response.data?.count;
-        return typeof raw === 'number' && Number.isFinite(raw) && raw > 0
-          ? Math.floor(raw)
-          : 0;
-      },
-    }),
-
-    markMutualRequestAsRead: builder.mutation<
-      MarkMutualRequestReadResult,
-      string
-    >({
-      query: (requestId) => ({
-        url: `/friendships/requests/${encodeURIComponent(requestId)}/read`,
-        method: 'POST',
-      }),
-      transformResponse: (response: unknown) => {
-        const data = (response as { data?: { unreadCount?: unknown; request?: { recipientReadAt?: unknown; recipient_read_at?: unknown } } }).data;
-        const rawCount = data?.unreadCount;
-        return {
-          unreadCount:
-            typeof rawCount === 'number' && Number.isFinite(rawCount) && rawCount >= 0
-              ? Math.floor(rawCount)
-              : null,
-          recipientReadAt: null,
-        };
-      },
-      invalidatesTags: (result, error, requestId) => [
-        { type: 'IncomingRequests', id: requestId },
-        { type: 'IncomingRequests', id: 'LIST' },
-      ],
     }),
 
     // ── Status Feed API ──────────────────────────────────────────
@@ -917,17 +656,6 @@ export const {
   useGetUnreadNotificationCountQuery,
   useMarkNotificationAsReadMutation,
   useMarkAllNotificationsAsReadMutation,
-  useGetIncomingMutualRequestsQuery,
-  useGetOutgoingMutualRequestsQuery,
-  useGetMutualFriendsQuery,
-  useAcceptMutualRequestMutation,
-  useRejectMutualRequestMutation,
-  useCancelMutualRequestMutation,
-  useUnmutualUserMutation,
-  useGetFriendshipStatusQuery,
-  useSendMutualRequestMutation,
-  useGetUnreadIncomingMutualCountQuery,
-  useMarkMutualRequestAsReadMutation,
   useGetPublicStatusesQuery,
   useGetStatusByIdQuery,
   useGetMyStatusesQuery,

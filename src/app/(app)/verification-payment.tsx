@@ -55,7 +55,7 @@ function fallbackInstructions(label: string): string[] {
     `4. Send exactly ৳${VERIFICATION_AMOUNT_BDT}`,
     "5. Complete the transaction",
     "6. Copy the transaction ID (TrxID)",
-    "7. Return to Callink",
+    "7. Return to QMeet",
     "8. Enter the transaction ID below and submit your payment.",
     "Important: Send the money first, then submit this form.",
   ];

@@ -50,6 +50,15 @@ export type GroupSenderKeyRecord = {
   senderKeyId: string;
   keyBase64: string;
   createdAt: string;
+  chainIndex?: number;
+  memberHash?: string;
+};
+
+export type IdentityChangeAlertRecord = {
+  address: string;
+  previousKey: string;
+  nextKey: string;
+  detectedAt: string;
 };
 
 function sanitizeSegment(value: string): string {
@@ -156,11 +165,9 @@ export class SecureKvStore implements KeyValueAdapter {
 
   private async readRaw(storageKey: string): Promise<string | null> {
     if (Platform.OS === 'web') {
-      try {
-        return globalThis.localStorage?.getItem(storageKey) ?? null;
-      } catch {
-        return null;
-      }
+      throw new Error(
+        'Web E2EE is disabled: non-extractable hardware-backed key storage is unavailable on web.'
+      );
     }
     try {
       return await SecureStore.getItemAsync(storageKey);
@@ -171,8 +178,9 @@ export class SecureKvStore implements KeyValueAdapter {
 
   private async writeRaw(storageKey: string, value: string): Promise<void> {
     if (Platform.OS === 'web') {
-      globalThis.localStorage?.setItem(storageKey, value);
-      return;
+      throw new Error(
+        'Web E2EE is disabled: non-extractable hardware-backed key storage is unavailable on web.'
+      );
     }
     await SecureStore.setItemAsync(storageKey, value, {
       keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
@@ -181,7 +189,6 @@ export class SecureKvStore implements KeyValueAdapter {
 
   private async deleteRaw(storageKey: string): Promise<void> {
     if (Platform.OS === 'web') {
-      globalThis.localStorage?.removeItem(storageKey);
       return;
     }
     await SecureStore.deleteItemAsync(storageKey);
@@ -391,14 +398,62 @@ export class CallinkMobileSignalStore implements StorageType {
     return existing === arrayBufferToBase64(identityKey);
   }
 
+  async getCurrentSignedPreKeyId(): Promise<number> {
+    return (await this.kv.get<number>('meta.currentSignedPreKeyId')) ?? 1;
+  }
+
+  async setCurrentSignedPreKeyId(keyId: number): Promise<void> {
+    await this.kv.set('meta.currentSignedPreKeyId', keyId);
+  }
+
+  async getSignedPreKeyCreatedAt(keyId: number): Promise<number | undefined> {
+    return this.kv.get<number>(`meta.signedPreKeyCreatedAt.${keyId}`);
+  }
+
+  async setSignedPreKeyCreatedAt(keyId: number, tsMs: number): Promise<void> {
+    await this.kv.set(`meta.signedPreKeyCreatedAt.${keyId}`, tsMs);
+  }
+
   async saveIdentity(
     encodedAddress: string,
     publicKey: ArrayBuffer
   ): Promise<boolean> {
     const next = arrayBufferToBase64(publicKey);
     const existing = await this.kv.get<string>(`identity.${encodedAddress}`);
+    const changed = Boolean(existing && existing !== next);
+    if (changed && existing) {
+      const alert: IdentityChangeAlertRecord = {
+        address: encodedAddress,
+        previousKey: existing,
+        nextKey: next,
+        detectedAt: new Date().toISOString(),
+      };
+      await this.kv.set(`identityChanged.${encodedAddress}`, alert);
+    }
     await this.kv.set(`identity.${encodedAddress}`, next);
-    return Boolean(existing && existing !== next);
+    return changed;
+  }
+
+  async getIdentityChangeAlert(
+    encodedAddress: string
+  ): Promise<IdentityChangeAlertRecord | undefined> {
+    return this.kv.get<IdentityChangeAlertRecord>(
+      `identityChanged.${encodedAddress}`
+    );
+  }
+
+  async clearIdentityChangeAlert(encodedAddress: string): Promise<void> {
+    await this.kv.remove(`identityChanged.${encodedAddress}`);
+  }
+
+  async acceptChangedIdentity(
+    encodedAddress: string,
+    publicKeyBase64?: string
+  ): Promise<void> {
+    if (publicKeyBase64) {
+      await this.kv.set(`identity.${encodedAddress}`, publicKeyBase64);
+    }
+    await this.kv.remove(`identityChanged.${encodedAddress}`);
   }
 
   async loadPreKey(keyId: string | number): Promise<KeyPairType | undefined> {
@@ -524,6 +579,33 @@ export class CallinkMobileSignalStore implements StorageType {
     myUserId: string
   ): Promise<void> {
     await this.kv.remove(`groupKeyLatest.${conversationId}.${myUserId}`);
+  }
+
+  async setGroupSkippedMessageKey(
+    conversationId: string,
+    senderUserId: string,
+    senderKeyId: string,
+    chainIndex: number,
+    messageKeyBase64: string
+  ): Promise<void> {
+    await this.kv.set(
+      `groupSkipped.${conversationId}.${senderUserId}.${senderKeyId}.${chainIndex}`,
+      messageKeyBase64
+    );
+  }
+
+  async consumeGroupSkippedMessageKey(
+    conversationId: string,
+    senderUserId: string,
+    senderKeyId: string,
+    chainIndex: number
+  ): Promise<string | undefined> {
+    const key = `groupSkipped.${conversationId}.${senderUserId}.${senderKeyId}.${chainIndex}`;
+    const value = await this.kv.get<string>(key);
+    if (value) {
+      await this.kv.remove(key);
+    }
+    return value;
   }
 
   async clearAll(): Promise<void> {

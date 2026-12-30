@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert } from "react-native";
 
 import {
   followUser,
   listFollowers,
   listFollowing,
+  showFollowErrorAlert,
   unfollowUser,
   type FollowUserItem,
 } from "@/services/api/follows.api";
@@ -133,12 +133,7 @@ export function useMutualsData(
       setFollowers(patchList);
       setFollowing(patchList);
     } catch (err) {
-      Alert.alert(
-        item.isFollowing ? "Unfollow" : "Follow",
-        err instanceof Error
-          ? err.message
-          : "Could not update follow status. Please try again.",
-      );
+      showFollowErrorAlert(err, item.isFollowing);
     } finally {
       if (mountedRef.current) {
         setActingIds((prev) => {

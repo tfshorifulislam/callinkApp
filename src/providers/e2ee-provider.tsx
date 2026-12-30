@@ -11,6 +11,7 @@ import { AppState } from 'react-native';
 
 import { useAuth } from '@/providers/auth-provider';
 import { registerApiDeviceIdGetter } from '@/services/api/client';
+import { clearStaleDecryptedTempFiles } from '@/services/chat/attachment-files';
 import type {
   DevicePreKeyBundleDto,
   DeviceSummaryDto,
@@ -94,6 +95,22 @@ type E2eeContextValue = {
     caption?: string
   ) => Promise<void>;
   computeSafetyNumber: (remoteUserId: string) => Promise<string | null>;
+  computeAllDeviceSafetyNumbers: (remoteUserId: string) => Promise<
+    Array<{
+      deviceId: number;
+      safetyNumber: string;
+      identityKey: string;
+      hasUnverifiedChange: boolean;
+    }>
+  >;
+  verifyPeerDeviceIdentity: (
+    remoteUserId: string,
+    deviceId: number,
+    identityKeyBase64?: string
+  ) => Promise<void>;
+  getPeerIdentityChangeAlerts: (
+    remoteUserId: string
+  ) => Promise<Array<{ deviceId: number; detectedAt: string }>>;
 };
 
 const E2eeContext = createContext<E2eeContextValue | null>(null);
@@ -155,6 +172,12 @@ export function E2eeProvider({ children }: PropsWithChildren) {
       );
     }
   }, [isAuthenticated, userId]);
+
+  useEffect(() => {
+    // Purge any plaintext temp attachment files left behind by a previous
+    // session/crash; encrypted-at-rest `enc_att_*` mirrors remain intact.
+    clearStaleDecryptedTempFiles();
+  }, []);
 
   useEffect(() => {
     if (!isAuthenticated || !userId) {
@@ -553,6 +576,41 @@ export function E2eeProvider({ children }: PropsWithChildren) {
     [userId]
   );
 
+  const computeAllDeviceSafetyNumbers = useCallback(
+    async (remoteUserId: string) => {
+      if (!userId) return [];
+      const manager = getMobileE2eeManager(userId);
+      return manager.computeAllDeviceSafetyNumbers(remoteUserId);
+    },
+    [userId]
+  );
+
+  const verifyPeerDeviceIdentity = useCallback(
+    async (
+      remoteUserId: string,
+      targetDeviceId: number,
+      identityKeyBase64?: string
+    ) => {
+      if (!userId) return;
+      const manager = getMobileE2eeManager(userId);
+      await manager.verifyPeerDeviceIdentity(
+        remoteUserId,
+        targetDeviceId,
+        identityKeyBase64
+      );
+    },
+    [userId]
+  );
+
+  const getPeerIdentityChangeAlerts = useCallback(
+    async (remoteUserId: string) => {
+      if (!userId) return [];
+      const manager = getMobileE2eeManager(userId);
+      return manager.getPeerIdentityChangeAlerts(remoteUserId);
+    },
+    [userId]
+  );
+
   const value = useMemo<E2eeContextValue>(
     () => ({
       isReady,
@@ -573,10 +631,14 @@ export function E2eeProvider({ children }: PropsWithChildren) {
       cacheSentMessagePlaintext,
       cacheSentMediaPlaintext,
       computeSafetyNumber,
+      computeAllDeviceSafetyNumbers,
+      verifyPeerDeviceIdentity,
+      getPeerIdentityChangeAlerts,
     }),
     [
       cacheSentMediaPlaintext,
       cacheSentMessagePlaintext,
+      computeAllDeviceSafetyNumbers,
       computeSafetyNumber,
       decryptMessage,
       decryptMessages,
@@ -588,11 +650,13 @@ export function E2eeProvider({ children }: PropsWithChildren) {
       encryptPrivateTextMessage,
       error,
       fetchRecipientBundles,
+      getPeerIdentityChangeAlerts,
       isReady,
       refreshDevices,
       replenishPreKeysIfLow,
       revokeDevice,
       rotateGroupSenderKey,
+      verifyPeerDeviceIdentity,
     ]
   );
 

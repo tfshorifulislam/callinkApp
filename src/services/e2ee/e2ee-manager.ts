@@ -6,7 +6,9 @@ import {
   SessionCipher,
   SignalProtocolAddress,
 } from '@privacyresearch/libsignal-protocol-typescript';
+import * as Crypto from 'expo-crypto';
 import * as Device from 'expo-device';
+import { Platform } from 'react-native';
 
 import {
   getUserPreKeyBundles,
@@ -69,10 +71,46 @@ const defaultApiAdapter: E2eeApiAdapter = {
 
 const SELF_ENVELOPE_TYPE = 9;
 const GROUP_ENVELOPE_TYPE = 8;
-const SIGNED_PREKEY_ID = 1;
+const SIGNED_PREKEY_ROTATION_MS = 7 * 24 * 60 * 60 * 1000;
+const MAX_GROUP_RATCHET_SKIP = 256;
 const INITIAL_PREKEY_BATCH_SIZE = 25;
 const LOW_PREKEY_THRESHOLD = 10;
 const REPLENISH_PREKEY_BATCH_SIZE = 20;
+
+async function sha256Bytes(data: Uint8Array): Promise<Uint8Array> {
+  const exact = new Uint8Array(data);
+  const algo = (
+    Crypto as { CryptoDigestAlgorithm?: { SHA256?: Crypto.CryptoDigestAlgorithm } }
+  )?.CryptoDigestAlgorithm?.SHA256;
+  if (algo) {
+    const digest = await Crypto.digest(algo, exact);
+    return new Uint8Array(digest);
+  }
+  if (globalThis.crypto?.subtle) {
+    const digest = await globalThis.crypto.subtle.digest('SHA-256', exact);
+    return new Uint8Array(digest);
+  }
+  throw new Error('SHA-256 digest is unavailable in this environment.');
+}
+
+async function deriveGroupRatchetStep(chainKeyBytes: Uint8Array): Promise<{
+  messageKey: Uint8Array;
+  nextChainKey: Uint8Array;
+}> {
+  const msgInput = new Uint8Array(chainKeyBytes.length + 1);
+  msgInput.set(chainKeyBytes, 0);
+  msgInput[chainKeyBytes.length] = 0x01;
+
+  const chainInput = new Uint8Array(chainKeyBytes.length + 1);
+  chainInput.set(chainKeyBytes, 0);
+  chainInput[chainKeyBytes.length] = 0x02;
+
+  const [messageKey, nextChainKey] = await Promise.all([
+    sha256Bytes(msgInput),
+    sha256Bytes(chainInput),
+  ]);
+  return { messageKey, nextChainKey };
+}
 
 const managerInstances = new Map<string, MobileE2eeManager>();
 
@@ -176,6 +214,11 @@ export class MobileE2eeManager {
     }
 
     const initAttempt = async (forceNewIdentity: boolean): Promise<number> => {
+      if (Platform.OS === 'web') {
+        throw new Error(
+          'Web E2EE is disabled: hardware-backed key storage is unavailable on web.'
+        );
+      }
       ensureCryptoRandomValues();
 
       if (forceNewIdentity) {
@@ -210,25 +253,32 @@ export class MobileE2eeManager {
         }
       }
 
+      const signedPreKeyId = forceNewIdentity
+        ? 1
+        : await this.store.getCurrentSignedPreKeyId();
+      if (forceNewIdentity) {
+        await this.store.setCurrentSignedPreKeyId(1);
+      }
       let signedPreKey = forceNewIdentity
         ? undefined
-        : await this.store.loadSignedPreKey(SIGNED_PREKEY_ID);
+        : await this.store.loadSignedPreKey(signedPreKeyId);
       let signedPreKeySignature = forceNewIdentity
         ? undefined
-        : await this.store.getSignedPreKeySignature(SIGNED_PREKEY_ID);
+        : await this.store.getSignedPreKeySignature(signedPreKeyId);
 
       if (!signedPreKey || !signedPreKeySignature) {
         const signed = await KeyHelper.generateSignedPreKey(
           identityKeyPair,
-          SIGNED_PREKEY_ID
+          signedPreKeyId
         );
         signedPreKey = signed.keyPair;
         signedPreKeySignature = arrayBufferToBase64(signed.signature);
-        await this.store.storeSignedPreKey(SIGNED_PREKEY_ID, signedPreKey);
+        await this.store.storeSignedPreKey(signedPreKeyId, signedPreKey);
         await this.store.setSignedPreKeySignature(
-          SIGNED_PREKEY_ID,
+          signedPreKeyId,
           signedPreKeySignature
         );
+        await this.store.setSignedPreKeyCreatedAt(signedPreKeyId, Date.now());
       }
 
       const nextPreKeyId = await this.store.getNextPreKeyId();
@@ -254,7 +304,7 @@ export class MobileE2eeManager {
         registrationId,
         identityKey: arrayBufferToBase64(identityKeyPair.pubKey),
         signedPreKey: {
-          keyId: SIGNED_PREKEY_ID,
+          keyId: signedPreKeyId,
           publicKey: arrayBufferToBase64(signedPreKey.pubKey),
           signature: signedPreKeySignature,
         },
@@ -296,24 +346,61 @@ export class MobileE2eeManager {
       return current?.availablePreKeys ?? INITIAL_PREKEY_BATCH_SIZE;
     }
 
-    if (mine.availablePreKeys >= LOW_PREKEY_THRESHOLD) {
+    const currentSignedId = await this.store.getCurrentSignedPreKeyId();
+    const currentSignedCreatedAt =
+      (await this.store.getSignedPreKeyCreatedAt(currentSignedId)) ?? 0;
+    const needsSignedRotation =
+      Date.now() - currentSignedCreatedAt > SIGNED_PREKEY_ROTATION_MS;
+    const needsOneTimePreKeys = mine.availablePreKeys < LOW_PREKEY_THRESHOLD;
+
+    if (!needsSignedRotation && !needsOneTimePreKeys) {
       return mine.availablePreKeys;
     }
 
-    const nextId = await this.store.getNextPreKeyId();
-    const batch: { keyId: number; publicKey: string }[] = [];
-    for (let i = 0; i < REPLENISH_PREKEY_BATCH_SIZE; i += 1) {
-      const keyId = nextId + i;
-      const pk = await KeyHelper.generatePreKey(keyId);
-      await this.store.storePreKey(keyId, pk.keyPair);
-      batch.push({
-        keyId,
-        publicKey: arrayBufferToBase64(pk.keyPair.pubKey),
-      });
+    let rotatedSignedPreKey:
+      | { keyId: number; publicKey: string; signature: string }
+      | undefined;
+    if (needsSignedRotation) {
+      const identityKeyPair = await this.store.getIdentityKeyPair();
+      if (identityKeyPair) {
+        const nextSignedId = currentSignedId + 1;
+        const signed = await KeyHelper.generateSignedPreKey(
+          identityKeyPair,
+          nextSignedId
+        );
+        const signature = arrayBufferToBase64(signed.signature);
+        await this.store.storeSignedPreKey(nextSignedId, signed.keyPair);
+        await this.store.setSignedPreKeySignature(nextSignedId, signature);
+        await this.store.setSignedPreKeyCreatedAt(nextSignedId, Date.now());
+        await this.store.setCurrentSignedPreKeyId(nextSignedId);
+        // Keep previous signedPreKey.<currentSignedId> for in-flight PreKeyWhisperMessages.
+        rotatedSignedPreKey = {
+          keyId: nextSignedId,
+          publicKey: arrayBufferToBase64(signed.keyPair.pubKey),
+          signature,
+        };
+      }
     }
-    await this.store.setNextPreKeyId(nextId + REPLENISH_PREKEY_BATCH_SIZE);
 
-    const res = await this.api.replenishPreKeys(deviceId, { oneTimePreKeys: batch });
+    const batch: { keyId: number; publicKey: string }[] = [];
+    if (needsOneTimePreKeys) {
+      const nextId = await this.store.getNextPreKeyId();
+      for (let i = 0; i < REPLENISH_PREKEY_BATCH_SIZE; i += 1) {
+        const keyId = nextId + i;
+        const pk = await KeyHelper.generatePreKey(keyId);
+        await this.store.storePreKey(keyId, pk.keyPair);
+        batch.push({
+          keyId,
+          publicKey: arrayBufferToBase64(pk.keyPair.pubKey),
+        });
+      }
+      await this.store.setNextPreKeyId(nextId + REPLENISH_PREKEY_BATCH_SIZE);
+    }
+
+    const res = await this.api.replenishPreKeys(deviceId, {
+      ...(rotatedSignedPreKey ? { signedPreKey: rotatedSignedPreKey } : {}),
+      oneTimePreKeys: batch,
+    });
     return res.availablePreKeys;
   }
 
@@ -333,6 +420,21 @@ export class MobileE2eeManager {
   async buildSessionFromBundle(bundle: DevicePreKeyBundleDto): Promise<void> {
     await this.ensureInitialized();
     const address = new SignalProtocolAddress(bundle.userId, bundle.deviceId);
+    const addrStr = address.toString();
+    const identityBuf = base64ToArrayBuffer(bundle.identityKey);
+    const trusted = await this.store.isTrustedIdentity(addrStr, identityBuf, 1);
+    if (!trusted) {
+      await this.store.saveIdentity(addrStr, identityBuf);
+      throw new Error(
+        `Safety number changed for ${bundle.userId} (device ${bundle.deviceId}). Verify their new identity key before sending.`
+      );
+    }
+    const pendingAlert = await this.store.getIdentityChangeAlert(addrStr);
+    if (pendingAlert) {
+      throw new Error(
+        `Unverified identity key change for ${bundle.userId} (device ${bundle.deviceId}). Verify their safety number in Encryption Settings.`
+      );
+    }
     const builder = new SessionBuilder(this.store, address);
     await builder.processPreKey({
       registrationId: bundle.registrationId,
@@ -471,6 +573,21 @@ export class MobileE2eeManager {
           devInfo.userId,
           devInfo.deviceId
         );
+        const addrStr = address.toString();
+        const identityBuf = base64ToArrayBuffer(devInfo.identityKey);
+        const trusted = await this.store.isTrustedIdentity(addrStr, identityBuf, 1);
+        if (!trusted) {
+          await this.store.saveIdentity(addrStr, identityBuf);
+          throw new Error(
+            `Safety number changed for ${devInfo.userId} (device ${devInfo.deviceId}). Verify their new identity key before sending.`
+          );
+        }
+        const pendingAlert = await this.store.getIdentityChangeAlert(addrStr);
+        if (pendingAlert) {
+          throw new Error(
+            `Unverified identity key change for ${devInfo.userId} (device ${devInfo.deviceId}). Verify their safety number in Encryption Settings.`
+          );
+        }
         const cipher = new SessionCipher(this.store, address);
         const hasSession = await cipher.hasOpenSession();
 
@@ -549,7 +666,7 @@ export class MobileE2eeManager {
   }
 
   async encryptGroupPayload(
-    conversationId: string,
+    _conversationId: string,
     memberUserIds: string[],
     innerPayload: E2eePlaintextPayload
   ): Promise<{
@@ -557,85 +674,17 @@ export class MobileE2eeManager {
     envelopes: EncryptedEnvelope[];
     distributionEnvelopes: EncryptedEnvelope[] | null;
   }> {
-    ensureCryptoRandomValues();
-    const senderDeviceId = await this.ensureInitialized();
-    let senderKey = await this.store.getLatestGroupSenderKey(
-      conversationId,
-      this.userId
+    // @privacyresearch/libsignal-protocol-typescript does not include Signal
+    // Sender Keys (GroupCipher). Rather than using a custom symmetric group
+    // ratchet, encrypt group messages via vetted 1:1 Signal Double Ratchet
+    // pairwise sessions (`encryptPairwisePayload`) for every active device of
+    // every current group member, ensuring per-message forward secrecy,
+    // post-compromise security, and immediate exclusion of removed members.
+    const { senderDeviceId, envelopes } = await this.encryptPairwisePayload(
+      memberUserIds,
+      innerPayload
     );
-    let distributionEnvelopes: EncryptedEnvelope[] | null = null;
-
-    if (!senderKey) {
-      const rawKey = globalThis.crypto.getRandomValues(new Uint8Array(32));
-      const randomSuffix = globalThis.crypto
-        .getRandomValues(new Uint32Array(1))[0]
-        .toString(36);
-      const senderKeyId = `${Date.now()}-${randomSuffix}`;
-      senderKey = {
-        senderKeyId,
-        keyBase64: arrayBufferToBase64(rawKey.buffer),
-        createdAt: new Date().toISOString(),
-      };
-      await this.store.setGroupSenderKey(conversationId, this.userId, senderKey);
-
-      const distResult = await this.encryptPairwisePayload(memberUserIds, {
-        kind: 'sender_key_distribution',
-        conversationId,
-        senderKeyId: senderKey.senderKeyId,
-        keyBase64: senderKey.keyBase64,
-        sentAt: new Date().toISOString(),
-      });
-      distributionEnvelopes = distResult.envelopes;
-    }
-
-    const keyBytes = new Uint8Array(base64ToArrayBuffer(senderKey.keyBase64));
-    const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
-    const cipherBytes = gcm(keyBytes, iv).encrypt(
-      new Uint8Array(utf8ToArrayBuffer(JSON.stringify(innerPayload)))
-    );
-
-    const groupEnvelopeBody = JSON.stringify({
-      kind: 'group_ciphertext',
-      conversationId,
-      senderKeyId: senderKey.senderKeyId,
-      ivBase64: arrayBufferToBase64(iv.buffer),
-      ciphertextBase64: arrayBufferToBase64(cipherBytes.buffer as ArrayBuffer),
-    });
-
-    const uniqueMembers = Array.from(
-      new Set(memberUserIds.filter((uid) => uid !== this.userId))
-    );
-    const envelopes: EncryptedEnvelope[] = [
-      {
-        recipientUserId: this.userId,
-        recipientDeviceId: senderDeviceId,
-        type: GROUP_ENVELOPE_TYPE,
-        body: groupEnvelopeBody,
-      },
-    ];
-    // Independent per-member bundle reads run concurrently (see
-    // encryptPairwisePayload) instead of one REST round trip per member.
-    const bundlesByMember = await Promise.all(
-      uniqueMembers.map(async (uid) => ({
-        bundles: await this.fetchBundleList(uid),
-      }))
-    );
-    for (const { bundles } of bundlesByMember) {
-      for (const bundle of bundles) {
-        envelopes.push({
-          recipientUserId: bundle.userId,
-          recipientDeviceId: bundle.deviceId,
-          type: GROUP_ENVELOPE_TYPE,
-          body: groupEnvelopeBody,
-        });
-      }
-    }
-
-    if (envelopes.length === 0) {
-      throw new Error('No active group encryption devices available.');
-    }
-
-    return { senderDeviceId, envelopes, distributionEnvelopes };
+    return { senderDeviceId, envelopes, distributionEnvelopes: null };
   }
 
   async encryptGroupText(
@@ -761,8 +810,10 @@ export class MobileE2eeManager {
     if (myEnv.type === GROUP_ENVELOPE_TYPE) {
       const groupPayload = JSON.parse(myEnv.body) as {
         kind: 'group_ciphertext';
+        v?: number;
         conversationId: string;
         senderKeyId: string;
+        chainIndex?: number;
         ivBase64: string;
         ciphertextBase64: string;
       };
@@ -774,12 +825,76 @@ export class MobileE2eeManager {
       if (!senderKey) {
         throw new Error('Missing group sender key for this message.');
       }
-      const keyBytes = new Uint8Array(base64ToArrayBuffer(senderKey.keyBase64));
+
+      let decryptKeyBytes: Uint8Array;
+      if (typeof groupPayload.chainIndex === 'number') {
+        const targetIndex = groupPayload.chainIndex;
+        const skippedBase64 = await this.store.consumeGroupSkippedMessageKey(
+          groupPayload.conversationId,
+          senderUserId,
+          groupPayload.senderKeyId,
+          targetIndex
+        );
+        if (skippedBase64) {
+          decryptKeyBytes = new Uint8Array(base64ToArrayBuffer(skippedBase64));
+        } else {
+          const currentIndex = senderKey.chainIndex ?? 0;
+          if (targetIndex < currentIndex) {
+            throw new Error(
+              'Group message key already consumed or replayed.'
+            );
+          }
+          if (targetIndex - currentIndex > MAX_GROUP_RATCHET_SKIP) {
+            throw new Error(
+              'Group ratchet skip limit exceeded; cannot decrypt message.'
+            );
+          }
+
+          let chainBytes: Uint8Array = new Uint8Array(
+            base64ToArrayBuffer(senderKey.keyBase64)
+          );
+          let msgKeyBytes: Uint8Array | null = null;
+          for (let idx = currentIndex; idx <= targetIndex; idx += 1) {
+            const step = await deriveGroupRatchetStep(chainBytes);
+            if (idx < targetIndex) {
+              await this.store.setGroupSkippedMessageKey(
+                groupPayload.conversationId,
+                senderUserId,
+                groupPayload.senderKeyId,
+                idx,
+                arrayBufferToBase64(step.messageKey.buffer as ArrayBuffer)
+              );
+            } else {
+              msgKeyBytes = step.messageKey;
+            }
+            chainBytes = step.nextChainKey;
+          }
+          if (!msgKeyBytes) {
+            throw new Error('Failed to derive group message key.');
+          }
+          decryptKeyBytes = msgKeyBytes;
+          await this.store.setGroupSenderKey(
+            groupPayload.conversationId,
+            senderUserId,
+            {
+              ...senderKey,
+              keyBase64: arrayBufferToBase64(chainBytes.buffer as ArrayBuffer),
+              chainIndex: targetIndex + 1,
+            }
+          );
+        }
+      } else {
+        // Legacy pre-ratchet group message compatibility
+        decryptKeyBytes = new Uint8Array(
+          base64ToArrayBuffer(senderKey.keyBase64)
+        );
+      }
+
       const iv = new Uint8Array(base64ToArrayBuffer(groupPayload.ivBase64));
       const cipherBytes = new Uint8Array(
         base64ToArrayBuffer(groupPayload.ciphertextBase64)
       );
-      const plainBytes = gcm(keyBytes, iv).decrypt(cipherBytes);
+      const plainBytes = gcm(decryptKeyBytes, iv).decrypt(cipherBytes);
       const parsed = JSON.parse(
         arrayBufferToUtf8(plainBytes.buffer as ArrayBuffer)
       ) as E2eePlaintextPayload;
@@ -811,6 +926,7 @@ export class MobileE2eeManager {
         senderKeyId: parsed.senderKeyId,
         keyBase64: parsed.keyBase64,
         createdAt: parsed.sentAt,
+        chainIndex: 0,
       });
     }
 
@@ -829,24 +945,82 @@ export class MobileE2eeManager {
   }
 
   async computeSafetyNumberForUser(remoteUserId: string): Promise<string | null> {
+    const all = await this.computeAllDeviceSafetyNumbers(remoteUserId);
+    return all[0]?.safetyNumber ?? null;
+  }
+
+  async computeAllDeviceSafetyNumbers(remoteUserId: string): Promise<
+    Array<{
+      deviceId: number;
+      safetyNumber: string;
+      identityKey: string;
+      hasUnverifiedChange: boolean;
+    }>
+  > {
     await this.ensureInitialized();
     const myIdentity = await this.store.getIdentityKeyPair();
-    if (!myIdentity) return null;
+    if (!myIdentity) return [];
 
     const bundles = await this.api.getUserPreKeyBundles(
       remoteUserId,
       undefined,
       false
     );
-    const primary = bundles[0];
-    if (!primary) return null;
-
     const generator = new FingerprintGenerator(5200);
-    return generator.createFor(
-      this.userId,
-      myIdentity.pubKey,
-      remoteUserId,
-      base64ToArrayBuffer(primary.identityKey)
-    );
+    const results: Array<{
+      deviceId: number;
+      safetyNumber: string;
+      identityKey: string;
+      hasUnverifiedChange: boolean;
+    }> = [];
+
+    for (const bundle of bundles) {
+      const addrStr = new SignalProtocolAddress(
+        remoteUserId,
+        bundle.deviceId
+      ).toString();
+      const alert = await this.store.getIdentityChangeAlert(addrStr);
+      const safetyNumber = await generator.createFor(
+        this.userId,
+        myIdentity.pubKey,
+        remoteUserId,
+        base64ToArrayBuffer(bundle.identityKey)
+      );
+      results.push({
+        deviceId: bundle.deviceId,
+        safetyNumber,
+        identityKey: bundle.identityKey,
+        hasUnverifiedChange: Boolean(alert),
+      });
+    }
+    return results;
+  }
+
+  async verifyPeerDeviceIdentity(
+    remoteUserId: string,
+    deviceId: number,
+    identityKeyBase64?: string
+  ): Promise<void> {
+    const addrStr = new SignalProtocolAddress(remoteUserId, deviceId).toString();
+    await this.store.acceptChangedIdentity(addrStr, identityKeyBase64);
+    this.bundleListCache.delete(remoteUserId);
+  }
+
+  async getPeerIdentityChangeAlerts(
+    remoteUserId: string
+  ): Promise<Array<{ deviceId: number; detectedAt: string }>> {
+    const bundles = await this.fetchBundleList(remoteUserId).catch(() => []);
+    const alerts: Array<{ deviceId: number; detectedAt: string }> = [];
+    for (const b of bundles) {
+      const addrStr = new SignalProtocolAddress(
+        remoteUserId,
+        b.deviceId
+      ).toString();
+      const alert = await this.store.getIdentityChangeAlert(addrStr);
+      if (alert) {
+        alerts.push({ deviceId: b.deviceId, detectedAt: alert.detectedAt });
+      }
+    }
+    return alerts;
   }
 }

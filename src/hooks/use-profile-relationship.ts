@@ -7,6 +7,7 @@ import { createConversation } from "@/services/api/conversations.api";
 import {
   followUser,
   getFollowStatus,
+  showFollowErrorAlert,
   unfollowUser,
   type FollowButtonState,
   type FollowRelationshipStatus,
@@ -18,20 +19,6 @@ export type ProfileRelationshipKind =
   | "follow"
   | "following"
   | "follow_back";
-
-function notifyRelationshipError(
-  title: string,
-  err: unknown,
-  fallback: string,
-) {
-  const message =
-    err instanceof Error &&
-    err.message &&
-    !/Request failed \(\d+\)/.test(err.message)
-      ? err.message
-      : fallback;
-  Alert.alert(title, message);
-}
 
 /**
  * Manages one-way Follow relationship state and direct-message launcher
@@ -106,11 +93,7 @@ export function useProfileRelationship({
           setRelState({ key: relKey, entry: updated });
         }
       } catch (err) {
-        notifyRelationshipError(
-          entry.isFollowing ? "Unfollow" : "Follow",
-          err,
-          "Could not update follow status. Please try again.",
-        );
+        showFollowErrorAlert(err, entry.isFollowing);
       } finally {
         relActingRef.current = false;
         setRelActing(false);
