@@ -2,7 +2,6 @@ import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { Alert } from "react-native";
 import { useRouter } from "expo-router";
 
-import { PostCommentsModal } from "@/components/home/PostCommentsModal";
 import { RepostModal } from "@/components/home/RepostModal";
 import { ShareStatusModal } from "@/components/home/ShareStatusModal";
 import { StatusCard } from "@/components/home/StatusCard";
@@ -29,9 +28,6 @@ import type { Chat, StatusAuthor, StatusItem } from "@/types/chat";
 type SearchPostListModalsProps = {
   mediaViewerItem: StatusItem | null;
   onCloseMediaViewer: () => void;
-  commentsTarget: StatusItem | null;
-  onCloseComments: () => void;
-  onCommentCountChange: (postId: string, commentCount: number) => void;
   shareTarget: StatusItem | null;
   onCloseShare: () => void;
   chats?: Chat[];
@@ -40,49 +36,16 @@ type SearchPostListModalsProps = {
 export function SearchPostListModals({
   mediaViewerItem,
   onCloseMediaViewer,
-  commentsTarget,
-  onCloseComments,
-  onCommentCountChange,
   shareTarget,
   onCloseShare,
   chats = [],
 }: SearchPostListModalsProps) {
-  const router = useRouter();
-
-  const handleAuthorPress = useCallback(
-    (author: { id: string; name?: string; username?: string; avatarUrl?: string | null }) => {
-      if (!author?.id) return;
-      onCloseComments();
-      router.navigate({
-        pathname: "/",
-        params: {
-          homeTab: "profile",
-          viewUserId: author.id,
-          viewUsername: author.username ?? "",
-          viewName: author.name ?? "",
-          viewAvatarUrl: author.avatarUrl ?? "",
-          viewUserAt: String(Date.now()),
-        },
-      } as never);
-    },
-    [onCloseComments, router],
-  );
-
   return (
     <>
       <StatusMediaViewer
         visible={mediaViewerItem !== null}
         item={mediaViewerItem as StatusItem}
         onClose={onCloseMediaViewer}
-      />
-      <PostCommentsModal
-        visible={Boolean(commentsTarget)}
-        postId={commentsTarget?.id ?? null}
-        postAuthorId={commentsTarget?.userId ?? null}
-        initialCommentCount={commentsTarget?.commentCount}
-        onClose={onCloseComments}
-        onCommentCountChange={onCommentCountChange}
-        onAuthorPress={handleAuthorPress}
       />
       <ShareStatusModal
         visible={Boolean(shareTarget)}

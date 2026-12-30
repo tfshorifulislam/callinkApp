@@ -28,7 +28,10 @@ import { RepostModal } from '@/components/home/RepostModal';
 import { StatusActions } from '@/components/home/StatusActions';
 import { StatusActionSheet } from '@/components/home/StatusActionSheet';
 import { ShareStatusModal } from '@/components/home/ShareStatusModal';
-import { PostCommentsModal } from '@/components/home/PostCommentsModal';
+import {
+  setPendingCommentPost,
+  subscribeCommentCountChange,
+} from '@/services/api/post-comment-handoff';
 import { useHomeConversations } from '@/hooks/use-home-conversations';
 import { usePostFriendships } from '@/hooks/use-post-friendships';
 import { hideFeedPost } from '@/services/api/feed.api';
@@ -515,6 +518,7 @@ const ReelItem = memo(function ReelItem({
 
 export default function Reels() {
   const theme = useTheme();
+  const router = useRouter();
   const isFocused = useIsFocused();
   const [isAppActive, setIsAppActive] = useState(
     () => AppState.currentState === 'active'
@@ -554,10 +558,6 @@ export default function Reels() {
   const [editTarget, setEditTarget] = useState<StatusItem | null>(null);
   const [shareTarget, setShareTarget] = useState<StatusItem | null>(null);
   const [repostTarget, setRepostTarget] = useState<StatusItem | null>(null);
-  const [commentsTarget, setCommentsTarget] = useState<{
-    postId: string;
-    postAuthorId?: string;
-  } | null>(null);
 
   const authorIds = useMemo(
     () => items.map((s) => s.userId).filter(Boolean),
@@ -977,10 +977,26 @@ export default function Reels() {
     [requestUnmutual]
   );
 
-  const handleOpenComments = useCallback((reelItem: StatusItem) => {
-    setCommentsTarget({
-      postId: reelItem.id,
-      postAuthorId: reelItem.userId,
+  const handleOpenComments = useCallback(
+    (reelItem: StatusItem) => {
+      setPendingCommentPost(reelItem);
+      router.push({
+        pathname: '/post-comments',
+        params: {
+          postId: reelItem.id,
+          postAuthorId: reelItem.userId,
+          initialCommentCount: String(reelItem.commentCount ?? 0),
+        },
+      } as never);
+    },
+    [router],
+  );
+
+  useEffect(() => {
+    return subscribeCommentCountChange((id, commentCount) => {
+      setItems((prev) =>
+        prev.map((s) => (s.id === id ? { ...s, commentCount } : s)),
+      );
     });
   }, []);
 
@@ -1166,13 +1182,6 @@ export default function Reels() {
         onRepost={handleRepost}
         onQuoteRepost={handleQuoteRepost}
         onUndoRepost={handleUndoRepost}
-      />
-
-      <PostCommentsModal
-        visible={Boolean(commentsTarget)}
-        postId={commentsTarget?.postId ?? null}
-        postAuthorId={commentsTarget?.postAuthorId ?? null}
-        onClose={() => setCommentsTarget(null)}
       />
 
       <EditPostModal

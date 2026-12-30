@@ -1,7 +1,7 @@
 import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { Hash, Search, X } from "lucide-react-native";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
     ActivityIndicator,
     FlatList,
@@ -32,6 +32,10 @@ import {
     type SearchPersonItem,
     type SearchTabType,
 } from "@/services/api/search.api";
+import {
+    setPendingCommentPost,
+    subscribeCommentCountChange,
+} from "@/services/api/post-comment-handoff";
 import type { StatusItem } from "@/types/chat";
 
 const SEARCH_TABS: { key: SearchTabType; label: string }[] = [
@@ -96,10 +100,17 @@ export default function StatusSearchScreen() {
   const [mediaViewerItem, setMediaViewerItem] = useState<StatusItem | null>(
     null,
   );
-  const [commentsTarget, setCommentsTarget] = useState<StatusItem | null>(null);
   const [shareTarget, setShareTarget] = useState<StatusItem | null>(null);
 
   const seqRef = useRef(0);
+
+  useEffect(() => {
+    return subscribeCommentCountChange((postId, commentCount) => {
+      setPosts((prev) =>
+        prev.map((p) => (p.id === postId ? { ...p, commentCount } : p)),
+      );
+    });
+  }, []);
 
   const executeSearch = useCallback(
     async (
@@ -580,7 +591,17 @@ export default function StatusSearchScreen() {
                 item={item.post}
                 currentUserId={currentUserId}
                 onUpdateItem={handleUpdatePost}
-                onOpenComments={setCommentsTarget}
+                onOpenComments={(target) => {
+                  setPendingCommentPost(target);
+                  router.push({
+                    pathname: "/post-comments",
+                    params: {
+                      postId: target.id,
+                      postAuthorId: target.userId,
+                      initialCommentCount: String(target.commentCount ?? 0),
+                    },
+                  } as never);
+                }}
                 onOpenMedia={setMediaViewerItem}
                 onShare={setShareTarget}
               />
@@ -618,9 +639,6 @@ export default function StatusSearchScreen() {
       <SearchPostListModals
         mediaViewerItem={mediaViewerItem}
         onCloseMediaViewer={() => setMediaViewerItem(null)}
-        commentsTarget={commentsTarget}
-        onCloseComments={() => setCommentsTarget(null)}
-        onCommentCountChange={handleCommentCountChange}
         shareTarget={shareTarget}
         onCloseShare={() => setShareTarget(null)}
       />

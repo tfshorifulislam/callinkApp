@@ -20,8 +20,11 @@ import {
 } from "react-native";
 
 import { EditPostModal } from "@/components/home/EditPostModal";
-import { PostCommentsModal } from "@/components/home/PostCommentsModal";
 import { RepostModal } from "@/components/home/RepostModal";
+import {
+  setPendingCommentPost,
+  subscribeCommentCountChange,
+} from "@/services/api/post-comment-handoff";
 import { ShareStatusModal } from "@/components/home/ShareStatusModal";
 import { StatusActionSheet } from "@/components/home/StatusActionSheet";
 import { StatusCard } from "@/components/home/StatusCard";
@@ -111,11 +114,24 @@ function StatusPanelInner({
   const [editTarget, setEditTarget] = useState<StatusItem | null>(null);
   const [shareTarget, setShareTarget] = useState<StatusItem | null>(null);
   const [repostTarget, setRepostTarget] = useState<StatusItem | null>(null);
-  const [commentsTarget, setCommentsTarget] = useState<{
-    postId: string;
-    postAuthorId?: string;
-    focusCommentId?: string | null;
-  } | null>(null);
+
+  const handleFocusComments = useCallback(
+    (target: {
+      postId: string;
+      postAuthorId?: string;
+      focusCommentId?: string | null;
+    }) => {
+      router.push({
+        pathname: "/post-comments",
+        params: {
+          postId: target.postId,
+          postAuthorId: target.postAuthorId ?? "",
+          focusCommentId: target.focusCommentId ?? "",
+        },
+      } as never);
+    },
+    [router],
+  );
 
   const {
     authorFilterKey,
@@ -170,7 +186,7 @@ function StatusPanelInner({
     isOfflineProp,
     isPaneActive,
     focusStatus,
-    onFocusComments: setCommentsTarget,
+    onFocusComments: handleFocusComments,
     onAuthorTotalCount,
   });
 
@@ -296,9 +312,26 @@ function StatusPanelInner({
     [onOpenAuthorProfile, router],
   );
 
-  const handleOpenComments = useCallback((item: StatusItem) => {
-    setCommentsTarget({ postId: item.id, postAuthorId: item.userId });
-  }, []);
+  const handleOpenComments = useCallback(
+    (item: StatusItem) => {
+      setPendingCommentPost(item);
+      router.push({
+        pathname: "/post-comments",
+        params: {
+          postId: item.id,
+          postAuthorId: item.userId,
+          initialCommentCount: String(item.commentCount ?? 0),
+        },
+      } as never);
+    },
+    [router],
+  );
+
+  useEffect(() => {
+    return subscribeCommentCountChange((id, count) => {
+      handleCommentCountChange(id, count);
+    });
+  }, [handleCommentCountChange]);
 
   const closeMenu = useCallback(() => {
     setMenuTarget(null);
@@ -622,16 +655,6 @@ function StatusPanelInner({
         onRepost={handleRepost}
         onQuoteRepost={handleQuoteRepost}
         onUndoRepost={handleUndoRepost}
-      />
-
-      <PostCommentsModal
-        visible={Boolean(commentsTarget)}
-        postId={commentsTarget?.postId ?? null}
-        postAuthorId={commentsTarget?.postAuthorId ?? null}
-        focusCommentId={commentsTarget?.focusCommentId ?? null}
-        onClose={() => setCommentsTarget(null)}
-        onCommentCountChange={handleCommentCountChange}
-        onAuthorPress={handleAuthorPress}
       />
 
       <EditPostModal

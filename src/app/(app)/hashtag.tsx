@@ -21,6 +21,10 @@ import { FeedSkeleton } from '@/components/shared/SkeletonLayouts';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/providers/auth-provider';
 import { getHashtagPosts, SEARCH_PAGE_LIMIT } from '@/services/api/search.api';
+import {
+  setPendingCommentPost,
+  subscribeCommentCountChange,
+} from '@/services/api/post-comment-handoff';
 import type { StatusItem } from '@/types/chat';
 
 export default function HashtagScreen() {
@@ -43,8 +47,15 @@ export default function HashtagScreen() {
   const [error, setError] = useState<string | null>(null);
 
   const [mediaViewerItem, setMediaViewerItem] = useState<StatusItem | null>(null);
-  const [commentsTarget, setCommentsTarget] = useState<StatusItem | null>(null);
   const [shareTarget, setShareTarget] = useState<StatusItem | null>(null);
+
+  useEffect(() => {
+    return subscribeCommentCountChange((postId, commentCount) => {
+      setItems((prev) =>
+        prev.map((item) => (item.id === postId ? { ...item, commentCount } : item))
+      );
+    });
+  }, []);
 
   const seqRef = useRef(0);
 
@@ -200,7 +211,17 @@ export default function HashtagScreen() {
               item={item}
               currentUserId={currentUserId}
               onUpdateItem={handleUpdateItem}
-              onOpenComments={setCommentsTarget}
+              onOpenComments={(target) => {
+                setPendingCommentPost(target);
+                router.push({
+                  pathname: '/post-comments',
+                  params: {
+                    postId: target.id,
+                    postAuthorId: target.userId,
+                    initialCommentCount: String(target.commentCount ?? 0),
+                  },
+                } as never);
+              }}
               onOpenMedia={setMediaViewerItem}
               onShare={setShareTarget}
             />
@@ -244,9 +265,6 @@ export default function HashtagScreen() {
       <SearchPostListModals
         mediaViewerItem={mediaViewerItem}
         onCloseMediaViewer={() => setMediaViewerItem(null)}
-        commentsTarget={commentsTarget}
-        onCloseComments={() => setCommentsTarget(null)}
-        onCommentCountChange={handleCommentCountChange}
         shareTarget={shareTarget}
         onCloseShare={() => setShareTarget(null)}
       />

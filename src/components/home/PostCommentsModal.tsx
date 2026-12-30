@@ -1,5 +1,5 @@
 import { SymbolView } from "expo-symbols";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -16,8 +16,9 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 
-import { Ellipsis, Mic } from "lucide-react-native";
+import { ArrowLeft, Ellipsis, Mic } from "lucide-react-native";
 
 import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
 import { VerifiedSeal } from "@/components/shared/VerifiedSeal";
@@ -54,6 +55,8 @@ type PostCommentsModalProps = {
   /** Comment to highlight when the modal opens from a notification deep-link. */
   focusCommentId?: string | null;
   initialCommentCount?: number;
+  asScreen?: boolean;
+  listHeaderComponent?: ReactElement | null;
   onClose: () => void;
   onCommentCountChange?: (postId: string, commentCount: number) => void;
   onAuthorPress?: (author: PostCommentAuthor) => void;
@@ -104,6 +107,8 @@ export function PostCommentsModal({
   postAuthorId,
   focusCommentId,
   initialCommentCount,
+  asScreen = false,
+  listHeaderComponent = null,
   onClose,
   onCommentCountChange,
   onAuthorPress,
@@ -988,89 +993,102 @@ export function PostCommentsModal({
     draft.trim().length <= MAX_CONTENT_LENGTH &&
     !sending;
 
-  return (
-    <Modal
-      visible={visible}
-      animationType="slide"
-      transparent
-      onRequestClose={handleClose}
-    >
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
-        <View style={styles.backdrop}>
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            accessibilityLabel="Close comments"
-            onPress={handleClose}
-          />
-          <View
-            style={[
-              styles.sheet,
-              {
-                backgroundColor: theme.card,
-                borderColor: theme.border,
-              },
-            ]}
-          >
-            <View style={styles.header}>
-              <Text style={[styles.title, { color: theme.text }]}>
-                Comments{commentCount > 0 ? ` (${formatCompactCount(commentCount)})` : ""}
-              </Text>
-              <Pressable
-                accessibilityLabel="Close comments"
-                hitSlop={10}
-                onPress={handleClose}
-              >
-                <SymbolView
-                  name={{ ios: "xmark", android: "close", web: "close" }}
-                  size={22}
-                  tintColor={theme.text}
-                />
-              </Pressable>
-            </View>
+  const listEmptyNode =
+    items.length === 0 && (loading || loadFailed) ? (
+      renderCommentsSkeleton()
+    ) : items.length === 0 ? (
+      <View style={styles.centerState}>
+        <Text style={[styles.stateText, { color: theme.textSecondary }]}>
+          No comments yet. Be the first to comment.
+        </Text>
+      </View>
+    ) : null;
 
-            {items.length === 0 && (loading || loadFailed) ? (
-              // Loading and offline/server-unavailable share the same
-              // skeleton (never raw error text). A failed initial load
-              // retries on reconnect/foreground/reopen.
-              renderCommentsSkeleton()
-            ) : items.length === 0 ? (
-              <View style={styles.centerState}>
-                <Text
-                  style={[styles.stateText, { color: theme.textSecondary }]}
-                >
-                  No comments yet. Be the first to comment.
-                </Text>
-              </View>
-            ) : (
-              <FlatList
-                ref={listRef}
-                data={items}
-                keyExtractor={(c) => c.id}
-                renderItem={({ item }) => renderComment(item)}
-                initialNumToRender={10}
-                windowSize={7}
-                maxToRenderPerBatch={8}
-                removeClippedSubviews={Platform.OS === "android"}
-                contentContainerStyle={styles.listContent}
-                keyboardShouldPersistTaps="handled"
-                onEndReached={() => {
-                  if (!loadingMore && page < totalPages) {
-                    setLoadingMore(true);
-                    void loadTopLevel(page + 1, true);
-                  }
-                }}
-                onEndReachedThreshold={0.4}
-                onScrollToIndexFailed={() => {}}
-                ListFooterComponent={
-                  loadingMore ? (
-                    <ActivityIndicator
-                      color={theme.primary}
-                      style={styles.footerSpinner}
-                    />
-                  ) : undefined
-                }
+  const bodyContent = (
+    <>
+      {asScreen ? (
+        <View
+          style={[
+            styles.screenHeader,
+            { borderBottomColor: theme.border },
+          ]}
+        >
+          <Pressable
+            accessibilityLabel="Go back"
+            accessibilityRole="button"
+            hitSlop={10}
+            onPress={handleClose}
+            style={styles.screenBackBtn}
+          >
+            <ArrowLeft size={22} color={theme.text} />
+          </Pressable>
+          <Text style={[styles.title, { color: theme.text }]}>
+            Thread
+            {commentCount > 0 ? ` (${formatCompactCount(commentCount)})` : ""}
+          </Text>
+          <View style={styles.screenBackBtn} />
+        </View>
+      ) : (
+        <View style={styles.header}>
+          <Text style={[styles.title, { color: theme.text }]}>
+            Comments
+            {commentCount > 0 ? ` (${formatCompactCount(commentCount)})` : ""}
+          </Text>
+          <Pressable
+            accessibilityLabel="Close comments"
+            hitSlop={10}
+            onPress={handleClose}
+          >
+            <SymbolView
+              name={{ ios: "xmark", android: "close", web: "close" }}
+              size={22}
+              tintColor={theme.text}
+            />
+          </Pressable>
+        </View>
+      )}
+
+      {!asScreen && items.length === 0 ? (
+        listEmptyNode
+      ) : (
+        <FlatList
+          ref={listRef}
+          data={items}
+          keyExtractor={(c) => c.id}
+          renderItem={({ item }) => renderComment(item)}
+          ListHeaderComponent={
+            asScreen && listHeaderComponent ? listHeaderComponent : undefined
+          }
+          ListEmptyComponent={
+            asScreen && listEmptyNode ? listEmptyNode : undefined
+          }
+          initialNumToRender={10}
+          windowSize={7}
+          maxToRenderPerBatch={8}
+          removeClippedSubviews={Platform.OS === "android"}
+          contentContainerStyle={[
+            styles.listContent,
+            asScreen && styles.screenListContent,
+          ]}
+          keyboardShouldPersistTaps="handled"
+          onEndReached={() => {
+            if (!loadingMore && page < totalPages) {
+              setLoadingMore(true);
+              void loadTopLevel(page + 1, true);
+            }
+          }}
+          onEndReachedThreshold={0.4}
+          onScrollToIndexFailed={() => {}}
+          ListFooterComponent={
+            loadingMore ? (
+              <ActivityIndicator
+                color={theme.primary}
+                style={styles.footerSpinner}
               />
-            )}
+            ) : undefined
+          }
+        />
+      )}
 
             {suggestions.length > 0 ? (
               <View style={[styles.suggestions, { borderColor: theme.border }]}>
@@ -1243,17 +1261,16 @@ export function PostCommentsModal({
                 </Text>
               </>
             )}
-          </View>
-        </View>
-      </KeyboardAvoidingView>
+    </>
+  );
 
-      {/* Comment options menu: Edit / Delete (owner only). */}
-      <Modal
-        visible={Boolean(menuTarget)}
-        animationType="fade"
-        transparent
-        onRequestClose={closeMenu}
-      >
+  const optionsMenuModal = (
+    <Modal
+      visible={Boolean(menuTarget)}
+      animationType="fade"
+      transparent
+      onRequestClose={closeMenu}
+    >
         <View style={styles.menuBackdrop}>
           <Pressable
             style={StyleSheet.absoluteFill}
@@ -1311,11 +1328,85 @@ export function PostCommentsModal({
           </View>
         </View>
       </Modal>
+  );
+
+  if (asScreen) {
+    return (
+      <SafeAreaView
+        edges={["top", "bottom"]}
+        style={[styles.screenRoot, { backgroundColor: theme.background }]}
+      >
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+        >
+          <View style={styles.screenBody}>
+            {bodyContent}
+          </View>
+        </KeyboardAvoidingView>
+        {optionsMenuModal}
+      </SafeAreaView>
+    );
+  }
+
+  return (
+    <Modal
+      visible={visible}
+      animationType="slide"
+      transparent
+      onRequestClose={handleClose}
+    >
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
+        <View style={styles.backdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            accessibilityLabel="Close comments"
+            onPress={handleClose}
+          />
+          <View
+            style={[
+              styles.sheet,
+              {
+                backgroundColor: theme.card,
+                borderColor: theme.border,
+              },
+            ]}
+          >
+            {bodyContent}
+          </View>
+        </View>
+      </KeyboardAvoidingView>
+      {optionsMenuModal}
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
+  screenRoot: {
+    flex: 1,
+  },
+  screenBody: {
+    flex: 1,
+    paddingHorizontal: 16,
+    paddingBottom: 10,
+  },
+  screenHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingVertical: 10,
+    marginBottom: 4,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  screenBackBtn: {
+    width: 34,
+    height: 34,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  screenListContent: {
+    paddingTop: 4,
+  },
   backdrop: {
     backgroundColor: Colors.light.backdrop,
     flex: 1,

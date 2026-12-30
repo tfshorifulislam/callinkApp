@@ -16,7 +16,6 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
-import { PostCommentsModal } from "@/components/home/PostCommentsModal";
 import {
   NotificationItem,
   NotificationSkeletonList,
@@ -26,7 +25,6 @@ import { OfflineBanner } from "@/components/shared/OfflineBanner";
 import { useTheme } from "@/hooks/use-theme";
 import { useAuth } from "@/providers/auth-provider";
 import { useNotifications } from "@/providers/notifications-provider";
-import type { PostCommentAuthor } from "@/services/api/comments.api";
 import { isNetworkError } from "@/services/cache/offline-cache";
 import { type AppNotification, baseApi } from "@/store/api/baseApi";
 import { useAppDispatch } from "@/store/hooks";
@@ -81,10 +79,6 @@ export default function NotificationsScreen() {
   const [isOffline, setIsOffline] = useState(false);
   const [hasMore, setHasMore] = useState(false);
   const [loaded, setLoaded] = useState(false);
-  const [commentsRequest, setCommentsRequest] = useState<{
-    postId: string;
-    commentId: string | null;
-  } | null>(null);
 
   const itemsRef = useRef<AppNotification[]>([]);
   const loadSeqRef = useRef(0);
@@ -305,9 +299,15 @@ export default function NotificationsScreen() {
       handleItemPress(item);
       const postId = item.postId ?? item.status?.id;
       if (!postId) return;
-      setCommentsRequest({ postId, commentId: item.commentId ?? null });
+      router.push({
+        pathname: "/post-comments",
+        params: {
+          postId,
+          focusCommentId: item.commentId ?? "",
+        },
+      } as never);
     },
-    [handleItemPress],
+    [handleItemPress, router],
   );
 
   const openMentionPostAndComment = useCallback(
@@ -380,24 +380,6 @@ export default function NotificationsScreen() {
       }
     },
     [openMentionPostAndComment, openNotificationComments, openNotificationPost],
-  );
-
-  const openCommentAuthorProfile = useCallback(
-    (author: PostCommentAuthor) => {
-      if (!author?.id || author.id === userId) return;
-      router.navigate({
-        pathname: "/",
-        params: {
-          homeTab: "profile",
-          viewUserId: author.id,
-          viewUsername: author.username ?? "",
-          viewName: author.name ?? "",
-          viewAvatarUrl: author.avatarUrl ?? "",
-          viewUserAt: String(Date.now()),
-        },
-      } as never);
-    },
-    [router, userId],
   );
 
   const renderNotificationItem = useCallback(
@@ -528,14 +510,6 @@ export default function NotificationsScreen() {
           ListFooterComponent={notificationsFooter}
         />
       )}
-
-      <PostCommentsModal
-        visible={Boolean(commentsRequest)}
-        postId={commentsRequest?.postId ?? null}
-        focusCommentId={commentsRequest?.commentId ?? null}
-        onClose={() => setCommentsRequest(null)}
-        onAuthorPress={openCommentAuthorProfile}
-      />
     </SafeAreaView>
   );
 }
