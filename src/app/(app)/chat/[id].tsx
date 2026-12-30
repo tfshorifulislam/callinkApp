@@ -2663,6 +2663,18 @@ export default function ChatRoomScreen() {
               <Text style={{ color: theme.text, fontWeight: '600' }}>Retry</Text>
             </Pressable>
           </View>
+        ) : invertedMessages.length === 0 ? (
+          <View style={[styles.flex, styles.msgList]}>
+            {loading ? (
+              <ChatDetailSkeleton />
+            ) : (
+              <View style={styles.centered}>
+                <Text style={{ color: theme.textSecondary, fontSize: 13 }}>
+                  No messages yet. Say hello!
+                </Text>
+              </View>
+            )}
+          </View>
         ) : (
           <FlatList
             ref={listRef}
@@ -2699,19 +2711,6 @@ export default function ChatRoomScreen() {
                   <ActivityIndicator size="small" color={theme.primary} />
                 </View>
               ) : undefined
-            }
-            ListEmptyComponent={
-              <View style={styles.emptyInverted}>
-                {loading ? (
-                  <ChatDetailSkeleton />
-                ) : (
-                  <View style={styles.centered}>
-                    <Text style={{ color: theme.textSecondary, fontSize: 13 }}>
-                      No messages yet. Say hello!
-                    </Text>
-                  </View>
-                )}
-              </View>
             }
             renderItem={renderMessageItem}
           />
@@ -3644,10 +3643,6 @@ const styles = StyleSheet.create({
     paddingBottom: 12,
     paddingHorizontal: 12,
     paddingTop: 20,
-  },
-  emptyInverted: {
-    flex: 1,
-    transform: [{ scaleY: -1 }],
   },
   olderLoading: {
     alignItems: 'center',
