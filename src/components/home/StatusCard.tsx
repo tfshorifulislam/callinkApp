@@ -3,6 +3,7 @@ import { memo, useCallback, useMemo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { StatusActions } from "@/components/home/StatusActions";
+import { FEED_AVATAR_CONTENT_GAP } from "@/components/home/StatusHeader";
 import { StatusMedia } from "@/components/home/StatusMedia";
 import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
 import { ExpandableText } from "@/components/shared/ExpandableText";
@@ -400,7 +401,7 @@ const styles = StyleSheet.create({
   postRow: {
     alignItems: "flex-start",
     flexDirection: "row",
-    gap: 8,
+    gap: FEED_AVATAR_CONTENT_GAP,
     paddingHorizontal: 16,
     paddingTop: 14,
     paddingBottom: 14,

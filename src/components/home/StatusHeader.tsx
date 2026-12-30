@@ -135,6 +135,8 @@ export const StatusHeader = memo(function StatusHeader() {
   );
 });
 
+export const FEED_AVATAR_CONTENT_GAP = 8;
+
 export interface StatusComposerPromptProps {
   profile: UserProfile | null;
   onPress?: () => void;
@@ -252,7 +254,7 @@ const styles = StyleSheet.create({
   },
   composerInfo: {
     flex: 1,
-    marginLeft: 12,
+    marginLeft: FEED_AVATAR_CONTENT_GAP,
   },
   composerName: {
     fontSize: 15,
