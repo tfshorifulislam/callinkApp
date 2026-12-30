@@ -47,7 +47,7 @@ export const StatusHeader = memo(function StatusHeader() {
           ]}
         >
           <View style={styles.notificationBadgeWrap}>
-            <Search size={20} color={theme.text} strokeWidth={1.85} />
+            <Search size={18} color={theme.text} strokeWidth={1.85} />
           </View>
         </Pressable>
 
@@ -66,7 +66,7 @@ export const StatusHeader = memo(function StatusHeader() {
           ]}
         >
           <View style={styles.notificationBadgeWrap}>
-            <User size={20} color={theme.text} strokeWidth={1.85} />
+            <User size={18} color={theme.text} strokeWidth={1.85} />
             {mutualUnreadCount > 0 ? (
               <View
                 style={[
@@ -105,7 +105,7 @@ export const StatusHeader = memo(function StatusHeader() {
           ]}
         >
           <View style={styles.notificationBadgeWrap}>
-            <Bell size={20} color={theme.text} strokeWidth={1.85} />
+            <Bell size={18} color={theme.text} strokeWidth={1.85} />
             {unreadNotificationCount > 0 ? (
               <View
                 style={[
@@ -181,19 +181,6 @@ export const StatusComposerPrompt = memo(function StatusComposerPrompt({
           What&apos;s new?
         </Text>
       </View>
-      <View
-        style={[
-          styles.composerPostPill,
-          {
-            backgroundColor: theme.backgroundElement,
-            borderColor: withAlpha(theme.border, 0.8),
-          },
-        ]}
-      >
-        <Text style={[styles.composerPostText, { color: theme.textSecondary }]}>
-          Post
-        </Text>
-      </View>
     </Pressable>
   );
 });
@@ -217,14 +204,14 @@ const styles = StyleSheet.create({
   feedHeaderSideRight: {
     alignItems: "center",
     flexDirection: "row",
-    gap: 12,
+    gap: 6,
     justifyContent: "flex-end",
   },
   headerIconButton: {
     alignItems: "center",
-    height: 32,
+    height: 28,
     justifyContent: "center",
-    width: 32,
+    width: 28,
   },
   headerLogo: {
     borderRadius: 7,
@@ -266,7 +253,6 @@ const styles = StyleSheet.create({
   composerInfo: {
     flex: 1,
     marginLeft: 12,
-    marginRight: 8,
   },
   composerName: {
     fontSize: 15,
@@ -278,16 +264,6 @@ const styles = StyleSheet.create({
     fontSize: 14.5,
     lineHeight: 20,
     marginTop: 1,
-  },
-  composerPostPill: {
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-  },
-  composerPostText: {
-    fontSize: 13,
-    fontWeight: "600",
   },
   composerPressed: {
     opacity: 0.72,

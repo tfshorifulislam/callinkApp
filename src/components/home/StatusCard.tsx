@@ -192,32 +192,30 @@ export const StatusCard = memo(function StatusCard({
                 {!isQuoteRepost && item.author?.isVerified ? (
                   <VerifiedSeal size={14} />
                 ) : null}
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.authorTimestamp,
+                    { color: theme.textSecondary },
+                  ]}
+                >
+                  {relativeTime}
+                </Text>
               </View>
             </Pressable>
 
-            <View style={styles.headerRightMeta}>
-              <Text
-                numberOfLines={1}
-                style={[
-                  styles.authorTimestamp,
-                  { color: theme.textSecondary },
-                ]}
-              >
-                {relativeTime}
-              </Text>
-              <Pressable
-                accessibilityLabel="Post options"
-                accessibilityRole="button"
-                hitSlop={10}
-                onPress={() => onOpenMenu(item)}
-                style={({ pressed }) => [
-                  styles.postMenuButton,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <Ellipsis size={16} strokeWidth={1.75} color={theme.textSecondary} />
-              </Pressable>
-            </View>
+            <Pressable
+              accessibilityLabel="Post options"
+              accessibilityRole="button"
+              hitSlop={10}
+              onPress={() => onOpenMenu(item)}
+              style={({ pressed }) => [
+                styles.postMenuButton,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Ellipsis size={16} strokeWidth={1.75} color={theme.textSecondary} />
+            </Pressable>
           </View>
 
           {item.feedSource === "sponsored" ? (
@@ -406,12 +404,6 @@ const styles = StyleSheet.create({
     flexShrink: 0,
     paddingTop: 1,
   },
-  headerRightMeta: {
-    alignItems: "center",
-    flexDirection: "row",
-    flexShrink: 0,
-    gap: 6,
-  },
   postContent: {
     flex: 1,
     minWidth: 0,
@@ -421,17 +413,17 @@ const styles = StyleSheet.create({
     alignItems: "center",
     flexDirection: "row",
     gap: 8,
-    minHeight: 22,
+    minHeight: 20,
     width: "100%",
   },
   postMenuButton: {
     alignItems: "center",
-    borderRadius: 14,
+    borderRadius: 12,
     flexShrink: 0,
-    height: 28,
+    height: 22,
     justifyContent: "center",
     marginRight: -6,
-    width: 28,
+    width: 26,
   },
   authorMeta: {
     flex: 1,
@@ -441,7 +433,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     flexDirection: "row",
     flexWrap: "nowrap",
-    gap: 4,
+    gap: 5,
     minWidth: 0,
   },
   authorName: {
@@ -475,8 +467,8 @@ const styles = StyleSheet.create({
   captionText: {
     fontSize: 15,
     letterSpacing: -0.1,
-    lineHeight: 22,
-    paddingTop: 4,
+    lineHeight: 21,
+    paddingTop: 1,
     paddingBottom: 2,
   },
   pressed: {
