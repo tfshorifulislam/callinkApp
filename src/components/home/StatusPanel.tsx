@@ -552,11 +552,22 @@ function StatusPanelInner({
   const feedFooter = useMemo(
     () =>
       loadingMore ? (
-        <View style={styles.loadingFooter}>
-          <ActivityIndicator color={theme.primary} />
-        </View>
+        hideFeedHeader ? (
+          <View style={styles.loadingFooter}>
+            <View
+              style={[
+                styles.footerSkeletonBar,
+                { backgroundColor: theme.backgroundElement },
+              ]}
+            />
+          </View>
+        ) : (
+          <View style={styles.loadingFooter}>
+            <ActivityIndicator color={theme.primary} />
+          </View>
+        )
       ) : undefined,
-    [loadingMore, theme.primary],
+    [hideFeedHeader, loadingMore, theme.backgroundElement, theme.primary],
   );
 
   const listHeader = useMemo(
@@ -582,7 +593,7 @@ function StatusPanelInner({
         <>
           {!hideFeedHeader ? <StatusHeader /> : null}
           {listHeaderComponent}
-          <FeedSkeleton />
+          <FeedSkeleton count={hideFeedHeader ? 2 : 4} />
         </>
       ) : error && items.length === 0 ? (
         <>
@@ -688,6 +699,12 @@ const styles = StyleSheet.create({
     paddingBottom: 72,
   },
   loadingFooter: {
+    alignItems: "center",
     padding: 16,
+  },
+  footerSkeletonBar: {
+    borderRadius: 6,
+    height: 12,
+    width: "45%",
   },
 });

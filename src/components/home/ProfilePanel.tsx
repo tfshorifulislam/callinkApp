@@ -7,7 +7,6 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
-  ActivityIndicator,
   StyleSheet,
   Text,
   View,
@@ -452,9 +451,7 @@ function ProfilePanelInner({
         ) : activeProfileTab === "reposts" ? (
           <View style={styles.tabPane}>
             {profileHeaderWithTabs}
-            <View style={styles.tabPlaceholder}>
-              <ActivityIndicator size="small" color={theme.primary} />
-            </View>
+            <ProfileTabSkeleton borderColor={theme.border} fillColor={theme.backgroundElement} />
           </View>
         ) : null}
 
@@ -489,9 +486,7 @@ function ProfilePanelInner({
         ) : isOwnProfile && activeProfileTab === "saved" ? (
           <View style={styles.tabPane}>
             {profileHeaderWithTabs}
-            <View style={styles.tabPlaceholder}>
-              <ActivityIndicator size="small" color={theme.primary} />
-            </View>
+            <ProfileTabSkeleton borderColor={theme.border} fillColor={theme.backgroundElement} />
           </View>
         ) : null}
       </View>
@@ -501,6 +496,32 @@ function ProfilePanelInner({
         item={mediaViewerItem as StatusItem}
         onClose={() => setMediaViewerItem(null)}
       />
+    </View>
+  );
+}
+
+function ProfileTabSkeleton({
+  borderColor,
+  fillColor,
+}: {
+  borderColor: string;
+  fillColor: string;
+}) {
+  return (
+    <View style={styles.skeletonWrap} accessibilityElementsHidden>
+      {[0, 1].map((idx) => (
+        <View
+          key={idx}
+          style={[styles.skeletonRow, { borderBottomColor: borderColor }]}
+        >
+          <View style={[styles.skeletonAvatar, { backgroundColor: fillColor }]} />
+          <View style={styles.skeletonBody}>
+            <View style={[styles.skeletonLineShort, { backgroundColor: fillColor }]} />
+            <View style={[styles.skeletonLineLong, { backgroundColor: fillColor }]} />
+            <View style={[styles.skeletonLineMed, { backgroundColor: fillColor }]} />
+          </View>
+        </View>
+      ))}
     </View>
   );
 }
@@ -515,9 +536,39 @@ const styles = StyleSheet.create({
   tabPane: { flex: 1 },
   tabPaneVisible: { display: "flex" },
   tabPaneHidden: { display: "none" },
-  tabPlaceholder: {
-    alignItems: "center",
-    paddingVertical: 32,
+  skeletonWrap: {
+    flex: 1,
+  },
+  skeletonRow: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    flexDirection: "row",
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+  },
+  skeletonAvatar: {
+    borderRadius: 19,
+    height: 38,
+    width: 38,
+  },
+  skeletonBody: {
+    flex: 1,
+    gap: 8,
+  },
+  skeletonLineShort: {
+    borderRadius: 6,
+    height: 12,
+    width: "36%",
+  },
+  skeletonLineLong: {
+    borderRadius: 6,
+    height: 12,
+    width: "88%",
+  },
+  skeletonLineMed: {
+    borderRadius: 6,
+    height: 12,
+    width: "62%",
   },
   unavailableContainer: {
     flex: 1,
