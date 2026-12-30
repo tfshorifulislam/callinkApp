@@ -17,15 +17,21 @@ import {
   useWindowDimensions,
 } from "react-native";
 
-import { Ellipsis } from "lucide-react-native";
+import { Ellipsis, Mic } from "lucide-react-native";
 
 import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
 import { VerifiedSeal } from "@/components/shared/VerifiedSeal";
+import { VoiceCommentPlayer } from "@/components/home/VoiceCommentPlayer";
+import {
+  VoiceCommentRecorder,
+  type RecordedVoiceComment,
+} from "@/components/home/VoiceCommentRecorder";
 import { Colors } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
 import { useAuth } from "@/providers/auth-provider";
 import {
   createPostComment,
+  createVoiceComment,
   deletePostComment,
   getPostCommentReplies,
   getPostComments,
@@ -33,6 +39,7 @@ import {
   type PostCommentAuthor,
   type PostCommentItem,
 } from "@/services/api/comments.api";
+import { voiceCommentAudioCoordinator } from "@/services/chat/audio-lifecycle";
 import { formatCompactCount } from "@/utils/format-count";
 import { isNetworkError } from "@/services/cache/offline-cache";
 import { useAppDispatch } from "@/store/hooks";
@@ -130,6 +137,10 @@ export function PostCommentsModal({
   const [replyTarget, setReplyTarget] = useState<PostCommentItem | null>(null);
   const [editTarget, setEditTarget] = useState<PostCommentItem | null>(null);
   const [sending, setSending] = useState(false);
+  const [isRecordingVoice, setIsRecordingVoice] = useState(false);
+  const [voiceUploadProgress, setVoiceUploadProgress] = useState<number | null>(
+    null,
+  );
   const [suggestionState, setSuggestionState] = useState<{
     token: string;
     users: PublicUser[];
@@ -512,6 +523,57 @@ export function PostCommentsModal({
     applyServerCount,
   ]);
 
+  const handleSendVoice = useCallback(
+    async (recording: RecordedVoiceComment) => {
+      if (!postId || sending) return;
+      setSending(true);
+      setVoiceUploadProgress(0);
+      try {
+        const parent = replyTarget;
+        const res = await createVoiceComment(
+          postId,
+          {
+            uri: recording.uri,
+            fileName: recording.fileName,
+            mimeType: recording.mimeType,
+            byteSize: recording.byteSize,
+            durationSeconds: recording.durationSeconds,
+            waveform: recording.waveform,
+            parentCommentId: parent?.id,
+          },
+          (percent) => setVoiceUploadProgress(percent),
+        );
+
+        if (parent) {
+          setRepliesByParent((prev) => ({
+            ...prev,
+            [parent.id]: [...(prev[parent.id] ?? []), res.comment],
+          }));
+          setExpandedIds((prev) => new Set(prev).add(parent.id));
+          replaceCommentInTree(parent.id, (c) => ({
+            ...c,
+            replyCount: c.replyCount + 1,
+          }));
+          setReplyTarget(null);
+        } else {
+          setItems((prev) =>
+            prev.some((c) => c.id === res.comment.id)
+              ? prev
+              : [...prev, res.comment],
+          );
+        }
+        applyServerCount(res.commentCount);
+        setIsRecordingVoice(false);
+      } catch (err) {
+        Alert.alert("Could not post voice comment", userFacingErrorMessage(err));
+      } finally {
+        setSending(false);
+        setVoiceUploadProgress(null);
+      }
+    },
+    [applyServerCount, postId, replaceCommentInTree, replyTarget, sending],
+  );
+
   const handleDelete = useCallback(
     (comment: PostCommentItem) => {
       if (!postId) return;
@@ -605,9 +667,12 @@ export function PostCommentsModal({
   }, []);
 
   const handleClose = useCallback(() => {
+    voiceCommentAudioCoordinator.pauseAll();
     setDraft("");
     setReplyTarget(null);
     setEditTarget(null);
+    setIsRecordingVoice(false);
+    setVoiceUploadProgress(null);
     setSuggestionState({ token: "", users: [] });
     onClose();
   }, [onClose]);
@@ -627,6 +692,16 @@ export function PostCommentsModal({
           <Text style={[styles.deletedText, { color: theme.textSecondary }]}>
             This comment was deleted.
           </Text>
+        );
+      }
+      if (comment.type === "audio") {
+        return (
+          <VoiceCommentPlayer
+            commentId={comment.id}
+            audioUrl={comment.audioUrl}
+            durationSeconds={comment.audioDurationSeconds}
+            waveform={comment.audioWaveform}
+          />
         );
       }
       const byUsername = new Map(
@@ -1067,67 +1142,107 @@ export function PostCommentsModal({
               </View>
             ) : null}
 
-            <View style={styles.composer}>
-              <AvatarBadge
-                uri={session?.user.avatarUrl ?? null}
-                name={session?.user.name ?? ""}
-                size={34}
+            {isRecordingVoice && !editTarget ? (
+              <VoiceCommentRecorder
+                onCancel={() => setIsRecordingVoice(false)}
+                onSend={handleSendVoice}
+                uploadProgress={voiceUploadProgress}
+                sending={sending}
               />
-              <TextInput
-                value={draft}
-                onChangeText={(text) => {
-                  if (text.length <= MAX_CONTENT_LENGTH) setDraft(text);
-                }}
-                placeholder={replyTarget ? "Write a reply…" : "Add a comment…"}
-                placeholderTextColor={theme.textSecondary}
-                onFocus={scrollToLatest}
-                multiline
-                maxLength={MAX_CONTENT_LENGTH}
-                style={[
-                  styles.input,
-                  {
-                    color: theme.text,
-                    borderColor: theme.border,
-                    backgroundColor: theme.backgroundElement,
-                  },
-                ]}
-              />
-              <Pressable
-                accessibilityLabel={
-                  editTarget ? "Save comment" : "Post comment"
-                }
-                accessibilityRole="button"
-                disabled={!canSend}
-                onPress={() => void handleSend()}
-                style={[
-                  styles.sendBtn,
-                  {
-                    backgroundColor: theme.primary,
-                    opacity: canSend ? 1 : 0.45,
-                  },
-                ]}
-              >
-                {sending ? (
-                  <ActivityIndicator
-                    size="small"
-                    color={theme.primaryForeground}
+            ) : (
+              <>
+                <View style={styles.composer}>
+                  <AvatarBadge
+                    uri={session?.user.avatarUrl ?? null}
+                    name={session?.user.name ?? ""}
+                    size={34}
                   />
-                ) : (
-                  <SymbolView
-                    name={{
-                      ios: "paperplane.fill",
-                      android: "send",
-                      web: "send",
+                  <TextInput
+                    value={draft}
+                    onChangeText={(text) => {
+                      if (text.length <= MAX_CONTENT_LENGTH) setDraft(text);
                     }}
-                    size={18}
-                    tintColor={theme.primaryForeground}
+                    placeholder={
+                      replyTarget ? "Write a reply…" : "Add a comment…"
+                    }
+                    placeholderTextColor={theme.textSecondary}
+                    onFocus={scrollToLatest}
+                    multiline
+                    maxLength={MAX_CONTENT_LENGTH}
+                    style={[
+                      styles.input,
+                      {
+                        color: theme.text,
+                        borderColor: theme.border,
+                        backgroundColor: theme.backgroundElement,
+                      },
+                    ]}
                   />
-                )}
-              </Pressable>
-            </View>
-            <Text style={[styles.charCount, { color: theme.textSecondary }]}>
-              {draft.length}/{MAX_CONTENT_LENGTH}
-            </Text>
+                  {!editTarget && !draft.trim() ? (
+                    <Pressable
+                      accessibilityLabel={
+                        replyTarget
+                          ? "Record voice reply"
+                          : "Record voice comment"
+                      }
+                      accessibilityRole="button"
+                      disabled={sending}
+                      onPress={() => {
+                        Keyboard.dismiss();
+                        setIsRecordingVoice(true);
+                      }}
+                      style={[
+                        styles.sendBtn,
+                        {
+                          backgroundColor: theme.backgroundElement,
+                          borderColor: theme.border,
+                          borderWidth: StyleSheet.hairlineWidth,
+                        },
+                      ]}
+                    >
+                      <Mic size={18} color={theme.text} />
+                    </Pressable>
+                  ) : null}
+                  <Pressable
+                    accessibilityLabel={
+                      editTarget ? "Save comment" : "Post comment"
+                    }
+                    accessibilityRole="button"
+                    disabled={!canSend}
+                    onPress={() => void handleSend()}
+                    style={[
+                      styles.sendBtn,
+                      {
+                        backgroundColor: theme.primary,
+                        opacity: canSend ? 1 : 0.45,
+                      },
+                    ]}
+                  >
+                    {sending ? (
+                      <ActivityIndicator
+                        size="small"
+                        color={theme.primaryForeground}
+                      />
+                    ) : (
+                      <SymbolView
+                        name={{
+                          ios: "paperplane.fill",
+                          android: "send",
+                          web: "send",
+                        }}
+                        size={18}
+                        tintColor={theme.primaryForeground}
+                      />
+                    )}
+                  </Pressable>
+                </View>
+                <Text
+                  style={[styles.charCount, { color: theme.textSecondary }]}
+                >
+                  {draft.length}/{MAX_CONTENT_LENGTH}
+                </Text>
+              </>
+            )}
           </View>
         </View>
       </KeyboardAvoidingView>
@@ -1160,21 +1275,24 @@ export function PostCommentsModal({
           >
             {menuTarget ? (
               <>
-                <Pressable
-                  accessibilityLabel="Edit comment"
-                  hitSlop={6}
-                  onPress={() => {
-                    closeMenu();
-                    setReplyTarget(null);
-                    setEditTarget(menuTarget);
-                    setDraft(menuTarget.content);
-                  }}
-                  style={styles.menuItem}
-                >
-                  <Text style={[styles.menuItemText, { color: theme.text }]}>
-                    Edit
-                  </Text>
-                </Pressable>
+                {menuTarget.type !== "audio" ? (
+                  <Pressable
+                    accessibilityLabel="Edit comment"
+                    hitSlop={6}
+                    onPress={() => {
+                      closeMenu();
+                      setIsRecordingVoice(false);
+                      setReplyTarget(null);
+                      setEditTarget(menuTarget);
+                      setDraft(menuTarget.content);
+                    }}
+                    style={styles.menuItem}
+                  >
+                    <Text style={[styles.menuItemText, { color: theme.text }]}>
+                      Edit
+                    </Text>
+                  </Pressable>
+                ) : null}
                 <Pressable
                   accessibilityLabel="Delete comment"
                   hitSlop={6}

@@ -77,3 +77,4 @@ export class ChatAudioPlaybackCoordinator {
 }
 
 export const chatAudioCoordinator = new ChatAudioPlaybackCoordinator();
+export const voiceCommentAudioCoordinator = new ChatAudioPlaybackCoordinator();
