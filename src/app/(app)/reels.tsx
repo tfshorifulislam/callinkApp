@@ -1033,9 +1033,6 @@ export default function Reels() {
     return (
       <View style={[styles.center, { backgroundColor: theme.mediaBackground }]}>
         <ActivityIndicator color={theme.primary} size="large" />
-        <Text style={[styles.stateSubtitle, { color: withAlpha(theme.onMedia, 0.72) }]}>
-          Loading Reels…
-        </Text>
       </View>
     );
   }
