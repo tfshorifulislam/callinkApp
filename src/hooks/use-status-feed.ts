@@ -553,13 +553,20 @@ export function useStatusFeed({
         );
       }
 
+      const currentActiveStillViewable =
+        activeVideoIdRef.current !== null &&
+        viewableItems.some(
+          (v) => v.isViewable && v.item?.id === activeVideoIdRef.current,
+        );
       const firstViewable = viewableItems.find((v) => v.isViewable);
       const topItem = firstViewable?.item as StatusItem | undefined;
-      const nextActiveId =
-        !voiceCommentAudioCoordinator.isRecordingLocked() &&
-        topItem?.type === "video"
-          ? topItem.id
-          : null;
+      const nextActiveId = voiceCommentAudioCoordinator.isRecordingLocked()
+        ? null
+        : currentActiveStillViewable
+          ? activeVideoIdRef.current
+          : topItem?.type === "video"
+            ? topItem.id
+            : null;
       activeVideoIdRef.current = nextActiveId;
       setActiveVideoId((prev) => (prev === nextActiveId ? prev : nextActiveId));
 
@@ -1855,9 +1862,14 @@ export function useStatusFeed({
 
   const handleVideoAspectRatio = useCallback(
     (postId: string, ratio: number) => {
-      setVideoAspectRatios((prev) =>
-        prev[postId] === ratio ? prev : { ...prev, [postId]: ratio },
-      );
+      if (!Number.isFinite(ratio) || ratio <= 0) return;
+      setVideoAspectRatios((prev) => {
+        const existing = prev[postId];
+        if (existing !== undefined && Math.abs(existing - ratio) < 0.02) {
+          return prev;
+        }
+        return { ...prev, [postId]: ratio };
+      });
     },
     [],
   );

@@ -1,5 +1,5 @@
 import { usePathname } from "expo-router";
-import { House, Play, Send, type LucideIcon } from "lucide-react-native";
+import { House, Play, Search, Send, type LucideIcon } from "lucide-react-native";
 import { memo, useEffect, useRef } from "react";
 import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -33,7 +33,7 @@ type BottomNavBarProps = {
   onSelectTab: (tab: HomeBottomTab) => void;
 };
 
-const BAR_CONTENT_HEIGHT = 58;
+const BAR_CONTENT_HEIGHT = 50;
 
 export const BottomNavBar = memo(function BottomNavBar({
   activeTab,
@@ -102,7 +102,7 @@ export const BottomNavBar = memo(function BottomNavBar({
         styles.bar,
         {
           backgroundColor: theme.background,
-          paddingBottom: 10 + insets.bottom,
+          paddingBottom: 6 + insets.bottom,
           opacity: anim,
           transform: [{ translateY }],
         },
@@ -169,6 +169,24 @@ export const BottomNavBar = memo(function BottomNavBar({
 
       <Pressable
         accessibilityRole="tab"
+        accessibilityLabel="Search"
+        accessibilityState={{ selected: effectiveActiveTab === "search" }}
+        onPress={() => onSelectTab("search")}
+        style={({ pressed }) => [styles.item, pressed && styles.pressed]}
+      >
+        <View style={styles.iconWrap}>
+          <Search
+            size={24}
+            color={
+              effectiveActiveTab === "search" ? theme.text : theme.textSecondary
+            }
+            strokeWidth={effectiveActiveTab === "search" ? 2.4 : 1.8}
+          />
+        </View>
+      </Pressable>
+
+      <Pressable
+        accessibilityRole="tab"
         accessibilityLabel="Profile"
         accessibilityState={{ selected: effectiveActiveTab === "profile" }}
         onPress={() => onSelectTab("profile")}
@@ -196,16 +214,16 @@ const styles = StyleSheet.create({
     bottom: 0,
     flexDirection: "row",
     left: 0,
-    minHeight: 54,
+    minHeight: 46,
     paddingHorizontal: 8,
-    paddingTop: 8,
+    paddingTop: 6,
     position: "absolute",
     right: 0,
   },
   item: {
     alignItems: "center",
     flex: 1,
-    height: 40,
+    height: 36,
     justifyContent: "center",
   },
   iconWrap: {

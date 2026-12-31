@@ -19,7 +19,6 @@ import {
   type HomeBottomTab,
 } from "@/components/shared/navigation/BottomNavBar";
 import { OfflineScreen } from "@/components/shared/OfflineScreen";
-import { useBottomNavScroll } from "@/hooks/use-bottom-nav-scroll";
 import { useHomeConversations } from "@/hooks/use-home-conversations";
 import {
   useHorizontalSwipe,
@@ -88,11 +87,6 @@ export default function HomeScreen() {
   const [statusRefreshKey, setStatusRefreshKey] = useState(0);
   const [statusReselectKey, setStatusReselectKey] = useState(0);
   const [showExitToast, setShowExitToast] = useState(false);
-  const { navVisible, handleScroll, resetNavScroll } = useBottomNavScroll();
-
-  useEffect(() => {
-    resetNavScroll();
-  }, [activeTab, viewingUser, resetNavScroll]);
 
   const {
     chats,
@@ -605,7 +599,6 @@ export default function HomeScreen() {
             isProfileUnavailable={isViewedUserBlocked}
             refreshKey={statusRefreshKey}
             onOpenAuthorProfile={openViewedProfile}
-            onScroll={handleScroll}
           />
         ) : null}
 
@@ -634,7 +627,6 @@ export default function HomeScreen() {
               onOpenAuthorProfile={openViewedProfile}
               onOpenMedia={handleOpenMedia}
               onOpenComposer={handleNavPost}
-              onScroll={handleScroll}
             />
             <Pressable
               accessibilityRole="button"
@@ -644,7 +636,7 @@ export default function HomeScreen() {
                 styles.floatingPostButton,
                 {
                   backgroundColor: theme.primary,
-                  bottom: insets.bottom + 72,
+                  bottom: insets.bottom + 58,
                   shadowColor: theme.shadow,
                 },
                 pressed && styles.floatingPostButtonPressed,
@@ -684,7 +676,6 @@ export default function HomeScreen() {
               onConversationPress={handleConversationPress}
               onOpenChatById={openChatById}
               onConversationMenu={handleConversationMenu}
-              onScroll={handleScroll}
             />
           </View>
         ) : null}
@@ -693,7 +684,6 @@ export default function HomeScreen() {
           <View style={[styles.flex, styles.paneVisible]}>
             <ContactsPanel
               onSelectUser={handleOpenUserChat}
-              onScroll={handleScroll}
             />
           </View>
         ) : null}
@@ -720,7 +710,6 @@ export default function HomeScreen() {
               refreshKey={statusRefreshKey}
               onEditProfile={openSettings}
               onOpenAuthorProfile={openViewedProfile}
-              onScroll={handleScroll}
             />
           </View>
         ) : null}
@@ -738,7 +727,7 @@ export default function HomeScreen() {
         avatarUrl={displayAvatar}
         name={displayName}
         online={socketOnline}
-        visible={navVisible}
+        visible
         onSelectTab={handleSelectTab}
       />
 

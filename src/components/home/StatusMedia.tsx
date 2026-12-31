@@ -293,9 +293,30 @@ export const StatusMedia = memo(function StatusMedia({
 
   const handleAspectRatioResolved = useCallback(
     (ratio: number) => {
+      if (!Number.isFinite(ratio) || ratio <= 0) return;
+      if (
+        cachedVideoAspectRatio &&
+        Math.abs(cachedVideoAspectRatio - ratio) < 0.02
+      ) {
+        return;
+      }
+      if (
+        typeof item.videoWidth === "number" &&
+        item.videoWidth > 0 &&
+        typeof item.videoHeight === "number" &&
+        item.videoHeight > 0
+      ) {
+        return;
+      }
       onVideoAspectRatio?.(item.id, ratio);
     },
-    [item.id, onVideoAspectRatio],
+    [
+      cachedVideoAspectRatio,
+      item.id,
+      item.videoHeight,
+      item.videoWidth,
+      onVideoAspectRatio,
+    ],
   );
 
   const handleAudioStart = useCallback(() => {
