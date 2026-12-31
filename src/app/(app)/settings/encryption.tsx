@@ -303,7 +303,7 @@ export default function EncryptionSettingsScreen() {
                     <Text
                       style={{
                         color: entry.hasUnverifiedChange
-                          ? "#E53935"
+                          ? theme.error
                           : theme.textSecondary,
                         fontSize: 12,
                         fontWeight: "600",

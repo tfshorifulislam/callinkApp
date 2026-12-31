@@ -2609,11 +2609,11 @@ export default function ChatRoomScreen() {
           style={[
             styles.offlineBanner,
             {
-              backgroundColor: '#FFF3CD',
-              borderBottomColor: '#FFE082',
+              backgroundColor: theme.warningSoft,
+              borderBottomColor: theme.warningBorder,
             },
           ]}>
-          <Text style={{ color: '#664D03', fontSize: 12, fontWeight: '600', flex: 1 }}>
+          <Text style={{ color: theme.warningText, fontSize: 12, fontWeight: '600', flex: 1 }}>
             Security notice: {chat.participant?.name || 'Contact'}&apos;s encryption key changed on {identityAlerts.length} device(s). Tap to verify safety number.
           </Text>
         </Pressable>

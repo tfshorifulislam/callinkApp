@@ -285,7 +285,7 @@ export function ShareProfileModal({
                     value={url}
                     size={qrSize}
                     color={Colors.light.text}
-                    backgroundColor="#FFFFFF"
+                    backgroundColor={Colors.light.card}
                     quietZone={4}
                   />
                 </View>
@@ -443,7 +443,7 @@ const styles = StyleSheet.create({
     width: 40,
   },
   qrCapture: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: Colors.light.card,
     borderRadius: 20,
     overflow: "hidden",
   },

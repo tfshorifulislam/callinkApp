@@ -157,7 +157,7 @@ const PollOptionRow = memo(function PollOptionRow({
                 styles.votedCheckBadge,
                 { backgroundColor: theme.primary },
               ]}>
-              <Check size={11} color="#FFFFFF" strokeWidth={2.75} />
+              <Check size={11} color={theme.primaryForeground} strokeWidth={2.75} />
             </View>
           ) : null}
 
@@ -354,9 +354,9 @@ export const PollCard = memo(function PollCard({
             },
           ]}>
           {submitting ? (
-            <ActivityIndicator size="small" color="#FFFFFF" />
+            <ActivityIndicator size="small" color={theme.primaryForeground} />
           ) : (
-            <Text style={styles.voteButtonText}>Vote</Text>
+            <Text style={[styles.voteButtonText, { color: theme.primaryForeground }]}>Vote</Text>
           )}
         </Pressable>
       ) : null}
@@ -492,7 +492,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   voteButtonText: {
-    color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '600',
   },

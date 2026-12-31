@@ -1337,7 +1337,7 @@ const styles = StyleSheet.create({
   },
   scrubTimePill: {
     alignSelf: "center",
-    backgroundColor: withAlpha("#000000", 0.65),
+    backgroundColor: withAlpha(Colors.light.mediaBackground, 0.65),
     borderRadius: 999,
     marginBottom: 8,
     paddingHorizontal: 10,
@@ -1361,7 +1361,7 @@ const styles = StyleSheet.create({
     width: "100%",
   },
   seekTrackBackground: {
-    backgroundColor: withAlpha('#FFFFFF', 0.28),
+    backgroundColor: withAlpha(Colors.light.onMedia, 0.28),
     borderRadius: 999,
     height: 2,
     left: 0,
@@ -1376,7 +1376,7 @@ const styles = StyleSheet.create({
     transform: [{ translateY: -2 }],
   },
   seekFill: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: Colors.light.onMedia,
     borderRadius: 999,
     height: 2,
     left: 0,
@@ -1390,7 +1390,7 @@ const styles = StyleSheet.create({
     transform: [{ translateY: -2 }],
   },
   seekThumb: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: Colors.light.onMedia,
     borderRadius: 5,
     height: 8,
     width: 8,
@@ -1404,7 +1404,7 @@ const styles = StyleSheet.create({
     elevation: 3,
     height: 14,
     marginLeft: -7,
-    shadowColor: '#000000',
+    shadowColor: Colors.light.shadow,
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.45,
     shadowRadius: 3,
@@ -1422,7 +1422,7 @@ const styles = StyleSheet.create({
   },
   minimalPlayPauseBadge: {
     alignItems: "center",
-    backgroundColor: withAlpha("#000000", 0.34),
+    backgroundColor: withAlpha(Colors.light.mediaBackground, 0.34),
     borderRadius: 999,
     height: 60,
     justifyContent: "center",

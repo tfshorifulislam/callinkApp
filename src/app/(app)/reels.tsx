@@ -20,7 +20,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { VideoPlayer } from 'expo-video';
 import { useIsFocused, useNavigation, useRouter } from 'expo-router';
 import { useTheme } from '@/hooks/use-theme';
-import { withAlpha } from '@/constants/theme';
+import { Colors, withAlpha } from '@/constants/theme';
 import { StatusVideoPlayer, VideoSeekBar } from '@/components/shared/video/StatusVideoPlayer';
 import { shouldMountReelVideo } from '@/components/shared/video/video-transition-state';
 import { EditPostModal } from '@/components/home/EditPostModal';
@@ -1274,7 +1274,7 @@ const styles = StyleSheet.create({
     height: '100%',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#000000',
+    backgroundColor: Colors.dark.mediaBackground,
   },
   video: { width: '100%', height: '100%' },
   mediaFallback: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
@@ -1335,13 +1335,13 @@ const styles = StyleSheet.create({
     width: 56,
     height: 56,
     borderRadius: 28,
-    backgroundColor: withAlpha('#000000', 0.36),
+    backgroundColor: withAlpha(Colors.dark.mediaBackground, 0.36),
     alignItems: 'center',
     justifyContent: 'center',
     gap: 2,
   },
   skipBtnPressed: {
-    backgroundColor: withAlpha('#000000', 0.56),
+    backgroundColor: withAlpha(Colors.dark.mediaBackground, 0.56),
     transform: [{ translateY: -28 }, { scale: 0.9 }],
   },
   skipBtnLabel: {
@@ -1356,7 +1356,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 999,
-    backgroundColor: withAlpha('#000000', 0.62),
+    backgroundColor: withAlpha(Colors.dark.mediaBackground, 0.62),
     zIndex: 26,
   },
   skipFeedbackText: {

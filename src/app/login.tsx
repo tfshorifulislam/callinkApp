@@ -348,7 +348,7 @@ const styles = StyleSheet.create({
   benefitCard: {
     alignItems: 'center',
     backgroundColor: palette.card,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
+    borderColor: palette.sheetSeparator,
     borderRadius: 16,
     borderWidth: 1,
     flexDirection: 'row',
