@@ -75,8 +75,8 @@ import {
   validateSelectedAudioFile,
 } from './audio-post-helpers';
 
-const MAX_TEXT_STATUS_LENGTH = 300;
-const MAX_IMAGE_CAPTION_LENGTH = 300;
+const MAX_TEXT_STATUS_LENGTH = 500;
+const MAX_IMAGE_CAPTION_LENGTH = 500;
 
 type StatusComposerModalProps = {
   visible: boolean;
@@ -841,11 +841,6 @@ export function StatusComposerModal({
         setError('Please enter some text or select media before publishing.');
         return;
       }
-      // Media posts always require a caption.
-      if (pickedMedia && !trimmed) {
-        setError('A caption is required for photo, video, and audio posts.');
-        return;
-      }
       if (trimmed.length > maxChars) {
         setError(`Post cannot exceed ${maxChars} characters.`);
         return;
@@ -1134,7 +1129,7 @@ export function StatusComposerModal({
                     pollMode
                       ? 'Ask a question...'
                       : pickedMedia
-                        ? 'Add a caption (required)...'
+                        ? 'Add a caption (optional)...'
                         : "What's new?"
                   }
                   placeholderTextColor={composerPlaceholderColor}

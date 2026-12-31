@@ -31,8 +31,8 @@ import {
 } from '@/services/cache/offline-cache';
 import type { PostEditQuota, StatusItem } from '@/types/chat';
 
-const MAX_TEXT_POST_LENGTH = 300;
-const MAX_MEDIA_CAPTION_LENGTH = 300;
+const MAX_TEXT_POST_LENGTH = 500;
+const MAX_MEDIA_CAPTION_LENGTH = 500;
 
 type EditPostModalProps = {
   visible: boolean;

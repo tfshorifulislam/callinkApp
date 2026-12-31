@@ -64,7 +64,7 @@ type PostCommentsModalProps = {
 
 const PAGE_LIMIT = 10;
 const REPLIES_LIMIT = 10;
-const MAX_CONTENT_LENGTH = 100;
+const MAX_CONTENT_LENGTH = 300;
 const MAX_STORED_DEPTH = 9;
 
 type MenuAnchorNode = {
