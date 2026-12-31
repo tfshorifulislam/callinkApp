@@ -46,6 +46,7 @@ import {
   createVideoStatus,
   MAX_STATUS_AUDIO_BYTES,
   MAX_STATUS_AUDIO_DURATION_SECONDS,
+  MAX_STATUS_IMAGE_BYTES,
   MAX_STATUS_VIDEO_BYTES,
   MAX_STATUS_VIDEO_DURATION_SECONDS,
 } from '@/services/api/statuses.api';
@@ -263,7 +264,7 @@ export function StatusComposerModal({
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
       allowsEditing: false,
-      quality: 0.9,
+      quality: 1,
     });
     if (result.canceled || !result.assets?.[0]) return;
     const asset = result.assets[0];
@@ -277,6 +278,14 @@ export function StatusComposerModal({
       } catch {
         byteSize = 0;
       }
+    }
+
+    if (byteSize > MAX_STATUS_IMAGE_BYTES) {
+      Alert.alert(
+        'Image too large',
+        `Images must be ${Math.round(MAX_STATUS_IMAGE_BYTES / (1024 * 1024))} MB or smaller.`
+      );
+      return;
     }
 
     setPickedMedia({

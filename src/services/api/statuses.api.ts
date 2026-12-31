@@ -7,11 +7,6 @@ import type {
 } from '@/types/chat';
 import { ApiError, apiRequest, getApiAccessToken } from './client';
 import { File } from 'expo-file-system';
-import * as ImageManipulator from 'expo-image-manipulator';
-import {
-  buildImageResizeActions,
-  MAX_UPLOAD_IMAGE_WIDTH,
-} from '@/services/media/image-resize';
 import { recordPostCreated } from '@/services/cache/profile-post-count';
 import { applyCreatedPostToProfileCache } from '@/services/cache/profile-posts-cache';
 import { persistCachedMediaFile } from '@/services/cache/offline-cache';
@@ -108,79 +103,29 @@ export async function createImageStatus(
   },
   onProgress?: (percent: number) => void
 ): Promise<StatusItem> {
-  // Resize oversized images to max 1440px width before WebP compression,
-  // stepping down quality until it fits the 4 MB status image limit.
-  const compressQualities = [0.85, 0.65, 0.5, 0.35];
-  let optimizedUri = input.uri;
-  let optimizedMimeType = input.mimeType;
-  let optimizedFileName = input.fileName;
   let blob: Blob | null = null;
-  let detectedWidth = input.width;
-
-  for (const quality of compressQualities) {
-    try {
-      const resizeActions = buildImageResizeActions(detectedWidth);
-      let manipulated = await ImageManipulator.manipulateAsync(
-        input.uri,
-        resizeActions,
-        {
-          compress: quality,
-          format: ImageManipulator.SaveFormat.WEBP,
-        }
-      );
-      if (
-        resizeActions.length === 0 &&
-        manipulated.width > MAX_UPLOAD_IMAGE_WIDTH
-      ) {
-        detectedWidth = manipulated.width;
-        manipulated = await ImageManipulator.manipulateAsync(
-          input.uri,
-          buildImageResizeActions(detectedWidth),
-          {
-            compress: quality,
-            format: ImageManipulator.SaveFormat.WEBP,
-          }
-        );
-      }
-      const res = await fetch(manipulated.uri);
-      const candidate = await res.blob();
-      if (candidate.size <= MAX_STATUS_IMAGE_BYTES && candidate.size > 0) {
-        optimizedUri = manipulated.uri;
-        optimizedMimeType = 'image/webp';
-        optimizedFileName = input.fileName.replace(/\.[^.]+$/, '') + '.webp';
-        blob = candidate;
-        break;
-      }
-    } catch {
-      // Try the next quality level.
-    }
+  try {
+    const res = await fetch(input.uri);
+    blob = await res.blob();
+  } catch {
+    blob = null;
   }
 
-  // If no compressed version fits, fall back to the original when it is
-  // already within the limit; otherwise refuse to upload.
-  if (!blob) {
-    try {
-      const res = await fetch(input.uri);
-      const original = await res.blob();
-      if (original.size <= MAX_STATUS_IMAGE_BYTES && original.size > 0) {
-        optimizedUri = input.uri;
-        optimizedMimeType = input.mimeType;
-        optimizedFileName = input.fileName;
-        blob = original;
-      }
-    } catch {
-      // Ignore; blob stays null and we error below.
-    }
+  if (!blob || blob.size <= 0) {
+    throw new ApiError('Image file could not be read.', 400);
   }
 
-  if (!blob || blob.size <= 0 || blob.size > MAX_STATUS_IMAGE_BYTES) {
+  if (blob.size > MAX_STATUS_IMAGE_BYTES) {
     throw new ApiError(
       `Image exceeds maximum size of ${Math.round(
         MAX_STATUS_IMAGE_BYTES / (1024 * 1024)
-      )} MB after compression.`,
+      )} MB.`,
       413
     );
   }
+
+  const optimizedMimeType = input.mimeType || 'image/jpeg';
+  const optimizedFileName = input.fileName || 'status.jpg';
 
   return new Promise((resolve, reject) => {
     const params = new URLSearchParams();
