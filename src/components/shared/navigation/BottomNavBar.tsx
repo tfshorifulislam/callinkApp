@@ -1,5 +1,5 @@
 import { usePathname } from "expo-router";
-import { House, Play, Plus, Send, type LucideIcon } from "lucide-react-native";
+import { House, Play, Send, type LucideIcon } from "lucide-react-native";
 import { memo, useEffect, useRef } from "react";
 import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -31,7 +31,6 @@ type BottomNavBarProps = {
   online: boolean;
   visible?: boolean;
   onSelectTab: (tab: HomeBottomTab) => void;
-  onPost: () => void;
 };
 
 const BAR_CONTENT_HEIGHT = 58;
@@ -44,7 +43,6 @@ export const BottomNavBar = memo(function BottomNavBar({
   online,
   visible = true,
   onSelectTab,
-  onPost,
 }: BottomNavBarProps) {
   const theme = useTheme();
   const pathname = usePathname();
@@ -134,22 +132,7 @@ export const BottomNavBar = memo(function BottomNavBar({
         );
       })}
 
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Post"
-        onPress={onPost}
-        style={({ pressed }) => [styles.item, pressed && styles.pressed]}
-      >
-        <View style={[styles.postIconCircle, { backgroundColor: theme.primary }]}>
-          <Plus
-            size={20}
-            color={theme.primaryForeground}
-            strokeWidth={2.5}
-          />
-        </View>
-      </Pressable>
-
-      {/* Message tab (internal id "chat" kept for routing compatibility). */}
+      {/* Message tab (replaces the old Post slot in bottom navigation). */}
       <Pressable
         accessibilityRole="tab"
         accessibilityLabel="Message"
@@ -231,13 +214,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     position: "relative",
     width: 28,
-  },
-  postIconCircle: {
-    alignItems: "center",
-    borderRadius: 999,
-    height: 36,
-    justifyContent: "center",
-    width: 36,
   },
   profileRing: {
     alignItems: "center",

@@ -35,21 +35,6 @@ export const StatusHeader = memo(function StatusHeader() {
       </View>
       <View style={styles.feedHeaderSideRight}>
         <Pressable
-          accessibilityLabel="Search"
-          accessibilityRole="button"
-          hitSlop={10}
-          onPress={() => router.push("/status-search" as never)}
-          style={({ pressed }) => [
-            styles.headerIconButton,
-            pressed && styles.pressed,
-          ]}
-        >
-          <View style={styles.notificationBadgeWrap}>
-            <Search size={18} color={theme.text} strokeWidth={1.85} />
-          </View>
-        </Pressable>
-
-        <Pressable
           accessibilityLabel={
             unreadNotificationCount > 0
               ? `Notifications, ${unreadNotificationCount > 99 ? "99+" : unreadNotificationCount} unread`
@@ -87,6 +72,21 @@ export const StatusHeader = memo(function StatusHeader() {
                 </Text>
               </View>
             ) : null}
+          </View>
+        </Pressable>
+
+        <Pressable
+          accessibilityLabel="Search"
+          accessibilityRole="button"
+          hitSlop={10}
+          onPress={() => router.push("/status-search" as never)}
+          style={({ pressed }) => [
+            styles.headerIconButton,
+            pressed && styles.pressed,
+          ]}
+        >
+          <View style={styles.notificationBadgeWrap}>
+            <Search size={18} color={theme.text} strokeWidth={1.85} />
           </View>
         </Pressable>
       </View>

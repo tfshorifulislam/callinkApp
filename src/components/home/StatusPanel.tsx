@@ -794,7 +794,7 @@ const styles = StyleSheet.create({
   },
   feedContent: {
     paddingTop: 8,
-    paddingBottom: 72,
+    paddingBottom: 136,
   },
   feedContentNoTopPadding: {
     paddingTop: 0,

@@ -1,6 +1,7 @@
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
+import { Plus } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, BackHandler, StyleSheet, Text, View } from "react-native";
+import { Alert, BackHandler, Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ContactsPanel } from "@/components/home/ContactsPanel";
@@ -635,6 +636,26 @@ export default function HomeScreen() {
               onOpenComposer={handleNavPost}
               onScroll={handleScroll}
             />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Create post"
+              onPress={handleNavPost}
+              style={({ pressed }) => [
+                styles.floatingPostButton,
+                {
+                  backgroundColor: theme.primary,
+                  bottom: insets.bottom + 72,
+                  shadowColor: theme.shadow,
+                },
+                pressed && styles.floatingPostButtonPressed,
+              ]}
+            >
+              <Plus
+                size={26}
+                color={theme.primaryForeground}
+                strokeWidth={2.4}
+              />
+            </Pressable>
           </View>
         ) : null}
 
@@ -719,7 +740,6 @@ export default function HomeScreen() {
         online={socketOnline}
         visible={navVisible}
         onSelectTab={handleSelectTab}
-        onPost={handleNavPost}
       />
 
       {showExitToast ? (
@@ -799,4 +819,22 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   exitToastText: { fontSize: 13, fontWeight: "600" },
+  floatingPostButton: {
+    alignItems: "center",
+    borderRadius: 28,
+    elevation: 5,
+    height: 54,
+    justifyContent: "center",
+    position: "absolute",
+    right: 16,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.22,
+    shadowRadius: 6,
+    width: 54,
+    zIndex: 20,
+  },
+  floatingPostButtonPressed: {
+    opacity: 0.85,
+    transform: [{ scale: 0.96 }],
+  },
 });
