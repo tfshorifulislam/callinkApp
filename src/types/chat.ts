@@ -24,6 +24,7 @@ export type UserPrivacySettings = {
   soundsEnabled: boolean;
   desktopNotifications: boolean;
   previewText: boolean;
+  spaceOnboardingCompleted?: boolean;
 };
 
 export type PostEditQuota = {

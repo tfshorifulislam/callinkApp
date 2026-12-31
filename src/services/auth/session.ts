@@ -48,6 +48,13 @@ function isAuthSession(value: unknown): value is AuthSession {
     return false;
   }
 
+  if (
+    candidate.user.spaceOnboardingCompleted !== undefined &&
+    typeof candidate.user.spaceOnboardingCompleted !== 'boolean'
+  ) {
+    return false;
+  }
+
   return true;
 }
 

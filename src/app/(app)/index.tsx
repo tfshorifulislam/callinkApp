@@ -22,6 +22,7 @@ import { HomeConversationsPane } from "@/components/home/HomeConversationsPane";
 import { NewChatModal } from "@/components/home/NewChatModal";
 import { NewGroupModal } from "@/components/home/NewGroupModal";
 import { ProfilePanel } from "@/components/home/ProfilePanel";
+import { SpaceOnboardingModal } from "@/components/home/SpaceOnboardingModal";
 import { StatusMediaViewer } from "@/components/home/StatusMediaViewer";
 import { StatusUserSearchModal } from "@/components/home/StatusUserSearchModal";
 import {
@@ -47,6 +48,11 @@ import {
 } from "@/services/cache/offline-cache";
 import { initProfilePostCountFromProfile } from "@/services/cache/profile-post-count";
 import { shouldShowFullScreenOffline } from "@/services/network/offline-routing";
+import {
+  isSpaceOnboardingCompletedInMemory,
+  isSpaceOnboardingCompletedLocally,
+  markSpaceOnboardingCompletedLocally,
+} from "@/services/spaces/space-onboarding";
 import {
   useGetMyProfileQuery,
   useGetPublicUserQuery as useGetPublicUserRTKQuery,
@@ -76,7 +82,7 @@ const firstParam = (v: string | string[] | undefined) =>
   Array.isArray(v) ? v[0] : v;
 
 export default function HomeScreen() {
-  const { session } = useAuth();
+  const { session, updateSessionUser } = useAuth();
   const theme = useTheme();
   const [isScreenFocused, setIsScreenFocused] = useState(true);
   const insets = useSafeAreaInsets();
@@ -97,6 +103,29 @@ export default function HomeScreen() {
   const [statusRefreshKey, setStatusRefreshKey] = useState(0);
   const [statusReselectKey, setStatusReselectKey] = useState(0);
   const [showExitToast, setShowExitToast] = useState(false);
+  const [spaceOnboardingOpen, setSpaceOnboardingOpen] = useState(false);
+
+  const backendOnboardingDone = session?.user.spaceOnboardingCompleted;
+
+  useEffect(() => {
+    if (!currentUserId) return;
+    if (backendOnboardingDone === true) {
+      void markSpaceOnboardingCompletedLocally(currentUserId);
+      return;
+    }
+    if (backendOnboardingDone !== false) return;
+    if (isSpaceOnboardingCompletedInMemory(currentUserId)) return;
+
+    let active = true;
+    void isSpaceOnboardingCompletedLocally(currentUserId).then((done) => {
+      if (active && !done) {
+        setSpaceOnboardingOpen(true);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [backendOnboardingDone, currentUserId]);
 
   const {
     chats,
@@ -793,6 +822,15 @@ export default function HomeScreen() {
         visible={mediaViewerItem !== null}
         item={mediaViewerItem as StatusItem}
         onClose={() => setMediaViewerItem(null)}
+      />
+
+      <SpaceOnboardingModal
+        visible={spaceOnboardingOpen && backendOnboardingDone === false}
+        userId={currentUserId}
+        onCompleted={() => {
+          setSpaceOnboardingOpen(false);
+          updateSessionUser({ spaceOnboardingCompleted: true });
+        }}
       />
     </SafeAreaView>
   );

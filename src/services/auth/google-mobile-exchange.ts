@@ -15,6 +15,7 @@ export type BackendAuthUser = {
   name: string;
   email?: string | null;
   avatarUrl?: string | null;
+  spaceOnboardingCompleted?: boolean;
 };
 
 type BackendMobileGoogleAuthResponse = {
@@ -41,6 +42,9 @@ export function mapBackendUser(user: BackendAuthUser): AuthUser {
     name: user.name,
     email: user.email ?? undefined,
     avatarUrl: user.avatarUrl ?? undefined,
+    ...(typeof user.spaceOnboardingCompleted === 'boolean'
+      ? { spaceOnboardingCompleted: user.spaceOnboardingCompleted }
+      : {}),
   };
 }
 
