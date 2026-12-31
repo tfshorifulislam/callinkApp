@@ -166,6 +166,7 @@ function StatusPanelInner({
     handleQuoteRepost,
     handleUndoRepost,
     handleHideFeedPost,
+    handleFeedFeedback,
     handlePollUpdated,
     removeStatusLocal,
     removeAuthorStatusesLocal,
@@ -443,7 +444,7 @@ function StatusPanelInner({
       videoMuted,
       handleAuthorPress,
       handleHideFeedPost,
-    handlePollUpdated,
+      handlePollUpdated,
       openMenu,
       handleToggleLike,
       handleToggleSave,
@@ -743,6 +744,7 @@ function StatusPanelInner({
           onClose={closeMenu}
           onEditPost={setEditTarget}
           onHidePost={handleHideFeedPost}
+          onFeedFeedback={handleFeedFeedback}
           onPostDeleted={removeStatusLocal}
           onUserBlocked={removeAuthorStatusesLocal}
           onUnmutual={handleUnmutual}

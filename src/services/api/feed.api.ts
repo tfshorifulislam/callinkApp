@@ -79,6 +79,26 @@ export async function hideFeedPost(postId: string): Promise<void> {
   );
 }
 
+export type FeedFeedbackType = 'not_interested' | 'show_more' | 'show_less';
+
+/** Sends explicit personalization feedback (not_interested / show_more / show_less). */
+export async function submitFeedFeedback(
+  postId: string,
+  feedbackType: FeedFeedbackType
+): Promise<{ postId: string; feedbackType: FeedFeedbackType; hidden: boolean }> {
+  const response = await apiRequest<
+    DataResponse<{
+      postId: string;
+      feedbackType: FeedFeedbackType;
+      hidden: boolean;
+    }>
+  >(`/feed/${encodeURIComponent(postId)}/feedback`, {
+    method: 'POST',
+    body: { feedbackType },
+  });
+  return response.data;
+}
+
 export type FeedPreferences = {
   interests: string[];
   excludedTopics: string[];

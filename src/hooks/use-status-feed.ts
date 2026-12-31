@@ -20,6 +20,8 @@ import {
   createFeedRefreshSeed,
   getPersonalizedFeed,
   hideFeedPost,
+  submitFeedFeedback,
+  type FeedFeedbackType,
 } from "@/services/api/feed.api";
 import {
   emitStatusRepostState,
@@ -1440,6 +1442,56 @@ export function useStatusFeed({
     });
   }, []);
 
+  const handleFeedFeedback = useCallback(
+    (post: StatusItem, feedbackType: FeedFeedbackType) => {
+      if (feedbackType === "not_interested") {
+        const current = itemsRef.current;
+        const index = current.findIndex((s) => s.id === post.id);
+        if (index >= 0) {
+          const removed = current[index];
+          hiddenFeedIdsRef.current.add(post.id);
+          setItems((prev) => prev.filter((s) => s.id !== post.id));
+          void submitFeedFeedback(post.id, feedbackType).catch((err) => {
+            hiddenFeedIdsRef.current.delete(post.id);
+            setItems((prev) =>
+              prev.some((s) => s.id === removed.id)
+                ? prev
+                : [...prev.slice(0, index), removed, ...prev.slice(index)],
+            );
+            Alert.alert(
+              "Feed",
+              err instanceof Error
+                ? err.message
+                : "Couldn't update feed preference. Please try again.",
+            );
+          });
+          return;
+        }
+      }
+
+      void submitFeedFeedback(post.id, feedbackType)
+        .then(() => {
+          Alert.alert(
+            "Feed Updated",
+            feedbackType === "show_more"
+              ? "We'll show more posts like this in your feed."
+              : feedbackType === "show_less"
+                ? "We'll show fewer posts like this in your feed."
+                : "Post removed from your feed.",
+          );
+        })
+        .catch((err) => {
+          Alert.alert(
+            "Feed",
+            err instanceof Error
+              ? err.message
+              : "Couldn't update feed preference. Please try again.",
+          );
+        });
+    },
+    [],
+  );
+
   const handleLoadMore = useCallback(async () => {
     if (
       loadingMore ||
@@ -2043,6 +2095,7 @@ export function useStatusFeed({
       [isViewingOwnReposts, repostsMode, undoRepostStatusMutation],
     ),
     handleHideFeedPost,
+    handleFeedFeedback,
     removeStatusLocal,
     removeAuthorStatusesLocal,
     handleCommentCountChange,

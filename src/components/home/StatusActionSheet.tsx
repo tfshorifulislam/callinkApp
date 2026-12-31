@@ -2,6 +2,8 @@ import {
   EyeOff,
   Flag,
   Pencil,
+  ThumbsDown,
+  ThumbsUp,
   Trash2,
   UserCheck,
   UserMinus,
@@ -23,6 +25,7 @@ import { Colors } from "@/constants/theme";
 import type { PostFriendshipStatus } from "@/hooks/use-post-friendships";
 import { useTheme } from "@/hooks/use-theme";
 import { deleteStatus } from "@/services/api/statuses.api";
+import type { FeedFeedbackType } from "@/services/api/feed.api";
 import { recordPostDeleted } from "@/services/cache/profile-post-count";
 import { applyDeletedPostToProfileCache } from "@/services/cache/profile-posts-cache";
 import { blockUser, reportUser } from "@/services/api/users.api";
@@ -45,6 +48,7 @@ export interface StatusActionSheetProps {
   onClose: () => void;
   onEditPost: (item: StatusItem) => void;
   onHidePost: (item: StatusItem) => void;
+  onFeedFeedback?: (item: StatusItem, feedbackType: FeedFeedbackType) => void;
   onPostDeleted: (statusId: string) => void;
   onUserBlocked: (userId: string) => void;
   onUnmutual: (
@@ -66,6 +70,7 @@ export function StatusActionSheet({
   onClose,
   onEditPost,
   onHidePost,
+  onFeedFeedback,
   onPostDeleted,
   onUserBlocked,
   onUnmutual,
@@ -255,21 +260,83 @@ export function StatusActionSheet({
                         />
                       </>
                     ) : null}
-                    <Pressable
-                      onPress={() => {
-                        onClose();
-                        onHidePost(target);
-                      }}
-                      style={({ pressed }) => [
-                        styles.menuItem,
-                        pressed && styles.menuItemPressed,
-                      ]}
-                    >
-                      <Text style={[styles.menuItemText, { color: theme.text }]}>
-                        Hide Post
-                      </Text>
-                      <EyeOff size={18} color={theme.text} />
-                    </Pressable>
+                    {onFeedFeedback ? (
+                      <>
+                        <Pressable
+                          onPress={() => {
+                            onClose();
+                            onFeedFeedback(target, "show_more");
+                          }}
+                          style={({ pressed }) => [
+                            styles.menuItem,
+                            pressed && styles.menuItemPressed,
+                          ]}
+                        >
+                          <Text style={[styles.menuItemText, { color: theme.text }]}>
+                            Show More Like This
+                          </Text>
+                          <ThumbsUp size={18} color={theme.text} />
+                        </Pressable>
+                        <View
+                          style={[
+                            styles.sheetSeparator,
+                            { backgroundColor: theme.border },
+                          ]}
+                        />
+                        <Pressable
+                          onPress={() => {
+                            onClose();
+                            onFeedFeedback(target, "show_less");
+                          }}
+                          style={({ pressed }) => [
+                            styles.menuItem,
+                            pressed && styles.menuItemPressed,
+                          ]}
+                        >
+                          <Text style={[styles.menuItemText, { color: theme.text }]}>
+                            Show Less Like This
+                          </Text>
+                          <ThumbsDown size={18} color={theme.text} />
+                        </Pressable>
+                        <View
+                          style={[
+                            styles.sheetSeparator,
+                            { backgroundColor: theme.border },
+                          ]}
+                        />
+                        <Pressable
+                          onPress={() => {
+                            onClose();
+                            onFeedFeedback(target, "not_interested");
+                          }}
+                          style={({ pressed }) => [
+                            styles.menuItem,
+                            pressed && styles.menuItemPressed,
+                          ]}
+                        >
+                          <Text style={[styles.menuItemText, { color: theme.text }]}>
+                            Not Interested
+                          </Text>
+                          <EyeOff size={18} color={theme.text} />
+                        </Pressable>
+                      </>
+                    ) : (
+                      <Pressable
+                        onPress={() => {
+                          onClose();
+                          onHidePost(target);
+                        }}
+                        style={({ pressed }) => [
+                          styles.menuItem,
+                          pressed && styles.menuItemPressed,
+                        ]}
+                      >
+                        <Text style={[styles.menuItemText, { color: theme.text }]}>
+                          Hide Post
+                        </Text>
+                        <EyeOff size={18} color={theme.text} />
+                      </Pressable>
+                    )}
                   </View>
                   <View
                     style={[
@@ -374,21 +441,83 @@ export function StatusActionSheet({
                       </>
                     ) : null}
 
-                    <Pressable
-                      onPress={() => {
-                        onClose();
-                        onHidePost(target);
-                      }}
-                      style={({ pressed }) => [
-                        styles.menuItem,
-                        pressed && styles.menuItemPressed,
-                      ]}
-                    >
-                      <Text style={[styles.menuItemText, { color: theme.text }]}>
-                        Hide Post
-                      </Text>
-                      <EyeOff size={18} color={theme.text} />
-                    </Pressable>
+                    {onFeedFeedback ? (
+                      <>
+                        <Pressable
+                          onPress={() => {
+                            onClose();
+                            onFeedFeedback(target, "show_more");
+                          }}
+                          style={({ pressed }) => [
+                            styles.menuItem,
+                            pressed && styles.menuItemPressed,
+                          ]}
+                        >
+                          <Text style={[styles.menuItemText, { color: theme.text }]}>
+                            Show More Like This
+                          </Text>
+                          <ThumbsUp size={18} color={theme.text} />
+                        </Pressable>
+                        <View
+                          style={[
+                            styles.sheetSeparator,
+                            { backgroundColor: theme.border },
+                          ]}
+                        />
+                        <Pressable
+                          onPress={() => {
+                            onClose();
+                            onFeedFeedback(target, "show_less");
+                          }}
+                          style={({ pressed }) => [
+                            styles.menuItem,
+                            pressed && styles.menuItemPressed,
+                          ]}
+                        >
+                          <Text style={[styles.menuItemText, { color: theme.text }]}>
+                            Show Less Like This
+                          </Text>
+                          <ThumbsDown size={18} color={theme.text} />
+                        </Pressable>
+                        <View
+                          style={[
+                            styles.sheetSeparator,
+                            { backgroundColor: theme.border },
+                          ]}
+                        />
+                        <Pressable
+                          onPress={() => {
+                            onClose();
+                            onFeedFeedback(target, "not_interested");
+                          }}
+                          style={({ pressed }) => [
+                            styles.menuItem,
+                            pressed && styles.menuItemPressed,
+                          ]}
+                        >
+                          <Text style={[styles.menuItemText, { color: theme.text }]}>
+                            Not Interested
+                          </Text>
+                          <EyeOff size={18} color={theme.text} />
+                        </Pressable>
+                      </>
+                    ) : (
+                      <Pressable
+                        onPress={() => {
+                          onClose();
+                          onHidePost(target);
+                        }}
+                        style={({ pressed }) => [
+                          styles.menuItem,
+                          pressed && styles.menuItemPressed,
+                        ]}
+                      >
+                        <Text style={[styles.menuItemText, { color: theme.text }]}>
+                          Hide Post
+                        </Text>
+                        <EyeOff size={18} color={theme.text} />
+                      </Pressable>
+                    )}
                   </View>
 
                   <View
