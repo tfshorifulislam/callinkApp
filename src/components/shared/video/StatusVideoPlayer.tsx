@@ -30,6 +30,12 @@ import {
   shouldShowVideoLoadingOverlay,
 } from "@/components/shared/video/video-transition-state";
 import {
+  clearSavedVideoPosition,
+  getSavedVideoPosition,
+  resolveVideoPositionKey,
+  saveVideoPosition,
+} from "@/components/shared/video/video-position-cache";
+import {
   canAttemptMediaLoad,
   clearMediaLoadFailure,
   isWorkerMediaUrlExpired,
@@ -38,6 +44,10 @@ import {
   resolveMountedPlayerUri,
   resolveSessionStableMediaUri,
 } from "@/services/media/status-media-urls";
+
+function setSafePlayerCurrentTime(player: VideoPlayer, seconds: number): void {
+  player.currentTime = seconds;
+}
 
 type StatusVideoPlayerProps = {
   uri: string;
@@ -428,6 +438,28 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
     return activeUri;
   }, [activeUri, hasTerminalError, isBlocked]);
 
+  const positionKey = useMemo(
+    () => resolveVideoPositionKey(videoId, activeUri),
+    [videoId, activeUri]
+  );
+  const positionKeyRef = useRef<string | null>(positionKey);
+  const pendingRestoreTimeRef = useRef<number>(0);
+
+  useEffect(() => {
+    positionKeyRef.current = positionKey;
+    pendingRestoreTimeRef.current = getSavedVideoPosition(positionKey);
+  }, [positionKey]);
+
+  const persistCurrentPosition = useCallback(
+    (targetPlayer: VideoPlayer) => {
+      if (pendingRestoreTimeRef.current > 0.05) return;
+      const current = readSafePlayerNumber(() => targetPlayer.currentTime);
+      const totalDuration = readSafePlayerNumber(() => targetPlayer.duration);
+      saveVideoPosition(positionKeyRef.current, current, totalDuration);
+    },
+    []
+  );
+
   const player = useVideoPlayer(playerSource, (instance) => {
     logVideoTiming(videoId, "player_created_and_source_assigned");
     if (playerSource && /^https?:\/\//i.test(activeUri)) {
@@ -457,6 +489,11 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
         minBufferForPlayback: 1,
         waitsToMinimizeStalling: true,
       };
+      const savedTime = getSavedVideoPosition(positionKeyRef.current);
+      pendingRestoreTimeRef.current = savedTime;
+      if (playerSource && savedTime > 0.05) {
+        instance.currentTime = savedTime;
+      }
       if (playerSource && shouldPlayVideo(isActive, autoplay)) {
         logVideoTiming(videoId, "playback_started_initial");
         instance.play();
@@ -547,6 +584,7 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
     }
     return () => {
       try {
+        persistCurrentPosition(player);
         player.muted = true;
         player.pause();
       } catch {
@@ -646,8 +684,25 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
     playerSource,
   ]);
 
+  useEventListener(player, "timeUpdate", ({ currentTime }) => {
+    if (
+      typeof currentTime === "number" &&
+      Number.isFinite(currentTime) &&
+      currentTime > 0.05 &&
+      pendingRestoreTimeRef.current <= 0.05
+    ) {
+      saveVideoPosition(
+        positionKeyRef.current,
+        currentTime,
+        readSafePlayerNumber(() => player.duration)
+      );
+    }
+  });
   useEventListener(player, "playToEnd", () => {
-    if (!loop) setHasEnded(true);
+    if (!loop) {
+      setHasEnded(true);
+      clearSavedVideoPosition(positionKeyRef.current);
+    }
   });
   useEventListener(player, "sourceChange", () => {
     setHasEnded(false);
@@ -666,6 +721,18 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
     if (status === "readyToPlay") {
       clearMediaLoadFailure(activeUri);
       setHasTerminalError(false);
+      if (pendingRestoreTimeRef.current > 0.05) {
+        const targetTime = pendingRestoreTimeRef.current;
+        pendingRestoreTimeRef.current = 0;
+        const current = readSafePlayerNumber(() => player.currentTime);
+        if (Math.abs(current - targetTime) > 0.5) {
+          try {
+            setSafePlayerCurrentTime(player, targetTime);
+          } catch {
+            // Ignore if player was released
+          }
+        }
+      }
       if (readyAtMsRef.current === null) {
         const readyAt = nowTimestampMs();
         readyAtMsRef.current = readyAt;
@@ -874,6 +941,7 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
     if (readSafePlayerPlaying(player)) {
       setIsUserPaused(true);
       try {
+        persistCurrentPosition(player);
         player.pause();
       } catch {
         return;
@@ -920,7 +988,7 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
     // Keep the controller up and restart the inactivity timer.
     setControlsVisible(true);
     scheduleHide();
-  }, [player, scheduleHide, isActive, recordingLocked, isPlayerInError, minimalPlayPause, showMinimalIndicator, onPlaybackStateChange]);
+  }, [player, scheduleHide, isActive, recordingLocked, isPlayerInError, minimalPlayPause, showMinimalIndicator, onPlaybackStateChange, persistCurrentPosition]);
 
   const handleVideoTap = useCallback(() => {
     if (minimalPlayPause) {
@@ -957,10 +1025,9 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
           Math.max(targetSeconds, 0),
           total > 0 ? total : targetSeconds
         );
-        // Setting currentTime seeks (expo-video API). Players are mutable
-        // shared objects, so this must be assigned imperatively.
-        // eslint-disable-next-line react-hooks/immutability
-        player.currentTime = clamped;
+        setSafePlayerCurrentTime(player, clamped);
+        pendingRestoreTimeRef.current = 0;
+        saveVideoPosition(positionKeyRef.current, clamped, total);
         setHasEnded(false);
         setPositionRevision((r) => r + 1);
       } catch {
@@ -1035,6 +1102,7 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
   useEffect(() => {
     if (!playerSource || hasTerminalError || recordingLocked) {
       try {
+        persistCurrentPosition(player);
         player.pause();
       } catch {
         // Ignore
@@ -1045,12 +1113,13 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
       if (shouldPlayVideo(isActive, autoplay) && !pausedByRecordingLock) {
         player.play();
       } else {
+        persistCurrentPosition(player);
         player.pause();
       }
     } catch {
       // Ignore if player was released
     }
-  }, [player, playerSource, isActive, autoplay, hasTerminalError, recordingLocked, pausedByRecordingLock]);
+  }, [player, playerSource, isActive, autoplay, hasTerminalError, recordingLocked, pausedByRecordingLock, persistCurrentPosition]);
 
   const handleFirstFrameRender = useCallback(() => {
     if (firstFrameAtMsRef.current === null) {

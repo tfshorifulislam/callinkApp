@@ -1,8 +1,7 @@
 import { usePathname } from "expo-router";
 import { House, Play, Search, Send, type LucideIcon } from "lucide-react-native";
-import { memo, useEffect, useRef } from "react";
-import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { memo } from "react";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { Colors } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
@@ -33,8 +32,6 @@ type BottomNavBarProps = {
   onSelectTab: (tab: HomeBottomTab) => void;
 };
 
-const BAR_CONTENT_HEIGHT = 50;
-
 export const BottomNavBar = memo(function BottomNavBar({
   activeTab,
   unreadTotal,
@@ -46,22 +43,6 @@ export const BottomNavBar = memo(function BottomNavBar({
 }: BottomNavBarProps) {
   const theme = useTheme();
   const pathname = usePathname();
-  const insets = useSafeAreaInsets();
-  const hideOffset = BAR_CONTENT_HEIGHT + insets.bottom;
-  const anim = useRef(new Animated.Value(visible ? 1 : 0)).current;
-
-  useEffect(() => {
-    Animated.timing(anim, {
-      toValue: visible ? 1 : 0,
-      duration: 200,
-      useNativeDriver: true,
-    }).start();
-  }, [anim, visible]);
-
-  const translateY = anim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [hideOffset, 0],
-  });
 
   // Derive active tab from the actual Expo Router pathname so dedicated
   // routes (e.g. /mutual, /status-search) never inherit a stale tab.
@@ -95,16 +76,16 @@ export const BottomNavBar = memo(function BottomNavBar({
     },
   ];
 
+  if (!visible) {
+    return null;
+  }
+
   return (
-    <Animated.View
-      pointerEvents={visible ? "auto" : "none"}
+    <View
       style={[
         styles.bar,
         {
           backgroundColor: theme.background,
-          paddingBottom: 6 + insets.bottom,
-          opacity: anim,
-          transform: [{ translateY }],
         },
       ]}
     >
@@ -204,21 +185,18 @@ export const BottomNavBar = memo(function BottomNavBar({
           <AvatarBadge uri={avatarUrl} name={name} size={24} online={online} />
         </View>
       </Pressable>
-    </Animated.View>
+    </View>
   );
 });
 
 const styles = StyleSheet.create({
   bar: {
     alignItems: "center",
-    bottom: 0,
     flexDirection: "row",
-    left: 0,
-    minHeight: 46,
+    minHeight: 64,
+    paddingBottom: 22,
     paddingHorizontal: 8,
     paddingTop: 6,
-    position: "absolute",
-    right: 0,
   },
   item: {
     alignItems: "center",

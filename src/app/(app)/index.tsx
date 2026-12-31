@@ -675,7 +675,7 @@ export default function HomeScreen() {
                 styles.floatingPostButton,
                 {
                   backgroundColor: theme.primary,
-                  bottom: insets.bottom + 40,
+                  bottom: 16,
                   shadowColor: theme.shadow,
                 },
                 pressed && styles.floatingPostButtonPressed,
