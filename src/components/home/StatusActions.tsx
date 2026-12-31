@@ -5,7 +5,7 @@ import {
   RefreshCw,
   SendHorizontal,
 } from "lucide-react-native";
-import { memo, useEffect, useRef, type ReactNode } from "react";
+import { memo, useCallback, useRef, type ReactNode } from "react";
 import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
 
 import { withAlpha } from "@/constants/theme";
@@ -65,10 +65,9 @@ export const StatusActions = memo(function StatusActions({
   const countShadowStyle = onMedia ? styles.onMediaCountShadow : undefined;
   const strokeWidth = ACTION_ICON_STROKE_WIDTH;
   const heartScale = useRef(new Animated.Value(1)).current;
-  const prevReactedRef = useRef(reacted);
 
-  useEffect(() => {
-    if (reacted && !prevReactedRef.current) {
+  const handlePressLike = useCallback(() => {
+    if (!reacted) {
       Animated.sequence([
         Animated.timing(heartScale, {
           toValue: 1.2,
@@ -83,15 +82,31 @@ export const StatusActions = memo(function StatusActions({
         }),
       ]).start();
     }
-    prevReactedRef.current = reacted;
-  }, [heartScale, reacted]);
+    void onToggleLike(item);
+  }, [heartScale, item, onToggleLike, reacted]);
+
+  const handlePressComments = useCallback(() => {
+    onOpenComments(item);
+  }, [item, onOpenComments]);
+
+  const handlePressRepostAction = useCallback(() => {
+    onPressRepost?.(item);
+  }, [item, onPressRepost]);
+
+  const handlePressShare = useCallback(() => {
+    onShare(item);
+  }, [item, onShare]);
+
+  const handlePressSave = useCallback(() => {
+    onToggleSave?.(item);
+  }, [item, onToggleSave]);
 
   return (
     <View style={[styles.actionBar, vertical && styles.actionBarVertical]}>
       <Pressable
         accessibilityLabel={reacted ? "Remove love" : "Love post"}
         accessibilityRole="button"
-        onPress={() => void onToggleLike(item)}
+        onPress={handlePressLike}
         style={({ pressed }) => [
           styles.actionBtn,
           vertical && styles.actionBtnVertical,
@@ -128,7 +143,7 @@ export const StatusActions = memo(function StatusActions({
       <Pressable
         accessibilityLabel="View comments"
         accessibilityRole="button"
-        onPress={() => onOpenComments(item)}
+        onPress={handlePressComments}
         hitSlop={8}
         style={({ pressed }) => [
           styles.actionBtn,
@@ -160,7 +175,7 @@ export const StatusActions = memo(function StatusActions({
         accessibilityRole="button"
         accessibilityState={{ selected: reposted }}
         disabled={!onPressRepost}
-        onPress={() => onPressRepost?.(item)}
+        onPress={handlePressRepostAction}
         hitSlop={8}
         style={({ pressed }) => [
           styles.actionBtn,
@@ -190,7 +205,7 @@ export const StatusActions = memo(function StatusActions({
       <Pressable
         accessibilityLabel="Share post"
         accessibilityRole="button"
-        onPress={() => onShare(item)}
+        onPress={handlePressShare}
         hitSlop={8}
         style={({ pressed }) => [
           styles.actionBtn,
@@ -212,7 +227,7 @@ export const StatusActions = memo(function StatusActions({
         accessibilityRole="button"
         accessibilityState={{ selected: saved }}
         disabled={!onToggleSave}
-        onPress={() => onToggleSave?.(item)}
+        onPress={handlePressSave}
         hitSlop={8}
         style={({ pressed }) => [
           styles.actionBtn,

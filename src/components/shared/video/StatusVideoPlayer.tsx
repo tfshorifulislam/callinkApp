@@ -35,8 +35,8 @@ import {
   isWorkerMediaUrlExpired,
   logMediaRequestDiag,
   recordMediaLoadFailure,
+  resolveMountedPlayerUri,
   resolveSessionStableMediaUri,
-  resolveStableRemoteMediaUri,
 } from "@/services/media/status-media-urls";
 
 type StatusVideoPlayerProps = {
@@ -391,7 +391,7 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
   const stableIncomingUri = resolveSessionStableMediaUri(uri) ?? uri;
   const [pinnedUri, setPinnedUri] = useState<string>(stableIncomingUri);
   const activeUri =
-    resolveStableRemoteMediaUri(pinnedUri, stableIncomingUri) ??
+    resolveMountedPlayerUri(pinnedUri, stableIncomingUri) ??
     stableIncomingUri;
   if (activeUri !== pinnedUri) {
     setPinnedUri(activeUri);
@@ -474,12 +474,14 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
   const playingEvent = useEvent(player, "playingChange", {
     isPlaying: readSafePlayerPlaying(player),
   });
-  const isPlaying = playingEvent?.isPlaying ?? readSafePlayerPlaying(player);
+  const rawIsPlaying =
+    playingEvent?.isPlaying ?? readSafePlayerPlaying(player);
+  const isPlaying = Boolean(isActive && rawIsPlaying);
   const playerStatusValue = statusEvent?.status ?? readSafePlayerStatus(player);
   const latestPlaybackStateRef = useRef<string>("init");
   useEffect(() => {
-    latestPlaybackStateRef.current = `status=${playerStatusValue},playing=${isPlaying},active=${isActive}`;
-  }, [playerStatusValue, isPlaying, isActive]);
+    latestPlaybackStateRef.current = `status=${playerStatusValue},playing=${isPlaying},nativePlaying=${rawIsPlaying},active=${isActive}`;
+  }, [playerStatusValue, isPlaying, rawIsPlaying, isActive]);
   const [isUserPaused, setIsUserPaused] = useState(
     () => !(autoplay && isActive)
   );
@@ -538,7 +540,23 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
 
   useEffect(() => {
     const mountUrl = activeUri;
+    if (__DEV__) {
+      console.log(
+        `[VideoLifecycleDiag] StatusVideoPlayer_mount statusId=${videoId ?? "none"} reactKey=${videoId ?? "none"} instanceId=${instanceId} isActive=${isActive}`,
+      );
+    }
     return () => {
+      try {
+        player.muted = true;
+        player.pause();
+      } catch {
+        // Ignore if player was already released
+      }
+      if (__DEV__) {
+        console.log(
+          `[VideoLifecycleDiag] StatusVideoPlayer_unmount statusId=${videoId ?? "none"} reactKey=${videoId ?? "none"} instanceId=${instanceId} playbackState=${latestPlaybackStateRef.current}`,
+        );
+      }
       logMediaRequestDiag({
         component: "StatusVideoPlayer:lifecycle",
         url: mountUrl,
@@ -636,9 +654,11 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
     setHasRenderedFirstFrame(false);
     readyAtMsRef.current = null;
     firstFrameAtMsRef.current = null;
-    posterOpacity.stopAnimation();
-    posterOpacity.setValue(1);
-    setPosterFadeDoneUri(null);
+    if (posterSource) {
+      posterOpacity.stopAnimation();
+      posterOpacity.setValue(1);
+      setPosterFadeDoneUri(null);
+    }
     onFirstFrameReset?.();
     logVideoTiming(videoId, "source_changed");
   });
@@ -1052,18 +1072,20 @@ export const StatusVideoPlayer = memo(function StatusVideoPlayer({
       );
     }
     setHasRenderedFirstFrame(true);
-    posterOpacity.stopAnimation();
-    Animated.timing(posterOpacity, {
-      toValue: 0,
-      duration: POSTER_FADE_DURATION_MS,
-      useNativeDriver: true,
-    }).start(({ finished }) => {
-      if (finished) {
-        setPosterFadeDoneUri(activeUri);
-      }
-    });
+    if (posterSource) {
+      posterOpacity.stopAnimation();
+      Animated.timing(posterOpacity, {
+        toValue: 0,
+        duration: POSTER_FADE_DURATION_MS,
+        useNativeDriver: true,
+      }).start(({ finished }) => {
+        if (finished) {
+          setPosterFadeDoneUri(activeUri);
+        }
+      });
+    }
     onFirstFrameRender?.();
-  }, [activeUri, onFirstFrameRender, player, posterOpacity, videoId]);
+  }, [activeUri, onFirstFrameRender, player, posterOpacity, posterSource, videoId]);
 
   if (isPlayerInError) {
     return (
@@ -1246,8 +1268,12 @@ const styles = StyleSheet.create({
     position: "relative",
   },
   fill: {
-    flex: 1,
+    bottom: 0,
     height: "100%",
+    left: 0,
+    position: "absolute",
+    right: 0,
+    top: 0,
     width: "100%",
   },
   bufferingOverlay: {

@@ -292,7 +292,6 @@ export default function PostCommentsScreen() {
           isActiveVideo={isFocused && mediaViewerItem === null && post.type === "video"}
           isActiveAudio={isFocused && isAudioPlaying && post.type === "audio"}
           shouldMountVideo={isFocused && post.type === "video"}
-          isFeedActive={isFocused}
           mediaUnavailableOffline={false}
           videoMuted={videoMuted}
           onAuthorPress={handleAuthorPress}

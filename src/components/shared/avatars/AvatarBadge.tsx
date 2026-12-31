@@ -1,13 +1,9 @@
 import { Image } from 'expo-image';
-import { memo, useEffect, useState } from 'react';
+import { memo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { Colors } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import {
-  cacheMediaFile,
-  getCachedMediaUri,
-} from '@/services/cache/offline-cache';
 
 type AvatarBadgeProps = {
   uri?: string | null;
@@ -25,40 +21,7 @@ export const AvatarBadge = memo(function AvatarBadge({
   isGroup = false,
 }: AvatarBadgeProps) {
   const theme = useTheme();
-  const [resolvedUri, setResolvedUri] = useState<{
-    uri: string;
-    localUri: string | null;
-  } | null>(null);
   const [failedUri, setFailedUri] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!uri || !/^https?:\/\//i.test(uri)) return;
-    let active = true;
-    const cacheKey = `avatar-url:${uri}`;
-    void getCachedMediaUri(cacheKey).then((localUri) => {
-      if (!active) return;
-      if (localUri) {
-        setResolvedUri({ uri, localUri });
-        return;
-      }
-      void cacheMediaFile({
-        key: cacheKey,
-        url: uri,
-        kind: 'image',
-        scope: 'shared',
-      }).then((downloadedUri) => {
-        if (active && downloadedUri) {
-          setResolvedUri({ uri, localUri: downloadedUri });
-        }
-      });
-    });
-    return () => {
-      active = false;
-    };
-  }, [uri]);
-
-  const displayUri =
-    resolvedUri && resolvedUri.uri === uri ? resolvedUri.localUri : null;
   const showImage = Boolean(uri && failedUri !== uri);
   const initials =
     name
@@ -74,7 +37,7 @@ export const AvatarBadge = memo(function AvatarBadge({
     <View style={[styles.wrap, { width: size, height: size }]}>
       {showImage ? (
         <Image
-          source={{ uri: displayUri ?? uri! }}
+          source={{ uri: uri! }}
           style={{
             width: size,
             height: size,
@@ -83,6 +46,7 @@ export const AvatarBadge = memo(function AvatarBadge({
           }}
           contentFit="cover"
           cachePolicy="memory-disk"
+          transition={0}
           recyclingKey={uri ?? undefined}
           onError={() => setFailedUri(uri ?? null)}
         />

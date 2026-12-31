@@ -20,7 +20,7 @@ import {
     SearchPostItem,
     SearchPostListModals,
 } from "@/components/home/SearchPostItem";
-import { StatusPanel } from "@/components/home/StatusPanel";
+import { FeedPanel } from "@/components/feed/FeedPanel";
 import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
 import { SearchSkeleton } from "@/components/shared/SkeletonLayouts";
 import { VerifiedSeal } from "@/components/shared/VerifiedSeal";
@@ -443,7 +443,7 @@ export default function StatusSearchScreen() {
             </Text>
           </View>
         </View>
-        <StatusPanel
+        <FeedPanel
           currentUserId={currentUserId}
           chats={[]}
           authorFilterUserIds={userIds}

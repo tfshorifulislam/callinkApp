@@ -34,7 +34,6 @@ import {
 import {
   getPublicStatuses,
   getStatusById,
-  resolveStatusMediaUrl,
 } from "@/services/api/statuses.api";
 import {
   logMediaRequestDiag,
@@ -42,7 +41,6 @@ import {
   type RefreshedStatusMedia,
 } from "@/services/media/status-media-urls";
 import {
-  cacheMediaFile,
   getCachedMediaUri,
   getMemoryCachedFeed,
   getMemoryCachedProfile,
@@ -235,10 +233,6 @@ export function useStatusFeed({
 
   const [activeVideoId, setActiveVideoId] = useState<string | null>(null);
   const [activeAudioId, setActiveAudioId] = useState<string | null>(null);
-  const [viewableRange, setViewableRange] = useState<{
-    min: number;
-    max: number;
-  }>({ min: 0, max: 2 });
   const [videoAspectRatios, setVideoAspectRatios] = useState<
     Record<string, number>
   >({});
@@ -315,7 +309,6 @@ export function useStatusFeed({
   const mountedVideoIdsRef = useRef<ReadonlySet<string>>(new Set());
   const pendingLocalMediaRef = useRef<Record<string, string>>({});
   const checkedMediaKeysRef = useRef<Set<string>>(new Set());
-  const prefetchedMediaKeysRef = useRef<Set<string>>(new Set());
   const isPaneActiveRef = useRef(Boolean(isPaneActive));
   const isAppActiveRef = useRef(isAppActive);
 
@@ -527,6 +520,10 @@ export function useStatusFeed({
     });
   }, [flushPendingLocalMedia]);
 
+  const initFeedLoadedKeyRef = useRef<string | null>(null);
+  const initFeedInFlightKeyRef = useRef<string | null>(null);
+  const hasUserScrolledCachedFeedRef = useRef(false);
+
   const handleViewableItemsChanged = useCallback(
     ({
       viewableItems,
@@ -537,38 +534,29 @@ export function useStatusFeed({
         index?: number | null;
       }[];
     }) => {
-      let minIdx = Infinity;
-      let maxIdx = -1;
-      for (const entry of viewableItems) {
-        if (entry.isViewable && typeof entry.index === "number") {
-          if (entry.index < minIdx) minIdx = entry.index;
-          if (entry.index > maxIdx) maxIdx = entry.index;
-        }
+      const firstViewableVideo = viewableItems.find(
+        (v) =>
+          v.isViewable &&
+          v.item?.type === "video" &&
+          Boolean(v.item.videoUrl),
+      );
+      if (
+        isMainHomeFeed &&
+        initFeedLoadedKeyRef.current !== `${currentUserId}:${refreshKey ?? 0}` &&
+        viewableItems.some((v) => v.isViewable && (v.index ?? 0) >= 2)
+      ) {
+        hasUserScrolledCachedFeedRef.current = true;
       }
-      if (maxIdx >= 0) {
-        setViewableRange((prev) =>
-          prev.min === minIdx && prev.max === maxIdx
-            ? prev
-            : { min: minIdx, max: maxIdx },
-        );
-      }
-
-      const currentActiveStillViewable =
-        activeVideoIdRef.current !== null &&
-        viewableItems.some(
-          (v) => v.isViewable && v.item?.id === activeVideoIdRef.current,
-        );
       const firstViewable = viewableItems.find((v) => v.isViewable);
       const topItem = firstViewable?.item as StatusItem | undefined;
+      const topVideoItem = firstViewableVideo?.item as StatusItem | undefined;
       const nextActiveId = voiceCommentAudioCoordinator.isRecordingLocked()
         ? null
-        : currentActiveStillViewable
-          ? activeVideoIdRef.current
-          : topItem?.type === "video"
-            ? topItem.id
-            : null;
+        : topVideoItem?.id ?? null;
       activeVideoIdRef.current = nextActiveId;
-      setActiveVideoId((prev) => (prev === nextActiveId ? prev : nextActiveId));
+      if (!isMainHomeFeed) {
+        setActiveVideoId((prev) => (prev === nextActiveId ? prev : nextActiveId));
+      }
 
       if (activeAudioIdRef.current) {
         const audioStillViewable = viewableItems.some(
@@ -601,7 +589,8 @@ export function useStatusFeed({
           if (!uri || !isMountedRef.current) return;
           if (
             activeVideoIdRef.current === topItem.id ||
-            activeVideoKeyRef.current === key
+            activeVideoKeyRef.current === key ||
+            mountedVideoIdsRef.current.has(topItem.id)
           ) {
             pendingLocalMediaRef.current[key] = uri;
             return;
@@ -621,7 +610,7 @@ export function useStatusFeed({
         }
       }
     },
-    [flushPendingLocalMedia, recordAdImpressionOnce],
+    [currentUserId, flushPendingLocalMedia, isMainHomeFeed, recordAdImpressionOnce, refreshKey],
   );
 
   const dedupeStatuses = useCallback((list: StatusItem[]): StatusItem[] => {
@@ -709,6 +698,9 @@ export function useStatusFeed({
     async (isRefresh = false) => {
       if (isRefresh && feedSessionRef.current.isRefreshing) {
         return;
+      }
+      if (isRefresh) {
+        hasUserScrolledCachedFeedRef.current = false;
       }
       const seq = feedSessionRef.current.beginFirstPageLoad(isRefresh);
       setLoadingMore(false);
@@ -819,6 +811,10 @@ export function useStatusFeed({
             hiddenFeedIdsRef.current,
           ),
         );
+        if (isMainHomeFeed) {
+          initFeedLoadedKeyRef.current = `${currentUserId}:${refreshKey ?? 0}`;
+          initFeedInFlightKeyRef.current = null;
+        }
         feedSessionRef.current.markCursorBoundToSession(seq);
         setNextCursor(res.nextCursor);
         setHasMore(res.hasMore);
@@ -863,6 +859,8 @@ export function useStatusFeed({
       dispatch,
       fetchAuthorPosts,
       isAuthorFilterMode,
+      isMainHomeFeed,
+      refreshKey,
       repostsMode,
       repostsUserId,
       savedMode,
@@ -1069,12 +1067,20 @@ export function useStatusFeed({
 
   useEffect(() => {
     if (savedMode || repostsMode || isAuthorFilterMode) return;
+    const initKey = `${currentUserId}:${refreshKey ?? 0}`;
+    const knownOffline = Boolean(isOfflineProp) || globalOffline;
+    if (
+      !knownOffline &&
+      (initFeedLoadedKeyRef.current === initKey ||
+        initFeedInFlightKeyRef.current === initKey)
+    ) {
+      return;
+    }
     let active = true;
     let networkSucceeded = false;
     const seq = feedSessionRef.current.beginFirstPageLoad(false);
     const editEpochAtStart = getStatusEditEpoch();
     const initialSeed = createFeedRefreshSeed();
-    const knownOffline = Boolean(isOfflineProp) || globalOffline;
 
     const cachePromise =
       itemsRef.current.length === 0
@@ -1120,8 +1126,9 @@ export function useStatusFeed({
       };
     }
 
+    initFeedInFlightKeyRef.current = initKey;
     void runDeduped(
-      `feed:${currentUserId}:init:${refreshKey ?? 0}:${seq}:${FEED_PAGE_SIZE}`,
+      `feed:${currentUserId}:init:${refreshKey ?? 0}:${FEED_PAGE_SIZE}`,
       () =>
         getPersonalizedFeed({
           limit: FEED_PAGE_SIZE,
@@ -1130,6 +1137,10 @@ export function useStatusFeed({
     )
       .then((res) => {
         networkSucceeded = true;
+        if (initFeedInFlightKeyRef.current === initKey) {
+          initFeedInFlightKeyRef.current = null;
+        }
+        initFeedLoadedKeyRef.current = initKey;
         if (!active || !feedSessionRef.current.canCommitFirstPage(seq)) return;
         setOwnOffline(false);
         for (const item of res.items.slice(0, 4)) {
@@ -1144,18 +1155,24 @@ export function useStatusFeed({
             });
           }
         }
-        setItems(
-          replaceFeedItems(
-            reconcileStatusEdits(res.items),
-            hiddenFeedIdsRef.current,
-          ),
-        );
+        const reconciled = reconcileStatusEdits(res.items);
+        if (hasUserScrolledCachedFeedRef.current && itemsRef.current.length > 0) {
+          setItems((prev) =>
+            appendFeedItems(prev, reconciled, hiddenFeedIdsRef.current),
+          );
+        } else {
+          setItems(replaceFeedItems(reconciled, hiddenFeedIdsRef.current));
+        }
+        hasUserScrolledCachedFeedRef.current = false;
         feedSessionRef.current.markCursorBoundToSession(seq);
         setNextCursor(res.nextCursor);
         setHasMore(res.hasMore);
         setError(null);
       })
       .catch(async (err) => {
+        if (initFeedInFlightKeyRef.current === initKey) {
+          initFeedInFlightKeyRef.current = null;
+        }
         if (!active || !feedSessionRef.current.canCommitFirstPage(seq)) return;
         if (isNetworkError(err)) {
           setOwnOffline(true);
@@ -1291,73 +1308,6 @@ export function useStatusFeed({
     return () => clearTimeout(timer);
   }, [currentUserId, hasMore, isMainHomeFeed, items, nextCursor]);
 
-  // Bounded offline media prefetch for visible and nearby Home Feed video/audio
-  // posts only (never downloads the entire feed; respects 290 MB media budget).
-  useEffect(() => {
-    if (
-      !isMainHomeFeed ||
-      !isPaneActive ||
-      effectiveOffline ||
-      items.length === 0
-    ) {
-      return;
-    }
-    const startIdx = Math.max(0, viewableRange.min);
-    const endIdx = Math.min(items.length, viewableRange.max + 3);
-    const nearby = items.slice(startIdx, endIdx);
-    const tasks: { key: string; url: string; kind: "video" | "audio" | "image" }[] = [];
-
-    for (const item of nearby) {
-      if (item.type === "video" && item.videoUrl) {
-        const vKey = statusVideoKey(item.id);
-        const vUrl = resolveStatusMediaUrl(item.videoUrl) ?? item.videoUrl;
-        if (!prefetchedMediaKeysRef.current.has(vKey) && /^https?:\/\//i.test(vUrl)) {
-          prefetchedMediaKeysRef.current.add(vKey);
-          tasks.push({ key: vKey, url: vUrl, kind: "video" });
-        }
-        if (item.videoPreviewUrl) {
-          const tKey = statusVideoThumbKey(item.id);
-          const tUrl = resolveStatusMediaUrl(item.videoPreviewUrl) ?? item.videoPreviewUrl;
-          if (!prefetchedMediaKeysRef.current.has(tKey) && /^https?:\/\//i.test(tUrl)) {
-            prefetchedMediaKeysRef.current.add(tKey);
-            tasks.push({ key: tKey, url: tUrl, kind: "image" });
-          }
-        }
-      } else if (item.type === "audio" && item.audioUrl) {
-        const aKey = statusAudioKey(item.id);
-        const aUrl = resolveStatusMediaUrl(item.audioUrl) ?? item.audioUrl;
-        if (!prefetchedMediaKeysRef.current.has(aKey) && /^https?:\/\//i.test(aUrl)) {
-          prefetchedMediaKeysRef.current.add(aKey);
-          tasks.push({ key: aKey, url: aUrl, kind: "audio" });
-        }
-      }
-    }
-
-    if (tasks.length === 0) return;
-
-    for (const task of tasks) {
-      void cacheMediaFile({
-        key: task.key,
-        url: task.url,
-        kind: task.kind,
-        scope: "status",
-      }).then((localUri) => {
-        if (!isMountedRef.current || !localUri) return;
-        const activeVideoKey = activeVideoKeyRef.current;
-        const activeAudioKey = activeAudioIdRef.current
-          ? statusAudioKey(activeAudioIdRef.current)
-          : null;
-        if (task.key === activeVideoKey || task.key === activeAudioKey) {
-          pendingLocalMediaRef.current[task.key] = localUri;
-          return;
-        }
-        setLocalMedia((prev) =>
-          prev[task.key] === localUri ? prev : { ...prev, [task.key]: localUri },
-        );
-      });
-    }
-  }, [effectiveOffline, isMainHomeFeed, isPaneActive, items, viewableRange.max, viewableRange.min]);
-
   useEffect(() => {
     if (items.length === 0) return;
     const uncheckedKeys: string[] = [];
@@ -1405,7 +1355,10 @@ export function useStatusFeed({
       const readyUpdates: Record<string, string> = {};
       for (const { key, uri } of results) {
         if (!uri) continue;
-        if (key === activeVideoKey || key === activeAudioKey) {
+        const isMountedVideo =
+          key.startsWith("status-video:") &&
+          mountedVideoIdsRef.current.has(key.slice("status-video:".length));
+        if (key === activeVideoKey || key === activeAudioKey || isMountedVideo) {
           pendingLocalMediaRef.current[key] = uri;
         } else {
           readyUpdates[key] = uri;
@@ -1928,7 +1881,6 @@ export function useStatusFeed({
     ownProfile,
     activeVideoId,
     activeAudioId,
-    viewableRange,
     videoAspectRatios,
     videoMuted,
     isAppActive,

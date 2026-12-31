@@ -9,8 +9,6 @@ import type { ImageStyle, StyleProp } from "react-native";
 import { getStatusById } from "@/services/api/statuses.api";
 import { isHomeCacheScope } from "@/services/cache/cache-budget";
 import {
-  getCachedMediaUri,
-  getCachedMediaUriSync,
   registerCachedMediaFile,
   type CacheMediaScope,
 } from "@/services/cache/offline-cache";
@@ -58,10 +56,22 @@ export const ManagedRemoteImage = memo(function ManagedRemoteImage({
   preloadedLocalUri,
   onLoad,
 }: ManagedRemoteImageProps) {
-  const [localUriEntry, setLocalUriEntry] = useState<{
+  const [pinnedLocalEntry, setPinnedLocalEntry] = useState<{
     key: string;
-    uri: string;
-  } | null>(null);
+    uri: string | null;
+  }>(() => ({
+    key: cacheKey,
+    uri: preloadedLocalUri ?? null,
+  }));
+  useEffect(() => {
+    setPinnedLocalEntry((prev) =>
+      prev.key === cacheKey
+        ? prev
+        : { key: cacheKey, uri: preloadedLocalUri ?? null },
+    );
+  }, [cacheKey, preloadedLocalUri]);
+  const effectiveLocalUri =
+    pinnedLocalEntry.key === cacheKey ? pinnedLocalEntry.uri : null;
   const [refreshedRemoteUrl, setRefreshedRemoteUrl] = useState<{
     forKey: string;
     url: string;
@@ -77,27 +87,6 @@ export const ManagedRemoteImage = memo(function ManagedRemoteImage({
     (cacheKey.startsWith("status-image:")
       ? cacheKey.slice("status-image:".length)
       : undefined);
-
-  useEffect(() => {
-    if (preloadedLocalUri) return;
-    let active = true;
-    void getCachedMediaUri(cacheKey).then((uri) => {
-      if (!active || !uri) return;
-      registeredKeyRef.current = cacheKey;
-      setLocalUriEntry({ key: cacheKey, uri });
-    });
-    return () => {
-      active = false;
-    };
-  }, [cacheKey, preloadedLocalUri]);
-
-  const syncLocalUri =
-    !preloadedLocalUri && localUriEntry?.key !== cacheKey
-      ? getCachedMediaUriSync(cacheKey)
-      : null;
-  const effectiveLocalUri =
-    preloadedLocalUri ??
-    (localUriEntry?.key === cacheKey ? localUriEntry.uri : syncLocalUri);
   const rawIncomingUrl =
     refreshedRemoteUrl?.forKey === cacheKey ? refreshedRemoteUrl.url : url;
   const incomingRemoteUrl =
@@ -105,9 +94,11 @@ export const ManagedRemoteImage = memo(function ManagedRemoteImage({
   const activeRemoteUrl =
     resolveStableRemoteMediaUri(pinnedRemoteUrl, incomingRemoteUrl) ??
     incomingRemoteUrl;
-  if (activeRemoteUrl !== pinnedRemoteUrl) {
-    setPinnedRemoteUrl(activeRemoteUrl);
-  }
+  useEffect(() => {
+    if (activeRemoteUrl !== pinnedRemoteUrl) {
+      setPinnedRemoteUrl(activeRemoteUrl);
+    }
+  }, [activeRemoteUrl, pinnedRemoteUrl]);
   const isBlockedOrExpired =
     !effectiveLocalUri &&
     (failedUrl === activeRemoteUrl || !canAttemptMediaLoad(activeRemoteUrl));

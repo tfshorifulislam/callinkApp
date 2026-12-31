@@ -12,6 +12,7 @@ import {
   recordMediaLoadFailure,
   requestStatusMediaRefresh,
   resetStatusMediaUrlStateForTests,
+  resolveMountedPlayerUri,
   resolveSessionStableMediaUri,
   resolveStableRemoteMediaUri,
   stripMediaUrlToken,
@@ -304,5 +305,35 @@ describe("Status media JWT guard, deduplication, and retry controls", () => {
     // If pinned URI fails auth, a fresh valid token replaces it immediately
     recordMediaLoadFailure(token1, "Response code: 401");
     assert.equal(resolveSessionStableMediaUri(token2), token2);
+  });
+
+  it("preserves already-mounted player URI even when a local file URI resolves later", () => {
+    const futureExp = Math.floor(Date.now() / 1000) + 3600;
+    const token1 = makeFakeWorkerUrl({
+      sub: "u1",
+      key: "qmeet/statuses/u1/vid.mp4",
+      purpose: "media",
+      exp: futureExp,
+    });
+    const token2 = makeFakeWorkerUrl({
+      sub: "u1",
+      key: "qmeet/statuses/u1/vid.mp4",
+      purpose: "media",
+      exp: futureExp + 1800,
+    });
+
+    // Already-mounted player keeps token1 across token rotation AND local file:// arrival
+    assert.equal(resolveMountedPlayerUri(token1, token2), token1);
+    assert.equal(
+      resolveMountedPlayerUri(token1, "file:///cache/vid.mp4"),
+      token1,
+    );
+
+    // If the pinned URI fails/expires, it switches to the new URI
+    recordMediaLoadFailure(token1, "Response code: 401");
+    assert.equal(
+      resolveMountedPlayerUri(token1, "file:///cache/vid.mp4"),
+      "file:///cache/vid.mp4",
+    );
   });
 });

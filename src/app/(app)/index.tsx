@@ -12,7 +12,7 @@ import { NewChatModal } from "@/components/home/NewChatModal";
 import { NewGroupModal } from "@/components/home/NewGroupModal";
 import { ProfilePanel } from "@/components/home/ProfilePanel";
 import { StatusMediaViewer } from "@/components/home/StatusMediaViewer";
-import { StatusPanel } from "@/components/home/StatusPanel";
+import { FeedPanel } from "@/components/feed/FeedPanel";
 import { StatusUserSearchModal } from "@/components/home/StatusUserSearchModal";
 import {
   BottomNavBar,
@@ -611,7 +611,7 @@ export default function HomeScreen() {
                 : styles.paneHidden,
             ]}
           >
-            <StatusPanel
+            <FeedPanel
               currentUserId={currentUserId}
               chats={chats}
               refreshKey={statusRefreshKey}

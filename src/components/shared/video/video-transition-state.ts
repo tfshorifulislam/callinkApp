@@ -1,4 +1,4 @@
-export const POSTER_FADE_DURATION_MS = 160;
+export const POSTER_FADE_DURATION_MS = 250;
 const ASPECT_RATIO_EPSILON = 0.02;
 
 export type VideoPosterOverlayInput = {
@@ -125,51 +125,6 @@ export function resolveStableAspectRatio(
   if (hasNatural) return naturalAspectRatio;
   if (hasInitial) return initialAspectRatio;
   return fallbackRatio;
-}
-
-export type MountedVideoReconcileInput = {
-  currentMountedIds: ReadonlySet<string>;
-  activeVideoId: string | null;
-  visibleIds: ReadonlySet<string>;
-  isPaneActive: boolean;
-  isAppActive: boolean;
-};
-
-const MAX_MOUNTED_FEED_VIDEOS = 2;
-
-/**
- * Keeps only the active video and at most one previously active video that is
- * still partially visible in the viewport mounted (paused) until it scrolls
- * fully offscreen, bounding concurrent ExoPlayer / MediaCodec instances to
- * MAX_MOUNTED_FEED_VIDEOS while preventing mid-viewport teardown jitter.
- */
-export function reconcileMountedVideoIds({
-  currentMountedIds,
-  activeVideoId,
-  visibleIds,
-  isPaneActive,
-  isAppActive,
-}: MountedVideoReconcileInput): Set<string> {
-  if (!isPaneActive || !isAppActive) {
-    return new Set();
-  }
-  const maxPrevious = activeVideoId
-    ? MAX_MOUNTED_FEED_VIDEOS - 1
-    : MAX_MOUNTED_FEED_VIDEOS;
-  const keptPrevious: string[] = [];
-  const currentList = Array.from(currentMountedIds);
-  for (let i = currentList.length - 1; i >= 0; i -= 1) {
-    const id = currentList[i];
-    if (id !== activeVideoId && visibleIds.has(id)) {
-      keptPrevious.push(id);
-      if (keptPrevious.length >= maxPrevious) break;
-    }
-  }
-  const next = new Set<string>(keptPrevious.reverse());
-  if (activeVideoId) {
-    next.add(activeVideoId);
-  }
-  return next;
 }
 
 export function areStringSetsEqual(

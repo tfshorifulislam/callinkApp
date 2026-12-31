@@ -506,6 +506,33 @@ export function resolveStableRemoteMediaUri(
   return incomingUri;
 }
 
+/**
+ * Keeps an already-mounted video player's valid URI pinned for the lifetime of
+ * that mounted instance, even if a local `file://` cache URI resolves later.
+ * Prevents mid-playback `replaceAsync` / `sourceChange` resets on mounted players.
+ */
+export function resolveMountedPlayerUri(
+  currentPinnedUri: string | null,
+  incomingUri: string | null,
+  nowMs: number = Date.now(),
+): string | null {
+  if (!incomingUri) return null;
+  if (!currentPinnedUri) return incomingUri;
+  if (currentPinnedUri === incomingUri) return currentPinnedUri;
+
+  const currentCanonical = stripMediaUrlToken(currentPinnedUri);
+  const incomingCanonical = stripMediaUrlToken(incomingUri);
+  const isSameObject =
+    currentCanonical === incomingCanonical ||
+    !/^https?:\/\//i.test(incomingUri);
+
+  if (isSameObject && canAttemptMediaLoad(currentPinnedUri, nowMs)) {
+    return currentPinnedUri;
+  }
+
+  return incomingUri;
+}
+
 /** Local cache key for a video status post's compressed WebP thumbnail. */
 export function statusVideoThumbKey(statusId: string): string {
   return `status-video-thumb:${statusId}`;

@@ -14,7 +14,6 @@ import {
   areStringSetsEqual,
   isPlayableVideoUri,
   POSTER_FADE_DURATION_MS,
-  reconcileMountedVideoIds,
   resolveEffectiveMute,
   resolveStableAspectRatio,
   resolveVideoPosterUri,
@@ -24,6 +23,10 @@ import {
   shouldShowPosterOverlay,
   shouldShowVideoLoadingOverlay,
 } from "../src/components/shared/video/video-transition-state.ts";
+import {
+  hasSettledFeedVideoRect,
+  selectActiveFeedVideo,
+} from "../src/components/feed/feed-video-selection.ts";
 
 describe("Video transition state helpers", () => {
   it("keeps poster visible until first frame renders, and hides on error or missing poster", () => {
@@ -150,65 +153,61 @@ describe("Video transition state helpers", () => {
   });
 
   it("keeps aspect ratio stable across minor thumbnail vs track rounding differences", () => {
-    assert.equal(POSTER_FADE_DURATION_MS, 160);
+    assert.equal(POSTER_FADE_DURATION_MS, 250);
     assert.equal(resolveStableAspectRatio(0.564, 0.5625), 0.5625);
     assert.equal(resolveStableAspectRatio(16 / 9, 4 / 5), 16 / 9);
     assert.equal(resolveStableAspectRatio(null, 0.75), 0.75);
     assert.equal(resolveStableAspectRatio(null, null), 4 / 5);
   });
 
-  it("retains leaving video mounted while visible and unmounts once offscreen", () => {
-    const initial = reconcileMountedVideoIds({
-      currentMountedIds: new Set(),
-      activeVideoId: "v1",
-      visibleIds: new Set(["v1", "v2"]),
-      isPaneActive: true,
-      isAppActive: true,
-    });
-    assert.deepEqual([...initial], ["v1"]);
-
-    // Scrolling downward: v1 leaves 60% active threshold but is still >=1% visible
-    const leaving = reconcileMountedVideoIds({
-      currentMountedIds: initial,
-      activeVideoId: "v2",
-      visibleIds: new Set(["v1", "v2"]),
-      isPaneActive: true,
-      isAppActive: true,
-    });
-    assert.deepEqual([...leaving], ["v1", "v2"]);
-
-    // v1 completely exits viewport (<1% visible): unmounts offscreen
-    const offscreen = reconcileMountedVideoIds({
-      currentMountedIds: leaving,
-      activeVideoId: "v2",
-      visibleIds: new Set(["v2", "v3"]),
-      isPaneActive: true,
-      isAppActive: true,
-    });
-    assert.deepEqual([...offscreen], ["v2"]);
-    assert.equal(areStringSetsEqual(offscreen, new Set(["v2"])), true);
-
-    // App backgrounds or pane switches: unmounts mounted players
-    const backgrounded = reconcileMountedVideoIds({
-      currentMountedIds: offscreen,
-      activeVideoId: "v2",
-      visibleIds: new Set(["v2"]),
-      isPaneActive: true,
-      isAppActive: false,
-    });
-    assert.deepEqual([...backgrounded], []);
-  });
-
-  it("caps mounted feed video players to at most 2 even when 3+ videos are visible", () => {
-    const step1 = reconcileMountedVideoIds({
-      currentMountedIds: new Set(["v1", "v2"]),
-      activeVideoId: "v3",
-      visibleIds: new Set(["v1", "v2", "v3"]),
-      isPaneActive: true,
-      isAppActive: true,
-    });
-    assert.deepEqual([...step1], ["v2", "v3"]);
-    assert.equal(step1.size, 2);
+  it("selects at most one feed video and waits for viewport settle before activating", () => {
+    const windowWidth = 390;
+    const windowHeight = 844;
+    assert.equal(
+      selectActiveFeedVideo([], windowWidth, windowHeight),
+      null,
+    );
+    assert.equal(
+      selectActiveFeedVideo(
+        [{ id: "a", rect: { x: 84, y: 760, width: 290, height: 340 } }],
+        windowWidth,
+        windowHeight,
+      ),
+      null,
+    );
+    assert.equal(
+      selectActiveFeedVideo(
+        [
+          { id: "a", rect: { x: 84, y: 120, width: 290, height: 340 } },
+          { id: "b", rect: { x: 84, y: 520, width: 290, height: 340 } },
+        ],
+        windowWidth,
+        windowHeight,
+      ),
+      "a",
+    );
+    assert.equal(
+      selectActiveFeedVideo(
+        [{ id: "b", rect: { x: 84, y: 80, width: 290, height: 340 } }],
+        windowWidth,
+        windowHeight,
+      ),
+      "b",
+    );
+    assert.equal(
+      hasSettledFeedVideoRect(
+        { x: 84, y: 120, width: 290, height: 340 },
+        { x: 84, y: 121, width: 290, height: 340 },
+      ),
+      true,
+    );
+    assert.equal(
+      hasSettledFeedVideoRect(
+        { x: 84, y: 120, width: 290, height: 340 },
+        { x: 84, y: 220, width: 290, height: 340 },
+      ),
+      false,
+    );
   });
 
   it("defers video mount on profile reopen until saved scroll position is restored", () => {

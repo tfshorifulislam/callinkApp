@@ -1,5 +1,5 @@
 /**
- * Pure feed-session state coordinator shared by StatusPanel to guarantee:
+ * Pure feed-session state coordinator shared by FeedPanel to guarantee:
  * - pull-to-refresh invalidates any active pagination cursor / in-flight loadMore
  * - stale first-page or loadMore responses cannot overwrite a newer refresh
  * - first-page refreshes replace existing feed items instead of appending

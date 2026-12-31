@@ -1,4 +1,4 @@
-import { useRouter } from "expo-router";
+import { router } from "expo-router";
 import { memo, useMemo } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
@@ -75,7 +75,6 @@ const ExpandableText = memo(function ExpandableText({
   theme: themeProp,
 }: ExpandableTextProps) {
   const theme = useTheme();
-  const router = useRouter();
   const resolvedTheme = themeProp ?? theme;
   const parts = useMemo(() => parseTextTokens(text ?? ""), [text]);
   const mentionByUsername = useMemo(() => {

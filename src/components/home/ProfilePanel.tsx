@@ -15,7 +15,7 @@ import {
 } from "react-native";
 
 import { StatusMediaViewer } from "@/components/home/StatusMediaViewer";
-import { StatusPanel } from "@/components/home/StatusPanel";
+import { FeedPanel } from "@/components/feed/FeedPanel";
 import { ProfileHeader } from "@/components/profile/ProfileHeader";
 import { ProfileInfo } from "@/components/profile/ProfileInfo";
 import { ProfilePosts } from "@/components/profile/ProfilePosts";
@@ -400,7 +400,7 @@ function ProfilePanelInner({
                 : styles.tabPaneHidden,
             ]}
           >
-            <StatusPanel
+            <FeedPanel
               currentUserId={currentUserId}
               chats={chats}
               isOffline={isOffline}
@@ -431,7 +431,7 @@ function ProfilePanelInner({
                 : styles.tabPaneHidden,
             ]}
           >
-            <StatusPanel
+            <FeedPanel
               currentUserId={currentUserId}
               chats={chats}
               isOffline={isOffline}

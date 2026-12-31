@@ -1,11 +1,10 @@
-import { useRouter } from "expo-router";
+import { router } from "expo-router";
 import { ChevronRight, Ellipsis, RefreshCw } from "lucide-react-native";
-import { memo, useCallback, useMemo } from "react";
+import { memo, useCallback, useMemo, type ComponentRef } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { PollCard } from "@/components/home/PollCard";
 import { StatusActions } from "@/components/home/StatusActions";
-import { FEED_AVATAR_CONTENT_GAP } from "@/components/home/StatusHeader";
 import { StatusMedia } from "@/components/home/StatusMedia";
 import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
 import { ExpandableText } from "@/components/shared/ExpandableText";
@@ -42,7 +41,6 @@ export interface StatusCardProps {
   isActiveVideo: boolean;
   isActiveAudio: boolean;
   shouldMountVideo: boolean;
-  isFeedActive?: boolean;
   cachedVideoAspectRatio?: number;
   videoMuted: boolean;
   onAuthorPress: (author: StatusAuthor | undefined) => void;
@@ -57,6 +55,10 @@ export interface StatusCardProps {
   onAudioPlaybackStart: (item: StatusItem) => void;
   onOpenMedia?: (item: StatusItem) => void;
   onVideoAspectRatio?: (postId: string, ratio: number) => void;
+  onRegisterVideoSurface?: (
+    postId: string,
+    ref: ComponentRef<typeof View> | null,
+  ) => void;
   onPollUpdated?: (statusId: string, updatedPoll: PollData) => void;
 }
 
@@ -78,7 +80,6 @@ export const StatusCard = memo(function StatusCard({
   isActiveVideo,
   isActiveAudio,
   shouldMountVideo,
-  isFeedActive = true,
   cachedVideoAspectRatio,
   videoMuted,
   onAuthorPress,
@@ -93,9 +94,9 @@ export const StatusCard = memo(function StatusCard({
   onAudioPlaybackStart,
   onOpenMedia,
   onVideoAspectRatio,
+  onRegisterVideoSurface,
   onPollUpdated,
 }: StatusCardProps) {
-  const router = useRouter();
   const relativeTime = useMemo(
     () => formatRelativeTime(item.createdAt),
     [item.createdAt],
@@ -116,19 +117,52 @@ export const StatusCard = memo(function StatusCard({
   const isQuoteRepost = Boolean(item.repost?.quoteText);
   const isNormalRepost = Boolean(item.repost && !item.repost.quoteText);
 
+  const handlePressRepostAuthor = useCallback(() => {
+    if (!item.repost) return;
+    onAuthorPress({
+      id: item.repost.user.id,
+      name: item.repost.user.name,
+      username: item.repost.user.username,
+      avatarUrl: item.repost.user.avatarUrl,
+    });
+  }, [item.repost, onAuthorPress]);
+
+  const handlePressHeaderAuthor = useCallback(() => {
+    if (isQuoteRepost && item.repost) {
+      onAuthorPress({
+        id: item.repost.user.id,
+        name: item.repost.user.name,
+        username: item.repost.user.username,
+        avatarUrl: item.repost.user.avatarUrl,
+      });
+      return;
+    }
+    onAuthorPress(item.author);
+  }, [isQuoteRepost, item.author, item.repost, onAuthorPress]);
+
+  const handlePressMenu = useCallback(() => {
+    onOpenMenu(item);
+  }, [item, onOpenMenu]);
+
+  const handlePressHide = useCallback(() => {
+    onHidePost(item);
+  }, [item, onHidePost]);
+
+  const handlePressQuotedAuthor = useCallback(() => {
+    onAuthorPress(item.author);
+  }, [item.author, onAuthorPress]);
+
+  const handlePressSpace = useCallback(() => {
+    if (!item.space?.id) return;
+    router.push(`/space/${item.space.id}` as never);
+  }, [item.space?.id]);
+
   return (
     <View style={styles.postItem}>
       {isNormalRepost && item.repost ? (
         <Pressable
           accessibilityRole="button"
-          onPress={() =>
-            onAuthorPress({
-              id: item.repost!.user.id,
-              name: item.repost!.user.name,
-              username: item.repost!.user.username,
-              avatarUrl: item.repost!.user.avatarUrl,
-            })
-          }
+          onPress={handlePressRepostAuthor}
           style={styles.repostBannerRow}
         >
           <RefreshCw size={13} color={theme.textSecondary} strokeWidth={2} />
@@ -146,18 +180,7 @@ export const StatusCard = memo(function StatusCard({
           accessibilityLabel={`View ${item.author?.name ?? "author"}'s profile`}
           accessibilityRole="button"
           hitSlop={4}
-          onPress={() =>
-            onAuthorPress(
-              isQuoteRepost && item.repost
-                ? {
-                    id: item.repost.user.id,
-                    name: item.repost.user.name,
-                    username: item.repost.user.username,
-                    avatarUrl: item.repost.user.avatarUrl,
-                  }
-                : item.author,
-            )
-          }
+          onPress={handlePressHeaderAuthor}
           style={({ pressed }) => [styles.avatarRail, pressed && styles.pressed]}
         >
           <AvatarBadge
@@ -183,18 +206,7 @@ export const StatusCard = memo(function StatusCard({
                   accessibilityLabel={`View ${item.author?.name ?? "author"}'s profile`}
                   accessibilityRole="button"
                   hitSlop={4}
-                  onPress={() =>
-                    onAuthorPress(
-                      isQuoteRepost && item.repost
-                        ? {
-                            id: item.repost.user.id,
-                            name: item.repost.user.name,
-                            username: item.repost.user.username,
-                            avatarUrl: item.repost.user.avatarUrl,
-                          }
-                        : item.author,
-                    )
-                  }
+                  onPress={handlePressHeaderAuthor}
                   style={({ pressed }) => [
                     styles.authorNameTap,
                     pressed && styles.pressed,
@@ -217,9 +229,7 @@ export const StatusCard = memo(function StatusCard({
                     accessibilityLabel={`Open Space ${item.space.name}`}
                     accessibilityRole="button"
                     hitSlop={4}
-                    onPress={() =>
-                      router.push(`/space/${item.space!.id}` as never)
-                    }
+                    onPress={handlePressSpace}
                     style={({ pressed }) => [
                       styles.spaceTagTap,
                       pressed && styles.pressed,
@@ -254,7 +264,7 @@ export const StatusCard = memo(function StatusCard({
               accessibilityLabel="Post options"
               accessibilityRole="button"
               hitSlop={10}
-              onPress={() => onOpenMenu(item)}
+              onPress={handlePressMenu}
               style={({ pressed }) => [
                 styles.postMenuButton,
                 pressed && styles.pressed,
@@ -282,7 +292,7 @@ export const StatusCard = memo(function StatusCard({
               <Pressable
                 accessibilityLabel="Hide this suggested post"
                 hitSlop={8}
-                onPress={() => onHidePost(item)}
+                onPress={handlePressHide}
                 style={({ pressed }) => (pressed ? styles.pressed : undefined)}
               >
                 <Text
@@ -312,7 +322,7 @@ export const StatusCard = memo(function StatusCard({
                 ]}
               >
                 <Pressable
-                  onPress={() => onAuthorPress(item.author)}
+                  onPress={handlePressQuotedAuthor}
                   style={styles.quotedAuthorRow}
                 >
                   <AvatarBadge
@@ -350,13 +360,13 @@ export const StatusCard = memo(function StatusCard({
                     isActiveVideo={isActiveVideo}
                     isActiveAudio={isActiveAudio}
                     shouldMountVideo={shouldMountVideo}
-                    isFeedActive={isFeedActive}
                     cachedVideoAspectRatio={cachedVideoAspectRatio}
                     videoMuted={videoMuted}
                     onToggleMute={onToggleMute}
                     onAudioPlaybackStart={onAudioPlaybackStart}
                     onOpenMedia={onOpenMedia}
                     onVideoAspectRatio={onVideoAspectRatio}
+                    onRegisterVideoSurface={onRegisterVideoSurface}
                   />
                 ) : null}
                 {item.type === "poll" && item.poll ? (
@@ -376,14 +386,7 @@ export const StatusCard = memo(function StatusCard({
                   text={item.textContent}
                   textStyle={styles.captionText}
                   mentionedUsers={item.mentionedUsers}
-                  onPressMention={(mention) =>
-                    onAuthorPress({
-                      id: mention.id,
-                      name: mention.username,
-                      username: mention.username,
-                      avatarUrl: null,
-                    })
-                  }
+                  onPressMention={handlePressMention}
                   theme={theme}
                 />
               ) : null}
@@ -401,13 +404,13 @@ export const StatusCard = memo(function StatusCard({
                   isActiveVideo={isActiveVideo}
                   isActiveAudio={isActiveAudio}
                   shouldMountVideo={shouldMountVideo}
-                  isFeedActive={isFeedActive}
                   cachedVideoAspectRatio={cachedVideoAspectRatio}
                   videoMuted={videoMuted}
                   onToggleMute={onToggleMute}
                   onAudioPlaybackStart={onAudioPlaybackStart}
                   onOpenMedia={onOpenMedia}
                   onVideoAspectRatio={onVideoAspectRatio}
+                  onRegisterVideoSurface={onRegisterVideoSurface}
                 />
               ) : null}
               {item.type === "poll" && item.poll ? (
@@ -454,7 +457,7 @@ const styles = StyleSheet.create({
   postRow: {
     alignItems: "flex-start",
     flexDirection: "row",
-    gap: FEED_AVATAR_CONTENT_GAP,
+    gap: 8,
     paddingHorizontal: 16,
     paddingTop: 14,
     paddingBottom: 14,

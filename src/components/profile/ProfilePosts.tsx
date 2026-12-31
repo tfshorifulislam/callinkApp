@@ -5,7 +5,7 @@ import {
   type NativeSyntheticEvent,
 } from "react-native";
 
-import { StatusPanel } from "@/components/home/StatusPanel";
+import { FeedPanel } from "@/components/feed/FeedPanel";
 import { EmptyState } from "@/components/shared/EmptyState";
 import type { Chat, StatusAuthor, StatusItem } from "@/types/chat";
 
@@ -24,7 +24,7 @@ export interface ProfilePostsProps {
 }
 
 /**
- * Profile feed list displaying only the viewed user's posts via StatusPanel's
+ * Profile feed list displaying only the viewed user's posts via FeedPanel's
  * author-filter mode, with the ProfileInfo header scrolling above the posts.
  */
 export const ProfilePosts = memo(function ProfilePosts({
@@ -52,7 +52,7 @@ export const ProfilePosts = memo(function ProfilePosts({
   }
 
   return (
-    <StatusPanel
+    <FeedPanel
       currentUserId={currentUserId}
       chats={chats}
       isOffline={isOffline}
