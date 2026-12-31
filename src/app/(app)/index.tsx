@@ -561,6 +561,7 @@ export default function HomeScreen() {
       >
         {viewingUser ? (
           <ProfilePanel
+            key={viewingUser.id}
             currentUserId={currentUserId}
             viewedUserId={viewingUser.id}
             isOwnProfile={false}

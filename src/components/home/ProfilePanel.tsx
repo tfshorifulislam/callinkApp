@@ -121,40 +121,12 @@ function ProfilePanelInner({
   const handleSelectProfileTab = useCallback(
     (tab: "posts" | "reposts" | "saved") => {
       setProfileTab(tab);
+      if (tab === "reposts" || tab === "saved") {
+        setVisitedTabs((prev) => (prev[tab] ? prev : { ...prev, [tab]: true }));
+      }
     },
     [],
   );
-
-  // Defer mounting heavy unvisited tab feeds (StatusPanel + FlatList + hooks)
-  // until after the tab switch and underline spring start, so the first tap
-  // responds immediately without blocking the JS thread.
-  useEffect(() => {
-    if (activeProfileTab !== "reposts" && activeProfileTab !== "saved") {
-      return;
-    }
-    if (visitedTabs[activeProfileTab]) {
-      return;
-    }
-    const targetTab = activeProfileTab;
-    let cancelled = false;
-    let raf2 = 0;
-    const mount = () => {
-      if (cancelled) return;
-      setVisitedTabs((prev) =>
-        prev[targetTab] ? prev : { ...prev, [targetTab]: true },
-      );
-    };
-    const raf1 = requestAnimationFrame(() => {
-      raf2 = requestAnimationFrame(mount);
-    });
-    const fallbackTimer = setTimeout(mount, 80);
-    return () => {
-      cancelled = true;
-      cancelAnimationFrame(raf1);
-      if (raf2) cancelAnimationFrame(raf2);
-      clearTimeout(fallbackTimer);
-    };
-  }, [activeProfileTab, visitedTabs]);
 
   const [ownCachedProfile, setOwnCachedProfile] = useState<UserProfile | null>(
     () =>
@@ -447,11 +419,6 @@ function ProfilePanelInner({
               onScroll={onScroll}
             />
           </View>
-        ) : activeProfileTab === "reposts" ? (
-          <View style={styles.tabPane}>
-            {profileHeaderWithTabs}
-            <ProfileTabSkeleton borderColor={theme.border} fillColor={theme.backgroundElement} />
-          </View>
         ) : null}
 
         {isOwnProfile && visitedTabs.saved ? (
@@ -482,11 +449,6 @@ function ProfilePanelInner({
               onScroll={onScroll}
             />
           </View>
-        ) : isOwnProfile && activeProfileTab === "saved" ? (
-          <View style={styles.tabPane}>
-            {profileHeaderWithTabs}
-            <ProfileTabSkeleton borderColor={theme.border} fillColor={theme.backgroundElement} />
-          </View>
         ) : null}
       </View>
 
@@ -495,41 +457,6 @@ function ProfilePanelInner({
         item={mediaViewerItem as StatusItem}
         onClose={() => setMediaViewerItem(null)}
       />
-    </View>
-  );
-}
-
-export function ProfileTabSkeleton({
-  borderColor,
-  fillColor,
-}: {
-  borderColor: string;
-  fillColor: string;
-}) {
-  return (
-    <View style={styles.skeletonWrap} accessibilityElementsHidden>
-      {[0, 1, 2].map((idx) => (
-        <View
-          key={idx}
-          style={[styles.skeletonRow, { borderBottomColor: borderColor }]}
-        >
-          <View style={[styles.skeletonAvatar, { backgroundColor: fillColor }]} />
-          <View style={styles.skeletonBody}>
-            <View style={styles.skeletonMetaRow}>
-              <View style={[styles.skeletonAuthor, { backgroundColor: fillColor }]} />
-              <View style={[styles.skeletonTime, { backgroundColor: fillColor }]} />
-            </View>
-            <View style={[styles.skeletonLineLong, { backgroundColor: fillColor }]} />
-            <View style={[styles.skeletonLineMed, { backgroundColor: fillColor }]} />
-            <View style={styles.skeletonActionsRow}>
-              <View style={[styles.skeletonAction, { backgroundColor: fillColor }]} />
-              <View style={[styles.skeletonAction, { backgroundColor: fillColor }]} />
-              <View style={[styles.skeletonAction, { backgroundColor: fillColor }]} />
-              <View style={[styles.skeletonAction, { backgroundColor: fillColor }]} />
-            </View>
-          </View>
-        </View>
-      ))}
     </View>
   );
 }
@@ -544,61 +471,6 @@ const styles = StyleSheet.create({
   tabPane: { flex: 1 },
   tabPaneVisible: { display: "flex" },
   tabPaneHidden: { display: "none" },
-  skeletonWrap: {
-    flex: 1,
-  },
-  skeletonRow: {
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    flexDirection: "row",
-    gap: 8,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-  },
-  skeletonAvatar: {
-    borderRadius: 19,
-    height: 38,
-    width: 38,
-  },
-  skeletonBody: {
-    flex: 1,
-    gap: 6,
-  },
-  skeletonMetaRow: {
-    alignItems: "center",
-    flexDirection: "row",
-    gap: 6,
-    minHeight: 20,
-  },
-  skeletonAuthor: {
-    borderRadius: 6,
-    height: 13,
-    width: 110,
-  },
-  skeletonTime: {
-    borderRadius: 5,
-    height: 11,
-    width: 28,
-  },
-  skeletonLineLong: {
-    borderRadius: 6,
-    height: 13,
-    width: "90%",
-  },
-  skeletonLineMed: {
-    borderRadius: 6,
-    height: 13,
-    width: "62%",
-  },
-  skeletonActionsRow: {
-    flexDirection: "row",
-    gap: 20,
-    marginTop: 4,
-  },
-  skeletonAction: {
-    borderRadius: 7,
-    height: 14,
-    width: 28,
-  },
   unavailableContainer: {
     flex: 1,
     alignItems: "center",
