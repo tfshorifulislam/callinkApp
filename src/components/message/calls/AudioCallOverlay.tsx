@@ -31,7 +31,7 @@ export function AudioCallOverlay() {
     dismissEnded,
   } = useCall();
 
-  const peerName = peer?.name || peer?.username || "QMeet User";
+  const peerName = peer?.name || peer?.username || "beeSky User";
 
   let statusLine = "";
 

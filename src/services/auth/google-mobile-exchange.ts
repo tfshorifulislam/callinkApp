@@ -118,8 +118,8 @@ export async function exchangeGoogleIdToken(params: {
       throw new MobileAuthExchangeError(
         'network',
         isTimeout
-          ? 'QMeet server took too long to respond. Please try again.'
-          : `Could not reach QMeet server (${apiBaseUrl}). Check your network connection.`
+          ? 'beeSky server took too long to respond. Please try again.'
+          : `Could not reach beeSky server (${apiBaseUrl}). Check your network connection.`
       );
     } finally {
       clearTimeout(timer);

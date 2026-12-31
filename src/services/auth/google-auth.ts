@@ -131,8 +131,8 @@ async function fetchMe(
     throw new AuthError(
       'network',
       isTimeout
-        ? 'QMeet server took too long to respond. Please try again.'
-        : `Could not reach QMeet server (${API_BASE_URL}). Check your network connection.`
+        ? 'beeSky server took too long to respond. Please try again.'
+        : `Could not reach beeSky server (${API_BASE_URL}). Check your network connection.`
     );
   }
 
@@ -156,7 +156,7 @@ async function fetchMe(
     }
     throw new AuthError(
       'unknown',
-      body?.message || `Failed to verify QMeet account (${response.status}).`
+      body?.message || `Failed to verify beeSky account (${response.status}).`
     );
   }
 

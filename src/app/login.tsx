@@ -83,7 +83,7 @@ export default function LoginScreen() {
                   style={styles.brandLogoIcon}
                   resizeMode="contain"
                 />
-                <Text style={styles.brandWordmark}>meet</Text>
+                <Text style={styles.brandWordmark}>beeSky</Text>
               </View>
             </View>
 

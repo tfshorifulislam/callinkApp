@@ -605,7 +605,7 @@ export default function StatusSearchScreen() {
           <Text
             style={[styles.emptyTitle, { color: theme.text, marginTop: 12 }]}
           >
-            Search QMeet
+            Search beeSky
           </Text>
           <Text style={[styles.emptySub, { color: theme.textSecondary }]}>
             Type a name, @username, keyword, or #hashtag and press Search.

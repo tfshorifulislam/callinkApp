@@ -271,7 +271,7 @@ export default function EditProfileScreen() {
       <View style={styles.avatarSection}>
         <AvatarBadge
           uri={pickedAvatar?.uri ?? profile?.avatarUrl ?? null}
-          name={profile?.name || name || "QMeet"}
+          name={profile?.name || name || "beeSky"}
           size={84}
         />
 

@@ -35,7 +35,7 @@ export function parseIncomingCallPayload(
     callerName:
       typeof raw?.callerName === 'string' && raw.callerName.trim()
         ? raw.callerName.trim()
-        : 'QMeet User',
+        : 'beeSky User',
     callerUsername:
       typeof raw?.callerUsername === 'string' && raw.callerUsername.trim()
         ? raw.callerUsername.trim()

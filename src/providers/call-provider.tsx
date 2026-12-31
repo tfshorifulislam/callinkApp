@@ -555,7 +555,7 @@ export function CallProvider({ children }: PropsWithChildren) {
         void dismissIncomingCallNotification();
         void startActiveCallForegroundNotification({
           callId,
-          peerName: peerRef.current?.name || 'QMeet User',
+          peerName: peerRef.current?.name || 'beeSky User',
           callType: type,
         });
 
@@ -619,7 +619,7 @@ export function CallProvider({ children }: PropsWithChildren) {
             callId: payload.call.id,
             conversationId: payload.call.conversationId,
             callerId: payload.caller?.id ?? payload.call.callerId,
-            callerName: payload.caller?.name || 'QMeet User',
+            callerName: payload.caller?.name || 'beeSky User',
             callerUsername: payload.caller?.username ?? null,
             callerAvatarUrl: payload.caller?.avatarUrl,
             callType: payload.call.callType,
@@ -953,7 +953,7 @@ export function CallProvider({ children }: PropsWithChildren) {
       setPeer(
         active.caller ?? {
           id: active.callerId,
-          name: 'QMeet User',
+          name: 'beeSky User',
           username: null,
           avatarUrl: null,
         }
@@ -1001,7 +1001,7 @@ export function CallProvider({ children }: PropsWithChildren) {
           callId: call.id,
           conversationId: call.conversationId,
           callerId: caller?.id ?? call.callerId,
-          callerName: caller?.name || 'QMeet User',
+          callerName: caller?.name || 'beeSky User',
           callerUsername: caller?.username ?? null,
           callerAvatarUrl: caller?.avatarUrl ?? null,
           callType: call.callType,
@@ -1057,7 +1057,7 @@ export function CallProvider({ children }: PropsWithChildren) {
           setPeer(
             active.caller ?? {
               id: parsed.callerId ?? active.callerId,
-              name: parsed.callerName ?? 'QMeet User',
+              name: parsed.callerName ?? 'beeSky User',
               username: parsed.callerUsername,
               avatarUrl: parsed.callerAvatarUrl,
             }
@@ -1516,7 +1516,7 @@ export function CallProvider({ children }: PropsWithChildren) {
       setPeer(
         optimisticCall.caller ?? {
           id: optimisticCall.callerId,
-          name: 'QMeet User',
+          name: 'beeSky User',
           username: null,
           avatarUrl: null,
         }

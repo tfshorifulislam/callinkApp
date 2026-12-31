@@ -302,7 +302,7 @@ export default function RunAdScreen() {
       await load();
       Alert.alert(
         'Campaign submitted',
-        'Your campaign is pending review. It will go live once approved by the QMeet team.'
+        'Your campaign is pending review. It will go live once approved by the beeSky team.'
       );
     } catch (err) {
       Alert.alert(
@@ -447,7 +447,7 @@ export default function RunAdScreen() {
   const listHeader = (
     <View style={styles.listHeader}>
       <Text style={[styles.note, { color: theme.textSecondary }]}>
-        Campaigns are reviewed by QMeet before they go live. No payment
+        Campaigns are reviewed by beeSky before they go live. No payment
         is taken in this version — a campaign only starts delivering
         after approval.
       </Text>

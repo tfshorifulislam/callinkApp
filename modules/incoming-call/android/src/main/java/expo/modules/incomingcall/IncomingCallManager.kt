@@ -571,7 +571,7 @@ object IncomingCallManager {
       .setCategory(NotificationCompat.CATEGORY_CALL)
       .setPriority(NotificationCompat.PRIORITY_MAX)
       .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-      .setColor(0xFF1D9BF0.toInt())
+      .setColor(0xFF0085FF.toInt())
       .setOngoing(true)
       .setAutoCancel(false)
       .setOnlyAlertOnce(avatarBitmap != null)

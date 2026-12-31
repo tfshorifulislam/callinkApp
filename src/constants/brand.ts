@@ -1,7 +1,7 @@
 import { Colors } from '@/constants/theme';
 
 export const Brand = {
-  name: 'QMeet',
+  name: 'beeSky',
   tagline: 'Connect with people who matter.',
   splashTagline: 'Private. Fast. Connected.',
   colors: {

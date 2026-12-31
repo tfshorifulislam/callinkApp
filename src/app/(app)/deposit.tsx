@@ -53,7 +53,7 @@ function fallbackInstructions(label: string): string[] {
     "4. Enter the amount you want to deposit",
     "5. Complete the transaction",
     "6. Copy the transaction ID (TrxID)",
-    "7. Return to QMeet",
+    "7. Return to beeSky",
     "8. Enter the transaction ID below and submit your request.",
     "Important: Send the money first, then submit this form.",
   ];

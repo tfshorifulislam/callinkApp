@@ -356,7 +356,7 @@ export default function MonetizationScreen() {
           </Text>
           <Text style={[styles.sectionSub, { color: theme.textSecondary }]}>
             All three criteria must be met before you can request monetization.
-            Progress is verified by QMeet servers.
+            Progress is verified by beeSky servers.
           </Text>
 
           {eligibility?.criteria

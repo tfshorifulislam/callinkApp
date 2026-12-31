@@ -18,17 +18,12 @@ export const FeedHeader = memo(function FeedHeader() {
 
   return (
     <View style={styles.header}>
-      <View
-        accessible
-        accessibilityLabel="QMeet"
-        style={styles.wordmarkWrap}
-      >
+      <View accessible accessibilityLabel="beeSky" style={styles.wordmarkWrap}>
         <Image
-          source={require("@/assets/images/header-logo.png")}
+          source={require("@/assets/images/beesky.png")}
           style={styles.logo}
           resizeMode="contain"
         />
-        <Text style={[styles.wordmark, { color: theme.primary }]}>meet</Text>
       </View>
 
       <Pressable
@@ -40,10 +35,7 @@ export const FeedHeader = memo(function FeedHeader() {
         accessibilityRole="button"
         hitSlop={10}
         onPress={() => router.push("/notifications")}
-        style={({ pressed }) => [
-          styles.iconButton,
-          pressed && styles.pressed,
-        ]}
+        style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
       >
         <Bell size={19} color={theme.text} strokeWidth={1.85} />
         {unreadCount > 0 ? (
@@ -56,7 +48,9 @@ export const FeedHeader = memo(function FeedHeader() {
               },
             ]}
           >
-            <Text style={[styles.badgeText, { color: theme.primaryForeground }]}>
+            <Text
+              style={[styles.badgeText, { color: theme.primaryForeground }]}
+            >
               {unreadCount > 99 ? "99+" : unreadCount}
             </Text>
           </View>
@@ -102,7 +96,7 @@ export const FeedComposerPrompt = memo(function FeedComposerPrompt({
           numberOfLines={1}
           style={[styles.composerPlaceholder, { color: theme.textSecondary }]}
         >
-          Start a thread...
+          Start a beeSky...
         </Text>
         <Feather size={16} color={theme.primary} strokeWidth={2} />
       </Pressable>
@@ -121,22 +115,15 @@ const styles = StyleSheet.create({
     paddingTop: 4,
   },
   wordmarkWrap: {
-    alignItems: "center",
-    flexDirection: "row",
-    gap: 4,
     height: 34,
+    justifyContent: "center",
+    overflow: "hidden",
+    width: 78,
   },
   logo: {
-    borderRadius: 7,
-    height: 28,
-    width: 28,
-  },
-  wordmark: {
-    fontSize: 22,
-    fontWeight: "700",
-    includeFontPadding: false,
-    letterSpacing: -0.5,
-    lineHeight: 27,
+    height: 88,
+    marginLeft: -6,
+    width: 88,
   },
   iconButton: {
     alignItems: "center",

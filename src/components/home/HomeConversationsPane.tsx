@@ -118,7 +118,7 @@ export const HomeConversationsPane = memo(function HomeConversationsPane({
     () => (
       <EmptyState
         title={emptyTitle}
-        subtitle="Tap the compose icon to start messaging on QMeet."
+        subtitle="Tap the compose icon to start messaging on beeSky."
         titleStyle={styles.emptyTitle}
       />
     ),

@@ -207,7 +207,7 @@ export async function displayFullScreenIncomingCall(input: {
     const notification: Notification = {
       id: INCOMING_NOTIFICATION_ID,
       title: `Incoming ${input.callType} call`,
-      body: `${input.callerName} is calling you on QMeet`,
+      body: `${input.callerName} is calling you on beeSky`,
       data: {
         callId: input.callId,
         callType: input.callType,
@@ -216,7 +216,7 @@ export async function displayFullScreenIncomingCall(input: {
       android: {
         channelId: INCOMING_CHANNEL_ID,
         smallIcon: 'notification_icon',
-        color: '#1D9BF0',
+        color: '#0085FF',
         category: AndroidCategory.CALL,
         importance: AndroidImportance.HIGH,
         visibility: AndroidVisibility.PUBLIC,
@@ -303,7 +303,7 @@ export async function startActiveCallForegroundNotification(input: {
       android: {
         channelId: ACTIVE_CHANNEL_ID,
         smallIcon: 'notification_icon',
-        color: '#1D9BF0',
+        color: '#0085FF',
         category: AndroidCategory.CALL,
         importance: AndroidImportance.DEFAULT,
         asForegroundService: true,

@@ -67,6 +67,10 @@ import {
   subscribeProfilePostsCache,
   updateProfilePostsCacheItems,
 } from "@/services/cache/profile-posts-cache";
+import {
+  fetchBlueskyWhatsHotFeed,
+  isBlueskyFeedEnabled,
+} from "@/services/bluesky/bluesky-feed";
 import { useConnectivity } from "@/services/network/connectivity";
 import { getSocket, SOCKET_EVENTS } from "@/services/socket";
 import {
@@ -523,6 +527,8 @@ export function useStatusFeed({
   const initFeedLoadedKeyRef = useRef<string | null>(null);
   const initFeedInFlightKeyRef = useRef<string | null>(null);
   const hasUserScrolledCachedFeedRef = useRef(false);
+  const blueskyCursorRef = useRef<string | null>(null);
+  const blueskyHasMoreRef = useRef(false);
 
   const handleViewableItemsChanged = useCallback(
     ({
@@ -787,10 +793,20 @@ export function useStatusFeed({
           return;
         }
         const refreshSeed = createFeedRefreshSeed();
-        const res = await getPersonalizedFeed({
-          limit: FEED_PAGE_SIZE,
-          seed: refreshSeed,
-        });
+        const shouldFetchBluesky = isMainHomeFeed && isBlueskyFeedEnabled();
+        if (shouldFetchBluesky) {
+          blueskyCursorRef.current = null;
+          blueskyHasMoreRef.current = false;
+        }
+        const [res, bskyRes] = await Promise.all([
+          getPersonalizedFeed({
+            limit: FEED_PAGE_SIZE,
+            seed: refreshSeed,
+          }),
+          shouldFetchBluesky
+            ? fetchBlueskyWhatsHotFeed({ cursor: null })
+            : Promise.resolve(null),
+        ]);
         if (!feedSessionRef.current.canCommitFirstPage(seq)) return;
         setOwnOffline(false);
         for (const item of res.items.slice(0, 4)) {
@@ -805,19 +821,30 @@ export function useStatusFeed({
             });
           }
         }
-        setItems(
-          replaceFeedItems(
-            reconcileStatusEdits(res.items),
-            hiddenFeedIdsRef.current,
-          ),
+        const qmeetInitial = replaceFeedItems(
+          reconcileStatusEdits(res.items),
+          hiddenFeedIdsRef.current,
         );
+        const mergedInitial =
+          bskyRes && bskyRes.items.length > 0
+            ? appendFeedItems(
+                qmeetInitial,
+                bskyRes.items,
+                hiddenFeedIdsRef.current,
+              )
+            : qmeetInitial;
+        setItems(mergedInitial);
         if (isMainHomeFeed) {
           initFeedLoadedKeyRef.current = `${currentUserId}:${refreshKey ?? 0}`;
           initFeedInFlightKeyRef.current = null;
         }
+        if (bskyRes) {
+          blueskyCursorRef.current = bskyRes.cursor;
+          blueskyHasMoreRef.current = bskyRes.hasMore;
+        }
         feedSessionRef.current.markCursorBoundToSession(seq);
         setNextCursor(res.nextCursor);
-        setHasMore(res.hasMore);
+        setHasMore(res.hasMore || Boolean(bskyRes?.hasMore));
       } catch (err) {
         if (!feedSessionRef.current.canCommitFirstPage(seq)) return;
         if (isAuthorFilterMode) {
@@ -1302,8 +1329,10 @@ export function useStatusFeed({
 
   useEffect(() => {
     if (!isMainHomeFeed || !currentUserId || items.length === 0) return;
+    const qmeetOnly = items.filter((item) => !item.isReadOnly);
+    if (qmeetOnly.length === 0) return;
     const timer = setTimeout(() => {
-      void saveCachedFeed(currentUserId, items, nextCursor, hasMore);
+      void saveCachedFeed(currentUserId, qmeetOnly, nextCursor, hasMore);
     }, 400);
     return () => clearTimeout(timer);
   }, [currentUserId, hasMore, isMainHomeFeed, items, nextCursor]);
@@ -1312,6 +1341,7 @@ export function useStatusFeed({
     if (items.length === 0) return;
     const uncheckedKeys: string[] = [];
     for (const item of items) {
+      if (item.isReadOnly) continue;
       const keysForItem: string[] = [];
       if (item.type === "video" && item.videoUrl) {
         keysForItem.push(statusVideoKey(item.id));
@@ -1581,28 +1611,58 @@ export function useStatusFeed({
       }
       return;
     }
-    if (!feedSessionRef.current.canStartLoadMore(hasMore, nextCursor)) {
+    const canLoadQmeet = feedSessionRef.current.canStartLoadMore(
+      hasMore,
+      nextCursor,
+    );
+    const canLoadBluesky =
+      isMainHomeFeed &&
+      isBlueskyFeedEnabled() &&
+      blueskyHasMoreRef.current &&
+      Boolean(blueskyCursorRef.current);
+    if (!canLoadQmeet && !canLoadBluesky) {
       return;
     }
-    const cursor = nextCursor!;
+    const cursor = nextCursor;
+    const bskyCursor = blueskyCursorRef.current;
     const { feedSeq: seq, moreSeq } = feedSessionRef.current.beginLoadMore();
     const editEpochAtStart = getStatusEditEpoch();
     setLoadingMore(true);
     try {
-      const res = await runDeduped(
-        `feed:${currentUserId}:${seq}:${cursor}:${FEED_PAGE_SIZE}`,
-        () => getPersonalizedFeed({ cursor, limit: FEED_PAGE_SIZE }),
-      );
+      const [res, bskyRes] = await Promise.all([
+        canLoadQmeet && cursor
+          ? runDeduped(
+              `feed:${currentUserId}:${seq}:${cursor}:${FEED_PAGE_SIZE}`,
+              () => getPersonalizedFeed({ cursor, limit: FEED_PAGE_SIZE }),
+            )
+          : Promise.resolve(null),
+        canLoadBluesky && bskyCursor
+          ? fetchBlueskyWhatsHotFeed({ cursor: bskyCursor })
+          : Promise.resolve(null),
+      ]);
       if (!feedSessionRef.current.canCommitLoadMore(seq, moreSeq)) {
         return;
       }
-      const nextItems = reconcileStatusEdits(res.items);
-      setItems((prev) =>
-        appendFeedItems(prev, nextItems, hiddenFeedIdsRef.current),
-      );
-      setNextCursor(res.nextCursor);
-      setHasMore(res.hasMore);
-      setOwnOffline(false);
+      const qmeetItems = res ? reconcileStatusEdits(res.items) : [];
+      const bskyItems = bskyRes ? bskyRes.items : [];
+      const combined = [...qmeetItems, ...bskyItems];
+      if (combined.length > 0) {
+        setItems((prev) =>
+          appendFeedItems(prev, combined, hiddenFeedIdsRef.current),
+        );
+      }
+      if (res) {
+        setNextCursor(res.nextCursor);
+      }
+      if (bskyRes) {
+        blueskyCursorRef.current = bskyRes.cursor;
+        blueskyHasMoreRef.current = bskyRes.hasMore;
+      }
+      const nextQmeetHasMore = res ? res.hasMore : hasMore && Boolean(nextCursor);
+      setHasMore(nextQmeetHasMore || blueskyHasMoreRef.current);
+      if (res) {
+        setOwnOffline(false);
+      }
     } catch (err) {
       if (
         feedSessionRef.current.canCommitLoadMore(seq, moreSeq) &&

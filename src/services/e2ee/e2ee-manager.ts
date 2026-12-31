@@ -133,7 +133,7 @@ export function clearMobileE2eeManager(userId: string): void {
 
 function getDefaultMobileDeviceName(): string {
   const name = Device.deviceName?.trim() || Device.modelName?.trim();
-  return name ? `QMeet (${name})`.slice(0, 120) : 'QMeet Mobile';
+  return name ? `beeSky (${name})`.slice(0, 120) : 'beeSky Mobile';
 }
 
 export class MobileE2eeManager {

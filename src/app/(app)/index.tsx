@@ -1,9 +1,20 @@
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { Plus } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, BackHandler, Pressable, StyleSheet, Text, View } from "react-native";
-import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import {
+  Alert,
+  BackHandler,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import {
+  SafeAreaView,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
 
+import { FeedPanel } from "@/components/feed/FeedPanel";
 import { ContactsPanel } from "@/components/home/ContactsPanel";
 import { ConversationMenuModal } from "@/components/home/ConversationMenuModal";
 import { FullScreenCallBanner } from "@/components/home/FullScreenCallBanner";
@@ -12,7 +23,6 @@ import { NewChatModal } from "@/components/home/NewChatModal";
 import { NewGroupModal } from "@/components/home/NewGroupModal";
 import { ProfilePanel } from "@/components/home/ProfilePanel";
 import { StatusMediaViewer } from "@/components/home/StatusMediaViewer";
-import { FeedPanel } from "@/components/feed/FeedPanel";
 import { StatusUserSearchModal } from "@/components/home/StatusUserSearchModal";
 import {
   BottomNavBar,
@@ -26,7 +36,6 @@ import {
 } from "@/hooks/use-horizontal-swipe";
 import { useTheme } from "@/hooks/use-theme";
 import { useAuth } from "@/providers/auth-provider";
-import { shouldShowFullScreenOffline } from "@/services/network/offline-routing";
 import { createConversation } from "@/services/api/conversations.api";
 import {
   getMemoryCachedProfile,
@@ -37,6 +46,7 @@ import {
   subscribeProfileUpdates,
 } from "@/services/cache/offline-cache";
 import { initProfilePostCountFromProfile } from "@/services/cache/profile-post-count";
+import { shouldShowFullScreenOffline } from "@/services/network/offline-routing";
 import {
   useGetMyProfileQuery,
   useGetPublicUserQuery as useGetPublicUserRTKQuery,
@@ -499,7 +509,7 @@ export default function HomeScreen() {
         ? getMemoryCachedProfile(currentUserId)
         : null;
   const displayName =
-    activeOwnProfile?.name || session?.user.name || "QMeet User";
+    activeOwnProfile?.name || session?.user.name || "beeSky User";
   const displayAvatar =
     activeOwnProfile?.avatarUrl ?? session?.user.avatarUrl ?? null;
   const viewedProfile = useMemo(
@@ -592,9 +602,9 @@ export default function HomeScreen() {
             isPaneActive={isScreenFocused}
             isProfileLoading={Boolean(
               !isViewedUserBlocked &&
-                !viewedProfile &&
-                viewingUser.username &&
-                (publicUserLoading || publicUserFetching),
+              !viewedProfile &&
+              viewingUser.username &&
+              (publicUserLoading || publicUserFetching),
             )}
             isProfileUnavailable={isViewedUserBlocked}
             refreshKey={statusRefreshKey}
@@ -636,7 +646,7 @@ export default function HomeScreen() {
                 styles.floatingPostButton,
                 {
                   backgroundColor: theme.primary,
-                  bottom: insets.bottom + 58,
+                  bottom: insets.bottom + 40,
                   shadowColor: theme.shadow,
                 },
                 pressed && styles.floatingPostButtonPressed,
@@ -682,9 +692,7 @@ export default function HomeScreen() {
 
         {!viewingUser && activeTab === "contacts" ? (
           <View style={[styles.flex, styles.paneVisible]}>
-            <ContactsPanel
-              onSelectUser={handleOpenUserChat}
-            />
+            <ContactsPanel onSelectUser={handleOpenUserChat} />
           </View>
         ) : null}
 
@@ -703,7 +711,9 @@ export default function HomeScreen() {
               isVerified={activeOwnProfile?.isVerified}
               chats={chats}
               isOffline={isOffline}
-              isPaneActive={isScreenFocused && !viewingUser && activeTab === "profile"}
+              isPaneActive={
+                isScreenFocused && !viewingUser && activeTab === "profile"
+              }
               isProfileLoading={Boolean(
                 !activeOwnProfile && (myProfileLoading || myProfileFetching),
               )}

@@ -114,20 +114,22 @@ export const StatusCard = memo(function StatusCard({
     [onAuthorPress],
   );
 
+  const isReadOnly = Boolean(item.isReadOnly);
   const isQuoteRepost = Boolean(item.repost?.quoteText);
   const isNormalRepost = Boolean(item.repost && !item.repost.quoteText);
 
   const handlePressRepostAuthor = useCallback(() => {
-    if (!item.repost) return;
+    if (isReadOnly || !item.repost) return;
     onAuthorPress({
       id: item.repost.user.id,
       name: item.repost.user.name,
       username: item.repost.user.username,
       avatarUrl: item.repost.user.avatarUrl,
     });
-  }, [item.repost, onAuthorPress]);
+  }, [isReadOnly, item.repost, onAuthorPress]);
 
   const handlePressHeaderAuthor = useCallback(() => {
+    if (isReadOnly) return;
     if (isQuoteRepost && item.repost) {
       onAuthorPress({
         id: item.repost.user.id,
@@ -138,19 +140,22 @@ export const StatusCard = memo(function StatusCard({
       return;
     }
     onAuthorPress(item.author);
-  }, [isQuoteRepost, item.author, item.repost, onAuthorPress]);
+  }, [isQuoteRepost, isReadOnly, item.author, item.repost, onAuthorPress]);
 
   const handlePressMenu = useCallback(() => {
+    if (isReadOnly) return;
     onOpenMenu(item);
-  }, [item, onOpenMenu]);
+  }, [isReadOnly, item, onOpenMenu]);
 
   const handlePressHide = useCallback(() => {
+    if (isReadOnly) return;
     onHidePost(item);
-  }, [item, onHidePost]);
+  }, [isReadOnly, item, onHidePost]);
 
   const handlePressQuotedAuthor = useCallback(() => {
+    if (isReadOnly) return;
     onAuthorPress(item.author);
-  }, [item.author, onAuthorPress]);
+  }, [isReadOnly, item.author, onAuthorPress]);
 
   const handlePressSpace = useCallback(() => {
     if (!item.space?.id) return;
@@ -162,7 +167,8 @@ export const StatusCard = memo(function StatusCard({
       {isNormalRepost && item.repost ? (
         <Pressable
           accessibilityRole="button"
-          onPress={handlePressRepostAuthor}
+          disabled={isReadOnly}
+          onPress={isReadOnly ? undefined : handlePressRepostAuthor}
           style={styles.repostBannerRow}
         >
           <RefreshCw size={13} color={theme.textSecondary} strokeWidth={2} />
@@ -179,9 +185,13 @@ export const StatusCard = memo(function StatusCard({
         <Pressable
           accessibilityLabel={`View ${item.author?.name ?? "author"}'s profile`}
           accessibilityRole="button"
+          disabled={isReadOnly}
           hitSlop={4}
-          onPress={handlePressHeaderAuthor}
-          style={({ pressed }) => [styles.avatarRail, pressed && styles.pressed]}
+          onPress={isReadOnly ? undefined : handlePressHeaderAuthor}
+          style={({ pressed }) => [
+            styles.avatarRail,
+            !isReadOnly && pressed && styles.pressed,
+          ]}
         >
           <AvatarBadge
             uri={
@@ -205,11 +215,12 @@ export const StatusCard = memo(function StatusCard({
                 <Pressable
                   accessibilityLabel={`View ${item.author?.name ?? "author"}'s profile`}
                   accessibilityRole="button"
+                  disabled={isReadOnly}
                   hitSlop={4}
-                  onPress={handlePressHeaderAuthor}
+                  onPress={isReadOnly ? undefined : handlePressHeaderAuthor}
                   style={({ pressed }) => [
                     styles.authorNameTap,
-                    pressed && styles.pressed,
+                    !isReadOnly && pressed && styles.pressed,
                   ]}
                 >
                   <Text
@@ -260,18 +271,20 @@ export const StatusCard = memo(function StatusCard({
               </View>
             </View>
 
-            <Pressable
-              accessibilityLabel="Post options"
-              accessibilityRole="button"
-              hitSlop={10}
-              onPress={handlePressMenu}
-              style={({ pressed }) => [
-                styles.postMenuButton,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Ellipsis size={16} strokeWidth={1.75} color={theme.textSecondary} />
-            </Pressable>
+            {!isReadOnly ? (
+              <Pressable
+                accessibilityLabel="Post options"
+                accessibilityRole="button"
+                hitSlop={10}
+                onPress={handlePressMenu}
+                style={({ pressed }) => [
+                  styles.postMenuButton,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Ellipsis size={16} strokeWidth={1.75} color={theme.textSecondary} />
+              </Pressable>
+            ) : null}
           </View>
 
           {item.feedSource === "sponsored" ? (
@@ -343,7 +356,7 @@ export const StatusCard = memo(function StatusCard({
                     text={item.textContent}
                     textStyle={styles.captionText}
                     mentionedUsers={item.mentionedUsers}
-                    onPressMention={handlePressMention}
+                    onPressMention={isReadOnly ? undefined : handlePressMention}
                     theme={theme}
                   />
                 ) : null}
@@ -386,7 +399,7 @@ export const StatusCard = memo(function StatusCard({
                   text={item.textContent}
                   textStyle={styles.captionText}
                   mentionedUsers={item.mentionedUsers}
-                  onPressMention={handlePressMention}
+                  onPressMention={isReadOnly ? undefined : handlePressMention}
                   theme={theme}
                 />
               ) : null}
@@ -432,6 +445,7 @@ export const StatusCard = memo(function StatusCard({
             onShare={onShare}
             onToggleSave={onToggleSave}
             onPressRepost={onPressRepost}
+            disabled={isReadOnly}
           />
         </View>
       </View>

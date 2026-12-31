@@ -315,6 +315,10 @@ export type StatusItem = {
   sponsoredCampaignId?: string | null;
   /** Optional Space associated with this post. */
   space?: SpaceSummary | null;
+  /** True for external read-only feed items (e.g. Bluesky); disables all QMeet mutations/actions. */
+  isReadOnly?: boolean;
+  /** External feed provenance when item is not a native QMeet post. */
+  externalSource?: 'bluesky';
 };
 
 export type SpaceSummary = {

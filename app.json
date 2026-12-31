@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "QMeet",
+    "name": "beeSky",
     "slug": "callink-mobile",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -13,8 +13,8 @@
           "audio",
           "voip"
         ],
-        "NSMicrophoneUsageDescription": "QMeet uses your microphone for voice and video calls.",
-        "NSCameraUsageDescription": "QMeet uses your camera for video calls."
+        "NSMicrophoneUsageDescription": "beeSky uses your microphone for voice and video calls.",
+        "NSCameraUsageDescription": "beeSky uses your camera for video calls."
       },
       "bitcode": false
     },
@@ -53,7 +53,7 @@
         "expo-splash-screen",
         {
           "backgroundColor": "#161E27",
-          "image": "./assets/images/splash icon.png",
+          "image": "./assets/images/beesplash.png",
           "imageWidth": 156,
           "resizeMode": "contain"
         }

@@ -34,6 +34,8 @@ export interface StatusActionsProps {
   onMedia?: boolean;
   /** Override action icon size. */
   iconSize?: number;
+  /** Disable all action buttons (used for read-only external videos). */
+  disabled?: boolean;
 }
 
 /**
@@ -51,6 +53,7 @@ export const StatusActions = memo(function StatusActions({
   shareIcon,
   onMedia = false,
   iconSize = ACTION_ICON_SIZE,
+  disabled = false,
 }: StatusActionsProps) {
   const reacted = Boolean(item.reactedByMe);
   const saved = Boolean(item.savedByMe);
@@ -102,15 +105,23 @@ export const StatusActions = memo(function StatusActions({
   }, [item, onToggleSave]);
 
   return (
-    <View style={[styles.actionBar, vertical && styles.actionBarVertical]}>
+    <View
+      style={[
+        styles.actionBar,
+        vertical && styles.actionBarVertical,
+        disabled && styles.actionBarDisabled,
+      ]}
+    >
       <Pressable
         accessibilityLabel={reacted ? "Remove love" : "Love post"}
         accessibilityRole="button"
-        onPress={handlePressLike}
+        accessibilityState={{ disabled }}
+        disabled={disabled}
+        onPress={disabled ? undefined : handlePressLike}
         style={({ pressed }) => [
           styles.actionBtn,
           vertical && styles.actionBtnVertical,
-          { transform: [{ scale: pressed ? 0.88 : 1 }] },
+          !disabled && { transform: [{ scale: pressed ? 0.88 : 1 }] },
         ]}
         hitSlop={8}
       >
@@ -143,12 +154,14 @@ export const StatusActions = memo(function StatusActions({
       <Pressable
         accessibilityLabel="View comments"
         accessibilityRole="button"
-        onPress={handlePressComments}
+        accessibilityState={{ disabled }}
+        disabled={disabled}
+        onPress={disabled ? undefined : handlePressComments}
         hitSlop={8}
         style={({ pressed }) => [
           styles.actionBtn,
           vertical && styles.actionBtnVertical,
-          pressed && styles.actionPressed,
+          !disabled && pressed && styles.actionPressed,
         ]}
       >
         <MessageCircle
@@ -173,14 +186,14 @@ export const StatusActions = memo(function StatusActions({
       <Pressable
         accessibilityLabel={reposted ? "Undo repost" : "Repost"}
         accessibilityRole="button"
-        accessibilityState={{ selected: reposted }}
-        disabled={!onPressRepost}
-        onPress={handlePressRepostAction}
+        accessibilityState={{ selected: reposted, disabled }}
+        disabled={disabled || !onPressRepost}
+        onPress={disabled ? undefined : handlePressRepostAction}
         hitSlop={8}
         style={({ pressed }) => [
           styles.actionBtn,
           vertical && styles.actionBtnVertical,
-          pressed && styles.actionPressed,
+          !disabled && pressed && styles.actionPressed,
         ]}
       >
         <RefreshCw
@@ -205,12 +218,14 @@ export const StatusActions = memo(function StatusActions({
       <Pressable
         accessibilityLabel="Share post"
         accessibilityRole="button"
-        onPress={handlePressShare}
+        accessibilityState={{ disabled }}
+        disabled={disabled}
+        onPress={disabled ? undefined : handlePressShare}
         hitSlop={8}
         style={({ pressed }) => [
           styles.actionBtn,
           vertical && styles.actionBtnVertical,
-          pressed && styles.actionPressed,
+          !disabled && pressed && styles.actionPressed,
         ]}
       >
         {shareIcon ?? (
@@ -225,14 +240,14 @@ export const StatusActions = memo(function StatusActions({
       <Pressable
         accessibilityLabel={saved ? "Unsave post" : "Save post"}
         accessibilityRole="button"
-        accessibilityState={{ selected: saved }}
-        disabled={!onToggleSave}
-        onPress={handlePressSave}
+        accessibilityState={{ selected: saved, disabled }}
+        disabled={disabled || !onToggleSave}
+        onPress={disabled ? undefined : handlePressSave}
         hitSlop={8}
         style={({ pressed }) => [
           styles.actionBtn,
           vertical && styles.actionBtnVertical,
-          pressed && styles.actionPressed,
+          !disabled && pressed && styles.actionPressed,
         ]}
       >
         <Bookmark
@@ -264,6 +279,9 @@ const styles = StyleSheet.create({
     gap: 10,
     paddingVertical: 0,
     paddingHorizontal: 4,
+  },
+  actionBarDisabled: {
+    opacity: 0.42,
   },
   actionBtn: {
     alignItems: "center",

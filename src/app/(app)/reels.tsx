@@ -18,7 +18,7 @@ import {
 import { Ellipsis, RotateCcw, RotateCw, SendHorizontal } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { VideoPlayer } from 'expo-video';
-import { useIsFocused, useRouter } from 'expo-router';
+import { useIsFocused, useNavigation, useRouter } from 'expo-router';
 import { useTheme } from '@/hooks/use-theme';
 import { withAlpha } from '@/constants/theme';
 import { StatusVideoPlayer, VideoSeekBar } from '@/components/shared/video/StatusVideoPlayer';
@@ -324,7 +324,7 @@ const ReelItem = memo(function ReelItem({
             <Text style={[styles.mediaFallbackText, { color: theme.onMedia }]}>
               {videoUri ? '' : 'Video unavailable'}
             </Text>
-          </View>
+      </View>
         )}
       </View>
 
@@ -407,7 +407,7 @@ const ReelItem = memo(function ReelItem({
               +5s
             </Text>
           </Pressable>
-        </View>
+      </View>
       ) : null}
 
       {skipFeedback ? (
@@ -446,7 +446,7 @@ const ReelItem = memo(function ReelItem({
             onScrubEnd={handleScrubEnd}
             variant="reels"
           />
-        </View>
+      </View>
       ) : null}
 
       <View
@@ -520,10 +520,41 @@ const ReelItem = memo(function ReelItem({
 export default function Reels() {
   const theme = useTheme();
   const router = useRouter();
+  const navigation = useNavigation();
   const isFocused = useIsFocused();
+  const [hasTransitionSettled, setHasTransitionSettled] = useState(
+    () => Platform.OS === 'web'
+  );
   const [isAppActive, setIsAppActive] = useState(
     () => AppState.currentState === 'active'
   );
+
+  useEffect(() => {
+    if (hasTransitionSettled) return;
+    let settled = false;
+    const markSettled = () => {
+      if (settled) return;
+      settled = true;
+      setHasTransitionSettled(true);
+    };
+    const unsubscribe = (
+      navigation as unknown as {
+        addListener?: (
+          event: string,
+          cb: (e?: { data?: { closing?: boolean } }) => void
+        ) => () => void;
+      }
+    ).addListener?.('transitionEnd', (e) => {
+      if (!e?.data?.closing) {
+        markSettled();
+      }
+    });
+    const fallbackTimer = setTimeout(markSettled, 420);
+    return () => {
+      unsubscribe?.();
+      clearTimeout(fallbackTimer);
+    };
+  }, [hasTransitionSettled, navigation]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
@@ -533,7 +564,7 @@ export default function Reels() {
   }, []);
 
 
-  const isScreenActive = isFocused && isAppActive;
+  const isScreenActive = isFocused && isAppActive && hasTransitionSettled;
   const { data: myProfile } = useGetMyProfileQuery(undefined);
   const currentUserId = myProfile?.id ?? '';
   const { chats } = useHomeConversations(currentUserId);
@@ -644,6 +675,7 @@ export default function Reels() {
   }, [fetchPage, items.length]);
 
   useEffect(() => {
+    if (!hasTransitionSettled) return;
     let active = true;
     void Promise.resolve()
       .then(() => fetchPage(null, true))
@@ -659,7 +691,7 @@ export default function Reels() {
     return () => {
       active = false;
     };
-  }, [fetchPage]);
+  }, [fetchPage, hasTransitionSettled]);
 
   useEffect(() => {
     isFocusedRef.current = isFocused;
@@ -1142,82 +1174,88 @@ export default function Reels() {
         }
       />
 
-      <StatusActionSheet
-        target={menuTarget}
-        currentUserId={currentUserId}
-        friendshipStatus={
-          menuTarget ? friendshipByUser[menuTarget.userId]?.status : undefined
-        }
-        friendshipActing={
-          menuTarget ? friendshipActingIds.has(menuTarget.userId) : false
-        }
-        onClose={closeMenu}
-        onEditPost={setEditTarget}
-        onHidePost={handleHideReelPost}
-        onPostDeleted={removeReelLocal}
-        onUserBlocked={removeReelAuthorLocal}
-        onUnmutual={handleUnmutual}
-        onMutualAction={handleFriendshipPress}
-      />
+      {menuTarget ? (
+        <StatusActionSheet
+          target={menuTarget}
+          currentUserId={currentUserId}
+          friendshipStatus={friendshipByUser[menuTarget.userId]?.status}
+          friendshipActing={friendshipActingIds.has(menuTarget.userId)}
+          onClose={closeMenu}
+          onEditPost={setEditTarget}
+          onHidePost={handleHideReelPost}
+          onPostDeleted={removeReelLocal}
+          onUserBlocked={removeReelAuthorLocal}
+          onUnmutual={handleUnmutual}
+          onMutualAction={handleFriendshipPress}
+        />
+      ) : null}
 
-      <ShareStatusModal
-        visible={Boolean(shareTarget)}
-        status={shareTarget}
-        chats={chats}
-        onClose={() => setShareTarget(null)}
-      />
+      {shareTarget ? (
+        <ShareStatusModal
+          visible
+          status={shareTarget}
+          chats={chats}
+          onClose={() => setShareTarget(null)}
+        />
+      ) : null}
 
-      <RepostModal
-        item={repostTarget}
-        currentUserId={currentUserId}
-        onClose={() => setRepostTarget(null)}
-        onRepost={handleRepost}
-        onQuoteRepost={handleQuoteRepost}
-        onUndoRepost={handleUndoRepost}
-      />
+      {repostTarget ? (
+        <RepostModal
+          item={repostTarget}
+          currentUserId={currentUserId}
+          onClose={() => setRepostTarget(null)}
+          onRepost={handleRepost}
+          onQuoteRepost={handleQuoteRepost}
+          onUndoRepost={handleUndoRepost}
+        />
+      ) : null}
 
-      <EditPostModal
-        visible={Boolean(editTarget)}
-        post={editTarget}
-        currentUserId={currentUserId}
-        onClose={() => setEditTarget(null)}
-        onSaved={(updated) => {
-          setItems((prev) =>
-            prev.map((s) => (s.id === updated.id ? { ...s, ...updated } : s))
-          );
-        }}
-      />
+      {editTarget ? (
+        <EditPostModal
+          visible
+          post={editTarget}
+          currentUserId={currentUserId}
+          onClose={() => setEditTarget(null)}
+          onSaved={(updated) => {
+            setItems((prev) =>
+              prev.map((s) => (s.id === updated.id ? { ...s, ...updated } : s))
+            );
+          }}
+        />
+      ) : null}
 
-      <PostCommentsModal
-        visible={Boolean(commentTarget)}
-        postId={commentTarget?.id ?? null}
-        postAuthorId={commentTarget?.userId ?? null}
-        initialCommentCount={commentTarget?.commentCount ?? 0}
-        onClose={() => setCommentTarget(null)}
-        onCommentCountChange={(id, commentCount) => {
-          setItems((prev) =>
-            prev.map((s) => (s.id === id ? { ...s, commentCount } : s))
-          );
-          setCommentTarget((prev) =>
-            prev && prev.id === id ? { ...prev, commentCount } : prev
-          );
-        }}
-        onAuthorPress={(author) => {
-          setCommentTarget(null);
-          if (!author?.id) return;
-          router.navigate({
-            pathname: '/',
-            params: {
-              homeTab: 'profile',
-              viewUserId: author.id,
-              viewUsername: author.username ?? '',
-              viewName: author.name ?? '',
-              viewAvatarUrl: author.avatarUrl ?? '',
-              viewUserAt: String(Date.now()),
-            },
-          } as never);
-        }}
-      />
+      {commentTarget ? (
+        <PostCommentsModal
+          visible
+          postId={commentTarget.id}
+          postAuthorId={commentTarget.userId}
+          initialCommentCount={commentTarget.commentCount ?? 0}
+          onClose={() => setCommentTarget(null)}
+          onCommentCountChange={(id, commentCount) => {
+            setItems((prev) =>
+              prev.map((s) => (s.id === id ? { ...s, commentCount } : s))
+            );
+            setCommentTarget((prev) =>
+              prev && prev.id === id ? { ...prev, commentCount } : prev
+            );
+          }}
+          onAuthorPress={(author) => {
+            setCommentTarget(null);
+            if (!author?.id) return;
+            router.navigate({
+              pathname: '/',
+              params: {
+                homeTab: 'profile',
+                viewUserId: author.id,
+                viewUsername: author.username ?? '',
+                viewName: author.name ?? '',
+                viewAvatarUrl: author.avatarUrl ?? '',
+                viewUserAt: String(Date.now()),
+              },
+            } as never);
+          }}
+        />
+      ) : null}
     </View>
   );
 }
@@ -1231,7 +1269,13 @@ const styles = StyleSheet.create({
   retryBtn: { borderRadius: 999, paddingHorizontal: 20, paddingVertical: 10 },
   retryBtnText: { fontSize: 14, fontWeight: '700' },
   page: { width: '100%', height: '100%', overflow: 'hidden' },
-  videoArea: { width: '100%', height: '100%' },
+  videoArea: {
+    width: '100%',
+    height: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#000000',
+  },
   video: { width: '100%', height: '100%' },
   mediaFallback: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
   mediaFallbackText: { fontSize: 15, fontWeight: '600' },

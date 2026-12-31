@@ -669,7 +669,7 @@ function FeedPanelInner({
                 ? authorFilterKey.includes(",")
                   ? "None of these users have posted yet."
                   : "This user hasn't posted anything yet."
-                : "Posts from QMeet users will appear here. Tap Post to create your first post."
+                : "Posts from beeSky users will appear here. Tap Post to create your first post."
         }
       />
     ),

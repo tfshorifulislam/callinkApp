@@ -72,7 +72,7 @@ export function VideoCallOverlay() {
 
   const { width, height } = useWindowDimensions();
   const isLandscape = width > height;
-  const peerName = peer?.name || peer?.username || "QMeet User";
+  const peerName = peer?.name || peer?.username || "beeSky User";
 
   const showRemoteVideo =
     callState === "connected" && Boolean(remoteVideoTrack);

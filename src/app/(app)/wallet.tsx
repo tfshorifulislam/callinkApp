@@ -135,7 +135,7 @@ export default function WalletScreen() {
                 />
               </View>
               <Text style={[styles.cardBrand, { color: theme.text }]}>
-                QMeet Wallet
+                beeSky Wallet
               </Text>
             </View>
             <Text style={[styles.cardCurrency, { color: theme.primary }]}>

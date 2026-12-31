@@ -192,7 +192,7 @@ export const StatusMedia = memo(function StatusMedia({
   const activePlayerUri = videoUri;
 
   const handleVideoAuthOrExpired = useCallback(() => {
-    if (localVideoUri || mediaUnavailableOffline) return;
+    if (item.isReadOnly || localVideoUri || mediaUnavailableOffline) return;
     void requestStatusMediaRefresh(item.id, getStatusById).then((fresh) => {
       if (fresh?.videoUrl && !isWorkerMediaUrlExpired(fresh.videoUrl)) {
         setRefreshedVideoEntry({
@@ -202,7 +202,7 @@ export const StatusMedia = memo(function StatusMedia({
         });
       }
     });
-  }, [item.id, localVideoUri, mediaUnavailableOffline]);
+  }, [item.id, item.isReadOnly, localVideoUri, mediaUnavailableOffline]);
 
   const rawVideoPreviewUrl =
     item.type === "video"
@@ -396,7 +396,8 @@ export const StatusMedia = memo(function StatusMedia({
   );
 
   const handleOpenMedia = useMemo(
-    () => (onOpenMedia ? () => onOpenMedia(item) : undefined),
+    () =>
+      !item.isReadOnly && onOpenMedia ? () => onOpenMedia(item) : undefined,
     [item, onOpenMedia],
   );
 
@@ -608,7 +609,7 @@ export const StatusMedia = memo(function StatusMedia({
                 }}
                 style={styles.mediaFill}
                 contentFit="cover"
-                cachePolicy="memory-disk"
+                cachePolicy={item.isReadOnly ? "none" : "memory-disk"}
                 transition={0}
                 recyclingKey={`${item.id}:poster`}
                 onLoad={handlePosterLoad}
@@ -704,7 +705,22 @@ export const StatusMedia = memo(function StatusMedia({
     if (mediaUnavailableOffline) {
       mediaContent = unavailableMediaPlaceholder;
     } else if (remoteImageUrl && imageKey) {
-      mediaContent = (
+      mediaContent = item.isReadOnly ? (
+        <View onLayout={handleMediaBoxLayout} style={imageBoxStyle}>
+          <Image
+            source={{ uri: remoteImageUrl }}
+            style={[
+              styles.mediaFill,
+              !imageAspectRatio && styles.hiddenBeforeMeasure,
+            ]}
+            contentFit="cover"
+            cachePolicy="none"
+            transition={0}
+            recyclingKey={item.id}
+            onLoad={handleImageLoad}
+          />
+        </View>
+      ) : (
         <Pressable
           accessibilityLabel="Open image viewer"
           accessibilityRole="button"
