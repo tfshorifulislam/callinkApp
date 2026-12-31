@@ -16,7 +16,7 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ArrowLeft, Ellipsis, Mic } from "lucide-react-native";
 
@@ -192,6 +192,8 @@ export function PostCommentsModal({
   }
 
   const { height: windowHeight, width: windowWidth } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
 
   const MENU_WIDTH = 170;
   const MENU_ITEM_HEIGHT = 36;
@@ -355,7 +357,11 @@ export function PostCommentsModal({
   // Keep the latest comments in view when the keyboard opens: the
   // composer sits directly above the keyboard, so scroll the list to
   // its end (newest comments) as the keyboard arrives.
+  const itemsLengthRef = useRef(0);
+  itemsLengthRef.current = items.length;
+
   const scrollToLatest = useCallback(() => {
+    if (itemsLengthRef.current === 0) return;
     requestAnimationFrame(() => {
       listRef.current?.scrollToEnd({ animated: true });
     });
@@ -363,10 +369,26 @@ export function PostCommentsModal({
 
   useEffect(() => {
     if (!visible) return;
-    const eventName =
+    const showEvent =
       Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
-    const sub = Keyboard.addListener(eventName, scrollToLatest);
-    return () => sub.remove();
+    const hideEvent =
+      Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+    let scrollTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const showSub = Keyboard.addListener(showEvent, (e) => {
+      const nextHeight = e.endCoordinates?.height ?? 0;
+      setKeyboardHeight(nextHeight);
+      if (scrollTimer) clearTimeout(scrollTimer);
+      scrollTimer = setTimeout(scrollToLatest, 60);
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      setKeyboardHeight(0);
+    });
+    return () => {
+      if (scrollTimer) clearTimeout(scrollTimer);
+      showSub.remove();
+      hideSub.remove();
+    };
   }, [visible, scrollToLatest]);
 
   // Deep-link focus: when the highlighted comment is among the loaded
@@ -1064,6 +1086,8 @@ export function PostCommentsModal({
           renderItem={({ item }) => renderComment(item)}
           ListHeaderComponent={listHeaderComponent ?? undefined}
           ListEmptyComponent={listEmptyNode ?? undefined}
+          showsVerticalScrollIndicator={false}
+          style={styles.list}
           initialNumToRender={10}
           windowSize={7}
           maxToRenderPerBatch={8}
@@ -1340,7 +1364,7 @@ export function PostCommentsModal({
       >
         <KeyboardAvoidingView
           style={{ flex: 1 }}
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
         >
           <View style={styles.screenBody}>
             {bodyContent}
@@ -1351,34 +1375,63 @@ export function PostCommentsModal({
     );
   }
 
+  const effectiveKeyboardHeight = visible ? keyboardHeight : 0;
+  const sheetMaxHeight = Math.max(
+    240,
+    Math.min(
+      windowHeight * 0.88,
+      windowHeight - effectiveKeyboardHeight - insets.top - 12,
+    ),
+  );
+  const sheetPaddingBottom =
+    effectiveKeyboardHeight > 0 ? 10 : Math.max(12, insets.bottom);
+
+  const modalSheetContent = (
+    <View
+      style={[
+        styles.backdrop,
+        Platform.OS === "android" && effectiveKeyboardHeight > 0
+          ? { paddingBottom: effectiveKeyboardHeight }
+          : null,
+      ]}
+    >
+      <Pressable
+        style={StyleSheet.absoluteFill}
+        accessibilityLabel="Close comments"
+        onPress={handleClose}
+      />
+      <View
+        style={[
+          styles.sheet,
+          listHeaderComponent ? styles.sheetWithHeader : null,
+          {
+            backgroundColor: theme.card,
+            borderColor: theme.border,
+            maxHeight: sheetMaxHeight,
+            paddingBottom: sheetPaddingBottom,
+          },
+        ]}
+      >
+        {bodyContent}
+      </View>
+    </View>
+  );
+
   return (
     <Modal
       visible={visible}
       animationType="slide"
       transparent
+      statusBarTranslucent
       onRequestClose={handleClose}
     >
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
-        <View style={styles.backdrop}>
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            accessibilityLabel="Close comments"
-            onPress={handleClose}
-          />
-          <View
-            style={[
-              styles.sheet,
-              listHeaderComponent ? styles.sheetWithHeader : null,
-              {
-                backgroundColor: theme.card,
-                borderColor: theme.border,
-              },
-            ]}
-          >
-            {bodyContent}
-          </View>
-        </View>
-      </KeyboardAvoidingView>
+      {Platform.OS === "ios" ? (
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
+          {modalSheetContent}
+        </KeyboardAvoidingView>
+      ) : (
+        <View style={{ flex: 1 }}>{modalSheetContent}</View>
+      )}
       {optionsMenuModal}
     </Modal>
   );
@@ -1434,6 +1487,7 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   title: { fontSize: 18, fontWeight: "700" },
+  list: { flexGrow: 0, flexShrink: 1 },
   listContent: { paddingVertical: 6 },
   centerState: { alignItems: "center", gap: 10, padding: 28 },
   stateText: { fontSize: 14, textAlign: "center" },
