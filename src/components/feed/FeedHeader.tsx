@@ -1,13 +1,12 @@
 import { useRouter } from "expo-router";
-import { Bell, Feather } from "lucide-react-native";
+import { Bell } from "lucide-react-native";
 import { memo } from "react";
 import { Image, Pressable, StyleSheet, Text, View } from "react-native";
 
-import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
 import { withAlpha } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
 import { useNotifications } from "@/providers/notifications-provider";
-import type { UserProfile } from "@/types/chat";
+import type { FeedTabFilter } from "@/services/api/feed.api";
 
 export const FEED_AVATAR_CONTENT_GAP = 8;
 
@@ -60,46 +59,64 @@ export const FeedHeader = memo(function FeedHeader() {
   );
 });
 
-export const FeedComposerPrompt = memo(function FeedComposerPrompt({
-  profile,
-  onPress,
+const FEED_TABS: readonly { key: FeedTabFilter; label: string }[] = [
+  { key: "discover", label: "Discover" },
+  { key: "following", label: "Following" },
+];
+
+export const FeedTabBar = memo(function FeedTabBar({
+  activeTab,
+  onSelectTab,
 }: {
-  profile: UserProfile | null;
-  onPress?: () => void;
+  activeTab: FeedTabFilter;
+  onSelectTab: (tab: FeedTabFilter) => void;
 }) {
   const theme = useTheme();
 
   return (
     <View
+      accessibilityRole="tablist"
       style={[
-        styles.composerWrap,
+        styles.tabBar,
         { borderBottomColor: withAlpha(theme.border, 0.7) },
       ]}
     >
-      <AvatarBadge
-        uri={profile?.avatarUrl}
-        name={profile?.name ?? ""}
-        size={36}
-        online
-      />
-      <Pressable
-        accessibilityLabel="Create post"
-        accessibilityRole="button"
-        onPress={onPress}
-        style={({ pressed }) => [
-          styles.composerButton,
-          { backgroundColor: theme.backgroundElement },
-          pressed && styles.pressed,
-        ]}
-      >
-        <Text
-          numberOfLines={1}
-          style={[styles.composerPlaceholder, { color: theme.textSecondary }]}
-        >
-          Start a beeSky...
-        </Text>
-        <Feather size={16} color={theme.primary} strokeWidth={2} />
-      </Pressable>
+      {FEED_TABS.map((tab) => {
+        const selected = activeTab === tab.key;
+        return (
+          <Pressable
+            key={tab.key}
+            accessibilityLabel={tab.label}
+            accessibilityRole="tab"
+            accessibilityState={{ selected }}
+            onPress={() => onSelectTab(tab.key)}
+            style={({ pressed }) => [
+              styles.tabButton,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text
+              style={[
+                styles.tabLabel,
+                {
+                  color: selected ? theme.text : theme.textSecondary,
+                  fontWeight: selected ? "700" : "600",
+                },
+              ]}
+            >
+              {tab.label}
+            </Text>
+            <View
+              style={[
+                styles.tabIndicator,
+                {
+                  backgroundColor: selected ? theme.primary : "transparent",
+                },
+              ]}
+            />
+          </Pressable>
+        );
+      })}
     </View>
   );
 });
@@ -147,28 +164,29 @@ const styles = StyleSheet.create({
     fontSize: 9,
     fontWeight: "700",
   },
-  composerWrap: {
-    alignItems: "center",
+  tabBar: {
     borderBottomWidth: StyleSheet.hairlineWidth,
     flexDirection: "row",
-    gap: FEED_AVATAR_CONTENT_GAP,
     paddingHorizontal: 16,
-    paddingBottom: 12,
+  },
+  tabButton: {
+    alignItems: "center",
+    flex: 1,
+    justifyContent: "center",
+    minHeight: 42,
     paddingTop: 4,
   },
-  composerButton: {
-    alignItems: "center",
-    borderRadius: 999,
-    flex: 1,
-    flexDirection: "row",
-    height: 38,
-    justifyContent: "space-between",
-    paddingHorizontal: 14,
-  },
-  composerPlaceholder: {
-    flex: 1,
+  tabLabel: {
     fontSize: 14,
     lineHeight: 19,
+    paddingBottom: 9,
+  },
+  tabIndicator: {
+    borderRadius: 999,
+    bottom: 0,
+    height: 2.5,
+    position: "absolute",
+    width: 48,
   },
   pressed: {
     opacity: 0.65,

@@ -28,6 +28,8 @@ import { deleteStatus } from "@/services/api/statuses.api";
 import type { FeedFeedbackType } from "@/services/api/feed.api";
 import { recordPostDeleted } from "@/services/cache/profile-post-count";
 import { applyDeletedPostToProfileCache } from "@/services/cache/profile-posts-cache";
+import { store } from "@/store";
+import { baseApi } from "@/store/api/baseApi";
 import { blockUser, reportUser } from "@/services/api/users.api";
 import type { StatusItem } from "@/types/chat";
 
@@ -106,6 +108,13 @@ export function StatusActionSheet({
                 await deleteStatus(item.id);
                 recordPostDeleted(item.userId, item.id);
                 applyDeletedPostToProfileCache(item.userId, item.id);
+                store.dispatch(
+                  baseApi.util.invalidateTags([
+                    { type: "StatusFeed", id: "LIST" },
+                    { type: "Status", id: "MY_STATUSES" },
+                    { type: "StatusItem", id: item.id },
+                  ]),
+                );
                 onPostDeleted(item.id);
               } catch (err) {
                 Alert.alert(

@@ -26,6 +26,7 @@ import { useTheme } from "@/hooks/use-theme";
 import {
   getCachedUserJoinedSpaces,
   getUserJoinedSpaces,
+  subscribeSpaceDeletions,
   subscribeSpaceUpdates,
 } from "@/services/api/spaces.api";
 import type { SpaceItem } from "@/types/chat";
@@ -109,9 +110,13 @@ export const ProfileInfo = memo(function ProfileInfo({
     const unsub = subscribeSpaceUpdates(() => {
       loadSpaces(true);
     });
+    const unsubDelete = subscribeSpaceDeletions(() => {
+      loadSpaces(true);
+    });
     return () => {
       active = false;
       unsub();
+      unsubDelete();
     };
   }, [userId]);
 

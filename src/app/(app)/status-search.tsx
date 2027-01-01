@@ -38,6 +38,7 @@ import {
     joinSpace,
     leaveSpace,
     listSpaces,
+    subscribeSpaceDeletions,
     subscribeSpaceUpdates,
 } from "@/services/api/spaces.api";
 import {
@@ -127,11 +128,18 @@ export default function StatusSearchScreen() {
   }, []);
 
   useEffect(() => {
-    return subscribeSpaceUpdates((updated) => {
+    const unsubUpdate = subscribeSpaceUpdates((updated) => {
       setSpaces((prev) =>
         prev.map((sp) => (sp.id === updated.id ? updated : sp)),
       );
     });
+    const unsubDelete = subscribeSpaceDeletions((deletedId) => {
+      setSpaces((prev) => prev.filter((sp) => sp.id !== deletedId));
+    });
+    return () => {
+      unsubUpdate();
+      unsubDelete();
+    };
   }, []);
 
   const executeSearch = useCallback(

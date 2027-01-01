@@ -12,6 +12,8 @@ type DataResponse<T> = {
  * are the existing StatusItem shape plus `feedSource` /
  * `recommendationReason` (declared on StatusItem in types/chat).
  */
+export type FeedTabFilter = 'discover' | 'following';
+
 export type PersonalizedFeedPage = {
   items: StatusItem[];
   nextCursor: string | null;
@@ -42,6 +44,7 @@ export async function getPersonalizedFeed(params?: {
   cursor?: string | null;
   limit?: number;
   type?: 'text' | 'image' | 'video' | 'audio';
+  filter?: FeedTabFilter;
   seed?: string;
 }): Promise<PersonalizedFeedPage> {
   const response = await apiRequest<DataResponse<PersonalizedFeedPage>>(
@@ -53,6 +56,7 @@ export async function getPersonalizedFeed(params?: {
         cursor: params?.cursor ? params.cursor : undefined,
         limit: clampFeedLimit(params?.limit),
         type: params?.type,
+        filter: params?.filter,
         seed:
           !params?.cursor && params?.seed?.trim()
             ? params.seed.trim()

@@ -31,8 +31,8 @@ import {
   statusVideoThumbKey,
 } from "@/components/home/StatusMedia";
 import {
-  FeedComposerPrompt,
   FeedHeader,
+  FeedTabBar,
 } from "@/components/feed/FeedHeader";
 import { useFeedActiveVideo } from "@/components/feed/use-feed-active-video";
 import { EmptyState } from "@/components/shared/EmptyState";
@@ -41,10 +41,8 @@ import { FeedSkeleton } from "@/components/shared/SkeletonLayouts";
 import { shouldDeferVideoMountForScrollRestore } from "@/components/shared/video/video-transition-state";
 import { useStatusFeed } from "@/hooks/use-status-feed";
 import { useTheme } from "@/hooks/use-theme";
-import {
-  setPendingCommentPost,
-  subscribeCommentCountChange,
-} from "@/services/api/post-comment-handoff";
+import { setPendingCommentPost, subscribeCommentCountChange } from "@/services/api/post-comment-handoff";
+import type { FeedTabFilter } from "@/services/api/feed.api";
 import { resolveStatusMediaUrl } from "@/services/api/statuses.api";
 import { setProfilePostsScrollOffset } from "@/services/cache/profile-posts-cache";
 import type { Chat, PollData, StatusAuthor, StatusItem } from "@/types/chat";
@@ -308,6 +306,12 @@ function FeedPanelInner({
   const theme = useTheme();
   const router = useRouter();
 
+  const [activeTab, setActiveTab] = useState<FeedTabFilter>("discover");
+  const scrollOffsetsByTabRef = useRef<Record<FeedTabFilter, number>>({
+    discover: 0,
+    following: 0,
+  });
+
   const [menuTarget, setMenuTarget] = useState<StatusItem | null>(null);
   const [editTarget, setEditTarget] = useState<StatusItem | null>(null);
   const [shareTarget, setShareTarget] = useState<StatusItem | null>(null);
@@ -342,7 +346,6 @@ function FeedPanelInner({
     loadingMore,
     refreshing,
     error,
-    ownProfile,
     activeVideoId,
     activeAudioId,
     videoAspectRatios,
@@ -378,6 +381,7 @@ function FeedPanelInner({
     savedMode,
     repostsMode,
     repostsUserId,
+    feedFilter: activeTab,
     refreshKey,
     reselectKey,
     isOfflineProp,
@@ -609,8 +613,26 @@ function FeedPanelInner({
     void fetchStatuses(true);
   }, [fetchStatuses]);
 
+  const handleSelectTab = useCallback(
+    (nextTab: FeedTabFilter) => {
+      if (nextTab === activeTab) return;
+      setActiveTab(nextTab);
+      requestAnimationFrame(() => {
+        feedListRef.current?.scrollToOffset({
+          offset: scrollOffsetsByTabRef.current[nextTab] ?? 0,
+          animated: false,
+        });
+      });
+    },
+    [activeTab, feedListRef],
+  );
+
   const handleListScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      if (isFeedMode) {
+        scrollOffsetsByTabRef.current[activeTab] =
+          event.nativeEvent.contentOffset.y;
+      }
       if (singleAuthorId) {
         setProfilePostsScrollOffset(
           singleAuthorId,
@@ -620,7 +642,7 @@ function FeedPanelInner({
       if (isFeedMode) void updateActiveVideo();
       onScroll?.(event);
     },
-    [isFeedMode, onScroll, singleAuthorId, updateActiveVideo],
+    [activeTab, isFeedMode, onScroll, singleAuthorId, updateActiveVideo],
   );
 
   const handleScrollSettled = useCallback(
@@ -656,7 +678,9 @@ function FeedPanelInner({
               ? "No reposts yet"
               : isAuthorFilterMode
                 ? "No posts found"
-                : "No posts yet"
+                : activeTab === "following"
+                  ? "No posts from people you follow"
+                  : "No posts yet"
         }
         subtitle={
           savedMode
@@ -669,11 +693,14 @@ function FeedPanelInner({
                 ? authorFilterKey.includes(",")
                   ? "None of these users have posted yet."
                   : "This user hasn't posted anything yet."
-                : "Posts from beeSky users will appear here. Tap Post to create your first post."
+                : activeTab === "following"
+                  ? "Follow people on beeSky to see their posts here."
+                  : "Posts from beeSky users will appear here. Tap Post to create your first post."
         }
       />
     ),
     [
+      activeTab,
       savedMode,
       repostsMode,
       repostsUserId,
@@ -688,12 +715,12 @@ function FeedPanelInner({
       <>
         {hideFeedHeader ? null : <FeedHeader />}
         {hideFeedHeader ? null : (
-          <FeedComposerPrompt profile={ownProfile} onPress={onOpenComposer} />
+          <FeedTabBar activeTab={activeTab} onSelectTab={handleSelectTab} />
         )}
         {listHeaderComponent}
       </>
     ),
-    [hideFeedHeader, ownProfile, onOpenComposer, listHeaderComponent],
+    [hideFeedHeader, activeTab, handleSelectTab, listHeaderComponent],
   );
 
   const compactSkeleton = useMemo(

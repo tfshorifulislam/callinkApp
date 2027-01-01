@@ -21,6 +21,7 @@ import {
   getRecentSpaces,
   joinSpace,
   listSpaces,
+  subscribeSpaceDeletions,
   subscribeSpaceUpdates,
 } from '@/services/api/spaces.api';
 import {
@@ -60,11 +61,19 @@ export default function SpacePickerScreen() {
   }, []);
 
   useEffect(() => {
-    return subscribeSpaceUpdates((updatedSpace) => {
+    const unsubUpdate = subscribeSpaceUpdates((updatedSpace) => {
       setSpaces((prev) =>
         prev.map((item) => (item.id === updatedSpace.id ? updatedSpace : item))
       );
     });
+    const unsubDelete = subscribeSpaceDeletions((deletedId) => {
+      setSpaces((prev) => prev.filter((item) => item.id !== deletedId));
+      setRecentSpaces((prev) => prev.filter((item) => item.id !== deletedId));
+    });
+    return () => {
+      unsubUpdate();
+      unsubDelete();
+    };
   }, []);
 
   const fetchSpaces = useCallback(async (searchText: string, targetPage = 1) => {

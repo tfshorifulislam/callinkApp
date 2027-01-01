@@ -33,6 +33,7 @@ let recentSpacesMemory: SpaceSummary[] | null = null;
 const spaceCache = new Map<string, SpaceItem>();
 const userJoinedSpacesCache = new Map<string, SpaceItem[]>();
 const spaceUpdateListeners = new Set<(space: SpaceItem) => void>();
+const spaceDeleteListeners = new Set<(spaceId: string) => void>();
 const inFlightListRequests = new Map<
   string,
   Promise<{ items: SpaceItem[]; pagination: PaginationMeta }>
@@ -109,12 +110,55 @@ export function subscribeSpaceUpdates(
   };
 }
 
+export function subscribeSpaceDeletions(
+  listener: (spaceId: string) => void
+): () => void {
+  spaceDeleteListeners.add(listener);
+  return () => {
+    spaceDeleteListeners.delete(listener);
+  };
+}
+
 function emitSpaceUpdated(space: SpaceItem): void {
   spaceCache.set(space.id, space);
   // Invalidate joined-spaces caches so profiles reflect the latest membership.
   userJoinedSpacesCache.clear();
+  if (recentSpacesMemory?.some((item) => item.id === space.id)) {
+    recentSpacesMemory = recentSpacesMemory.map((item) =>
+      item.id === space.id ? { id: space.id, name: space.name } : item
+    );
+    const file = getRecentSpacesFile();
+    if (file) {
+      try {
+        file.write(JSON.stringify(recentSpacesMemory));
+      } catch {
+        // Ignore storage write errors on cache sync.
+      }
+    }
+  }
   for (const listener of spaceUpdateListeners) {
     listener(space);
+  }
+}
+
+function emitSpaceDeleted(spaceId: string): void {
+  spaceCache.delete(spaceId);
+  userJoinedSpacesCache.clear();
+  if (recentSpacesMemory) {
+    recentSpacesMemory = recentSpacesMemory.filter(
+      (item) => item.id !== spaceId
+    );
+    const file = getRecentSpacesFile();
+    if (file) {
+      try {
+        file.write(JSON.stringify(recentSpacesMemory));
+      } catch {
+        // Ignore storage write errors on cache cleanup.
+      }
+    }
+  }
+  for (const listener of spaceDeleteListeners) {
+    listener(spaceId);
   }
 }
 
@@ -209,6 +253,44 @@ export async function leaveSpace(spaceId: string): Promise<SpaceItem> {
   );
   emitSpaceUpdated(response.data);
   return response.data;
+}
+
+export async function updateSpaceName(
+  spaceId: string,
+  name: string
+): Promise<SpaceItem> {
+  const response = await apiRequest<DataResponse<SpaceItem>>(
+    `/spaces/${encodeURIComponent(spaceId)}`,
+    {
+      method: 'PATCH',
+      body: { name: name.trim() },
+    }
+  );
+  emitSpaceUpdated(response.data);
+  return response.data;
+}
+
+export async function updateSpaceDescription(
+  spaceId: string,
+  description: string
+): Promise<SpaceItem> {
+  const response = await apiRequest<DataResponse<SpaceItem>>(
+    `/spaces/${encodeURIComponent(spaceId)}`,
+    {
+      method: 'PATCH',
+      body: { description: description.trim() },
+    }
+  );
+  emitSpaceUpdated(response.data);
+  return response.data;
+}
+
+export async function deleteSpace(spaceId: string): Promise<void> {
+  await apiRequest<DataResponse<{ id: string }>>(
+    `/spaces/${encodeURIComponent(spaceId)}`,
+    { method: 'DELETE' }
+  );
+  emitSpaceDeleted(spaceId);
 }
 
 export async function getUserJoinedSpaces(

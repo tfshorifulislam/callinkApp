@@ -912,14 +912,7 @@ export default function ChatRoomScreen() {
 
     const handleDeleted = (payload: { id: string; conversationId: string; deletedAt: string | null }) => {
       if (payload.conversationId !== conversationId) return;
-      setMessages((prev) => {
-        const next = prev.map((m) =>
-          m.id === payload.id
-            ? { ...m, content: '', deletedAt: payload.deletedAt ?? new Date().toISOString() }
-            : m
-        );
-        return next;
-      });
+      setMessages((prev) => prev.filter((m) => m.id !== payload.id));
     };
 
     const handleExpired = (payload: MessageExpiredPayload) => {
@@ -1965,9 +1958,7 @@ export default function ChatRoomScreen() {
   const handleDeleteAction = (msg: Message) => {
     void deleteMessage(msg.id)
       .then((deleted) => {
-        setMessages((prev) =>
-          prev.map((m) => (m.id === deleted.id ? deleted : m))
-        );
+        setMessages((prev) => prev.filter((m) => m.id !== deleted.id));
       })
       .catch(() => {});
   };

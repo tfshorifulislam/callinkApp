@@ -614,23 +614,13 @@ export function PostCommentsModal({
               try {
                 const res = await deletePostComment(postId, comment.id);
                 applyServerCount(res.commentCount);
-                if (comment.replyCount > 0) {
-                  // Keep a placeholder so the thread stays readable.
-                  replaceCommentInTree(comment.id, (c) => ({
+                replaceCommentInTree(comment.id, () => null);
+                if (comment.parentCommentId) {
+                  const parentId = comment.parentCommentId;
+                  replaceCommentInTree(parentId, (c) => ({
                     ...c,
-                    isDeleted: true,
-                    content: "",
-                    mentionedUsers: [],
+                    replyCount: Math.max(0, c.replyCount - 1),
                   }));
-                } else {
-                  replaceCommentInTree(comment.id, () => null);
-                  if (comment.parentCommentId) {
-                    const parentId = comment.parentCommentId;
-                    replaceCommentInTree(parentId, (c) => ({
-                      ...c,
-                      replyCount: Math.max(0, c.replyCount - 1),
-                    }));
-                  }
                 }
                 if (editTarget?.id === comment.id) setEditTarget(null);
                 if (replyTarget?.id === comment.id) setReplyTarget(null);
