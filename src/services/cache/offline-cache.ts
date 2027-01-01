@@ -21,6 +21,12 @@ import {
     type CacheMediaKind,
     type CacheMediaScope,
 } from '@/services/cache/cache-budget';
+import {
+    FEED_CACHE_SCOPES,
+    getFeedCacheFileName,
+    getFeedCacheMemoryExtra,
+    type FeedCacheScope,
+} from '@/services/cache/feed-cache-scope';
 import type {
     Chat,
     Message,
@@ -1534,17 +1540,20 @@ export type CachedFeed = {
   savedAt: number;
 };
 
+export type { FeedCacheScope };
+
 const MAX_CACHED_FEED_ITEMS = 50;
 
-function feedCacheFileName(userId: string): string {
-  return `feed_${sanitizeKey(userId || 'anon')}.json`;
+function feedCacheMemoryKey(userId: string, scope?: string): string {
+  return memoryKey('feed', userId, getFeedCacheMemoryExtra(scope));
 }
 
 export async function saveCachedFeed(
   userId: string,
   items: StatusItem[],
   nextCursor: string | null,
-  hasMore: boolean
+  hasMore: boolean,
+  scope?: string
 ): Promise<void> {
   if (!userId) return;
   const seen = new Set<string>();
@@ -1559,17 +1568,21 @@ export async function saveCachedFeed(
     hasMore: Boolean(hasMore),
     savedAt: Date.now(),
   };
-  setMemoryCachedJson(memoryKey('feed', userId), payload);
-  await writeJson(feedCacheFileName(userId), payload);
+  setMemoryCachedJson(feedCacheMemoryKey(userId, scope), payload);
+  await writeJson(getFeedCacheFileName(userId, scope), payload);
 }
 
 export async function loadCachedFeed(
-  userId: string
+  userId: string,
+  scope?: string
 ): Promise<CachedFeed | null> {
   if (!userId) return null;
-  const memory = getMemoryCachedJson<CachedFeed>(memoryKey('feed', userId));
+  const memoryKeyForScope = feedCacheMemoryKey(userId, scope);
+  const memory = getMemoryCachedJson<CachedFeed>(memoryKeyForScope);
   if (memory) return memory;
-  const data = await readJson<CachedFeed>(feedCacheFileName(userId));
+  const data = await readJson<CachedFeed>(
+    getFeedCacheFileName(userId, scope)
+  );
   if (!data || !Array.isArray(data.items)) return null;
   const result: CachedFeed = {
     items: data.items.filter((item) => Boolean(item?.id)),
@@ -1580,14 +1593,17 @@ export async function loadCachedFeed(
     hasMore: Boolean(data.hasMore),
     savedAt: typeof data.savedAt === 'number' ? data.savedAt : 0,
   };
-  setMemoryCachedJson(memoryKey('feed', userId), result);
+  setMemoryCachedJson(memoryKeyForScope, result);
   return result;
 }
 
 /** Synchronous RAM-only read for instant first render (null on RAM miss). */
-export function getMemoryCachedFeed(userId: string): CachedFeed | null {
+export function getMemoryCachedFeed(
+  userId: string,
+  scope?: string
+): CachedFeed | null {
   if (!userId) return null;
-  return getMemoryCachedJson<CachedFeed>(memoryKey('feed', userId));
+  return getMemoryCachedJson<CachedFeed>(feedCacheMemoryKey(userId, scope));
 }
 
 // Viewed Day (story) status IDs for the Home Day strip. The backend has no
@@ -1691,18 +1707,21 @@ export async function notifyStatusEdited(
 
   if (!userId) return;
 
-  const cachedFeed = await loadCachedFeed(userId);
-  if (cachedFeed && cachedFeed.items.some((item) => item.id === updated.id)) {
-    await saveCachedFeed(
-      userId,
-      cachedFeed.items.map((item) =>
-        item.id === updated.id
-          ? { ...item, textContent: updated.textContent ?? null }
-          : item
-      ),
-      cachedFeed.nextCursor,
-      cachedFeed.hasMore
-    );
+  for (const scope of FEED_CACHE_SCOPES) {
+    const cachedFeed = await loadCachedFeed(userId, scope);
+    if (cachedFeed && cachedFeed.items.some((item) => item.id === updated.id)) {
+      await saveCachedFeed(
+        userId,
+        cachedFeed.items.map((item) =>
+          item.id === updated.id
+            ? { ...item, textContent: updated.textContent ?? null }
+            : item
+        ),
+        cachedFeed.nextCursor,
+        cachedFeed.hasMore,
+        scope
+      );
+    }
   }
 
   const cachedStatuses = await loadCachedStatuses(userId);

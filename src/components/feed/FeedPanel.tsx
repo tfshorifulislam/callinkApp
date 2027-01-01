@@ -12,9 +12,11 @@ import {
 import {
   ActivityIndicator,
   FlatList,
+  PanResponder,
   RefreshControl,
   StyleSheet,
   View,
+  type PanResponderGestureState,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from "react-native";
@@ -52,6 +54,25 @@ const VIEWABILITY_CONFIG = {
   minimumViewTime: 80,
 };
 const keyExtractor = (item: StatusItem) => item.id;
+
+const SWIPE_ACTIVATION_PX = 12;
+const SWIPE_MIN_DISTANCE_PX = 48;
+const SWIPE_MIN_FLICK_DISTANCE_PX = 24;
+const SWIPE_MIN_VELOCITY = 0.3;
+const SWIPE_HORIZONTAL_DOMINANCE = 1.5;
+
+type FeedSwipeIntent = "horizontal" | "vertical" | "diagonal";
+
+function classifyFeedSwipe(
+  gesture: Pick<PanResponderGestureState, "dx" | "dy">,
+): FeedSwipeIntent | null {
+  const absDx = Math.abs(gesture.dx);
+  const absDy = Math.abs(gesture.dy);
+  if (Math.max(absDx, absDy) < SWIPE_ACTIVATION_PX) return null;
+  if (absDx > absDy * SWIPE_HORIZONTAL_DOMINANCE) return "horizontal";
+  if (absDy > absDx * SWIPE_HORIZONTAL_DOMINANCE) return "vertical";
+  return "diagonal";
+}
 
 type FeedStateSnapshot = {
   activeVideoId: string | null;
@@ -311,6 +332,7 @@ function FeedPanelInner({
     discover: 0,
     following: 0,
   });
+  const [isFeedGestureActive, setIsFeedGestureActive] = useState(false);
 
   const [menuTarget, setMenuTarget] = useState<StatusItem | null>(null);
   const [editTarget, setEditTarget] = useState<StatusItem | null>(null);
@@ -617,15 +639,71 @@ function FeedPanelInner({
     (nextTab: FeedTabFilter) => {
       if (nextTab === activeTab) return;
       setActiveTab(nextTab);
-      requestAnimationFrame(() => {
-        feedListRef.current?.scrollToOffset({
-          offset: scrollOffsetsByTabRef.current[nextTab] ?? 0,
-          animated: false,
-        });
-      });
     },
-    [activeTab, feedListRef],
+    [activeTab],
   );
+
+  const previousTabRef = useRef<FeedTabFilter>(activeTab);
+  useEffect(() => {
+    if (previousTabRef.current === activeTab) return;
+    previousTabRef.current = activeTab;
+    const offset = scrollOffsetsByTabRef.current[activeTab] ?? 0;
+    const raf = requestAnimationFrame(() => {
+      feedListRef.current?.scrollToOffset({ offset, animated: false });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [activeTab, feedListRef]);
+
+  const canSwipeTabs = isFeedMode && !hideFeedHeader && isPaneActive;
+
+  const feedPanResponder = useMemo(() => {
+    const shouldClaimGesture = (
+      gesture: PanResponderGestureState,
+    ): boolean => {
+      if (!canSwipeTabs) return false;
+      if ((gesture.numberActiveTouches ?? 1) > 1) return false;
+      const intent = classifyFeedSwipe(gesture);
+      return intent === "horizontal" || intent === "diagonal";
+    };
+
+    const finishGesture = () => {
+      setIsFeedGestureActive(false);
+    };
+
+    return PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+      onStartShouldSetPanResponderCapture: () => false,
+      onMoveShouldSetPanResponder: (_, gesture) =>
+        shouldClaimGesture(gesture),
+      onMoveShouldSetPanResponderCapture: (_, gesture) =>
+        shouldClaimGesture(gesture),
+      onPanResponderTerminationRequest: () => false,
+      onShouldBlockNativeResponder: () => true,
+      onPanResponderGrant: () => {
+        setIsFeedGestureActive(true);
+      },
+      onPanResponderRelease: (_, gesture) => {
+        setIsFeedGestureActive(false);
+        if (!canSwipeTabs) return;
+        if (classifyFeedSwipe(gesture) !== "horizontal") return;
+
+        const absDx = Math.abs(gesture.dx);
+        const absVx = Math.abs(gesture.vx);
+        const isLongEnough = absDx >= SWIPE_MIN_DISTANCE_PX;
+        const isQuickFlick =
+          absDx >= SWIPE_MIN_FLICK_DISTANCE_PX &&
+          absVx >= SWIPE_MIN_VELOCITY;
+        if (!isLongEnough && !isQuickFlick) return;
+
+        if (gesture.dx < 0 && activeTab === "discover") {
+          handleSelectTab("following");
+        } else if (gesture.dx > 0 && activeTab === "following") {
+          handleSelectTab("discover");
+        }
+      },
+      onPanResponderTerminate: finishGesture,
+    });
+  }, [activeTab, canSwipeTabs, handleSelectTab]);
 
   const handleListScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -660,12 +738,13 @@ function FeedPanelInner({
   const feedRefreshControl = useMemo(
     () => (
       <RefreshControl
+        enabled={!isFeedGestureActive}
         refreshing={refreshing}
         onRefresh={handleFeedRefresh}
         tintColor={theme.primary}
       />
     ),
-    [handleFeedRefresh, refreshing, theme.primary],
+    [handleFeedRefresh, isFeedGestureActive, refreshing, theme.primary],
   );
 
   const feedEmpty = useMemo(
@@ -811,12 +890,14 @@ function FeedPanelInner({
   );
 
   return (
-    <View style={styles.container}>
+    <View style={styles.container} {...feedPanResponder.panHandlers}>
       <OfflineBanner visible={effectiveOffline} />
       <FlatList
         ref={feedListRef}
         data={items}
         keyExtractor={keyExtractor}
+        scrollEnabled={!isFeedGestureActive}
+        bounces={!isFeedGestureActive}
         contentContainerStyle={[
           styles.feedContent,
           hideFeedHeader && styles.feedContentCompact,

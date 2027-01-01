@@ -14,6 +14,8 @@ import { recordAdClick, recordAdImpression } from "@/services/api/ads.api";
 import {
   appendFeedItems,
   FeedSessionController,
+  FeedTabState,
+  getFeedInitKey,
   replaceFeedItems,
 } from "@/services/api/feed-session";
 import {
@@ -170,7 +172,7 @@ export function useStatusFeed({
 
   const isMainHomeFeed = !isAuthorFilterMode && !savedMode && !repostsMode;
   const [initialFeedPreview] = useState(() =>
-    isMainHomeFeed ? getMemoryCachedFeed(currentUserId) : null,
+    isMainHomeFeed ? getMemoryCachedFeed(currentUserId, feedFilter) : null,
   );
   const [items, setItems] = useState<StatusItem[]>(() =>
     hasInitialAuthorCache && initialAuthorCache
@@ -255,7 +257,7 @@ export function useStatusFeed({
 
   if (isMainHomeFeed && prevCurrentUserId !== currentUserId) {
     setPrevCurrentUserId(currentUserId);
-    const nextPreview = getMemoryCachedFeed(currentUserId);
+    const nextPreview = getMemoryCachedFeed(currentUserId, feedFilter);
     setItems(
       nextPreview?.items ? reconcileStatusEdits(nextPreview.items) : [],
     );
@@ -305,36 +307,16 @@ export function useStatusFeed({
     setTimeout(() => setOwnProfile(myProfileData), 0);
   }, [myProfileData, currentUserId]);
 
-  const feedSessionsByTabRef = useRef<
-    Record<FeedTabFilter, FeedSessionController>
-  >({
-    discover: new FeedSessionController(),
-    following: new FeedSessionController(),
-  });
-  const feedSessionRef = useRef(new FeedSessionController());
-  const prevFeedFilterRef = useRef<FeedTabFilter>(feedFilter);
+  const [feedTabs] = useState(
+    () => new FeedTabState<StatusItem>(feedFilter),
+  );
+  const feedSessionRef = useRef<FeedSessionController>(
+    feedTabs.getActiveSession(),
+  );
   const [committedFeedTab, setCommittedFeedTab] =
     useState<FeedTabFilter>(feedFilter);
   const [cachedTabItems, setCachedTabItems] = useState<
     Partial<Record<FeedTabFilter, { items: StatusItem[]; loaded: boolean }>>
-  >({});
-  const tabSnapshotsRef = useRef<
-    Partial<
-      Record<
-        FeedTabFilter,
-        {
-          items: StatusItem[];
-          nextCursor: string | null;
-          hasMore: boolean;
-          error: string | null;
-          ownOffline: boolean;
-          loaded: boolean;
-          initKey: string | null;
-          blueskyCursor: string | null;
-          blueskyHasMore: boolean;
-        }
-      >
-    >
   >({});
   const itemsRef = useRef<StatusItem[]>(items);
   useEffect(() => {
@@ -559,8 +541,6 @@ export function useStatusFeed({
     });
   }, [flushPendingLocalMedia]);
 
-  const initFeedLoadedKeyRef = useRef<string | null>(null);
-  const initFeedInFlightKeyRef = useRef<string | null>(null);
   const hasUserScrolledCachedFeedRef = useRef(false);
   const blueskyCursorRef = useRef<string | null>(null);
   const blueskyHasMoreRef = useRef(false);
@@ -577,22 +557,23 @@ export function useStatusFeed({
 
   useEffect(() => {
     if (!isMainHomeFeed) return;
-    const prevTab = prevFeedFilterRef.current;
+    const prevTab = feedTabs.getActiveTab();
     if (prevTab === feedFilter) return;
 
-    const prevExpectedInitKey = `${currentUserId}:${prevTab}:${refreshKey ?? 0}`;
-    const prevLoaded = initFeedLoadedKeyRef.current === prevExpectedInitKey;
-    tabSnapshotsRef.current[prevTab] = {
+    const prevInitKey = feedTabs.getLoadedInitKey(prevTab);
+    const prevLoaded =
+      prevInitKey === getFeedInitKey(currentUserId, prevTab, refreshKey);
+    feedTabs.saveSnapshot(prevTab, {
       items: itemsRef.current,
       nextCursor: nextCursorRef.current,
       hasMore: hasMoreRef.current,
       error: errorRef.current,
       ownOffline: ownOfflineRef.current,
       loaded: prevLoaded,
-      initKey: initFeedLoadedKeyRef.current,
+      initKey: prevInitKey,
       blueskyCursor: blueskyCursorRef.current,
       blueskyHasMore: blueskyHasMoreRef.current,
-    };
+    });
     setCachedTabItems((prev) => ({
       ...prev,
       [prevTab]: {
@@ -600,10 +581,12 @@ export function useStatusFeed({
         loaded: prevLoaded,
       },
     }));
-    prevFeedFilterRef.current = feedFilter;
-    feedSessionRef.current = feedSessionsByTabRef.current[feedFilter];
 
-    const nextSnap = tabSnapshotsRef.current[feedFilter];
+    const activation = feedTabs.activateTab(feedFilter);
+    feedSessionRef.current = activation.session;
+    setLoadingMore(false);
+
+    const nextSnap = activation.restored;
     if (nextSnap) {
       setItems(reconcileStatusEdits(nextSnap.items));
       setNextCursor(nextSnap.nextCursor);
@@ -612,7 +595,6 @@ export function useStatusFeed({
       setOwnOffline(nextSnap.ownOffline);
       setLoading(!nextSnap.loaded);
       setRefreshing(false);
-      initFeedLoadedKeyRef.current = nextSnap.initKey;
       blueskyCursorRef.current = nextSnap.blueskyCursor;
       blueskyHasMoreRef.current = nextSnap.blueskyHasMore;
     } else {
@@ -623,12 +605,11 @@ export function useStatusFeed({
       setOwnOffline(false);
       setLoading(true);
       setRefreshing(false);
-      initFeedLoadedKeyRef.current = null;
       blueskyCursorRef.current = null;
       blueskyHasMoreRef.current = false;
     }
     setCommittedFeedTab(feedFilter);
-  }, [currentUserId, feedFilter, isMainHomeFeed, refreshKey]);
+  }, [currentUserId, feedFilter, feedTabs, isMainHomeFeed, refreshKey]);
 
   const handleViewableItemsChanged = useCallback(
     ({
@@ -648,8 +629,8 @@ export function useStatusFeed({
       );
       if (
         isMainHomeFeed &&
-        initFeedLoadedKeyRef.current !==
-          `${currentUserId}:${feedFilter}:${refreshKey ?? 0}` &&
+        feedTabs.getLoadedInitKey(feedFilter) !==
+          getFeedInitKey(currentUserId, feedFilter, refreshKey) &&
         viewableItems.some((v) => v.isViewable && (v.index ?? 0) >= 2)
       ) {
         hasUserScrolledCachedFeedRef.current = true;
@@ -717,7 +698,7 @@ export function useStatusFeed({
         }
       }
     },
-    [currentUserId, feedFilter, flushPendingLocalMedia, isMainHomeFeed, recordAdImpressionOnce, refreshKey],
+    [currentUserId, feedFilter, feedTabs, flushPendingLocalMedia, isMainHomeFeed, recordAdImpressionOnce, refreshKey],
   );
 
   const dedupeStatuses = useCallback((list: StatusItem[]): StatusItem[] => {
@@ -803,13 +784,25 @@ export function useStatusFeed({
 
   const fetchStatuses = useCallback(
     async (isRefresh = false) => {
-      if (isRefresh && feedSessionRef.current.isRefreshing) {
+      const request = feedTabs.beginRequest(feedFilter);
+      const session = request.session;
+      const isCurrentRequest = () => feedTabs.isRequestCurrent(request);
+      if (!isCurrentRequest()) {
+        return;
+      }
+      if (isRefresh && session.isRefreshing) {
         return;
       }
       if (isRefresh) {
         hasUserScrolledCachedFeedRef.current = false;
       }
-      const seq = feedSessionRef.current.beginFirstPageLoad(isRefresh);
+      const seq = session.beginFirstPageLoad(isRefresh);
+      const canCommit = () =>
+        isCurrentRequest() && session.canCommitFirstPage(seq);
+      const prevNextCursor = nextCursorRef.current;
+      const prevHasMore = hasMoreRef.current;
+      const prevBlueskyCursor = blueskyCursorRef.current;
+      const prevBlueskyHasMore = blueskyHasMoreRef.current;
       setLoadingMore(false);
       const editEpochAtStart = getStatusEditEpoch();
       if (isRefresh) {
@@ -832,7 +825,7 @@ export function useStatusFeed({
               { forceRefetch: true },
             ),
           ).unwrap();
-          if (!feedSessionRef.current.canCommitFirstPage(seq)) return;
+          if (!canCommit()) return;
           savedPagesRef.current = {
             page: res.pagination.page,
             totalPages: res.pagination.totalPages,
@@ -854,7 +847,7 @@ export function useStatusFeed({
               { forceRefetch: true },
             ),
           ).unwrap();
-          if (!feedSessionRef.current.canCommitFirstPage(seq)) return;
+          if (!canCommit()) return;
           repostsPagesRef.current = {
             page: res.pagination.page,
             totalPages: res.pagination.totalPages,
@@ -867,7 +860,7 @@ export function useStatusFeed({
         if (isAuthorFilterMode) {
           const userIds = authorFilterKey.split(",").filter(Boolean);
           const results = await fetchAuthorPosts(userIds, () => 1);
-          if (!feedSessionRef.current.canCommitFirstPage(seq)) return;
+          if (!canCommit()) return;
           authorPagesRef.current = Object.fromEntries(
             results.map((r) => [
               r.userId,
@@ -912,7 +905,7 @@ export function useStatusFeed({
             ? fetchBlueskyWhatsHotFeed({ cursor: null })
             : Promise.resolve(null),
         ]);
-        if (!feedSessionRef.current.canCommitFirstPage(seq)) return;
+        if (!canCommit()) return;
         setOwnOffline(false);
         for (const item of res.items.slice(0, 4)) {
           const mediaUrl = item.videoUrl ?? item.imageUrl ?? item.audioUrl;
@@ -940,48 +933,60 @@ export function useStatusFeed({
             : qmeetInitial;
         setItems(mergedInitial);
         if (isMainHomeFeed) {
-          initFeedLoadedKeyRef.current = `${currentUserId}:${feedFilter}:${refreshKey ?? 0}`;
-          initFeedInFlightKeyRef.current = null;
+          const initKey = getFeedInitKey(
+            currentUserId,
+            feedFilter,
+            refreshKey,
+          );
+          feedTabs.setLoadedInitKey(feedFilter, initKey);
+          if (feedTabs.getInFlightInitKey(feedFilter) === initKey) {
+            feedTabs.setInFlightInitKey(feedFilter, null);
+          }
         }
         if (bskyRes) {
           blueskyCursorRef.current = bskyRes.cursor;
           blueskyHasMoreRef.current = bskyRes.hasMore;
         }
-        feedSessionRef.current.markCursorBoundToSession(seq);
+        session.markCursorBoundToSession(seq);
         setNextCursor(res.nextCursor);
-        setHasMore(res.hasMore || Boolean(bskyRes?.hasMore));
+        setHasMore(res.hasMore);
       } catch (err) {
-        if (!feedSessionRef.current.canCommitFirstPage(seq)) return;
+        if (!canCommit()) return;
         if (isAuthorFilterMode) {
           if (isNetworkError(err)) setOwnOffline(true);
           if (itemsRef.current.length === 0) setError("Couldn't load posts");
           return;
         }
+        if (!savedMode && !repostsMode) {
+          setNextCursor(prevNextCursor);
+          setHasMore(prevHasMore);
+          blueskyCursorRef.current = prevBlueskyCursor;
+          blueskyHasMoreRef.current = prevBlueskyHasMore;
+          session.markCursorBoundToSession(seq);
+        }
         if (isNetworkError(err)) {
           setOwnOffline(true);
         }
         if (itemsRef.current.length === 0) {
-          if (feedFilter === "discover") {
-            const cached = await loadCachedFeed(currentUserId);
-            if (cached && cached.items.length > 0) {
-              if (!feedSessionRef.current.canCommitFirstPage(seq)) return;
-              feedSessionRef.current.markCursorBoundToSession(seq);
-              setItems(
-                replaceFeedItems(
-                  reconcileStatusEdits(cached.items),
-                  hiddenFeedIdsRef.current,
-                ),
-              );
-              setNextCursor(cached.nextCursor);
-              setHasMore(cached.hasMore);
-              setError(null);
-              return;
-            }
+          const cached = await loadCachedFeed(currentUserId, feedFilter);
+          if (cached && cached.items.length > 0) {
+            if (!canCommit()) return;
+            session.markCursorBoundToSession(seq);
+            setItems(
+              replaceFeedItems(
+                reconcileStatusEdits(cached.items),
+                hiddenFeedIdsRef.current,
+              ),
+            );
+            setNextCursor(cached.nextCursor);
+            setHasMore(cached.hasMore);
+            setError(null);
+            return;
           }
           setError("Couldn't load posts");
         }
       } finally {
-        if (feedSessionRef.current.finishFirstPageLoad(seq)) {
+        if (session.finishFirstPageLoad(seq) && isCurrentRequest()) {
           setLoading(false);
           setRefreshing(false);
         }
@@ -992,6 +997,7 @@ export function useStatusFeed({
       currentUserId,
       dispatch,
       feedFilter,
+      feedTabs,
       fetchAuthorPosts,
       isAuthorFilterMode,
       isMainHomeFeed,
@@ -1202,28 +1208,38 @@ export function useStatusFeed({
 
   useEffect(() => {
     if (savedMode || repostsMode || isAuthorFilterMode) return;
-    const initKey = `${currentUserId}:${feedFilter}:${refreshKey ?? 0}`;
+    const initKey = getFeedInitKey(currentUserId, feedFilter, refreshKey);
     const knownOffline = Boolean(isOfflineProp) || globalOffline;
-    if (
-      !knownOffline &&
-      (initFeedLoadedKeyRef.current === initKey ||
-        initFeedInFlightKeyRef.current === initKey)
-    ) {
+    const initAction = feedTabs.getInitAction(
+      feedFilter,
+      initKey,
+      knownOffline,
+    );
+    if (initAction === "skip") {
       return;
+    }
+    if (initAction === "offline-cache") {
+      const timer = setTimeout(() => {
+        setOwnOffline(true);
+        setLoading(false);
+      }, 0);
+      return () => clearTimeout(timer);
     }
     let active = true;
     let networkSucceeded = false;
-    const seq = feedSessionRef.current.beginFirstPageLoad(false);
-    const editEpochAtStart = getStatusEditEpoch();
+    const session = feedTabs.getSession(feedFilter);
+    const seq = session.beginFirstPageLoad(false);
     const initialSeed = createFeedRefreshSeed();
+    const shouldFetchBluesky =
+      feedFilter === "discover" && isBlueskyFeedEnabled();
 
     const cachePromise =
-      feedFilter === "discover" && itemsRef.current.length === 0
-        ? loadCachedFeed(currentUserId).then((cached) => {
+      itemsRef.current.length === 0
+        ? loadCachedFeed(currentUserId, feedFilter).then((cached) => {
             if (
               !active ||
               networkSucceeded ||
-              !feedSessionRef.current.canCommitFirstPage(seq) ||
+              !session.canCommitFirstPage(seq) ||
               itemsRef.current.length > 0 ||
               !cached ||
               cached.items.length === 0
@@ -1236,7 +1252,7 @@ export function useStatusFeed({
                 hiddenFeedIdsRef.current,
               ),
             );
-            feedSessionRef.current.markCursorBoundToSession(seq);
+            session.markCursorBoundToSession(seq);
             setNextCursor(cached.nextCursor);
             setHasMore(cached.hasMore);
             setError(null);
@@ -1249,7 +1265,7 @@ export function useStatusFeed({
       void cachePromise.finally(() => {
         if (!active) return;
         setOwnOffline(true);
-        if (feedSessionRef.current.finishFirstPageLoad(seq)) {
+        if (session.finishFirstPageLoad(seq)) {
           setLoading(false);
         }
         if (itemsRef.current.length === 0) {
@@ -1261,23 +1277,28 @@ export function useStatusFeed({
       };
     }
 
-    initFeedInFlightKeyRef.current = initKey;
+    feedTabs.setInFlightInitKey(feedFilter, initKey);
     void runDeduped(
       `feed:${currentUserId}:${feedFilter}:init:${refreshKey ?? 0}:${FEED_PAGE_SIZE}`,
       () =>
-        getPersonalizedFeed({
-          limit: FEED_PAGE_SIZE,
-          filter: feedFilter,
-          seed: initialSeed,
-        }),
+        Promise.all([
+          getPersonalizedFeed({
+            limit: FEED_PAGE_SIZE,
+            filter: feedFilter,
+            seed: initialSeed,
+          }),
+          shouldFetchBluesky
+            ? fetchBlueskyWhatsHotFeed({ cursor: null })
+            : Promise.resolve(null),
+        ]),
     )
-      .then((res) => {
+      .then(([res, bskyRes]) => {
         networkSucceeded = true;
-        if (initFeedInFlightKeyRef.current === initKey) {
-          initFeedInFlightKeyRef.current = null;
+        if (feedTabs.getInFlightInitKey(feedFilter) === initKey) {
+          feedTabs.setInFlightInitKey(feedFilter, null);
         }
-        initFeedLoadedKeyRef.current = initKey;
-        if (!active || !feedSessionRef.current.canCommitFirstPage(seq)) return;
+        if (!active || !session.canCommitFirstPage(seq)) return;
+        feedTabs.setLoadedInitKey(feedFilter, initKey);
         setOwnOffline(false);
         for (const item of res.items.slice(0, 4)) {
           const mediaUrl = item.videoUrl ?? item.imageUrl ?? item.audioUrl;
@@ -1292,31 +1313,47 @@ export function useStatusFeed({
           }
         }
         const reconciled = reconcileStatusEdits(res.items);
+        const qmeetInitial = replaceFeedItems(
+          reconciled,
+          hiddenFeedIdsRef.current,
+        );
+        const mergedInitial =
+          bskyRes && bskyRes.items.length > 0
+            ? appendFeedItems(
+                qmeetInitial,
+                bskyRes.items,
+                hiddenFeedIdsRef.current,
+              )
+            : qmeetInitial;
         if (hasUserScrolledCachedFeedRef.current && itemsRef.current.length > 0) {
           setItems((prev) =>
-            appendFeedItems(prev, reconciled, hiddenFeedIdsRef.current),
+            appendFeedItems(prev, mergedInitial, hiddenFeedIdsRef.current),
           );
         } else {
-          setItems(replaceFeedItems(reconciled, hiddenFeedIdsRef.current));
+          setItems(mergedInitial);
         }
         hasUserScrolledCachedFeedRef.current = false;
-        feedSessionRef.current.markCursorBoundToSession(seq);
+        if (feedFilter === "discover") {
+          blueskyCursorRef.current = bskyRes?.cursor ?? null;
+          blueskyHasMoreRef.current = bskyRes?.hasMore ?? false;
+        }
+        session.markCursorBoundToSession(seq);
         setNextCursor(res.nextCursor);
         setHasMore(res.hasMore);
         setError(null);
       })
       .catch(async (err) => {
-        if (initFeedInFlightKeyRef.current === initKey) {
-          initFeedInFlightKeyRef.current = null;
+        if (feedTabs.getInFlightInitKey(feedFilter) === initKey) {
+          feedTabs.setInFlightInitKey(feedFilter, null);
         }
-        if (!active || !feedSessionRef.current.canCommitFirstPage(seq)) return;
+        if (!active || !session.canCommitFirstPage(seq)) return;
         if (isNetworkError(err)) {
           setOwnOffline(true);
         }
         if (itemsRef.current.length === 0) {
           const cached = await cachePromise.catch(() => null) ??
-            (await loadCachedFeed(currentUserId));
-          if (!active || !feedSessionRef.current.canCommitFirstPage(seq)) {
+            (await loadCachedFeed(currentUserId, feedFilter));
+          if (!active || !session.canCommitFirstPage(seq)) {
             return;
           }
           if (cached && cached.items.length > 0) {
@@ -1326,7 +1363,7 @@ export function useStatusFeed({
                 hiddenFeedIdsRef.current,
               ),
             );
-            feedSessionRef.current.markCursorBoundToSession(seq);
+            session.markCursorBoundToSession(seq);
             setNextCursor(cached.nextCursor);
             setHasMore(cached.hasMore);
             setError(null);
@@ -1336,17 +1373,20 @@ export function useStatusFeed({
         }
       })
       .finally(() => {
-        if (active && feedSessionRef.current.finishFirstPageLoad(seq)) {
+        if (active && session.finishFirstPageLoad(seq)) {
           setLoading(false);
         }
       });
     return () => {
       active = false;
-      if (!networkSucceeded && initFeedInFlightKeyRef.current === initKey) {
-        initFeedInFlightKeyRef.current = null;
+      if (
+        !networkSucceeded &&
+        feedTabs.getInFlightInitKey(feedFilter) === initKey
+      ) {
+        feedTabs.setInFlightInitKey(feedFilter, null);
       }
     };
-  }, [currentUserId, feedFilter, globalOffline, isAuthorFilterMode, isOfflineProp, refreshKey, repostsMode, savedMode]);
+  }, [currentUserId, feedFilter, feedTabs, globalOffline, isAuthorFilterMode, isOfflineProp, refreshKey, repostsMode, savedMode]);
 
   useEffect(() => {
     return subscribeStatusSaveState(({ statusId, savedByMe }) => {
@@ -1444,10 +1484,16 @@ export function useStatusFeed({
     const qmeetOnly = items.filter((item) => !item.isReadOnly);
     if (qmeetOnly.length === 0) return;
     const timer = setTimeout(() => {
-      void saveCachedFeed(currentUserId, qmeetOnly, nextCursor, hasMore);
+      void saveCachedFeed(
+        currentUserId,
+        qmeetOnly,
+        nextCursor,
+        hasMore,
+        feedFilter,
+      );
     }, 400);
     return () => clearTimeout(timer);
-  }, [currentUserId, hasMore, isMainHomeFeed, items, nextCursor]);
+  }, [currentUserId, feedFilter, hasMore, isMainHomeFeed, items, nextCursor]);
 
   useEffect(() => {
     if (items.length === 0) return;
@@ -1595,17 +1641,21 @@ export function useStatusFeed({
   );
 
   const handleLoadMore = useCallback(async () => {
-    if (
-      loadingMore ||
-      feedSessionRef.current.isLoadingMore ||
-      feedSessionRef.current.isRefreshing
-    ) {
+    const request = feedTabs.beginRequest(feedFilter);
+    const session = request.session;
+    const isCurrentRequest = () => feedTabs.isRequestCurrent(request);
+    const canCommitLoadMore = (seq: number, moreSeq: number) =>
+      isCurrentRequest() && session.canCommitLoadMore(seq, moreSeq);
+    if (!isCurrentRequest()) {
+      return;
+    }
+    if (loadingMore || session.isLoadingMore || session.isRefreshing) {
       return;
     }
     if (savedMode) {
       const { page, totalPages } = savedPagesRef.current;
       if (page >= totalPages) return;
-      const { feedSeq: seq, moreSeq } = feedSessionRef.current.beginLoadMore();
+      const { feedSeq: seq, moreSeq } = session.beginLoadMore();
       const editEpochAtStart = getStatusEditEpoch();
       setLoadingMore(true);
       try {
@@ -1615,7 +1665,7 @@ export function useStatusFeed({
             { forceRefetch: true },
           ),
         ).unwrap();
-        if (!feedSessionRef.current.canCommitLoadMore(seq, moreSeq)) return;
+        if (!canCommitLoadMore(seq, moreSeq)) return;
         savedPagesRef.current = {
           page: res.pagination.page,
           totalPages: res.pagination.totalPages,
@@ -1632,7 +1682,7 @@ export function useStatusFeed({
       } catch {
         // Ignore transient pagination error; user can scroll again.
       } finally {
-        if (feedSessionRef.current.finishLoadMore(moreSeq)) {
+        if (session.finishLoadMore(moreSeq) && isCurrentRequest()) {
           setLoadingMore(false);
         }
       }
@@ -1641,7 +1691,7 @@ export function useStatusFeed({
     if (repostsMode) {
       const { page, totalPages } = repostsPagesRef.current;
       if (page >= totalPages) return;
-      const { feedSeq: seq, moreSeq } = feedSessionRef.current.beginLoadMore();
+      const { feedSeq: seq, moreSeq } = session.beginLoadMore();
       setLoadingMore(true);
       try {
         const res = await dispatch(
@@ -1650,7 +1700,7 @@ export function useStatusFeed({
             { forceRefetch: true },
           ),
         ).unwrap();
-        if (!feedSessionRef.current.canCommitLoadMore(seq, moreSeq)) return;
+        if (!canCommitLoadMore(seq, moreSeq)) return;
         repostsPagesRef.current = {
           page: res.pagination.page,
           totalPages: res.pagination.totalPages,
@@ -1665,7 +1715,7 @@ export function useStatusFeed({
       } catch {
         // Ignore transient pagination error; user can scroll again.
       } finally {
-        if (feedSessionRef.current.finishLoadMore(moreSeq)) {
+        if (session.finishLoadMore(moreSeq) && isCurrentRequest()) {
           setLoadingMore(false);
         }
       }
@@ -1678,7 +1728,7 @@ export function useStatusFeed({
         return !state || state.page < state.totalPages;
       });
       if (moreUserIds.length === 0) return;
-      const { feedSeq: seq, moreSeq } = feedSessionRef.current.beginLoadMore();
+      const { feedSeq: seq, moreSeq } = session.beginLoadMore();
       const editEpochAtStart = getStatusEditEpoch();
       setLoadingMore(true);
       try {
@@ -1686,7 +1736,7 @@ export function useStatusFeed({
           moreUserIds,
           (userId) => (authorPagesRef.current[userId]?.page ?? 0) + 1,
         );
-        if (!feedSessionRef.current.canCommitLoadMore(seq, moreSeq)) return;
+        if (!canCommitLoadMore(seq, moreSeq)) return;
         for (const result of results) {
           authorPagesRef.current[result.userId] = {
             page: result.page,
@@ -1710,23 +1760,17 @@ export function useStatusFeed({
         );
         setOwnOffline(false);
       } catch (err) {
-        if (
-          feedSessionRef.current.canCommitLoadMore(seq, moreSeq) &&
-          isNetworkError(err)
-        ) {
+        if (canCommitLoadMore(seq, moreSeq) && isNetworkError(err)) {
           setOwnOffline(true);
         }
       } finally {
-        if (feedSessionRef.current.finishLoadMore(moreSeq)) {
+        if (session.finishLoadMore(moreSeq) && isCurrentRequest()) {
           setLoadingMore(false);
         }
       }
       return;
     }
-    const canLoadQmeet = feedSessionRef.current.canStartLoadMore(
-      hasMore,
-      nextCursor,
-    );
+    const canLoadQmeet = session.canStartLoadMore(hasMore, nextCursor);
     const canLoadBluesky =
       isMainHomeFeed &&
       feedFilter === "discover" &&
@@ -1738,11 +1782,11 @@ export function useStatusFeed({
     }
     const cursor = nextCursor;
     const bskyCursor = blueskyCursorRef.current;
-    const { feedSeq: seq, moreSeq } = feedSessionRef.current.beginLoadMore();
+    const { feedSeq: seq, moreSeq } = session.beginLoadMore();
     const editEpochAtStart = getStatusEditEpoch();
     setLoadingMore(true);
     try {
-      const [res, bskyRes] = await Promise.all([
+      const [qmeetResult, blueskyResult] = await Promise.allSettled([
         canLoadQmeet && cursor
           ? runDeduped(
               `feed:${currentUserId}:${feedFilter}:${seq}:${cursor}:${FEED_PAGE_SIZE}`,
@@ -1758,9 +1802,13 @@ export function useStatusFeed({
           ? fetchBlueskyWhatsHotFeed({ cursor: bskyCursor })
           : Promise.resolve(null),
       ]);
-      if (!feedSessionRef.current.canCommitLoadMore(seq, moreSeq)) {
+      if (!canCommitLoadMore(seq, moreSeq)) {
         return;
       }
+      const res =
+        qmeetResult.status === "fulfilled" ? qmeetResult.value : null;
+      const bskyRes =
+        blueskyResult.status === "fulfilled" ? blueskyResult.value : null;
       const qmeetItems = res ? reconcileStatusEdits(res.items) : [];
       const bskyItems = bskyRes ? bskyRes.items : [];
       const combined = [...qmeetItems, ...bskyItems];
@@ -1771,25 +1819,25 @@ export function useStatusFeed({
       }
       if (res) {
         setNextCursor(res.nextCursor);
+        setHasMore(res.hasMore);
+        setOwnOffline(false);
       }
       if (bskyRes) {
         blueskyCursorRef.current = bskyRes.cursor;
         blueskyHasMoreRef.current = bskyRes.hasMore;
       }
-      const nextQmeetHasMore = res ? res.hasMore : hasMore && Boolean(nextCursor);
-      setHasMore(nextQmeetHasMore || blueskyHasMoreRef.current);
-      if (res) {
-        setOwnOffline(false);
-      }
-    } catch (err) {
       if (
-        feedSessionRef.current.canCommitLoadMore(seq, moreSeq) &&
-        isNetworkError(err)
+        qmeetResult.status === "rejected" &&
+        isNetworkError(qmeetResult.reason)
       ) {
         setOwnOffline(true);
       }
+    } catch (err) {
+      if (canCommitLoadMore(seq, moreSeq) && isNetworkError(err)) {
+        setOwnOffline(true);
+      }
     } finally {
-      if (feedSessionRef.current.finishLoadMore(moreSeq)) {
+      if (session.finishLoadMore(moreSeq) && isCurrentRequest()) {
         setLoadingMore(false);
       }
     }
@@ -1797,6 +1845,7 @@ export function useStatusFeed({
     authorFilterKey,
     currentUserId,
     feedFilter,
+    feedTabs,
     fetchAuthorPosts,
     hasMore,
     isAuthorFilterMode,

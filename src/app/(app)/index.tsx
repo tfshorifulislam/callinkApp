@@ -358,8 +358,12 @@ export default function HomeScreen() {
     [activeTab, disarmExitToast, isScreenFocused, viewingUser],
   );
 
+  const feedOwnsHorizontalSwipe =
+    !viewingUser && activeTab === "status" && mediaViewerItem === null;
+
   const handleMainPageSwipe = useCallback(
     (info: HorizontalSwipeInfo) => {
+      if (feedOwnsHorizontalSwipe) return;
       const current: MainPageKey = viewingUser
         ? "profile"
         : activeTab === "contacts"
@@ -370,9 +374,14 @@ export default function HomeScreen() {
       if (targetIdx < 0 || targetIdx >= MAIN_PAGE_ORDER.length) return;
       handleSelectTab(MAIN_PAGE_ORDER[targetIdx]);
     },
-    [viewingUser, activeTab, handleSelectTab],
+    [feedOwnsHorizontalSwipe, viewingUser, activeTab, handleSelectTab],
   );
-  const mainPageSwipeHandlers = useHorizontalSwipe(handleMainPageSwipe);
+  const mainPageSwipeHandlers = useHorizontalSwipe(handleMainPageSwipe, {
+    enabled: !feedOwnsHorizontalSwipe,
+  });
+  const mainPaneSwipeHandlers = feedOwnsHorizontalSwipe
+    ? {}
+    : mainPageSwipeHandlers;
 
   useFocusEffect(
     useCallback(() => {
@@ -591,7 +600,7 @@ export default function HomeScreen() {
 
       <View
         style={[styles.mainPane, { backgroundColor: theme.background }]}
-        {...mainPageSwipeHandlers}
+        {...mainPaneSwipeHandlers}
       >
         {viewingUser ? (
           <ProfilePanel

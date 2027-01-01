@@ -66,6 +66,7 @@ const PAGE_LIMIT = 10;
 const REPLIES_LIMIT = 10;
 const MAX_CONTENT_LENGTH = 300;
 const MAX_STORED_DEPTH = 9;
+const MAX_VISUAL_THREAD_DEPTH = 3;
 
 type MenuAnchorNode = {
   measureInWindow: (
@@ -770,38 +771,56 @@ export function PostCommentsModal({
     const meta = repliesMeta[comment.id];
     const expanded = expandedIds.has(comment.id);
     const loadingReplies = loadingReplyIds.has(comment.id);
+    const avatarSize = comment.depth === 0 ? 34 : 28;
+    const showParentSpine =
+      comment.replyCount > 0 || (expanded && replies.length > 0);
+    const canIndentChildren = comment.depth < MAX_VISUAL_THREAD_DEPTH;
+    const threadOffset = Math.round(avatarSize / 2) - 1;
+    const hasMoreReplies = Boolean(meta && meta.page < meta.totalPages);
 
     return (
       <View
         key={comment.id}
         style={[
           styles.commentBlock,
-          { marginLeft: Math.min(comment.depth, MAX_STORED_DEPTH) * 14 },
+          comment.depth === 0
+            ? styles.topLevelCommentBlock
+            : styles.replyCommentBlock,
         ]}
       >
         <View
           style={[
             styles.commentRow,
             isFocused
-              ? { backgroundColor: theme.backgroundSelected, borderRadius: 12 }
+              ? { backgroundColor: theme.backgroundSelected, borderRadius: 10 }
               : null,
           ]}
         >
-          <Pressable
-            accessibilityLabel={
-              comment.author
-                ? `View ${comment.author.name}'s profile`
-                : undefined
-            }
-            hitSlop={4}
-            onPress={() => openAuthor(comment.author)}
-          >
-            <AvatarBadge
-              uri={comment.author?.avatarUrl}
-              name={comment.author?.name ?? "?"}
-              size={34}
-            />
-          </Pressable>
+          <View style={[styles.avatarCol, { width: avatarSize }]}>
+            <Pressable
+              accessibilityLabel={
+                comment.author
+                  ? `View ${comment.author.name}'s profile`
+                  : undefined
+              }
+              hitSlop={4}
+              onPress={() => openAuthor(comment.author)}
+            >
+              <AvatarBadge
+                uri={comment.author?.avatarUrl}
+                name={comment.author?.name ?? "?"}
+                size={avatarSize}
+              />
+            </Pressable>
+            {showParentSpine ? (
+              <View
+                style={[
+                  styles.avatarThreadLine,
+                  { backgroundColor: theme.border },
+                ]}
+              />
+            ) : null}
+          </View>
           <View style={styles.commentMeta}>
             <View
               style={[
@@ -828,23 +847,25 @@ export function PostCommentsModal({
                 >
                   {comment.author?.name ?? "Unknown"}
                 </Text>
-                  {comment.author?.isVerified ? <VerifiedSeal size={14} style={{ marginLeft: 4 }} /> : null}
-                  {comment.author?.username ? (
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        styles.authorName,
-                        {
-                          color: theme.textSecondary,
-                          fontWeight: '400',
-                          marginLeft: 4,
-                          flexShrink: 1,
-                        },
-                      ]}
-                    >
-                      @{comment.author.username}
-                    </Text>
-                  ) : null}
+                {comment.author?.isVerified ? (
+                  <VerifiedSeal size={14} style={{ marginLeft: 4 }} />
+                ) : null}
+                {comment.author?.username ? (
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.authorName,
+                      {
+                        color: theme.textSecondary,
+                        fontWeight: "400",
+                        marginLeft: 4,
+                        flexShrink: 1,
+                      },
+                    ]}
+                  >
+                    @{comment.author.username}
+                  </Text>
+                ) : null}
                 <Text
                   numberOfLines={1}
                   style={[
@@ -857,7 +878,7 @@ export function PostCommentsModal({
                     },
                   ]}
                 >
-                  {'\u00B7'} {formatRelativeTime(comment.createdAt)}
+                  {"\u00B7"} {formatRelativeTime(comment.createdAt)}
                 </Text>
               </Pressable>
               {comment.isMine ? (
@@ -868,7 +889,7 @@ export function PostCommentsModal({
                   onPress={() => openMenu(comment)}
                   ref={(node) => registerMenuButton(comment.id, node)}
                 >
-                    <Ellipsis nonScalingStroke color={theme.text} />
+                  <Ellipsis nonScalingStroke color={theme.text} />
                 </Pressable>
               ) : null}
             </View>
@@ -903,7 +924,10 @@ export function PostCommentsModal({
           <Pressable
             accessibilityLabel={`View ${comment.replyCount} replies`}
             hitSlop={6}
-            style={styles.repliesToggle}
+            style={[
+              styles.repliesToggle,
+              { marginLeft: avatarSize + 10 },
+            ]}
             onPress={() => toggleReplies(comment)}
           >
             <Text
@@ -919,7 +943,19 @@ export function PostCommentsModal({
         ) : null}
 
         {expanded ? (
-          <View>
+          <View
+            style={[
+              styles.threadChildrenWrap,
+              canIndentChildren
+                ? {
+                    marginLeft: threadOffset,
+                    borderLeftColor: theme.border,
+                    borderLeftWidth: 1.5,
+                    paddingLeft: 12,
+                  }
+                : null,
+            ]}
+          >
             {loadingReplies && replies.length === 0 ? (
               <ActivityIndicator
                 size="small"
@@ -929,7 +965,7 @@ export function PostCommentsModal({
             ) : (
               replies.map((reply) => renderComment(reply))
             )}
-            {meta && meta.page < meta.totalPages ? (
+            {hasMoreReplies && meta ? (
               <Pressable
                 hitSlop={6}
                 style={styles.repliesToggle}
@@ -1487,9 +1523,22 @@ const styles = StyleSheet.create({
   skeletonMeta: { flex: 1, gap: 6 },
   skeletonBar: { borderRadius: 6, height: 12 },
   footerSpinner: { padding: 14 },
-  commentBlock: { marginBottom: 10 },
-  commentRow: { flexDirection: "row", gap: 10, padding: 4 },
-  commentMeta: { flex: 1 },
+  commentBlock: { marginBottom: 4 },
+  topLevelCommentBlock: { marginBottom: 12 },
+  replyCommentBlock: { marginTop: 8, marginBottom: 2 },
+  commentRow: { flexDirection: "row", gap: 10, paddingVertical: 2 },
+  avatarCol: { alignItems: "center" },
+  avatarThreadLine: {
+    borderRadius: 1,
+    flex: 1,
+    marginTop: 4,
+    minHeight: 8,
+    width: 1.5,
+  },
+  threadChildrenWrap: {
+    marginTop: 2,
+  },
+  commentMeta: { flex: 1, minWidth: 0 },
   authorNameRow: { alignItems: "center", flexDirection: "row", gap: 5 },
   authorName: { flexShrink: 1, fontSize: 13, fontWeight: "600" },
   content: { fontSize: 14, marginTop: 2 },
@@ -1517,9 +1566,9 @@ const styles = StyleSheet.create({
   },
   menuItemText: { fontSize: 14, fontWeight: "600" },
   menuItemDanger: { fontSize: 14, fontWeight: "600" },
-  repliesToggle: { marginLeft: 44, marginTop: 4, paddingVertical: 2 },
+  repliesToggle: { marginTop: 6, paddingVertical: 2 },
   repliesToggleText: { fontSize: 12, fontWeight: "700" },
-  repliesLoading: { marginLeft: 44, marginTop: 6 },
+  repliesLoading: { marginTop: 6, alignSelf: "flex-start" },
   suggestions: {
     borderTopWidth: 1,
     paddingVertical: 4,

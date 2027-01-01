@@ -108,3 +108,170 @@ export function appendFeedItems<T extends { id: string }>(
   }
   return additions.length === 0 ? [...existing] : [...existing, ...additions];
 }
+
+export type FeedTabFilter = 'discover' | 'following';
+
+export type FeedTabSnapshot<TItem extends { id: string } = { id: string }> = {
+  items: TItem[];
+  nextCursor: string | null;
+  hasMore: boolean;
+  error: string | null;
+  ownOffline: boolean;
+  loaded: boolean;
+  initKey: string | null;
+  blueskyCursor: string | null;
+  blueskyHasMore: boolean;
+};
+
+export type FeedTabInitAction = 'load' | 'skip' | 'offline-cache';
+
+export type FeedTabActivation<TItem extends { id: string } = { id: string }> = {
+  changed: boolean;
+  previousTab: FeedTabFilter;
+  activeTab: FeedTabFilter;
+  epoch: number;
+  restored: FeedTabSnapshot<TItem> | null;
+  session: FeedSessionController;
+};
+
+export type FeedTabRequestTicket = {
+  tab: FeedTabFilter;
+  epoch: number;
+  session: FeedSessionController;
+};
+
+export function getFeedInitKey(
+  userId: string,
+  tab: FeedTabFilter,
+  refreshKey?: number | null
+): string {
+  return `${userId}:${tab}:${refreshKey ?? 0}`;
+}
+
+/**
+ * Owns the per-tab Discover/Following state that must survive tab switches:
+ * independent feed sessions, snapshots, page-1 load bookkeeping, and request
+ * activation epochs used to reject stale responses from another tab.
+ */
+export class FeedTabState<TItem extends { id: string } = { id: string }> {
+  private readonly sessions: Record<FeedTabFilter, FeedSessionController>;
+  private readonly snapshots: Partial<
+    Record<FeedTabFilter, FeedTabSnapshot<TItem>>
+  > = {};
+  private readonly loadedInitKeys: Partial<
+    Record<FeedTabFilter, string | null>
+  > = {};
+  private readonly inFlightInitKeys: Partial<
+    Record<FeedTabFilter, string | null>
+  > = {};
+  private activeTab: FeedTabFilter;
+  private activationEpoch = 0;
+
+  constructor(initialTab: FeedTabFilter = 'discover') {
+    this.activeTab = initialTab;
+    this.sessions = {
+      discover: new FeedSessionController(),
+      following: new FeedSessionController(),
+    };
+  }
+
+  getActiveTab(): FeedTabFilter {
+    return this.activeTab;
+  }
+
+  getEpoch(): number {
+    return this.activationEpoch;
+  }
+
+  getSession(tab: FeedTabFilter): FeedSessionController {
+    return this.sessions[tab];
+  }
+
+  getActiveSession(): FeedSessionController {
+    return this.sessions[this.activeTab];
+  }
+
+  getSnapshot(tab: FeedTabFilter): FeedTabSnapshot<TItem> | null {
+    return this.snapshots[tab] ?? null;
+  }
+
+  saveSnapshot(tab: FeedTabFilter, snapshot: FeedTabSnapshot<TItem>): void {
+    this.snapshots[tab] = snapshot;
+  }
+
+  activateTab(tab: FeedTabFilter): FeedTabActivation<TItem> {
+    if (tab === this.activeTab) {
+      return {
+        changed: false,
+        previousTab: tab,
+        activeTab: tab,
+        epoch: this.activationEpoch,
+        restored: this.snapshots[tab] ?? null,
+        session: this.sessions[tab],
+      };
+    }
+
+    const previousTab = this.activeTab;
+    this.activeTab = tab;
+    this.activationEpoch += 1;
+    const restored = this.snapshots[tab] ?? null;
+    this.loadedInitKeys[tab] = restored ? restored.initKey : null;
+
+    return {
+      changed: true,
+      previousTab,
+      activeTab: tab,
+      epoch: this.activationEpoch,
+      restored,
+      session: this.sessions[tab],
+    };
+  }
+
+  getLoadedInitKey(tab: FeedTabFilter): string | null {
+    return this.loadedInitKeys[tab] ?? null;
+  }
+
+  setLoadedInitKey(tab: FeedTabFilter, initKey: string | null): void {
+    this.loadedInitKeys[tab] = initKey;
+  }
+
+  getInFlightInitKey(tab: FeedTabFilter): string | null {
+    return this.inFlightInitKeys[tab] ?? null;
+  }
+
+  setInFlightInitKey(tab: FeedTabFilter, initKey: string | null): void {
+    this.inFlightInitKeys[tab] = initKey;
+  }
+
+  getInitAction(
+    tab: FeedTabFilter,
+    initKey: string,
+    knownOffline: boolean
+  ): FeedTabInitAction {
+    const loadedKey = this.getLoadedInitKey(tab);
+    const inFlightKey = this.getInFlightInitKey(tab);
+    if (!knownOffline && (loadedKey === initKey || inFlightKey === initKey)) {
+      return 'skip';
+    }
+    if (knownOffline && loadedKey === initKey) {
+      return 'offline-cache';
+    }
+    return 'load';
+  }
+
+  beginRequest(tab: FeedTabFilter = this.activeTab): FeedTabRequestTicket {
+    return {
+      tab,
+      epoch: this.activationEpoch,
+      session: this.sessions[tab],
+    };
+  }
+
+  isRequestCurrent(ticket: FeedTabRequestTicket): boolean {
+    return (
+      ticket.tab === this.activeTab &&
+      ticket.epoch === this.activationEpoch &&
+      ticket.session === this.sessions[ticket.tab]
+    );
+  }
+}

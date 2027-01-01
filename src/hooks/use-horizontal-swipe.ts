@@ -14,6 +14,8 @@ export type HorizontalSwipeInfo = {
 };
 
 export type HorizontalSwipeOptions = {
+  /** When false, touch tracking is skipped and no swipes are reported. Default true. */
+  enabled?: boolean;
   /** Minimum |dx| in px before a swipe counts. Default 70. */
   minDistance?: number;
   /** Require |dx| >= dominanceRatio * |dy| (rejects vertical scrolls). Default 1.8. */
@@ -70,6 +72,12 @@ export function useHorizontalSwipe(
 
   const onTouchStart = useCallback(
     (event: { nativeEvent: NativeTouchEvent }) => {
+      if (optionsRef.current?.enabled === false) {
+        startRef.current = null;
+        lastRef.current = null;
+        multiTouchRef.current = false;
+        return;
+      }
       if ((event.nativeEvent.touches?.length ?? 1) > 1) {
         multiTouchRef.current = true;
         startRef.current = null;
@@ -97,10 +105,11 @@ export function useHorizontalSwipe(
     (event: { nativeEvent: NativeTouchEvent }) => {
       const start = startRef.current;
       const wasMultiTouch = multiTouchRef.current;
+      const enabled = optionsRef.current?.enabled !== false;
       startRef.current = null;
       lastRef.current = null;
       multiTouchRef.current = false;
-      if (!start || wasMultiTouch) return;
+      if (!enabled || !start || wasMultiTouch) return;
       if ((event.nativeEvent.touches?.length ?? 0) > 1) return;
 
       const end = pointFromEvent(event);

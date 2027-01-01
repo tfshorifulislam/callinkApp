@@ -311,7 +311,7 @@ export function VideoSeekBar({
         onStartShouldSetResponderCapture={() => true}
         onMoveShouldSetResponder={() => true}
         onMoveShouldSetResponderCapture={() => true}
-        onResponderTerminationRequest={() => false}
+        onResponderTerminationRequest={() => true}
         onResponderGrant={handleResponderGrant}
         onResponderMove={handleResponderMove}
         onResponderRelease={handleResponderRelease}
