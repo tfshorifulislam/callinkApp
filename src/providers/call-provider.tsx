@@ -35,6 +35,11 @@ import {
 } from '@/services/api/calls.api';
 import { resolveAndroidAudioRoute } from '@/services/calls/audio-routing-helpers';
 import {
+  isCurrentGroupCall,
+  removeActiveGroupCall,
+  upsertActiveGroupCall,
+} from '@/services/calls/group-call-state';
+import {
   getRingtoneMode,
   startIncomingCallRingtone,
   startOutgoingCallTone,
@@ -364,7 +369,7 @@ export function CallProvider({ children }: PropsWithChildren) {
     void stopActiveCallForegroundNotification();
     void dismissIncomingCallNotification();
     void dismissPresentedCallNotifications(
-      activeCallRef.current?.id ?? groupCallSummaryRef.current?.id ?? null
+      activeCallRef.current?.id ?? groupCallSummaryRef.current?.callId ?? null
     );
   }, [clearTimers]);
 
@@ -694,11 +699,10 @@ export function CallProvider({ children }: PropsWithChildren) {
       );
 
       const onGroupCallIncoming = (payload: GroupCallIncomingPayload) => {
-        if (!payload?.summary?.id) return;
-        setActiveGroupCallsByConversation((prev) => ({
-          ...prev,
-          [payload.summary.conversationId]: payload.summary,
-        }));
+        if (!payload?.summary?.callId) return;
+        setActiveGroupCallsByConversation((prev) =>
+          upsertActiveGroupCall(prev, payload.summary)
+        );
         if (
           callStateRef.current === 'idle' &&
           groupCallUiStateRef.current === 'idle'
@@ -710,7 +714,7 @@ export function CallProvider({ children }: PropsWithChildren) {
           setError(null);
           if (AppState.currentState !== 'active') {
             void displayFullScreenIncomingCall({
-              callId: payload.summary.id,
+              callId: payload.summary.callId,
               conversationId: payload.summary.conversationId,
               callerId: payload.caller?.id ?? payload.summary.callerId,
               callerName: payload.caller?.name || 'Group Call',
@@ -726,26 +730,41 @@ export function CallProvider({ children }: PropsWithChildren) {
       const onGroupParticipantUpdate = (
         payload: GroupCallParticipantUpdatePayload
       ) => {
-        if (!payload?.summary?.conversationId) return;
-        setActiveGroupCallsByConversation((prev) => ({
-          ...prev,
-          [payload.summary.conversationId]: payload.summary,
-        }));
-        if (groupCallSummaryRef.current?.id === payload.callId) {
-          setGroupCallSummary(payload.summary);
+        if (!payload?.conversationId) return;
+        if (payload.summary) {
+          setActiveGroupCallsByConversation((prev) =>
+            upsertActiveGroupCall(prev, payload.summary!)
+          );
+        } else {
+          setActiveGroupCallsByConversation((prev) =>
+            removeActiveGroupCall(prev, payload.conversationId)
+          );
         }
+        if (!isCurrentGroupCall(groupCallSummaryRef.current, payload.callId)) {
+          return;
+        }
+        if (payload.summary) {
+          setGroupCallSummary(payload.summary);
+          return;
+        }
+        void cleanupMedia().then(() => {
+          if (!isMountedRef.current) return;
+          setGroupCallUiState('idle');
+          setGroupCallSummary(null);
+          setGroupIncomingCaller(null);
+          setDurationSeconds(0);
+        });
       };
 
       const onGroupCallEnd = (payload: GroupCallEndedPayload) => {
         if (payload?.conversationId) {
-          setActiveGroupCallsByConversation((prev) => {
-            const next = { ...prev };
-            delete next[payload.conversationId];
-            return next;
-          });
+          setActiveGroupCallsByConversation((prev) =>
+            removeActiveGroupCall(prev, payload.conversationId)
+          );
         }
-        if (groupCallSummaryRef.current?.id === payload.callId) {
+        if (isCurrentGroupCall(groupCallSummaryRef.current, payload.callId)) {
           void cleanupMedia().then(() => {
+            if (!isMountedRef.current) return;
             setGroupCallUiState('idle');
             setGroupCallSummary(null);
             setGroupIncomingCaller(null);
@@ -917,6 +936,22 @@ export function CallProvider({ children }: PropsWithChildren) {
         groupMap[g.conversationId] = g;
       }
       setActiveGroupCallsByConversation(groupMap);
+
+      const currentGroupCall = groupCallSummaryRef.current;
+      if (currentGroupCall && groupCallUiStateRef.current !== 'idle') {
+        const refreshedGroupCall = activeGroups.find(
+          (groupCall) => groupCall.callId === currentGroupCall.callId
+        );
+        if (!refreshedGroupCall) {
+          await cleanupMedia();
+          setGroupCallUiState('idle');
+          setGroupCallSummary(null);
+          setGroupIncomingCaller(null);
+          setDurationSeconds(0);
+        } else {
+          setGroupCallSummary(refreshedGroupCall);
+        }
+      }
 
       if (
         callStateRef.current !== 'idle' &&
@@ -1139,8 +1174,8 @@ export function CallProvider({ children }: PropsWithChildren) {
     const nextMuted = !isMuted;
     await room.localParticipant.setMicrophoneEnabled(!nextMuted);
     setIsMuted(nextMuted);
-    if (groupCallSummaryRef.current?.id) {
-      emitGroupCallMute(groupCallSummaryRef.current.id, nextMuted);
+    if (groupCallSummaryRef.current?.callId) {
+      emitGroupCallMute(groupCallSummaryRef.current.callId, nextMuted);
     }
   }, [isMuted]);
 
@@ -1155,8 +1190,8 @@ export function CallProvider({ children }: PropsWithChildren) {
     await room.localParticipant.setCameraEnabled(nextEnabled);
     setIsVideoEnabled(nextEnabled);
     syncTracksFromRoom(room);
-    if (groupCallSummaryRef.current?.id) {
-      emitGroupCallCamera(groupCallSummaryRef.current.id, !nextEnabled);
+    if (groupCallSummaryRef.current?.callId) {
+      emitGroupCallCamera(groupCallSummaryRef.current.callId, !nextEnabled);
     }
   }, [isVideoEnabled, syncTracksFromRoom]);
 
@@ -1304,7 +1339,7 @@ export function CallProvider({ children }: PropsWithChildren) {
         setDurationSeconds(0);
         void dismissIncomingCallNotification();
         void startActiveCallForegroundNotification({
-          callId: summary.id,
+          callId: summary.callId,
           peerName: 'Group Call',
           callType: type,
         });
@@ -1357,8 +1392,8 @@ export function CallProvider({ children }: PropsWithChildren) {
       if (isStale()) return;
       const ack = await emitGroupCallStart(conversationId, nextType);
       if (isStale()) {
-        if (ack.ok && ack.data?.summary?.id) {
-          void emitGroupCallLeave(ack.data.summary.id);
+        if (ack.ok && ack.data?.summary?.callId) {
+          void emitGroupCallLeave(ack.data.summary.callId);
         }
         return;
       }
@@ -1402,8 +1437,8 @@ export function CallProvider({ children }: PropsWithChildren) {
       if (isStale()) return;
       const ack = await emitGroupCallJoin(payload);
       if (isStale()) {
-        if (ack.ok && ack.data?.summary?.id) {
-          void emitGroupCallLeave(ack.data.summary.id);
+        if (ack.ok && ack.data?.summary?.callId) {
+          void emitGroupCallLeave(ack.data.summary.callId);
         }
         return;
       }
@@ -1433,8 +1468,8 @@ export function CallProvider({ children }: PropsWithChildren) {
   const leaveGroupCall = useCallback(async () => {
     groupCallInitiatedByMeRef.current = false;
     const summary = groupCallSummaryRef.current;
-    if (summary?.id) {
-      void emitGroupCallLeave(summary.id);
+    if (summary?.callId) {
+      void emitGroupCallLeave(summary.callId);
     }
     await cleanupMedia();
     setGroupCallUiState('idle');
@@ -1446,8 +1481,8 @@ export function CallProvider({ children }: PropsWithChildren) {
   const endGroupCall = useCallback(async () => {
     groupCallInitiatedByMeRef.current = false;
     const summary = groupCallSummaryRef.current;
-    if (summary?.id) {
-      void emitGroupCallEnd(summary.id);
+    if (summary?.callId) {
+      void emitGroupCallEnd(summary.callId);
     }
     await cleanupMedia();
     setGroupCallUiState('idle');
@@ -1625,7 +1660,7 @@ export function CallProvider({ children }: PropsWithChildren) {
       onDecline: (callId) => {
         if (activeCallRef.current?.id === callId) {
           void rejectCall();
-        } else if (groupCallSummaryRef.current?.id === callId) {
+        } else if (groupCallSummaryRef.current?.callId === callId) {
           declineIncomingGroupCall();
         } else {
           void rejectCallViaApi(callId).catch(() =>

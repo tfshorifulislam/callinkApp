@@ -72,6 +72,7 @@ import { useScreenshotProtection } from '@/modules/screenshot-protection';
 import { useAuth } from '@/providers/auth-provider';
 import { useCall } from '@/providers/call-provider';
 import { useE2ee } from '@/providers/e2ee-provider';
+import { buildGroupCallJoinPayload } from '@/services/calls/group-call-state';
 import { getApiAccessToken } from '@/services/api/client';
 import {
   acceptMessageRequest,
@@ -2584,7 +2585,9 @@ export default function ChatRoomScreen() {
               {activeGroupCall.participantCount === 1 ? 'participant' : 'participants'})
             </Text>
             <Pressable
-              onPress={() => void joinGroupCall({ callId: activeGroupCall.id })}
+              onPress={() =>
+                void joinGroupCall(buildGroupCallJoinPayload(activeGroupCall))
+              }
               style={[styles.reqBtn, { backgroundColor: theme.primary }]}>
               <Text style={[styles.reqBtnText, { color: theme.primaryForeground }]}>Join</Text>
             </Pressable>

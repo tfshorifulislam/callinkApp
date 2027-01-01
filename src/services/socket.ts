@@ -474,7 +474,7 @@ export type GroupCallIncomingPayload = {
 export type GroupCallParticipantUpdatePayload = {
   callId: string;
   conversationId: string;
-  summary: ActiveGroupCallSummary;
+  summary: ActiveGroupCallSummary | null;
 };
 
 export type GroupCallEndedPayload = {

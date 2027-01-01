@@ -16,6 +16,7 @@ import { Colors, withAlpha } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/providers/auth-provider';
 import { useCall } from '@/providers/call-provider';
+import { buildGroupCallJoinPayload } from '@/services/calls/group-call-state';
 import { VideoView } from './LiveKitVideoView';
 
 function formatDuration(seconds: number): string {
@@ -314,7 +315,7 @@ export function GroupCallOverlay() {
                     accessibilityRole="button"
                     accessibilityLabel="Join group call"
                     onPress={() =>
-                      void joinGroupCall({ callId: groupCallSummary.id })
+                      void joinGroupCall(buildGroupCallJoinPayload(groupCallSummary))
                     }
                     style={[styles.roundBtn, styles.acceptBtn]}>
                     <SymbolView

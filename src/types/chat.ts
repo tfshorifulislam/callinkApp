@@ -410,13 +410,13 @@ export type GroupCallParticipantInfo = {
 };
 
 export type ActiveGroupCallSummary = {
-  id: string;
+  callId: string;
   conversationId: string;
+  conversationName: string;
+  roomName: string;
   callerId: string;
   callType: CallType;
-  status: 'ringing' | 'accepted';
-  startedAt: string | null;
+  startedAt: string;
   participantCount: number;
   participants: GroupCallParticipantInfo[];
-  roomName?: string;
 };
