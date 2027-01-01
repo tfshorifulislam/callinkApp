@@ -37,6 +37,7 @@ import {
   FeedHeader,
   FeedTabBar,
 } from "@/components/feed/FeedHeader";
+import { SuggestedPeopleToFollow } from "@/components/feed/SuggestedPeopleToFollow";
 import { useFeedActiveVideo } from "@/components/feed/use-feed-active-video";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { OfflineBanner } from "@/components/shared/OfflineBanner";
@@ -54,6 +55,7 @@ const VIEWABILITY_CONFIG = {
   itemVisiblePercentThreshold: 60,
   minimumViewTime: 80,
 };
+const SUGGESTED_FOLLOWS_AFTER_POST_COUNT = 4;
 const keyExtractor = (item: StatusItem) => item.id;
 
 const SWIPE_ACTIVATION_PX = 12;
@@ -567,31 +569,53 @@ function FeedPanelInner({
     [requestUnmutual],
   );
 
+  const suggestedFeedSessionKey = String(refreshKey ?? 0);
+
   const renderPostItem = useCallback(
-    ({ item }: { item: StatusItem }) => (
-      <FeedPostRow
-        item={item}
-        theme={theme}
-        currentUserId={currentUserId}
-        store={stateStore}
-        onAuthorPress={handleAuthorPress}
-        onHidePost={handleHideFeedPost}
-        onOpenMenu={openMenu}
-        onToggleLike={handleToggleLike}
-        onShare={setShareTarget}
-        onPressRepost={setRepostTarget}
-        onToggleSave={handleToggleSave}
-        onOpenComments={handleOpenComments}
-        onToggleMute={toggleVideoMute}
-        onAudioPlaybackStart={handleAudioPlaybackStart}
-        onOpenMedia={onOpenMedia}
-        onVideoAspectRatio={handleVideoAspectRatio}
-        onRegisterVideoSurface={
-          isFeedMode ? handleRegisterVideoSurface : undefined
-        }
-        onPollUpdated={handlePollUpdated}
-      />
-    ),
+    ({ item, index }: { item: StatusItem; index: number }) => {
+      const postRow = (
+        <FeedPostRow
+          item={item}
+          theme={theme}
+          currentUserId={currentUserId}
+          store={stateStore}
+          onAuthorPress={handleAuthorPress}
+          onHidePost={handleHideFeedPost}
+          onOpenMenu={openMenu}
+          onToggleLike={handleToggleLike}
+          onShare={setShareTarget}
+          onPressRepost={setRepostTarget}
+          onToggleSave={handleToggleSave}
+          onOpenComments={handleOpenComments}
+          onToggleMute={toggleVideoMute}
+          onAudioPlaybackStart={handleAudioPlaybackStart}
+          onOpenMedia={onOpenMedia}
+          onVideoAspectRatio={handleVideoAspectRatio}
+          onRegisterVideoSurface={
+            isFeedMode ? handleRegisterVideoSurface : undefined
+          }
+          onPollUpdated={handlePollUpdated}
+        />
+      );
+
+      if (
+        !isFeedMode ||
+        hideFeedHeader ||
+        index !== SUGGESTED_FOLLOWS_AFTER_POST_COUNT - 1
+      ) {
+        return postRow;
+      }
+
+      return (
+        <>
+          {postRow}
+          <SuggestedPeopleToFollow
+            currentUserId={currentUserId}
+            feedSessionKey={suggestedFeedSessionKey}
+          />
+        </>
+      );
+    },
     [
       theme,
       currentUserId,
@@ -607,8 +631,10 @@ function FeedPanelInner({
       onOpenMedia,
       handleVideoAspectRatio,
       isFeedMode,
+      hideFeedHeader,
       handleRegisterVideoSurface,
       handlePollUpdated,
+      suggestedFeedSessionKey,
     ],
   );
 
