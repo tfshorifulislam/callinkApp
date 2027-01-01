@@ -33,6 +33,7 @@ import {
   statusVideoThumbKey,
 } from "@/components/home/StatusMedia";
 import {
+  FeedComposer,
   FeedHeader,
   FeedTabBar,
 } from "@/components/feed/FeedHeader";
@@ -356,6 +357,14 @@ function FeedPanelInner({
     },
     [router],
   );
+
+  const handleOpenPostComposer = useCallback(() => {
+    if (onOpenComposer) {
+      onOpenComposer();
+      return;
+    }
+    router.push("/create-post" as never);
+  }, [onOpenComposer, router]);
 
   const {
     authorFilterKey,
@@ -796,10 +805,20 @@ function FeedPanelInner({
         {hideFeedHeader ? null : (
           <FeedTabBar activeTab={activeTab} onSelectTab={handleSelectTab} />
         )}
+        {isFeedMode && !hideFeedHeader ? (
+          <FeedComposer onPress={handleOpenPostComposer} />
+        ) : null}
         {listHeaderComponent}
       </>
     ),
-    [hideFeedHeader, activeTab, handleSelectTab, listHeaderComponent],
+    [
+      hideFeedHeader,
+      isFeedMode,
+      activeTab,
+      handleSelectTab,
+      handleOpenPostComposer,
+      listHeaderComponent,
+    ],
   );
 
   const compactSkeleton = useMemo(

@@ -3,8 +3,10 @@ import { Bell } from "lucide-react-native";
 import { memo } from "react";
 import { Image, Pressable, StyleSheet, Text, View } from "react-native";
 
+import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
 import { withAlpha } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
+import { useAuth } from "@/providers/auth-provider";
 import { useNotifications } from "@/providers/notifications-provider";
 import type { FeedTabFilter } from "@/services/api/feed.api";
 
@@ -121,6 +123,54 @@ export const FeedTabBar = memo(function FeedTabBar({
   );
 });
 
+export const FeedComposer = memo(function FeedComposer({
+  onPress,
+}: {
+  onPress: () => void;
+}) {
+  const theme = useTheme();
+  const { session } = useAuth();
+  const userName = session?.user.name ?? "";
+
+  return (
+    <Pressable
+      accessibilityHint="Opens the post composer"
+      accessibilityLabel="Share on beeSky"
+      accessibilityRole="button"
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.composer,
+        { borderBottomColor: withAlpha(theme.border, 0.7) },
+        pressed && styles.composerPressed,
+      ]}
+    >
+      <AvatarBadge
+        uri={session?.user.avatarUrl ?? null}
+        name={userName}
+        size={34}
+      />
+      <View
+        style={[
+          styles.composerPill,
+          {
+            backgroundColor: theme.backgroundElement,
+            borderColor: withAlpha(theme.border, 0.6),
+          },
+        ]}
+      >
+        <Text
+          style={[
+            styles.composerPlaceholder,
+            { color: theme.textSecondary },
+          ]}
+        >
+          Share on beeSky…
+        </Text>
+      </View>
+    </Pressable>
+  );
+});
+
 const styles = StyleSheet.create({
   header: {
     alignItems: "center",
@@ -187,6 +237,30 @@ const styles = StyleSheet.create({
     height: 2.5,
     position: "absolute",
     width: 48,
+  },
+  composer: {
+    alignItems: "center",
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    flexDirection: "row",
+    gap: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+  },
+  composerPressed: {
+    opacity: 0.72,
+  },
+  composerPill: {
+    alignItems: "center",
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    flex: 1,
+    flexDirection: "row",
+    minHeight: 38,
+    paddingHorizontal: 14,
+  },
+  composerPlaceholder: {
+    fontSize: 14,
+    lineHeight: 19,
   },
   pressed: {
     opacity: 0.65,
