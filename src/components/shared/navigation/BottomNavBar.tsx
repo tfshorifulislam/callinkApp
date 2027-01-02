@@ -83,20 +83,13 @@ export const BottomNavBar = memo(function BottomNavBar({
   return (
     <View
       style={[
-        styles.outerWrap,
-        { backgroundColor: theme.background },
+        styles.bar,
+        {
+          backgroundColor: theme.background,
+          borderTopColor: theme.border,
+        },
       ]}
     >
-      <View
-        style={[
-          styles.bar,
-          {
-            backgroundColor: theme.card,
-            borderColor: withAlpha(theme.border, 0.85),
-            shadowColor: theme.shadow,
-          },
-        ]}
-      >
         {tabs.map((item) => {
           const active = effectiveActiveTab === item.id;
           const TabIcon = item.Icon;
@@ -167,7 +160,7 @@ export const BottomNavBar = memo(function BottomNavBar({
                   styles.badge,
                   {
                     backgroundColor: theme.error,
-                    borderColor: theme.card,
+                    borderColor: theme.background,
                   },
                 ]}
               >
@@ -247,28 +240,18 @@ export const BottomNavBar = memo(function BottomNavBar({
             </View>
           </View>
         </Pressable>
-      </View>
     </View>
   );
 });
 
 const styles = StyleSheet.create({
-  outerWrap: {
-    paddingBottom: 4,
-    paddingHorizontal: 14,
-    paddingTop: 6,
-  },
   bar: {
     alignItems: "center",
-    borderRadius: 24,
-    borderWidth: 1,
-    elevation: 6,
+    borderTopWidth: StyleSheet.hairlineWidth,
     flexDirection: "row",
-    height: 54,
-    paddingHorizontal: 6,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.14,
-    shadowRadius: 12,
+    height: 52,
+    paddingHorizontal: 4,
+    width: "100%",
   },
   item: {
     alignItems: "center",

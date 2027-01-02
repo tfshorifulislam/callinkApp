@@ -1,6 +1,21 @@
 import type { UpdateProfileInput } from '@/services/api/users.api';
 import type { UserProfile } from '@/types/chat';
 
+export const USERNAME_PREFIX = 'beesky.';
+export const USERNAME_SUFFIX_REGEX = /^[a-z0-9_]{3,30}$/;
+
+export function extractUsernameSuffix(username: string): string {
+  const cleaned = username.trim().replace(/^@+/, '').toLowerCase();
+  return cleaned.startsWith(USERNAME_PREFIX)
+    ? cleaned.slice(USERNAME_PREFIX.length)
+    : cleaned;
+}
+
+export function buildFullUsername(suffixOrFull: string): string {
+  const suffix = extractUsernameSuffix(suffixOrFull);
+  return suffix ? `${USERNAME_PREFIX}${suffix}` : '';
+}
+
 export type ProfileUpdateErrorInfo = {
   status?: number;
   code?: string;
@@ -51,7 +66,11 @@ export function buildProfileUpdatePayload(params: {
   const { profile, name, username, bio, isNameLocked, isUsernameLocked } =
     params;
   const trimmedName = name.trim();
-  const trimmedUsername = username.trim().replace(/^@+/, '');
+  const usernameSuffix = extractUsernameSuffix(username);
+  const fullUsername = buildFullUsername(usernameSuffix);
+  const currentFullUsername = profile?.username
+    ? buildFullUsername(profile.username)
+    : '';
   const trimmedBio = bio.trim();
   const payload: UpdateProfileInput = {};
 
@@ -60,10 +79,10 @@ export function buildProfileUpdatePayload(params: {
   }
   if (
     !isUsernameLocked &&
-    trimmedUsername &&
-    trimmedUsername !== (profile?.username ?? '')
+    usernameSuffix &&
+    fullUsername !== currentFullUsername
   ) {
-    payload.username = trimmedUsername;
+    payload.username = fullUsername;
   }
   if (!profile || trimmedBio !== (profile.bio ?? '')) {
     payload.bio = trimmedBio;

@@ -5,7 +5,7 @@ import { baseApi } from "@/store/api/baseApi";
 import { useAppDispatch } from "@/store/hooks";
 import type { PublicUser } from "@/types/chat";
 
-const TRAILING_MENTION_RE = /(?:^|\s)@([A-Za-z0-9_]*)$/;
+const TRAILING_MENTION_RE = /(?:^|\s)@((?:beesky\.)?[A-Za-z0-9_]*)$/i;
 
 export function extractMentionQuery(text: string): string | null {
   const match = TRAILING_MENTION_RE.exec(text);
@@ -17,7 +17,7 @@ export function insertMentionIntoText(
   username: string,
   maxLength?: number,
 ): string {
-  const updated = text.replace(/@([A-Za-z0-9_]*)$/, `@${username} `);
+  const updated = text.replace(/@((?:beesky\.)?[A-Za-z0-9_]*)$/i, `@${username} `);
   return typeof maxLength === "number" ? updated.slice(0, maxLength) : updated;
 }
 

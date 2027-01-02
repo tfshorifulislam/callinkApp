@@ -27,7 +27,7 @@ type TextPart =
   | { type: "hashtag"; value: string; tag: string }
   | { type: "mention"; value: string; username: string };
 
-const TOKEN_SPLIT_REGEX = /(#[A-Za-z0-9_]{1,64}|@[A-Za-z0-9_]{2,50})/g;
+const TOKEN_SPLIT_REGEX = /(#[A-Za-z0-9_]{1,64}|@(?:beesky\.)?[A-Za-z0-9_]{2,50})/gi;
 
 function parseTextTokens(raw: string): TextPart[] {
   const parts: TextPart[] = [];

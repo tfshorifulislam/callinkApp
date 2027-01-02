@@ -18,9 +18,12 @@ import { useMySettings } from "@/hooks/use-my-settings";
 import { useTheme } from "@/hooks/use-theme";
 import {
   buildProfileUpdatePayload,
+  extractUsernameSuffix,
   formatCooldownDate,
   isProfileFieldLocked,
   parseProfileUpdateError,
+  USERNAME_PREFIX,
+  USERNAME_SUFFIX_REGEX,
 } from "@/services/api/profile-cooldown";
 import { uploadProfileAvatar } from "@/services/api/users.api";
 
@@ -37,7 +40,9 @@ export default function EditProfileScreen() {
   const [bioDirty, setBioDirty] = useState(false);
 
   const [name, setName] = useState(profile?.name ?? "");
-  const [username, setUsername] = useState(profile?.username ?? "");
+  const [username, setUsername] = useState(() =>
+    extractUsernameSuffix(profile?.username ?? ""),
+  );
   const [bio, setBio] = useState(profile?.bio ?? "");
   const [syncedProfileId, setSyncedProfileId] = useState(profile?.id ?? "");
   const [saving, setSaving] = useState(false);
@@ -64,7 +69,7 @@ export default function EditProfileScreen() {
   if (profile && syncedProfileId !== profile.id) {
     setSyncedProfileId(profile.id);
     setName(profile.name);
-    setUsername(profile.username);
+    setUsername(extractUsernameSuffix(profile.username));
     if (!bioDirty) {
       setBio(profile.bio || "");
     }
@@ -168,13 +173,20 @@ export default function EditProfileScreen() {
 
   const handleSaveProfile = async () => {
     const trimmedName = name.trim();
-    const trimmedUsername = username.trim().replace(/^@+/, "");
+    const trimmedSuffix = extractUsernameSuffix(username);
     const trimmedBio = bio.trim();
     if (
       (!isNameLocked && !trimmedName) ||
-      (!isUsernameLocked && !trimmedUsername) ||
+      (!isUsernameLocked && !trimmedSuffix) ||
       saving
     ) {
+      return;
+    }
+    if (!isUsernameLocked && !USERNAME_SUFFIX_REGEX.test(trimmedSuffix)) {
+      Alert.alert(
+        "Invalid username",
+        "Username suffix must be 3-30 characters (letters, numbers, underscores).",
+      );
       return;
     }
     if (trimmedBio.length > BIO_MAX_LENGTH) {
@@ -201,7 +213,7 @@ export default function EditProfileScreen() {
       const updated = await updateMyProfileMutation(payload).unwrap();
       setBioDirty(false);
       setName(updated.name);
-      setUsername(updated.username);
+      setUsername(extractUsernameSuffix(updated.username));
       setBio(updated.bio || "");
       handleProfileUpdated(updated);
       void refetchProfile();
@@ -234,7 +246,7 @@ export default function EditProfileScreen() {
           );
         } else {
           if (profile) {
-            setUsername(profile.username);
+            setUsername(extractUsernameSuffix(profile.username));
             if (parsed.nextEligibleAt) {
               handleProfileUpdated({
                 ...profile,
@@ -417,23 +429,42 @@ export default function EditProfileScreen() {
         <Text style={[styles.fieldLabel, { color: theme.textSecondary }]}>
           Username
         </Text>
-        <TextInput
-          editable={!isUsernameLocked}
-          value={username}
-          onChangeText={setUsername}
-          placeholder="Username"
-          autoCapitalize="none"
-          placeholderTextColor={theme.textSecondary}
+        <View
           style={[
-            styles.input,
+            styles.usernameRow,
             {
               backgroundColor: theme.backgroundElement,
               borderColor: theme.border,
-              color: isUsernameLocked ? theme.textSecondary : theme.text,
             },
             isUsernameLocked && styles.inputDisabled,
           ]}
-        />
+        >
+          <Text
+            style={[
+              styles.usernamePrefix,
+              { color: theme.textSecondary },
+            ]}
+          >
+            @{USERNAME_PREFIX}
+          </Text>
+          <TextInput
+            editable={!isUsernameLocked}
+            value={username}
+            onChangeText={(text) =>
+              setUsername(extractUsernameSuffix(text))
+            }
+            placeholder="username"
+            autoCapitalize="none"
+            autoCorrect={false}
+            placeholderTextColor={theme.textSecondary}
+            style={[
+              styles.usernameInput,
+              {
+                color: isUsernameLocked ? theme.textSecondary : theme.text,
+              },
+            ]}
+          />
+        </View>
         {isUsernameLocked && usernameCooldownDate ? (
           <Text style={[styles.cooldownHint, { color: theme.textSecondary }]}>
             You can change your username again on {usernameCooldownDate}.
@@ -549,6 +580,23 @@ const styles = StyleSheet.create({
   avatarBtnText: {
     fontSize: 13,
     fontWeight: "600",
+  },
+  usernameRow: {
+    alignItems: "center",
+    borderRadius: 12,
+    borderWidth: 1,
+    flexDirection: "row",
+    minHeight: 44,
+    paddingHorizontal: 14,
+  },
+  usernamePrefix: {
+    fontSize: 15,
+    fontWeight: "600",
+  },
+  usernameInput: {
+    flex: 1,
+    fontSize: 15,
+    paddingVertical: 10,
   },
   fieldGroup: {
     gap: 6,

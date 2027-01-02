@@ -644,13 +644,14 @@ export function PostCommentsModal({
   // only rendered while that token still matches the draft, so the
   // empty case needs no synchronous setState in the effect.
   const currentMentionToken =
-    /(?:^|\s)@([A-Za-z0-9_]*)$/.exec(draft)?.[1] ?? "";
+    /(?:^|\s)@((?:beesky\.)?[A-Za-z0-9_]*)$/i.exec(draft)?.[1] ?? "";
   const suggestions =
     currentMentionToken && suggestionState.token === currentMentionToken
       ? suggestionState.users
       : [];
   useEffect(() => {
-    const token = /(?:^|\s)@([A-Za-z0-9_]*)$/.exec(draft)?.[1] ?? "";
+    const token =
+      /(?:^|\s)@((?:beesky\.)?[A-Za-z0-9_]*)$/i.exec(draft)?.[1] ?? "";
     if (!token) return;
     const seq = ++suggestionSeqRef.current;
     const timer = setTimeout(() => {
@@ -685,7 +686,9 @@ export function PostCommentsModal({
   }, []);
 
   const pickSuggestion = useCallback((user: PublicUser) => {
-    setDraft((prev) => prev.replace(/@([A-Za-z0-9_]*)$/, `@${user.username} `));
+    setDraft((prev) =>
+      prev.replace(/@((?:beesky\.)?[A-Za-z0-9_]*)$/i, `@${user.username} `),
+    );
     setSuggestionState({ token: "", users: [] });
     suggestionSeqRef.current++;
   }, []);
@@ -731,7 +734,7 @@ export function PostCommentsModal({
       const byUsername = new Map(
         comment.mentionedUsers.map((m) => [m.username.toLowerCase(), m]),
       );
-      const parts = comment.content.split(/(@[A-Za-z0-9_]{2,50})/g);
+      const parts = comment.content.split(/(@(?:beesky\.)?[A-Za-z0-9_]{2,50})/gi);
       return (
         <Text style={[styles.content, { color: theme.text }]}>
           {parts.map((part, index) => {
