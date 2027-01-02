@@ -135,7 +135,7 @@ export const FeedComposer = memo(function FeedComposer({
   return (
     <Pressable
       accessibilityHint="Opens the post composer"
-      accessibilityLabel="Share on beeSky"
+      accessibilityLabel="Shared on beeSky"
       accessibilityRole="button"
       onPress={onPress}
       style={({ pressed }) => [
@@ -147,24 +147,17 @@ export const FeedComposer = memo(function FeedComposer({
       <AvatarBadge
         uri={session?.user.avatarUrl ?? null}
         name={userName}
-        size={34}
+        size={36}
       />
-      <View
-        style={[
-          styles.composerPill,
-          {
-            backgroundColor: theme.backgroundElement,
-            borderColor: withAlpha(theme.border, 0.6),
-          },
-        ]}
-      >
+      <View style={styles.composerBody}>
         <Text
+          numberOfLines={1}
           style={[
             styles.composerPlaceholder,
             { color: theme.textSecondary },
           ]}
         >
-          Share on beeSky…
+          Shared on beeSky
         </Text>
       </View>
     </Pressable>
@@ -242,25 +235,21 @@ const styles = StyleSheet.create({
     alignItems: "center",
     borderBottomWidth: StyleSheet.hairlineWidth,
     flexDirection: "row",
-    gap: 10,
+    gap: 12,
     paddingHorizontal: 16,
-    paddingVertical: 10,
+    paddingVertical: 12,
   },
   composerPressed: {
-    opacity: 0.72,
+    opacity: 0.78,
   },
-  composerPill: {
-    alignItems: "center",
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
+  composerBody: {
     flex: 1,
-    flexDirection: "row",
-    minHeight: 38,
-    paddingHorizontal: 14,
+    justifyContent: "center",
+    minWidth: 0,
   },
   composerPlaceholder: {
-    fontSize: 14,
-    lineHeight: 19,
+    fontSize: 15,
+    lineHeight: 20,
   },
   pressed: {
     opacity: 0.65,

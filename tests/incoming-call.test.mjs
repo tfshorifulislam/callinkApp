@@ -43,7 +43,7 @@ describe('Incoming call payload parsing and action deduplication', () => {
       callType: 'audio',
     });
     assert.equal(parsed?.callType, 'audio');
-    assert.equal(parsed?.callerName, 'QMeet User');
+    assert.equal(parsed?.callerName, 'beeSky User');
   });
 
   it('deduplicates repeated native and Notifee press events within a bounded window', () => {

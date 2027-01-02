@@ -257,9 +257,9 @@ describe('Suggested People to Follow batching and caching', () => {
     assert.doesNotMatch(hookSrc, /useFocusEffect|AppState|onScroll/);
 
     const panelSrc = readSource('src/components/feed/FeedPanel.tsx');
-    assert.match(panelSrc, /SUGGESTED_FOLLOWS_AFTER_POST_COUNT = 4/);
+    assert.match(panelSrc, /SUGGESTED_FOLLOWS_AFTER_POST_COUNT = 10/);
     assert.match(panelSrc, /SuggestedPeopleToFollow/);
-    assert.match(panelSrc, /index !== SUGGESTED_FOLLOWS_AFTER_POST_COUNT - 1/);
+    assert.match(panelSrc, /\(index \+ 1\) % SUGGESTED_FOLLOWS_AFTER_POST_COUNT !== 0/);
     assert.match(panelSrc, /!isFeedMode \|\|[\s\S]*?hideFeedHeader \|\|/);
 
     const uiSrc = readSource(

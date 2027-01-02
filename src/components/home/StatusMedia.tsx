@@ -725,10 +725,7 @@ export const StatusMedia = memo(function StatusMedia({
           accessibilityLabel="Open image viewer"
           accessibilityRole="button"
           onPress={handleOpenMedia}
-          style={({ pressed }) => [
-            styles.mediaPressable,
-            pressed && styles.mediaPressed,
-          ]}
+          style={styles.mediaPressable}
         >
           <View onLayout={handleMediaBoxLayout} style={imageBoxStyle}>
             <ManagedRemoteImage
@@ -755,10 +752,7 @@ export const StatusMedia = memo(function StatusMedia({
           accessibilityLabel="Open image viewer"
           accessibilityRole="button"
           onPress={handleOpenMedia}
-          style={({ pressed }) => [
-            styles.mediaPressable,
-            pressed && styles.mediaPressed,
-          ]}
+          style={styles.mediaPressable}
         >
           <View onLayout={handleMediaBoxLayout} style={imageBoxStyle}>
             <Image
@@ -823,9 +817,6 @@ const styles = StyleSheet.create({
   },
   mediaPressable: {
     width: "100%",
-  },
-  mediaPressed: {
-    opacity: 0.92,
   },
   mediaFill: {
     alignSelf: "stretch",

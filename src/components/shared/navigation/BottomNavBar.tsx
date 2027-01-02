@@ -249,8 +249,10 @@ const styles = StyleSheet.create({
     alignItems: "center",
     borderTopWidth: StyleSheet.hairlineWidth,
     flexDirection: "row",
-    height: 52,
+    height: 58,
+    paddingBottom: 8,
     paddingHorizontal: 4,
+    paddingTop: 2,
     width: "100%",
   },
   item: {

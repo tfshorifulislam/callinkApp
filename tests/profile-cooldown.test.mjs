@@ -57,7 +57,7 @@ describe('Profile name and username cooldown helpers', () => {
         isNameLocked: true,
         isUsernameLocked: false,
       }),
-      { username: 'alice_new' },
+      { username: 'beesky.alice_new' },
     );
 
     // Both locked, bio changed
