@@ -55,7 +55,7 @@ const VIEWABILITY_CONFIG = {
   itemVisiblePercentThreshold: 60,
   minimumViewTime: 80,
 };
-const SUGGESTED_FOLLOWS_AFTER_POST_COUNT = 4;
+const SUGGESTED_FOLLOWS_AFTER_POST_COUNT = 10;
 const keyExtractor = (item: StatusItem) => item.id;
 
 const SWIPE_ACTIVATION_PX = 12;
@@ -601,7 +601,7 @@ function FeedPanelInner({
       if (
         !isFeedMode ||
         hideFeedHeader ||
-        index !== SUGGESTED_FOLLOWS_AFTER_POST_COUNT - 1
+        (index + 1) % SUGGESTED_FOLLOWS_AFTER_POST_COUNT !== 0
       ) {
         return postRow;
       }
