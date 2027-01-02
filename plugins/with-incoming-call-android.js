@@ -100,7 +100,7 @@ module.exports = function withIncomingCallAndroid(config) {
       const projectRoot = modConfig.modRequest.projectRoot;
       const androidRoot = modConfig.modRequest.platformProjectRoot;
       const androidPackage =
-        AndroidConfig.Package.getPackage(modConfig) || 'com.qmeet.app';
+        AndroidConfig.Package.getPackage(modConfig) || 'com.beesky.app';
       const packagePath = androidPackage.split('.').join(path.sep);
 
       // 1. Generate QMeetFirebaseMessagingService inside :app so it has

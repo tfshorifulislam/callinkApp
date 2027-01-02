@@ -1,381 +1,158 @@
-
-import { Colors, withAlpha } from '@/constants/theme';
 import { StyleSheet } from 'react-native';
 
-export const palette = Colors.dark;
+import type { useTheme } from '@/hooks/use-theme';
 
-export const styles = StyleSheet.create({
+export type LoginTheme = ReturnType<typeof useTheme>;
+
+export function createLoginStyles(theme: LoginTheme) {
+  return StyleSheet.create({
     screen: {
-        flex: 1,
-        backgroundColor: palette.background,
-        overflow: 'hidden',
+      flex: 1,
+      backgroundColor: theme.background,
     },
 
     safeArea: {
-        flex: 1,
+      flex: 1,
     },
 
-    backgroundGlow: {
-        ...StyleSheet.absoluteFill,
+    scrollContent: {
+      flexGrow: 1,
+      alignItems: 'center',
+      paddingHorizontal: 24,
+      paddingTop: 16,
+      paddingBottom: 20,
     },
 
-    glowTop: {
-        position: 'absolute',
-        width: 350,
-        height: 350,
-        borderRadius: 175,
-        backgroundColor: withAlpha(palette.primary, 0.09),
-        top: -200,
-        right: -120,
-    },
-
-    glowBottom: {
-        position: 'absolute',
-        width: 280,
-        height: 280,
-        borderRadius: 140,
-        backgroundColor: withAlpha(palette.primary, 0.045),
-        bottom: -150,
-        left: -130,
-    },
-
-    viewport: {
-        flex: 1,
-        alignItems: 'center',
-        justifyContent: 'center',
-        paddingHorizontal: 16,
-        paddingVertical: 14,
-    },
-
-    viewportCompact: {
-        paddingVertical: 8,
+    scrollContentCompact: {
+      paddingHorizontal: 20,
+      paddingTop: 12,
+      paddingBottom: 14,
     },
 
     container: {
-        flex: 1,
-        alignSelf: 'center',
-        justifyContent: 'space-between',
-        gap: 14,
+      flexGrow: 1,
+      alignSelf: 'center',
+      alignItems: 'center',
+      justifyContent: 'space-between',
     },
 
-    containerCompact: {
-        gap: 8,
+    containerLarge: {
+      flexGrow: 1,
+      maxHeight: 760,
+      marginVertical: 'auto',
     },
 
-    containerVeryCompact: {
-        gap: 5,
+    upperSection: {
+      flex: 1,
+      width: '100%',
+      alignItems: 'center',
+      justifyContent: 'flex-end',
+      paddingBottom: 32,
     },
 
-    brandHeader: {
-        alignItems: 'center',
-        gap: 6,
-        paddingTop: 2,
-    },
-
-    brandHeaderCompact: {
-        gap: 4,
-        paddingTop: 0,
+    upperSectionCompact: {
+      paddingBottom: 22,
     },
 
     logo: {
-        width: 148,
-        height: 56,
+      width: 156,
+      height: 156,
+      marginBottom: -14,
     },
 
     logoCompact: {
-        width: 126,
-        height: 46,
+      width: 140,
+      height: 140,
+      marginBottom: -12,
     },
 
-    logoVeryCompact: {
-        width: 110,
-        height: 38,
+    textGroup: {
+      alignItems: 'center',
+      gap: 10,
     },
 
-    brandSubtitle: {
-        color: palette.textSecondary,
-        fontSize: 10,
-        fontWeight: '700',
-        letterSpacing: 3,
+    textGroupCompact: {
+      gap: 7,
     },
 
-    brandSubtitleCompact: {
-        fontSize: 9,
-        letterSpacing: 2.4,
+    title: {
+      color: theme.text,
+      fontSize: 30,
+      lineHeight: 36,
+      fontWeight: '700',
+      letterSpacing: -0.7,
+      textAlign: 'center',
     },
 
-    hero: {
-        alignItems: 'center',
-        gap: 12,
+    titleCompact: {
+      fontSize: 26,
+      lineHeight: 32,
+      letterSpacing: -0.5,
     },
 
-    heroCompact: {
-        gap: 8,
+    subtitle: {
+      maxWidth: 288,
+      color: theme.textSecondary,
+      fontSize: 15,
+      lineHeight: 22,
+      fontWeight: '400',
+      textAlign: 'center',
     },
 
-    heroVeryCompact: {
-        gap: 5,
+    subtitleCompact: {
+      maxWidth: 268,
+      fontSize: 14,
+      lineHeight: 20,
     },
 
-    eyebrow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-        paddingHorizontal: 13,
-        paddingVertical: 7,
-        borderRadius: 30,
-        borderWidth: 1,
-        borderColor: withAlpha(palette.primary, 0.25),
-        backgroundColor: withAlpha(palette.primary, 0.08),
+    centerActionSection: {
+      width: '100%',
+      alignItems: 'center',
+      gap: 12,
     },
 
-    eyebrowCompact: {
-        paddingHorizontal: 11,
-        paddingVertical: 5,
-    },
-
-    onlineDot: {
-        width: 7,
-        height: 7,
-        borderRadius: 4,
-        backgroundColor: palette.primary,
-    },
-
-    eyebrowText: {
-        fontSize: 10,
-        fontWeight: '700',
-        letterSpacing: 1.1,
-        color: palette.primary,
-    },
-
-    eyebrowTextCompact: {
-        fontSize: 9.5,
-    },
-
-    headline: {
-        color: palette.text,
-        fontSize: 40,
-        lineHeight: 46,
-        fontWeight: '800',
-        letterSpacing: -1.5,
-        textAlign: 'center',
-    },
-
-    headlineCompact: {
-        fontSize: 32,
-        lineHeight: 37,
-        letterSpacing: -1.2,
-    },
-
-    headlineVeryCompact: {
-        fontSize: 27,
-        lineHeight: 32,
-        letterSpacing: -1,
-    },
-
-    headlineAccent: {
-        color: palette.primary,
-    },
-
-    description: {
-        maxWidth: 320,
-        color: palette.textSecondary,
-        fontSize: 14.5,
-        lineHeight: 21,
-        textAlign: 'center',
-    },
-
-    descriptionCompact: {
-        fontSize: 13.5,
-        lineHeight: 19,
-    },
-
-    descriptionVeryCompact: {
-        fontSize: 12.5,
-        lineHeight: 17,
-    },
-
-    featureSection: {
-        gap: 10,
-    },
-
-    featureSectionCompact: {
-        gap: 7,
-    },
-
-    featureCard: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 12,
-        paddingHorizontal: 14,
-        paddingVertical: 13,
-        backgroundColor: palette.card,
-        borderWidth: 1,
-        borderColor: palette.sheetSeparator,
-        borderRadius: 16,
-    },
-
-    featureCardCompact: {
-        gap: 10,
-        paddingHorizontal: 12,
-        paddingVertical: 10,
-        borderRadius: 14,
-    },
-
-    featureCardVeryCompact: {
-        paddingVertical: 8,
-        borderRadius: 12,
-    },
-
-    featureIcon: {
-        width: 42,
-        height: 42,
-        borderRadius: 12,
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: withAlpha(palette.primary, 0.11),
-    },
-
-    featureIconCompact: {
-        width: 36,
-        height: 36,
-        borderRadius: 10,
-    },
-
-    featureContent: {
-        flex: 1,
-        gap: 3,
-    },
-
-    featureTitle: {
-        color: palette.text,
-        fontSize: 14,
-        fontWeight: '700',
-    },
-
-    featureTitleCompact: {
-        fontSize: 13.5,
-    },
-
-    featureDescription: {
-        color: palette.textSecondary,
-        fontSize: 12,
-        lineHeight: 16,
-    },
-
-    featureDescriptionCompact: {
-        fontSize: 11.5,
-        lineHeight: 15,
-    },
-
-    loginSection: {
-        gap: 13,
-    },
-
-    loginSectionCompact: {
-        gap: 9,
-    },
-
-    loginSectionVeryCompact: {
-        gap: 7,
-    },
-
-    loginHeading: {
-        gap: 4,
-        alignItems: 'center',
-    },
-
-    loginTitle: {
-        color: palette.text,
-        fontSize: 20,
-        fontWeight: '800',
-        letterSpacing: -0.5,
-    },
-
-    loginTitleCompact: {
-        fontSize: 18,
-    },
-
-    loginDescription: {
-        color: palette.textSecondary,
-        fontSize: 13,
-        textAlign: 'center',
-    },
-
-    loginDescriptionCompact: {
-        fontSize: 12,
+    buttonWrap: {
+      width: '100%',
+      maxWidth: 360,
     },
 
     error: {
-        color: palette.error,
-        fontSize: 12.5,
-        textAlign: 'center',
-        lineHeight: 17,
+      color: theme.error,
+      fontSize: 13,
+      lineHeight: 18,
+      textAlign: 'center',
+      paddingHorizontal: 8,
     },
 
-    securityRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 6,
+    bottomSection: {
+      flex: 1,
+      width: '100%',
+      alignItems: 'center',
+      justifyContent: 'flex-end',
+      paddingTop: 28,
+      paddingBottom: 4,
     },
 
-    securityText: {
-        color: palette.textSecondary,
-        fontSize: 11,
-        fontWeight: '500',
-    },
-
-    footer: {
-        gap: 10,
-        alignItems: 'center',
-    },
-
-    footerCompact: {
-        gap: 7,
-    },
-
-    footerVeryCompact: {
-        gap: 5,
-    },
-
-    footerDivider: {
-        width: '100%',
-        height: StyleSheet.hairlineWidth,
-        backgroundColor: palette.sheetSeparator,
-    },
-
-    legalRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        flexWrap: 'wrap',
-        gap: 5,
-        paddingHorizontal: 4,
+    bottomSectionCompact: {
+      paddingTop: 20,
     },
 
     legalText: {
-        color: palette.textSecondary,
-        fontSize: 11,
-        lineHeight: 16,
-        textAlign: 'center',
-        flexShrink: 1,
+      color: theme.textSecondary,
+      fontSize: 12,
+      lineHeight: 17,
+      textAlign: 'center',
+      paddingHorizontal: 12,
     },
 
     legalTextCompact: {
-        fontSize: 10.5,
-        lineHeight: 14,
+      fontSize: 11,
+      lineHeight: 16,
     },
 
     legalLink: {
-        color: palette.text,
-        fontWeight: '600',
+      color: theme.text,
+      fontWeight: '600',
     },
-
-    footerBrand: {
-        color: palette.textSecondary,
-        fontSize: 9,
-        fontWeight: '700',
-        letterSpacing: 2,
-    },
-});
+  });
+}

@@ -47,7 +47,7 @@ class QMeetCallModule : Module() {
         callType = if (input["callType"] == "video") "video" else "audio",
         isGroup = input["isGroup"] == true,
         callerId = (input["callerId"] as? String)?.trim().orEmpty(),
-        callerName = (input["callerName"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: "QMeet User",
+        callerName = (input["callerName"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: "beeSky User",
         callerUsername = (input["callerUsername"] as? String)?.trim()?.takeIf { it.isNotEmpty() },
         callerAvatarUrl = (input["callerAvatarUrl"] as? String)?.trim()?.takeIf { it.isNotEmpty() },
         conversationName = (input["conversationName"] as? String)?.trim()?.takeIf { it.isNotEmpty() },

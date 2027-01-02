@@ -178,7 +178,7 @@ class IncomingCallActivity : AppCompatActivity() {
       topColumn.addView(videoBadge)
     } else {
       val brandBadge = TextView(this).apply {
-        text = "QMEET"
+        text = "beeSky"
         setTextColor(primaryColor)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)

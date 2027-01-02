@@ -622,7 +622,7 @@ export class MobileE2eeManager {
       recipientDeviceCount === 0
     ) {
       throw new Error(
-        'Recipient has no active encryption devices. Ask them to open QMeet to initialize encryption.'
+        'Recipient has no active encryption devices. Ask them to open beeSky to initialize encryption.'
       );
     }
 

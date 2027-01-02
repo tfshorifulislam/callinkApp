@@ -17,7 +17,7 @@ import type { AuthSession, AuthUser } from '@/types/auth';
 import { AuthError } from '@/types/auth';
 
 const DEFAULT_GOOGLE_WEB_CLIENT_ID =
-  '178486381068-fpgt4komc83r19f8poh92so0k55jo12d.apps.googleusercontent.com';
+  "234323105958-5h32apllgt0lh4vgon7bu1ujtid8t9g5.apps.googleusercontent.com";
 
 const GOOGLE_WEB_CLIENT_ID =
   process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID?.trim() ||
