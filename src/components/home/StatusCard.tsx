@@ -162,6 +162,11 @@ export const StatusCard = memo(function StatusCard({
     router.push(`/space/${item.space.id}` as never);
   }, [item.space?.id]);
 
+  const headerUsername =
+    isQuoteRepost && item.repost
+      ? item.repost.user.username
+      : item.author?.username;
+
   return (
     <View style={styles.postItem}>
       {isNormalRepost && item.repost ? (
@@ -182,143 +187,157 @@ export const StatusCard = memo(function StatusCard({
       ) : null}
 
       <View style={styles.postRow}>
-        <Pressable
-          accessibilityLabel={`View ${item.author?.name ?? "author"}'s profile`}
-          accessibilityRole="button"
-          disabled={isReadOnly}
-          hitSlop={4}
-          onPress={isReadOnly ? undefined : handlePressHeaderAuthor}
-          style={({ pressed }) => [
-            styles.avatarRail,
-            !isReadOnly && pressed && styles.pressed,
-          ]}
-        >
-          <AvatarBadge
-            uri={
-              isQuoteRepost && item.repost
-                ? item.repost.user.avatarUrl
-                : item.author?.avatarUrl
-            }
-            name={
-              isQuoteRepost && item.repost
-                ? item.repost.user.name
-                : item.author?.name
-            }
-            size={38}
-          />
-        </Pressable>
+        <View style={styles.postHeaderRow}>
+          <Pressable
+            accessibilityLabel={`View ${item.author?.name ?? "author"}'s profile`}
+            accessibilityRole="button"
+            disabled={isReadOnly}
+            hitSlop={4}
+            onPress={isReadOnly ? undefined : handlePressHeaderAuthor}
+            style={({ pressed }) => [
+              styles.avatarRail,
+              !isReadOnly && pressed && styles.pressed,
+            ]}
+          >
+            <AvatarBadge
+              uri={
+                isQuoteRepost && item.repost
+                  ? item.repost.user.avatarUrl
+                  : item.author?.avatarUrl
+              }
+              name={
+                isQuoteRepost && item.repost
+                  ? item.repost.user.name
+                  : item.author?.name
+              }
+              size={38}
+            />
+          </Pressable>
 
-        <View style={styles.postContent}>
           <View style={styles.postHeader}>
             <View style={styles.authorMeta}>
-              <View style={styles.authorNameRow}>
-                <Pressable
-                  accessibilityLabel={`View ${item.author?.name ?? "author"}'s profile`}
-                  accessibilityRole="button"
-                  disabled={isReadOnly}
-                  hitSlop={4}
-                  onPress={isReadOnly ? undefined : handlePressHeaderAuthor}
-                  style={({ pressed }) => [
-                    styles.authorNameTap,
-                    !isReadOnly && pressed && styles.pressed,
-                  ]}
-                >
+              <View style={styles.authorTopRow}>
+                <View style={styles.authorNameRow}>
+                  <Pressable
+                    accessibilityLabel={`View ${item.author?.name ?? "author"}'s profile`}
+                    accessibilityRole="button"
+                    disabled={isReadOnly}
+                    hitSlop={4}
+                    onPress={isReadOnly ? undefined : handlePressHeaderAuthor}
+                    style={({ pressed }) => [
+                      styles.authorNameTap,
+                      !isReadOnly && pressed && styles.pressed,
+                    ]}
+                  >
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.authorName, { color: theme.text }]}
+                    >
+                      {isQuoteRepost && item.repost
+                        ? item.repost.user.name
+                        : item.author?.name}
+                    </Text>
+                    {!isQuoteRepost && item.author?.isVerified ? (
+                      <VerifiedSeal size={14} />
+                    ) : null}
+                  </Pressable>
+                  {item.space ? (
+                    <Pressable
+                      accessibilityLabel={`Open Space ${item.space.name}`}
+                      accessibilityRole="button"
+                      hitSlop={4}
+                      onPress={handlePressSpace}
+                      style={({ pressed }) => [
+                        styles.spaceTagTap,
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      <ChevronRight
+                        size={13}
+                        color={theme.textSecondary}
+                        strokeWidth={2}
+                      />
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.spaceTagName, { color: theme.primary }]}
+                      >
+                        {item.space.name}
+                      </Text>
+                    </Pressable>
+                  ) : null}
                   <Text
                     numberOfLines={1}
-                    style={[styles.authorName, { color: theme.text }]}
+                    style={[
+                      styles.authorTimestamp,
+                      { color: theme.textSecondary },
+                    ]}
                   >
-                    {isQuoteRepost && item.repost
-                      ? item.repost.user.name
-                      : item.author?.name}
+                    {relativeTime}
                   </Text>
-                  {!isQuoteRepost && item.author?.isVerified ? (
-                    <VerifiedSeal size={14} />
-                  ) : null}
-                </Pressable>
-                {item.space ? (
+                </View>
+
+                {!isReadOnly ? (
                   <Pressable
-                    accessibilityLabel={`Open Space ${item.space.name}`}
+                    accessibilityLabel="Post options"
                     accessibilityRole="button"
-                    hitSlop={4}
-                    onPress={handlePressSpace}
+                    hitSlop={10}
+                    onPress={handlePressMenu}
                     style={({ pressed }) => [
-                      styles.spaceTagTap,
+                      styles.postMenuButton,
                       pressed && styles.pressed,
                     ]}
                   >
-                    <ChevronRight
-                      size={13}
-                      color={theme.textSecondary}
-                      strokeWidth={2}
-                    />
-                    <Text
-                      numberOfLines={1}
-                      style={[styles.spaceTagName, { color: theme.primary }]}
-                    >
-                      {item.space.name}
-                    </Text>
+                    <Ellipsis size={16} strokeWidth={1.75} color={theme.textSecondary} />
                   </Pressable>
                 ) : null}
+              </View>
+
+              {headerUsername ? (
                 <Text
                   numberOfLines={1}
-                  style={[
-                    styles.authorTimestamp,
-                    { color: theme.textSecondary },
-                  ]}
+                  style={[styles.authorHandle, { color: theme.textSecondary }]}
                 >
-                  {relativeTime}
+                  @{headerUsername}
                 </Text>
-              </View>
-            </View>
+              ) : null}
 
-            {!isReadOnly ? (
-              <Pressable
-                accessibilityLabel="Post options"
-                accessibilityRole="button"
-                hitSlop={10}
-                onPress={handlePressMenu}
-                style={({ pressed }) => [
-                  styles.postMenuButton,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <Ellipsis size={16} strokeWidth={1.75} color={theme.textSecondary} />
-              </Pressable>
-            ) : null}
+              {item.feedSource === "sponsored" ? (
+                <View style={styles.suggestedRow}>
+                  <Text
+                    style={[styles.suggestedLabel, { color: theme.textSecondary }]}
+                  >
+                    Sponsored
+                  </Text>
+                </View>
+              ) : item.feedSource === "recommended" && !isMine ? (
+                <View style={styles.suggestedRow}>
+                  <Text
+                    style={[styles.suggestedLabel, { color: theme.textSecondary }]}
+                  >
+                    Suggested for you
+                  </Text>
+                  <Pressable
+                    accessibilityLabel="Hide this suggested post"
+                    hitSlop={8}
+                    onPress={handlePressHide}
+                    style={({ pressed }) => (pressed ? styles.pressed : undefined)}
+                  >
+                    <Text
+                      style={[
+                        styles.suggestedHideText,
+                        { color: theme.textSecondary },
+                      ]}
+                    >
+                      Hide
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : null}
+            </View>
           </View>
+        </View>
 
-          {item.feedSource === "sponsored" ? (
-            <View style={styles.suggestedRow}>
-              <Text
-                style={[styles.suggestedLabel, { color: theme.textSecondary }]}
-              >
-                Sponsored
-              </Text>
-            </View>
-          ) : item.feedSource === "recommended" && !isMine ? (
-            <View style={styles.suggestedRow}>
-              <Text
-                style={[styles.suggestedLabel, { color: theme.textSecondary }]}
-              >
-                Suggested for you
-              </Text>
-              <Pressable
-                accessibilityLabel="Hide this suggested post"
-                hitSlop={8}
-                onPress={handlePressHide}
-                style={({ pressed }) => (pressed ? styles.pressed : undefined)}
-              >
-                <Text
-                  style={[
-                    styles.suggestedHideText,
-                    { color: theme.textSecondary },
-                  ]}
-                >
-                  Hide
-                </Text>
-              </Pressable>
-            </View>
-          ) : null}
+        <View style={styles.postContent}>
 
           {isQuoteRepost && item.repost?.quoteText ? (
             <>
@@ -469,28 +488,29 @@ const styles = StyleSheet.create({
     width: "100%",
   },
   postRow: {
-    alignItems: "flex-start",
-    flexDirection: "row",
     gap: 8,
     paddingHorizontal: 16,
     paddingTop: 14,
     paddingBottom: 14,
+  },
+  postHeaderRow: {
+    alignItems: "flex-start",
+    flexDirection: "row",
+    gap: 10,
+    width: "100%",
   },
   avatarRail: {
     flexShrink: 0,
     paddingTop: 1,
   },
   postContent: {
-    flex: 1,
     minWidth: 0,
     overflow: "hidden",
+    width: "100%",
   },
   postHeader: {
-    alignItems: "center",
-    flexDirection: "row",
-    gap: 8,
-    minHeight: 20,
-    width: "100%",
+    flex: 1,
+    minWidth: 0,
   },
   postMenuButton: {
     alignItems: "center",
@@ -503,14 +523,28 @@ const styles = StyleSheet.create({
   },
   authorMeta: {
     flex: 1,
+    gap: 2,
     minWidth: 0,
+  },
+  authorTopRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 8,
+    minHeight: 20,
+    width: "100%",
   },
   authorNameRow: {
     alignItems: "center",
+    flex: 1,
     flexDirection: "row",
     flexWrap: "nowrap",
-    gap: 5,
+    gap: 6,
     minWidth: 0,
+  },
+  authorHandle: {
+    fontSize: 12.5,
+    fontWeight: "400",
+    lineHeight: 16,
   },
   authorNameTap: {
     alignItems: "center",
@@ -575,8 +609,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     flexDirection: "row",
     gap: 6,
-    paddingLeft: 44,
-    paddingRight: 16,
+    paddingHorizontal: 16,
     paddingTop: 12,
   },
   repostBannerText: {

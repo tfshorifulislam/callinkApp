@@ -3,7 +3,7 @@ import { House, Play, Search, Send, type LucideIcon } from "lucide-react-native"
 import { memo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
-import { Colors } from "@/constants/theme";
+import { Colors, withAlpha } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
 
 import { AvatarBadge } from "@/components/shared/avatars/AvatarBadge";
@@ -83,141 +83,215 @@ export const BottomNavBar = memo(function BottomNavBar({
   return (
     <View
       style={[
-        styles.bar,
-        {
-          backgroundColor: theme.background,
-        },
+        styles.outerWrap,
+        { backgroundColor: theme.background },
       ]}
     >
-      {tabs.map((item) => {
-        const active = effectiveActiveTab === item.id;
-        const TabIcon = item.Icon;
-        return (
-          <Pressable
-            key={item.id}
-            accessibilityRole="tab"
-            accessibilityLabel={item.label}
-            accessibilityState={{ selected: active }}
-            onPress={() => onSelectTab(item.id)}
-            style={({ pressed }) => [styles.item, pressed && styles.pressed]}
-          >
-            <View style={styles.iconWrap}>
-              <TabIcon
-                size={24}
-                color={active ? theme.text : theme.textSecondary}
-                fill={active && item.filledWhenActive ? theme.text : "none"}
-                strokeWidth={active ? 2.4 : 1.8}
-              />
-            </View>
-          </Pressable>
-        );
-      })}
-
-      {/* Message tab (replaces the old Post slot in bottom navigation). */}
-      <Pressable
-        accessibilityRole="tab"
-        accessibilityLabel="Message"
-        accessibilityState={{ selected: effectiveActiveTab === "chat" }}
-        onPress={() => onSelectTab("chat")}
-        style={({ pressed }) => [styles.item, pressed && styles.pressed]}
+      <View
+        style={[
+          styles.bar,
+          {
+            backgroundColor: theme.card,
+            borderColor: withAlpha(theme.border, 0.85),
+            shadowColor: theme.shadow,
+          },
+        ]}
       >
-        <View style={styles.iconWrap}>
-          <Send
-            size={24}
-            color={
-              effectiveActiveTab === "chat" ? theme.text : theme.textSecondary
-            }
-            fill={effectiveActiveTab === "chat" ? theme.text : "none"}
-            strokeWidth={effectiveActiveTab === "chat" ? 2.2 : 1.8}
-          />
-          {unreadTotal > 0 ? (
+        {tabs.map((item) => {
+          const active = effectiveActiveTab === item.id;
+          const TabIcon = item.Icon;
+          return (
+            <Pressable
+              key={item.id}
+              accessibilityRole="tab"
+              accessibilityLabel={item.label}
+              accessibilityState={{ selected: active }}
+              onPress={() => onSelectTab(item.id)}
+              style={({ pressed }) => [styles.item, pressed && styles.pressed]}
+            >
+              <View
+                style={[
+                  styles.iconWrap,
+                  {
+                    backgroundColor: active
+                      ? withAlpha(theme.primary, 0.14)
+                      : "transparent",
+                  },
+                ]}
+              >
+                <TabIcon
+                  size={22}
+                  color={active ? theme.primary : theme.textSecondary}
+                  fill={
+                    active && item.filledWhenActive ? theme.primary : "none"
+                  }
+                  strokeWidth={active ? 2.2 : 1.75}
+                />
+              </View>
+            </Pressable>
+          );
+        })}
+
+        {/* Message tab */}
+        <Pressable
+          accessibilityRole="tab"
+          accessibilityLabel="Message"
+          accessibilityState={{ selected: effectiveActiveTab === "chat" }}
+          onPress={() => onSelectTab("chat")}
+          style={({ pressed }) => [styles.item, pressed && styles.pressed]}
+        >
+          <View
+            style={[
+              styles.iconWrap,
+              {
+                backgroundColor:
+                  effectiveActiveTab === "chat"
+                    ? withAlpha(theme.primary, 0.14)
+                    : "transparent",
+              },
+            ]}
+          >
+            <Send
+              size={22}
+              color={
+                effectiveActiveTab === "chat"
+                  ? theme.primary
+                  : theme.textSecondary
+              }
+              fill={effectiveActiveTab === "chat" ? theme.primary : "none"}
+              strokeWidth={effectiveActiveTab === "chat" ? 2.1 : 1.75}
+            />
+            {unreadTotal > 0 ? (
+              <View
+                style={[
+                  styles.badge,
+                  {
+                    backgroundColor: theme.error,
+                    borderColor: theme.card,
+                  },
+                ]}
+              >
+                <Text style={styles.badgeText}>
+                  {unreadTotal > 99 ? "99+" : unreadTotal}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+        </Pressable>
+
+        <Pressable
+          accessibilityRole="tab"
+          accessibilityLabel="Search"
+          accessibilityState={{ selected: effectiveActiveTab === "search" }}
+          onPress={() => onSelectTab("search")}
+          style={({ pressed }) => [styles.item, pressed && styles.pressed]}
+        >
+          <View
+            style={[
+              styles.iconWrap,
+              {
+                backgroundColor:
+                  effectiveActiveTab === "search"
+                    ? withAlpha(theme.primary, 0.14)
+                    : "transparent",
+              },
+            ]}
+          >
+            <Search
+              size={22}
+              color={
+                effectiveActiveTab === "search"
+                  ? theme.primary
+                  : theme.textSecondary
+              }
+              strokeWidth={effectiveActiveTab === "search" ? 2.2 : 1.75}
+            />
+          </View>
+        </Pressable>
+
+        <Pressable
+          accessibilityRole="tab"
+          accessibilityLabel="Profile"
+          accessibilityState={{ selected: effectiveActiveTab === "profile" }}
+          onPress={() => onSelectTab("profile")}
+          style={({ pressed }) => [styles.item, pressed && styles.pressed]}
+        >
+          <View
+            style={[
+              styles.iconWrap,
+              {
+                backgroundColor:
+                  effectiveActiveTab === "profile"
+                    ? withAlpha(theme.primary, 0.14)
+                    : "transparent",
+              },
+            ]}
+          >
             <View
               style={[
-                styles.badge,
+                styles.profileRing,
                 {
-                  backgroundColor: theme.error,
-                  borderColor: theme.background,
+                  borderColor:
+                    effectiveActiveTab === "profile"
+                      ? theme.primary
+                      : withAlpha(theme.border, 0.6),
                 },
               ]}
             >
-              <Text style={styles.badgeText}>
-                {unreadTotal > 99 ? "99+" : unreadTotal}
-              </Text>
+              <AvatarBadge
+                uri={avatarUrl}
+                name={name}
+                size={22}
+                online={online}
+              />
             </View>
-          ) : null}
-        </View>
-      </Pressable>
-
-      <Pressable
-        accessibilityRole="tab"
-        accessibilityLabel="Search"
-        accessibilityState={{ selected: effectiveActiveTab === "search" }}
-        onPress={() => onSelectTab("search")}
-        style={({ pressed }) => [styles.item, pressed && styles.pressed]}
-      >
-        <View style={styles.iconWrap}>
-          <Search
-            size={24}
-            color={
-              effectiveActiveTab === "search" ? theme.text : theme.textSecondary
-            }
-            strokeWidth={effectiveActiveTab === "search" ? 2.4 : 1.8}
-          />
-        </View>
-      </Pressable>
-
-      <Pressable
-        accessibilityRole="tab"
-        accessibilityLabel="Profile"
-        accessibilityState={{ selected: effectiveActiveTab === "profile" }}
-        onPress={() => onSelectTab("profile")}
-        style={({ pressed }) => [styles.item, pressed && styles.pressed]}
-      >
-        <View
-          style={[
-            styles.profileRing,
-            {
-              borderColor:
-                effectiveActiveTab === "profile" ? theme.text : "transparent",
-            },
-          ]}
-        >
-          <AvatarBadge uri={avatarUrl} name={name} size={24} online={online} />
-        </View>
-      </Pressable>
+          </View>
+        </Pressable>
+      </View>
     </View>
   );
 });
 
 const styles = StyleSheet.create({
+  outerWrap: {
+    paddingBottom: 4,
+    paddingHorizontal: 14,
+    paddingTop: 6,
+  },
   bar: {
     alignItems: "center",
+    borderRadius: 24,
+    borderWidth: 1,
+    elevation: 6,
     flexDirection: "row",
-    minHeight: 64,
-    paddingBottom: 22,
-    paddingHorizontal: 8,
-    paddingTop: 6,
+    height: 54,
+    paddingHorizontal: 6,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.14,
+    shadowRadius: 12,
   },
   item: {
     alignItems: "center",
     flex: 1,
-    height: 36,
+    height: 44,
     justifyContent: "center",
   },
   iconWrap: {
     alignItems: "center",
-    height: 28,
+    borderRadius: 18,
+    height: 36,
     justifyContent: "center",
+    overflow: "hidden",
     position: "relative",
-    width: 28,
+    width: 46,
   },
   profileRing: {
     alignItems: "center",
-    borderRadius: 15,
+    borderRadius: 14,
     borderWidth: 1.5,
-    height: 30,
+    height: 27,
     justifyContent: "center",
-    width: 30,
+    width: 27,
   },
   badge: {
     alignItems: "center",
@@ -228,8 +302,8 @@ const styles = StyleSheet.create({
     minWidth: 18,
     paddingHorizontal: 4,
     position: "absolute",
-    right: -8,
-    top: -5,
+    right: 2,
+    top: 1,
   },
   badgeText: {
     color: Colors.light.onMedia,
@@ -237,6 +311,7 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   pressed: {
-    opacity: 0.6,
+    opacity: 0.82,
+    transform: [{ scale: 0.94 }],
   },
 });

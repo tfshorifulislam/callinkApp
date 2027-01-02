@@ -121,8 +121,8 @@ export const StatusMedia = memo(function StatusMedia({
     ratio: number;
   } | null>(null);
   const windowWidth = Dimensions.get("window").width;
-  // StatusCard postRow horizontal padding (32) + avatarRail (40) + gap (12) = 84.
-  const effectiveMediaWidth = Math.max(0, windowWidth - 84);
+  // StatusCard postRow horizontal padding (16 left + 16 right = 32).
+  const effectiveMediaWidth = Math.max(0, windowWidth - 32);
   const mediaBoxRef = useRef<ComponentRef<typeof View>>(null);
   const handleMediaBoxLayout = useCallback(() => {
     if (onRegisterVideoSurface && item.type === "video") {
